@@ -676,6 +676,24 @@
     @apply shrink-0 text-[0.7rem] tabular-nums text-app-muted;
   }
 
+  .view-settings-button {
+    @apply inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-app border border-app-border bg-app-soft text-app-muted;
+    transition: color 0.15s, border-color 0.15s;
+  }
+
+  .view-settings-button:hover,
+  .view-settings-button[data-state='open'] {
+    @apply border-app-border-strong text-app-fg;
+  }
+
+  .view-settings-popover {
+    @apply z-50 flex min-w-48 flex-col gap-2 rounded-app border border-app-border bg-app-raised p-3 text-sm text-app-fg shadow-popover;
+  }
+
+  .view-settings-field {
+    @apply flex items-center justify-between gap-3;
+  }
+
   .search-scope {
     @apply flex gap-1 border-b border-app-border px-3 py-1.5;
   }

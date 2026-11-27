@@ -2,6 +2,7 @@
 
 import React from 'react';
 import * as Popover from '@radix-ui/react-popover';
+import { SlidersHorizontal } from 'lucide-react';
 import JobsIndicator from '../JobsIndicator';
 import type { useJobs } from '../../hooks/useJobs';
 import { MAX_CELL_LINES_OPTIONS } from './cellLines';
@@ -65,12 +66,7 @@ export default function TableFooter(props: Props) {
         options={PER_PAGE_OPTIONS.map((n) => ({ value: n, text: String(n) }))}
         onChange={onPerPageChange}
       />
-      <FooterSelect
-        title="Max lines shown per cell"
-        value={props.maxCellLines}
-        options={MAX_CELL_LINES_OPTIONS.map((n) => ({ value: n, text: n === 0 ? 'All lines' : `${n} line${n === 1 ? '' : 's'}` }))}
-        onChange={props.onMaxCellLinesChange}
-      />
+      <ViewSettings {...props} />
       {hiddenRowCount > 0 && (
         <span className="text-[0.81rem] text-app-muted md:ml-4">
           {hiddenRowCount} row{hiddenRowCount !== 1 ? 's' : ''} hidden
@@ -81,19 +77,48 @@ export default function TableFooter(props: Props) {
   );
 }
 
+/** Less-used view settings, behind one icon so they don't crowd the footer. */
+function ViewSettings({ maxCellLines, onMaxCellLinesChange }: Props) {
+  return (
+    <Popover.Root>
+      <Popover.Trigger asChild>
+        <button type="button" className="view-settings-button" aria-label="View settings" title="View settings">
+          <SlidersHorizontal size={14} aria-hidden />
+        </button>
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content side="top" align="end" sideOffset={6} collisionPadding={16} className="view-settings-popover">
+          <FooterSelect
+            inPopover
+            title="Max lines shown per cell"
+            label="Max lines per cell"
+            value={maxCellLines}
+            options={MAX_CELL_LINES_OPTIONS.map((n) => ({ value: n, text: n === 0 ? 'All' : String(n) }))}
+            onChange={onMaxCellLinesChange}
+          />
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
+  );
+}
+
 type FooterSelectProps = {
   title: string;
-  /** Shown beside the select from md up; phones rely on the option text and title. */
+  /** In the footer it shows from md up (phones rely on the option text and title); in a popover always. */
   label?: string;
+  inPopover?: boolean;
   value: number;
   options: { value: number; text: string }[];
   onChange: (value: number) => void;
 };
 
-function FooterSelect({ title, label, value, options, onChange }: FooterSelectProps) {
+function FooterSelect({ title, label, inPopover = false, value, options, onChange }: FooterSelectProps) {
   return (
-    <label className="inline-flex items-center gap-1.5 text-[0.82rem] text-app-muted md:ml-4" title={title}>
-      {label && <span className="hidden md:inline">{label}</span>}
+    <label
+      className={inPopover ? 'view-settings-field' : 'inline-flex items-center gap-1.5 text-[0.82rem] text-app-muted md:ml-4'}
+      title={title}
+    >
+      {label && <span className={inPopover ? undefined : 'hidden md:inline'}>{label}</span>}
       <select
         aria-label={title}
         value={value}
