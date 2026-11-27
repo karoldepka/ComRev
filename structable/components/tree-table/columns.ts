@@ -60,6 +60,8 @@ export type HeaderCell = { column: Column; colSpan: number; rowSpan: number; dep
 export type TreeRow = {
   row: DataRow;
   rowId: string;
+  /** Ancestor ids + own id: unique per displayed row (a row can show under several parents) and stable across moves. */
+  pathKey: string;
   depth: number;
   parentId: string | null;
   childIds: string[];

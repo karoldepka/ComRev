@@ -26,6 +26,7 @@ import RatingStars from './RatingStars';
 import SyncIndicator from './SyncIndicator';
 import { rowVal } from '../utils/rowVal';
 import { useAllRowSearch } from '../hooks/useAllRowSearch';
+import { useRowAnimations } from '../hooks/useRowAnimations';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import GlobalSearchDialog from './tree-table/GlobalSearchDialog';
 import { cellMaxHeightStyle, DEFAULT_MAX_CELL_LINES } from './tree-table/cellLines';
@@ -620,14 +621,16 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
     }
 
     const result: TreeRow[] = [];
-    const pushRow = (row: DataRow, depth: number, parentId: string | null, branch: Set<string>) => {
+    const pushRow = (row: DataRow, depth: number, parentId: string | null, branch: Set<string>, parentPathKey = '') => {
       const rowId = String(row['id'] ?? '');
       if (!rowId || branch.has(rowId)) return;
       const childIds = treeChildIdsByParent.get(rowId) ?? [];
       const isExpanded = !collapsedRowIds.has(rowId);
+      const pathKey = parentPathKey ? `${parentPathKey}/${rowId}` : rowId;
       result.push({
         row,
         rowId,
+        pathKey,
         depth,
         parentId,
         childIds,
@@ -639,7 +642,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
       nextBranch.add(rowId);
       for (const childId of childIds) {
         const child = rowById.get(childId);
-        if (child) pushRow(child, depth + 1, rowId, nextBranch);
+        if (child) pushRow(child, depth + 1, rowId, nextBranch, pathKey);
       }
     };
 
@@ -650,6 +653,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
   }, [collapsedRowIds, hiddenRowIds, rows, treeChildIdsByParent]);
   /** Flat tables skip the expand-toggle spacer, which only keeps toggles aligned in trees (and costs a phone 24px per row). */
   const anyRowHasChildren = useMemo(() => treeRows.some((treeRow) => treeRow.hasChildren), [treeRows]);
+  const tbodyRef = useRowAnimations(useMemo(() => treeRows.map((treeRow) => treeRow.pathKey), [treeRows]));
   /** Latest tree rows for deferred callbacks (e.g. re-selecting a row after it moved). */
   const treeRowsRef = useRef(treeRows);
   treeRowsRef.current = treeRows;
@@ -2220,12 +2224,12 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
                 </tr>
               ))}
             </thead>
-            <tbody>
+            <tbody ref={tbodyRef}>
               {treeRows.map((treeRow: TreeRow, rowIndex: number) => {
                 const { row, rowId } = treeRow;
                 return (
                   <tr
-                    key={`${rowId}:${treeRow.parentId ?? 'root'}:${rowIndex}`}
+                    key={treeRow.pathKey}
                     className={[
                       treeRow.depth > 0 ? 'tree-child-row' : '',
                       deletingRows.has(rowId) ? 'row-deleting' : '',
