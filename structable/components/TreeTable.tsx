@@ -2658,6 +2658,8 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
       {showAddRowDialog && (
         <AddRowDialog
           parentRows={addRowParentRows}
+          api={api}
+          tableId={tableId}
           onConfirm={handleAddRowConfirm}
           onClose={() => { setShowAddRowDialog(false); setAddRowRelation(null); }}
         />

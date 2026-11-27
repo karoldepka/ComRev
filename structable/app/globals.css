@@ -866,6 +866,25 @@
     @apply -mt-2 text-sm text-app-muted;
   }
 
+  /* Possible duplicates of the row being added. */
+  .dialog-similar-rows {
+    @apply -mt-1 max-h-32 overflow-y-auto rounded-app px-3 py-2 text-xs text-app-fg;
+    border: 1px solid color-mix(in srgb, var(--warning) 45%, transparent);
+    background: color-mix(in srgb, var(--warning) 9%, transparent);
+  }
+
+  .dialog-similar-rows-title {
+    @apply font-semibold;
+  }
+
+  .dialog-similar-rows ul {
+    @apply mt-1 list-disc pl-4;
+  }
+
+  .dialog-similar-rows li.same-name {
+    @apply font-semibold;
+  }
+
   .dialog-body {
     @apply mb-3 mt-1 text-sm leading-6;
   }

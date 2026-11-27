@@ -3,8 +3,10 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { nanoid } from 'nanoid';
+import { useSimilarRows } from '../hooks/useSimilarRows';
+import type { SyncClient } from '../services/syncClient';
 import type { DataRow } from '../types/table';
-import { rowVal } from '../utils/rowVal';
+import { rowTitle } from './tree-table/search';
 
 export type AddRowPayload = {
   id: string;
@@ -15,20 +17,18 @@ type Props = {
   onConfirm: (payload: AddRowPayload) => void;
   onClose: () => void;
   parentRows?: DataRow[];
+  /** Used to warn about existing rows with a similar Full Name. */
+  api: SyncClient | null;
+  tableId: string;
 };
 
 function titleToId(t: string): string {
   return t.trim().replace(/\s+/g, '_');
 }
 
-function rowTitle(row: DataRow): string {
-  const value = rowVal(row, 'full_name') ?? rowVal(row, 'fullName') ?? rowVal(row, 'name') ?? rowVal(row, 'title') ?? rowVal(row, 'id');
-  const text = value == null ? '' : String(value).trim();
-  return text || 'Untitled row';
-}
-
-export default function AddRowDialog({ onConfirm, onClose, parentRows = [] }: Props) {
+export default function AddRowDialog({ onConfirm, onClose, parentRows = [], api, tableId }: Props) {
   const [title, setTitle]         = useState('');
+  const similarRows = useSimilarRows(api, tableId, title);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [customId, setCustomId]   = useState('');
   const [idEdited, setIdEdited]   = useState(false);
@@ -93,6 +93,21 @@ export default function AddRowDialog({ onConfirm, onClose, parentRows = [] }: Pr
             placeholder="e.g. My project"
           />
         </label>
+
+        {similarRows.length > 0 && (
+          <div className="dialog-similar-rows" role="status">
+            <span className="dialog-similar-rows-title">
+              {similarRows.some((similar) => similar.sameName) ? 'A row with this name already exists:' : 'Similar rows already exist:'}
+            </span>
+            <ul>
+              {similarRows.map((similar) => (
+                <li key={String(similar.row['id'] ?? similar.title)} className={similar.sameName ? 'same-name' : undefined}>
+                  {similar.title}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
 
         <button
           type="button"
