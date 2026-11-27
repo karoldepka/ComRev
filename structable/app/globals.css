@@ -136,8 +136,28 @@
     @apply p-4;
   }
 
+  /* pr-20 keeps controls clear of the floating chat button in the bottom-right corner. */
   .table-note {
-    @apply flex flex-shrink-0 flex-wrap items-center gap-1.5 border-t border-app-border bg-app-soft px-3.5 py-2;
+    @apply flex flex-shrink-0 flex-wrap items-center gap-x-2 gap-y-1.5 border-t border-app-border bg-app-soft py-2 pl-3.5 pr-20 md:gap-x-1.5;
+  }
+
+  /* Phones: navigation leads, so it stays on the first line; the row count and AI actions wrap below it. */
+  .table-note-count,
+  .table-note-actions {
+    @apply order-last md:order-none;
+  }
+
+  .table-note-actions {
+    @apply flex items-center gap-1.5 md:ml-auto;
+  }
+
+  .table-pager {
+    @apply inline-flex items-center gap-1 md:ml-4;
+  }
+
+  /* Phones get finger-sized page buttons; desktop keeps the bare text links. */
+  .table-pager button {
+    @apply rounded-app px-2.5 py-1 disabled:opacity-40 md:px-0.5 md:py-0;
   }
 
   .table-loading-overlay {
@@ -363,13 +383,14 @@
     box-shadow: inset 0 0 0 2px var(--color-secondary) !important;
   }
 
+  /* Floated so the cell text wraps beside the controls instead of dropping below them. */
   .tree-row-controls {
-    @apply mr-1 inline-flex items-center gap-0.5 align-middle;
+    @apply float-left mr-1 flex items-center gap-0.5;
   }
 
   .tree-expand-button,
   .row-object-button {
-    @apply inline-flex h-5 w-5 cursor-pointer items-center justify-center rounded-app border border-transparent bg-transparent p-0 text-app-subtle;
+    @apply inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-app border border-transparent bg-transparent p-0 text-app-subtle;
   }
 
   .tree-expand-button:hover,
@@ -378,11 +399,20 @@
   }
 
   .tree-expand-spacer {
-    @apply inline-block h-5 w-5;
+    @apply inline-block h-6 w-6;
   }
 
   .tree-cell-content {
-    @apply align-middle;
+    @apply flow-root;
+  }
+
+  /* Mouse users don't need the bigger touch targets. */
+  @media (min-width: 768px) and (pointer: fine) {
+    .tree-expand-button,
+    .row-object-button,
+    .tree-expand-spacer {
+      @apply h-5 w-5;
+    }
   }
 
   /* Long values (e.g. scripts) don't blow up row height; the editor shows the full text. */
@@ -780,11 +810,12 @@
   }
 
   .dialog-backdrop {
-    @apply fixed inset-0 z-[1000] flex items-center justify-center bg-black/35;
+    @apply fixed inset-0 z-[1000] flex items-center justify-center bg-black/35 p-4;
   }
 
+  /* Phone-width by default; tall dialogs scroll instead of running off-screen. */
   .dialog {
-    @apply flex w-full min-w-[360px] max-w-[480px] flex-col gap-3 rounded-lg bg-app-raised p-6 text-app-fg shadow-panel;
+    @apply flex max-h-full w-full max-w-[480px] flex-col gap-3 overflow-y-auto rounded-lg bg-app-raised p-4 text-app-fg shadow-panel md:min-w-[360px] md:p-6;
   }
 
   .dialog-title {
@@ -1269,14 +1300,14 @@
   /* ── AI fill trigger button ───────────────────────────────────────────────── */
 
   .ai-fill-trigger-button {
-    @apply ml-auto cursor-pointer whitespace-nowrap rounded-app border px-2.5 py-0.5 text-xs font-semibold;
+    @apply cursor-pointer whitespace-nowrap rounded-app border px-2.5 py-0.5 text-xs font-semibold;
     border-color: color-mix(in srgb, var(--color-primary) 42%, transparent);
     background: color-mix(in srgb, var(--color-primary) 8%, transparent);
     color: var(--color-primary);
   }
 
   .ai-fill-dialog {
-    @apply min-w-[520px] max-w-[660px];
+    @apply max-w-[660px] md:min-w-[520px];
   }
 
   .ai-fill-dialog-header,
@@ -1333,7 +1364,7 @@
   }
 
   .ai-fill-options-row {
-    @apply items-end gap-4;
+    @apply flex-wrap items-end gap-4;
   }
 
   .ai-fill-only-empty-label,
@@ -1433,14 +1464,24 @@ tr.row-deleting {
 
 /* ── Chat panel ──────────────────────────────────────────────────────────────── */
 
+/* Phones: the chat covers the table. Wider screens: a side panel next to it. */
 .chat-panel {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
   display: flex;
   flex-direction: column;
-  width: 360px;
   height: 100%;
   background: var(--surface);
   border-left: 1px solid var(--border);
   overflow: hidden;
+}
+
+@media (min-width: 768px) {
+  .chat-panel {
+    position: static;
+    width: 360px;
+  }
 }
 
 .chat-panel-header {
@@ -1573,6 +1614,7 @@ tr.row-deleting {
 
 /* Wrapper that sits next to the table when chat is open */
 .table-chat-layout {
+  position: relative;
   display: flex;
   flex: 1;
   min-height: 0;
@@ -1718,4 +1760,19 @@ tr.row-deleting {
   flex: 1 1 0%;
   flex-direction: column;
   min-height: 0;
+}
+
+/* The table chat panel has its own close button; CopilotKit's floating button would cover its Send button. */
+body:has(.chat-panel) .copilotKitButton {
+  display: none;
+}
+
+/* iOS zooms the page into any field under 16px when it gets focus; keep editing in place on touch screens. */
+@media (pointer: coarse) {
+  input,
+  select,
+  textarea,
+  [contenteditable]:not([contenteditable='false']) {
+    font-size: max(16px, 1em) !important;
+  }
 }

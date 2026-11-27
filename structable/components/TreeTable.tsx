@@ -642,6 +642,8 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
     rowsToRender.forEach((row) => pushRow(row, 0, null, new Set()));
     return result;
   }, [collapsedRowIds, hiddenRowIds, rows, treeChildIdsByParent]);
+  /** Flat tables skip the expand-toggle spacer, which only keeps toggles aligned in trees (and costs a phone 24px per row). */
+  const anyRowHasChildren = useMemo(() => treeRows.some((treeRow) => treeRow.hasChildren), [treeRows]);
   /** Latest tree rows for deferred callbacks (e.g. re-selecting a row after it moved). */
   const treeRowsRef = useRef(treeRows);
   treeRowsRef.current = treeRows;
@@ -2323,7 +2325,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
                                 >
                                   {treeRow.isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
                                 </button>
-                              ) : (
+                              ) : anyRowHasChildren && (
                                 <span className="tree-expand-spacer" />
                               )}
                               <button
