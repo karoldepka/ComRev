@@ -1,4 +1,5 @@
 'use client';
+import { CloudOff } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { HAS_BACKEND } from '../services/apiBase';
 
@@ -80,11 +81,19 @@ export default function SyncIndicator({ pendingUploads, isDownloading, pendingCh
 
   const state = deriveState(isOffline, pendingUploads > 0, isDownloading);
   const label = stateLabel(state, pendingUploads);
+  // No server is a permanent state, not news: a quiet icon, with the wording in the panel.
+  const iconOnly = state === 'local';
+  const className = [
+    'sync-indicator',
+    `sync-indicator--${state}`,
+    iconOnly && 'sync-indicator--icon-only',
+    iconOnly && pendingUploads > 0 && 'sync-indicator--has-pending',
+  ].filter(Boolean).join(' ');
 
   return (
     <div className="sync-indicator-wrapper" ref={wrapperRef}>
       <div
-        className={`sync-indicator sync-indicator--${state}`}
+        className={className}
         title={isOpen ? undefined : label}
         aria-label={label}
         aria-live="polite"
@@ -93,8 +102,14 @@ export default function SyncIndicator({ pendingUploads, isDownloading, pendingCh
         onClick={() => setIsOpen((o) => !o)}
         onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') setIsOpen((o) => !o); }}
       >
-        <span className="sync-dot" />
-        <span className="sync-label">{label}</span>
+        {iconOnly ? (
+          <CloudOff size={14} aria-hidden />
+        ) : (
+          <>
+            <span className="sync-dot" />
+            <span className="sync-label">{label}</span>
+          </>
+        )}
         {state === 'uploading' && (
           <span className="sync-count">{pendingUploads}</span>
         )}
@@ -104,9 +119,11 @@ export default function SyncIndicator({ pendingUploads, isDownloading, pendingCh
         <div className="sync-panel" role="dialog" aria-label="Pending changes">
           <div className="sync-panel-header">
             <span>
-              {pendingUploads === 0
-                ? 'No pending changes'
-                : `${pendingUploads} change${pendingUploads !== 1 ? 's' : ''} pending`}
+              {iconOnly
+                ? label
+                : pendingUploads === 0
+                  ? 'No pending changes'
+                  : `${pendingUploads} change${pendingUploads !== 1 ? 's' : ''} pending`}
             </span>
             <button
               type="button"

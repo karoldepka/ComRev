@@ -89,7 +89,7 @@ export default function ContextMenu(props: ContextMenuProps) {
       firstButton?.focus();
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [anchor.top, anchor.left, props.focusOnOpen, props.mode]);
+  }, [anchor.top, anchor.left, props.focusOnOpen, props.mode, menuRef]);
 
   const handleMenuKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;

@@ -199,7 +199,11 @@
   .sync-indicator--uploading .sync-dot { background: var(--color-secondary); }
   .sync-indicator--downloading .sync-dot { background: var(--cyan); }
   .sync-indicator--offline .sync-dot { background: var(--danger); }
-  .sync-indicator--local .sync-dot { background: var(--warning); }
+  .sync-indicator--icon-only {
+    @apply p-1.5 text-app-subtle;
+    transition: color 0.4s ease;
+  }
+  .sync-indicator--has-pending { color: var(--warning); }
 
   .sync-label {
     transition: opacity 0.4s ease;
