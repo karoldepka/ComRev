@@ -16,6 +16,10 @@ export interface StructableColumnInput {
   position_before?: string | null;
   position_after?: string | null;
   types?: string[];
+  /** Storage kind: 'numeric' | 'text' | 'categorical' | 'boolean' (backend_rs defaults it to `types`). */
+  data_types?: string[];
+  /** Referenced table, for columns of type 'reference'. */
+  ref_table_id?: string | null;
 }
 
 interface StructablePage {
@@ -88,6 +92,31 @@ export async function createTable(
 /** Insert-or-merge rows; each row needs an `id`, and every other field becomes a cell value. backend_rs creates missing columns. */
 export async function upsertRows(apiBase: string, tableId: string, rows: StructableRow[]): Promise<void> {
   await requestJson(apiBase, 'POST', `/tables/${encodeURIComponent(tableId)}/rows/batch-upsert`, { rows });
+}
+
+/**
+ * Write one cell. Relation fields (`classes`, `parent_child`) take an array of row ids and
+ * replace the whole list; `position` takes a fractional-index key.
+ */
+export async function patchCell(apiBase: string, tableId: string, rowId: string, columnId: string, value: unknown): Promise<void> {
+  await requestJson(
+    apiBase,
+    'PATCH',
+    `/tables/${encodeURIComponent(tableId)}/rows/${encodeURIComponent(rowId)}/values`,
+    { col_id: columnId, value },
+  );
+}
+
+/** Insert-or-rename a class (a row of the `classes` table). */
+export async function upsertClass(apiBase: string, rowClass: { id: string; name: string; color?: string }): Promise<void> {
+  await requestJson(apiBase, 'POST', '/tables/classes/row-classes', rowClass);
+}
+
+/** Replace a class's superclasses (any number: multiple inheritance). */
+export async function setSuperclasses(apiBase: string, classId: string, superclassIds: string[]): Promise<void> {
+  await requestJson(apiBase, 'PUT', `/tables/classes/row-classes/${encodeURIComponent(classId)}/superclasses`, {
+    superclass_ids: superclassIds,
+  });
 }
 
 /** Insert-or-update a column definition with a human-readable id. */

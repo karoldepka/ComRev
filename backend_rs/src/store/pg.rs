@@ -71,6 +71,9 @@ const TABLES_REGISTRY_ID: &str = "tables";
 /// Built-in row column holding the manual order key (fractional index; NULL = not yet ordered).
 const ROW_POSITION_COL: &str = "position";
 
+/// Row fields stored as many-to-many relations; a cell write replaces the whole id list.
+const RELATION_FIELDS: [&str; 2] = ["classes", "parent_child"];
+
 /// Physical table holding the rows of `table_id` (the registry for the meta-table).
 fn row_table_ident(table_id: &str) -> String {
     if table_id == TABLES_REGISTRY_ID {
@@ -424,7 +427,9 @@ impl PgStore {
     }
 
     async fn ensure_many_to_many_field(&self, table_id: &str, field_id: &str) -> Result<()> {
-        if field_id == "superclasses" {
+        // Legacy per-table classes keep superclasses on row_classes; global classes (rows of
+        // t_classes) get a regular relation column below.
+        if field_id == "superclasses" && table_id != "classes" {
             return Ok(());
         }
         let cache_key = format!("{table_id}\x00{field_id}");
@@ -663,6 +668,32 @@ impl PgStore {
                 })
                 .map(|(i, _)| i)
                 .collect()
+        };
+        // The cache only knows columns this process auto-created. Columns already attached to the
+        // table (defined via the custom-columns API, or before a restart) keep their definition:
+        // re-upserting them here would replace their types, reference table and position.
+        let missing_ids: Vec<usize> = if missing_ids.is_empty() {
+            missing_ids
+        } else {
+            let attached: Vec<String> = sqlx::query_scalar(
+                "SELECT column_id FROM table_custom_columns WHERE table_id = $1",
+            )
+            .bind(table_id)
+            .fetch_all(&self.pool)
+            .await?;
+            let attached_set: std::collections::HashSet<&str> =
+                attached.iter().map(String::as_str).collect();
+            let still_missing = missing_ids
+                .into_iter()
+                .filter(|&i| specs[i].source_path.is_some() || !attached_set.contains(specs[i].id.as_str()))
+                .collect();
+            self.known_cols
+                .write()
+                .unwrap()
+                .entry(table_id.to_string())
+                .or_default()
+                .extend(attached);
+            still_missing
         };
         stats.missing_columns = missing_ids.len();
         stats.cache_filter_ms = cache_filter_started.elapsed().as_millis();
@@ -1251,14 +1282,24 @@ impl DataStore for PgStore {
         table_id: &str,
         class_id: &str,
     ) -> Result<Vec<crate::row_class::RowClass>> {
-        Ok(sqlx::query_as::<_, crate::row_class::RowClass>(
+        // Global classes are rows of t_classes (see list_row_classes); legacy ones live in row_classes.
+        let sql = if table_id == "classes" {
+            r#"SELECT c.id, 'classes'::text AS table_id, COALESCE(c.full_name, c.id) AS name,
+                      c.custom_vals->>'color' AS color
+               FROM "t_classes" c
+               JOIN many_to_many_assignments mma ON mma.item_id = c.id
+               WHERE mma.row_id = $1 AND mma.table_id = $2 AND mma.field_id = 'superclasses'
+                 AND c.when_deleted IS NULL
+               ORDER BY mma.when_created, c.id"#
+        } else {
             "SELECT rc.id, rc.table_id, rc.name, rc.color
              FROM row_classes rc
              JOIN many_to_many_assignments mma ON mma.item_id = rc.id
              WHERE mma.row_id = $1 AND mma.table_id = $2 AND mma.field_id = 'superclasses'
                AND rc.table_id = mma.table_id
-             ORDER BY mma.when_created, rc.id",
-        )
+             ORDER BY mma.when_created, rc.id"
+        };
+        Ok(sqlx::query_as::<_, crate::row_class::RowClass>(sql)
         .bind(class_id)
         .bind(table_id)
         .fetch_all(&self.pool)
@@ -1292,8 +1333,9 @@ impl DataStore for PgStore {
         validate_many_to_many_items(&mut transaction, table_id, field_id, &item_ids).await?;
         for item_id in item_ids {
             sqlx::query(
-                "INSERT INTO many_to_many_assignments (row_id, item_id, field_id, table_id)
-                 VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING",
+                // clock_timestamp() (unlike NOW()) advances within the transaction, so items keep their list order.
+                "INSERT INTO many_to_many_assignments (row_id, item_id, field_id, table_id, when_created)
+                 VALUES ($1, $2, $3, $4, clock_timestamp()) ON CONFLICT DO NOTHING",
             )
             .bind(row_id)
             .bind(item_id)
@@ -1361,8 +1403,9 @@ impl DataStore for PgStore {
 
         for item_id in item_ids {
             sqlx::query(
-                "INSERT INTO many_to_many_assignments (table_id, row_id, field_id, item_id)
-                 VALUES ($1, $2, $3, $4)",
+                // clock_timestamp() (unlike NOW()) advances within the transaction, so items keep their list order.
+                "INSERT INTO many_to_many_assignments (table_id, row_id, field_id, item_id, when_created)
+                 VALUES ($1, $2, $3, $4, clock_timestamp())",
             )
             .bind(table_id)
             .bind(row_id)
@@ -1730,16 +1773,16 @@ impl DataStore for PgStore {
                 .await?;
             return Ok(());
         }
-        if col_id == "classes" {
+        if RELATION_FIELDS.contains(&col_id) {
             let values = value.as_array().ok_or_else(|| {
-                anyhow::anyhow!("classes cell value must be an array of class ids")
+                anyhow::anyhow!("{col_id} cell value must be an array of row ids")
             })?;
             let item_ids = values
                 .iter()
                 .map(|item| {
                     item.as_str()
                         .map(str::to_owned)
-                        .ok_or_else(|| anyhow::anyhow!("classes cell values must be class ids"))
+                        .ok_or_else(|| anyhow::anyhow!("{col_id} cell values must be row ids"))
                 })
                 .collect::<Result<Vec<_>>>()?;
             return self
@@ -2398,7 +2441,7 @@ async fn sync_many_to_many_jsonb(
     .fetch_all(&mut **transaction)
     .await?;
 
-    let result = if field_id == "superclasses" {
+    let result = if field_id == "superclasses" && table_id != "classes" {
         sqlx::query(
             "UPDATE row_classes
              SET superclasses = $1, when_last_modified = NOW(), modify_count = modify_count + 1

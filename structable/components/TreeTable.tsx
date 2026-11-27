@@ -28,6 +28,7 @@ import { rowVal } from '../utils/rowVal';
 import { useAllRowSearch } from '../hooks/useAllRowSearch';
 import { useRowAnimations } from '../hooks/useRowAnimations';
 import { fetchTablePage } from '../services/pagedRows';
+import { CLASSES_TABLE_ID, HARDCODED_CLASS_IDS } from '../services/hardcodedClasses';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import GlobalSearchDialog from './tree-table/GlobalSearchDialog';
 import { cellMaxHeightStyle, DEFAULT_MAX_CELL_LINES } from './tree-table/cellLines';
@@ -73,6 +74,8 @@ import {
   applyColumnGroups,
   sortParam,
   isReferenceColumn,
+  isMultiReferenceColumn,
+  referenceIds,
   isFileColumn,
 } from './tree-table/columns';
 import FileCell from './FileCell';
@@ -828,12 +831,19 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
   // Lookup maps for column metadata
   const customColByColumnId = useMemo(() => new Map(customColumns.map((cc) => [cc.id, cc])), [customColumns]);
 
-  const isCellEditable = useCallback((colId: string): boolean => {
+  /** Hardcoded classes (services/hardcodedClasses.ts) are edited in code; their rows in the Classes table are read-only. */
+  const isLockedRow = useCallback(
+    (rowId: string) => tableId === CLASSES_TABLE_ID && HARDCODED_CLASS_IDS.has(rowId),
+    [tableId],
+  );
+
+  const isCellEditable = useCallback((colId: string, rowId?: string): boolean => {
     if (colId === CLASSES_COL_ID) return false;
+    if (rowId !== undefined && isLockedRow(rowId)) return false;
     if (compiledExprs.has(colId)) return false; // computed — not user-editable
     const cc = customColByColumnId.get(colId);
     return cc ? !isColumnReadOnly(cc) : true; // no metadata yet → fallback columns are editable
-  }, [compiledExprs, customColByColumnId]);
+  }, [compiledExprs, customColByColumnId, isLockedRow]);
 
   // Results (local scan + server query) follow the debounced term; the input itself stays instant.
   const globalSearchTerm = useDebouncedValue(globalSearchQuery.trim(), GLOBAL_SEARCH_DEBOUNCE_MS);
@@ -848,10 +858,15 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
 
   /** Display label for a reference cell: the referenced row's name, or its raw id until rows load. */
   const referenceLabel = useCallback((row: DataRow, col: Column & { refTableId: string }): string | null => {
-    const refId = rowVal(row, col.id, col.sourcePath);
-    if (refId == null || refId === '') return null;
-    const target = referenceRows.get(col.refTableId)?.find((candidate) => String(candidate['id'] ?? '') === String(refId));
-    return target ? rowTitle(target) : String(refId);
+    const ids = referenceIds(rowVal(row, col.id, col.sourcePath));
+    if (ids.length === 0) return null;
+    const targets = referenceRows.get(col.refTableId) ?? [];
+    return ids
+      .map((id) => {
+        const target = targets.find((candidate) => String(candidate['id'] ?? '') === id);
+        return target ? rowTitle(target) : id;
+      })
+      .join(', ');
   }, [referenceRows]);
 
   const openReferenceEditor = useCallback((rowIndex: number, rowId: string, colId: string, anchor: { top: number; left: number }) => {
@@ -1105,12 +1120,12 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
       if (cursorPos && cursorPos.row >= 0) {
         const col = visibleLeafColumns[cursorPos.col];
         const row = treeRows[cursorPos.row]?.row;
-        if (col && row && isCellEditable(col.id) && isReferenceColumn(col)) {
+        if (col && row && isCellEditable(col.id, String(row['id'] ?? '')) && isReferenceColumn(col)) {
           e.preventDefault();
           const key = `cell:${cursorPos.row}:${col.id}`;
           const rect = wrapperRef.current?.querySelector(`[data-key="${CSS.escape(key)}"]`)?.getBoundingClientRect();
           openReferenceEditor(cursorPos.row, String(row['id'] ?? ''), col.id, { top: rect?.bottom ?? 0, left: rect?.left ?? 0 });
-        } else if (col && row && isCellEditable(col.id) && !isRatingColumn(col) && !isFileColumn(col)) {
+        } else if (col && row && isCellEditable(col.id, String(row['id'] ?? '')) && !isRatingColumn(col) && !isFileColumn(col)) {
           e.preventDefault();
           const rowId = String(row['id'] ?? '');
           const rawVal = rowVal(row, col.id, col.sourcePath);
@@ -1774,8 +1789,12 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
     setRowMenu(null);
     const rowData = rows.find((r) => String(r['id'] ?? '') === rowId);
     const label = rowTitle(rowData ?? {});
+    if (isLockedRow(rowId)) {
+      toast.info(`"${label}" is a hardcoded class: change it in structable/services/hardcodedClasses.ts.`);
+      return;
+    }
     setPendingDeleteRow({ rowId, label });
-  }, [rows]);
+  }, [rows, isLockedRow]);
 
   const confirmDeleteRow = useCallback(() => {
     if (!pendingDeleteRow || !api) return;
@@ -2289,7 +2308,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
                               return;
                             }
                             if (isRatingColumn(col) || isFileColumn(col)) return;
-                            if (!isCellEditable(col.id)) return;
+                            if (!isCellEditable(col.id, rowId)) return;
                             e.stopPropagation();
                             if (isReferenceColumn(col)) {
                               openReferenceEditor(rowIndex, rowId, col.id, { top: e.clientY, left: e.clientX });
@@ -2414,10 +2433,10 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
                             ) : isFileColumn(col) ? (
                               <FileCell
                                 files={fileRefsOf(rowVal(row, col.id, col.sourcePath))}
-                                editable={isCellEditable(col.id)}
+                                editable={isCellEditable(col.id, rowId)}
                                 onChange={(files) => saveCellValue(rowIndex, rowId, col.id, files)}
                               />
-                            ) : isRatingColumn(col) && isCellEditable(col.id) ? (
+                            ) : isRatingColumn(col) && isCellEditable(col.id, rowId) ? (
                               <RatingStars
                                 value={rowVal(row, col.id, col.sourcePath)}
                                 onChange={(value) => saveCellValue(rowIndex, rowId, col.id, value)}
@@ -2697,17 +2716,18 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
         const col = allLeafColumns.find((candidate) => candidate.id === referenceEditor.colId);
         if (!col || !isReferenceColumn(col)) return null;
         const row = rows.find((candidate) => String(candidate['id'] ?? '') === referenceEditor.rowId);
-        const currentId = row ? rowVal(row, col.id, col.sourcePath) : null;
+        const multiple = isMultiReferenceColumn(col);
         const close = () => { setReferenceEditor(null); wrapperRef.current?.focus(); };
         return (
           <ItemPicker
-            single
+            single={!multiple}
             title={col.label}
             items={(referenceRows.get(col.refTableId) ?? []).map((target) => ({ id: String(target['id'] ?? ''), label: rowTitle(target) }))}
-            selectedIds={currentId == null || currentId === '' ? [] : [String(currentId)]}
+            selectedIds={row ? referenceIds(rowVal(row, col.id, col.sourcePath)) : []}
             anchor={referenceEditor.anchor}
-            onConfirm={([pickedId]) => {
-              saveCellValue(referenceEditor.rowIndex, referenceEditor.rowId, col.id, pickedId ?? null);
+            onConfirm={(pickedIds) => {
+              const value = multiple ? pickedIds : pickedIds[0];
+              saveCellValue(referenceEditor.rowIndex, referenceEditor.rowId, col.id, pickedIds.length > 0 ? value : null);
               close();
             }}
             onClose={close}

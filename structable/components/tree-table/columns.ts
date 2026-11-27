@@ -157,9 +157,22 @@ export function isFileColumn(column: Column): boolean {
   return !!column.types?.includes(FILE_TYPE);
 }
 
-/** Single-select reference to a row of `column.refTableId`. */
+/** Marks a reference column as multi-select: types ['reference', 'array'], the cell holds a list of row ids. */
+export const ARRAY_TYPE = 'array';
+
+/** Reference to row(s) of `column.refTableId`: one row id, or a list when multi-select. */
 export function isReferenceColumn(column: Column): column is Column & { refTableId: string } {
   return !!column.refTableId && !!column.types?.includes(REFERENCE_TYPE);
+}
+
+export function isMultiReferenceColumn(column: Column): boolean {
+  return isReferenceColumn(column) && !!column.types?.includes(ARRAY_TYPE);
+}
+
+/** The row ids in a reference cell, whether it holds one id or a list. */
+export function referenceIds(value: unknown): string[] {
+  if (Array.isArray(value)) return value.map(String).filter(Boolean);
+  return value == null || value === '' ? [] : [String(value)];
 }
 
 export function insertPositioned(

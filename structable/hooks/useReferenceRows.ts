@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
+import { fetchTablePage } from '../services/pagedRows';
 import { MANUAL_ORDER_SORT } from '../services/rowOrder';
 import type { SyncClient } from '../services/syncClient';
 import type { DataRow } from '../types/table';
 import logger from '../utils/logger';
 
-/** Reference targets are small lookup tables (statuses, categories); one page is enough. */
-const MAX_REFERENCE_ROWS = 200;
+/** Reference targets are lookup tables (statuses, categories, technologies); one table page of this size. */
+const MAX_REFERENCE_ROWS = 1000;
 const RETRY_MS = 5000;
 
 /**
@@ -21,8 +22,8 @@ export function useReferenceRows(api: SyncClient | null, refTableIds: string[]):
     let active = true;
     const timers: ReturnType<typeof setTimeout>[] = [];
     const load = (tableId: string) => {
-      const params = new URLSearchParams({ page: '1', per_page: String(MAX_REFERENCE_ROWS), sort: `${MANUAL_ORDER_SORT.col}:${MANUAL_ORDER_SORT.dir}` });
-      api.fetchDataRows(tableId, params)
+      const params = new URLSearchParams({ sort: `${MANUAL_ORDER_SORT.col}:${MANUAL_ORDER_SORT.dir}` });
+      fetchTablePage((chunkParams) => api.fetchDataRows(tableId, chunkParams), params, 1, MAX_REFERENCE_ROWS)
         .then((payload) => {
           if (active) setRowsByTable((prev) => new Map(prev).set(tableId, payload.data));
         })
