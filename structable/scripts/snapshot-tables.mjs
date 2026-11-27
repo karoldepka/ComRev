@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 /**
- * Writes public/snapshots/tables.json: what a deploy without a reachable backend
+ * Writes data/snapshots/tables.json, bundled into the app: what a deploy without a reachable backend
  * shows for the named tables (see services/offlineReads.ts).
  *
  *   npm run snapshot -- mcon [more table ids] [--api <url>]
  *
  * --api defaults to $NEXT_PUBLIC_API_URL, else http://localhost:3001.
- * The file is published with the deploy, so it holds only the named tables
+ * The file ships in the public JS bundle, so it holds only the named tables
  * (metadata, columns, rows, row classes, their hidden-column prefs) and never
  * remarks or flags, which are global and may be private.
  */
@@ -15,7 +15,7 @@ import { mkdirSync, writeFileSync } from 'fs';
 import { dirname, resolve } from 'path';
 import { fileURLToPath } from 'url';
 
-const SNAPSHOT_PATH = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'public', 'snapshots', 'tables.json');
+const SNAPSHOT_PATH = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'data', 'snapshots', 'tables.json');
 /** backend_rs clamps per_page to this. */
 const MAX_ROWS_PER_PAGE = 200;
 const REQUEST_TIMEOUT_MS = 30_000;

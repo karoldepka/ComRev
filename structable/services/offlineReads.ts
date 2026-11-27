@@ -1,4 +1,6 @@
 import { openDB, type IDBPDatabase } from 'idb';
+// Written by `npm run snapshot -- mcon`; compiled into the bundle so offline tables need no request at all.
+import bundledSnapshot from '../data/snapshots/tables.json';
 import type { ApiCustomColumn, ApiHiddenColumn, ApiTable, DataRow, PagedResponse, RowClass } from '../types/table';
 import logger from '../utils/logger';
 import { HAS_BACKEND } from './apiBase';
@@ -9,8 +11,8 @@ import { HAS_BACKEND } from './apiBase';
  *
  * Every successful read is cached in IndexedDB under its REST path. A failed
  * read, or any read when no backend is configured, is answered from the fresher
- * of that cache and the bundled snapshot (public/snapshots/tables.json, written
- * by `npm run snapshot`). Writes are unaffected: they queue locally as always.
+ * of that cache and the bundled snapshot. Writes are unaffected: they queue
+ * locally as always.
  */
 
 type TableSnapshot = {
@@ -25,14 +27,15 @@ export type Snapshot = { exportedAt: string; tables: Record<string, TableSnapsho
 
 type CachedRead = { path: string; value: unknown; fetchedAt: string };
 
-const SNAPSHOT_URL = '/snapshots/tables.json';
+const SNAPSHOT = bundledSnapshot as unknown as Snapshot;
 const CACHE_DB_NAME = 'structable-read-cache';
 const CACHE_STORE = 'reads';
+/** Some mobile browsers (e.g. in-app WebViews) never settle indexedDB.open; don't let that block the table. */
+const CACHE_READ_TIMEOUT_MS = 2_000;
 /** Snapshot rows are already in the table's manual order; only paging is applied offline. */
 const PAGING_PARAMS = new Set(['page', 'per_page', 'sort']);
 
 let cacheDbPromise: Promise<IDBPDatabase> | null = null;
-let snapshotPromise: Promise<Snapshot | null> | null = null;
 
 function openCache(): Promise<IDBPDatabase> {
   cacheDbPromise ??= openDB(CACHE_DB_NAME, 1, {
@@ -43,18 +46,20 @@ function openCache(): Promise<IDBPDatabase> {
   return cacheDbPromise;
 }
 
-function loadSnapshot(): Promise<Snapshot | null> {
-  snapshotPromise ??= fetch(SNAPSHOT_URL)
-    .then((res) => {
-      if (res.ok) return res.json() as Promise<Snapshot>;
-      logger.warn({ url: SNAPSHOT_URL, status: res.status }, 'no bundled table snapshot');
-      return null;
-    })
-    .catch((error) => {
-      logger.warn({ url: SNAPSHOT_URL, error: String(error) }, 'could not load bundled table snapshot');
-      return null;
-    });
-  return snapshotPromise;
+async function readCache(path: string): Promise<CachedRead | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`IndexedDB did not answer within ${CACHE_READ_TIMEOUT_MS} ms`)), CACHE_READ_TIMEOUT_MS);
+  });
+  try {
+    const db = await Promise.race([openCache(), timeout]);
+    return await Promise.race([db.get(CACHE_STORE, path) as Promise<CachedRead | undefined>, timeout]);
+  } catch (error) {
+    logger.warn({ path, error: String(error) }, 'could not read cached backend read');
+    return undefined;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** `live()` when a backend is configured and answers; otherwise the freshest offline copy of `path`. */
@@ -85,17 +90,9 @@ function saveRead(path: string, value: unknown): void {
 }
 
 async function offlineRead<T>(path: string): Promise<T | undefined> {
-  const [cached, snapshot] = await Promise.all([
-    openCache()
-      .then((db) => db.get(CACHE_STORE, path) as Promise<CachedRead | undefined>)
-      .catch((error) => {
-        logger.warn({ path, error: String(error) }, 'could not read cached backend read');
-        return undefined;
-      }),
-    loadSnapshot(),
-  ]);
-  const fromSnapshot = snapshot ? snapshotRead(snapshot, path) : undefined;
-  if (cached && (fromSnapshot === undefined || cached.fetchedAt > snapshot!.exportedAt)) return cached.value as T;
+  const cached = await readCache(path);
+  const fromSnapshot = snapshotRead(SNAPSHOT, path);
+  if (cached && (fromSnapshot === undefined || cached.fetchedAt > SNAPSHOT.exportedAt)) return cached.value as T;
   return fromSnapshot as T | undefined;
 }
 
