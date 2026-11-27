@@ -28,6 +28,7 @@ import { rowVal } from '../utils/rowVal';
 import { useAllRowSearch } from '../hooks/useAllRowSearch';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import GlobalSearchDialog from './tree-table/GlobalSearchDialog';
+import { cellMaxHeightStyle, DEFAULT_MAX_CELL_LINES } from './tree-table/cellLines';
 import TableFooter from './tree-table/TableFooter';
 import RowClassEditor from './RowClassEditor';
 import ItemPicker, { type PickerItem } from './ItemPicker';
@@ -368,6 +369,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
   const resizingRef = useRef<{ id: string; startX: number; startWidth: number } | null>(null);
   const pendingFocusColRef = useRef<string | null>(null);
   const [perPage, setPerPage] = useState(() => localStore.getPerPage(tableId) ?? 50);
+  const [maxCellLines, setMaxCellLines] = useState(() => localStore.getMaxCellLines(tableId) ?? DEFAULT_MAX_CELL_LINES);
 
   const isManualOrder = sort.col === MANUAL_ORDER_SORT.col && sort.dir === MANUAL_ORDER_SORT.dir;
   const isManualOrderRef = useRef(isManualOrder);
@@ -377,6 +379,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
   useEffect(() => { localStore.setSort(tableId, sort); }, [tableId, sort]);
   useEffect(() => { localStore.setFilters(tableId, filters); }, [tableId, filters]);
   useEffect(() => { localStore.setPerPage(tableId, perPage); }, [tableId, perPage]);
+  useEffect(() => { localStore.setMaxCellLines(tableId, maxCellLines); }, [tableId, maxCellLines]);
   useEffect(() => { localStore.setShowRowNumbers(tableId, showRowNumbers); }, [tableId, showRowNumbers]);
 
   // ── Bootstrap: load flags, hidden columns, hidden rows, remarks ───────────
@@ -1925,7 +1928,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
             : <div className="table-empty-state">No rows yet. Use the column menu to add a column.</div>
       ) : (
       <>
-      <div className="tree-table-container">
+      <div className="tree-table-container" style={cellMaxHeightStyle(maxCellLines)}>
         {loading && (
           <div className="table-loading-overlay">
             <span>Loading…</span>
@@ -2505,6 +2508,8 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
         onPageChange={setPage}
         perPage={perPage}
         onPerPageChange={(n) => { setPerPage(n); setPage(1); }}
+        maxCellLines={maxCellLines}
+        onMaxCellLinesChange={setMaxCellLines}
         hiddenRowCount={hiddenRowIds.size}
         hiddenColumnIds={hiddenColumns}
         allLeafColumns={allLeafColumns}

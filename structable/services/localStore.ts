@@ -40,6 +40,10 @@ export const localStore = {
   getPerPage: (tableId: string): number | null => parse(tableKey(tableId, 'per-page'), null),
   setPerPage: (tableId: string, v: number) => store(tableKey(tableId, 'per-page'), v),
 
+  /** 0 = no limit. */
+  getMaxCellLines: (tableId: string): number | null => parse(tableKey(tableId, 'max-cell-lines'), null),
+  setMaxCellLines: (tableId: string, v: number) => store(tableKey(tableId, 'max-cell-lines'), v),
+
   getShowRowNumbers: (tableId: string): boolean | null => parse(tableKey(tableId, 'show-row-numbers'), null),
   setShowRowNumbers: (tableId: string, v: boolean) => store(tableKey(tableId, 'show-row-numbers'), v),
 };

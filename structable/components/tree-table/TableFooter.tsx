@@ -4,6 +4,7 @@ import React from 'react';
 import * as Popover from '@radix-ui/react-popover';
 import JobsIndicator from '../JobsIndicator';
 import type { useJobs } from '../../hooks/useJobs';
+import { MAX_CELL_LINES_OPTIONS } from './cellLines';
 import type { Column } from './columns';
 
 const PER_PAGE_OPTIONS = [25, 50, 100, 250, 500, 1000];
@@ -17,6 +18,8 @@ type Props = {
   onPageChange: (page: number) => void;
   perPage: number;
   onPerPageChange: (perPage: number) => void;
+  maxCellLines: number;
+  onMaxCellLinesChange: (maxLines: number) => void;
   hiddenRowCount: number;
   hiddenColumnIds: string[];
   allLeafColumns: Column[];
@@ -55,17 +58,19 @@ export default function TableFooter(props: Props) {
           <span className="hidden md:inline">Next </span>→
         </button>
       </span>
-      <label className="inline-flex items-center gap-1.5 text-[0.82rem] text-app-muted md:ml-4" title="Rows per page">
-        <span className="hidden md:inline">Rows per page:</span>
-        <select
-          aria-label="Rows per page"
-          value={perPage}
-          onChange={(e) => onPerPageChange(Number(e.target.value))}
-          className="cursor-pointer rounded border border-app-border bg-app-surface px-1 py-px text-[0.82rem] text-app-fg"
-        >
-          {PER_PAGE_OPTIONS.map((n) => <option key={n} value={n}>{n}</option>)}
-        </select>
-      </label>
+      <FooterSelect
+        title="Rows per page"
+        label="Rows per page:"
+        value={perPage}
+        options={PER_PAGE_OPTIONS.map((n) => ({ value: n, text: String(n) }))}
+        onChange={onPerPageChange}
+      />
+      <FooterSelect
+        title="Max lines shown per cell"
+        value={props.maxCellLines}
+        options={MAX_CELL_LINES_OPTIONS.map((n) => ({ value: n, text: n === 0 ? 'All lines' : `${n} line${n === 1 ? '' : 's'}` }))}
+        onChange={props.onMaxCellLinesChange}
+      />
       {hiddenRowCount > 0 && (
         <span className="text-[0.81rem] text-app-muted md:ml-4">
           {hiddenRowCount} row{hiddenRowCount !== 1 ? 's' : ''} hidden
@@ -73,6 +78,31 @@ export default function TableFooter(props: Props) {
       )}
       <HiddenColumnsControls {...props} />
     </div>
+  );
+}
+
+type FooterSelectProps = {
+  title: string;
+  /** Shown beside the select from md up; phones rely on the option text and title. */
+  label?: string;
+  value: number;
+  options: { value: number; text: string }[];
+  onChange: (value: number) => void;
+};
+
+function FooterSelect({ title, label, value, options, onChange }: FooterSelectProps) {
+  return (
+    <label className="inline-flex items-center gap-1.5 text-[0.82rem] text-app-muted md:ml-4" title={title}>
+      {label && <span className="hidden md:inline">{label}</span>}
+      <select
+        aria-label={title}
+        value={value}
+        onChange={(e) => onChange(Number(e.target.value))}
+        className="cursor-pointer rounded border border-app-border bg-app-surface px-1 py-px text-[0.82rem] text-app-fg"
+      >
+        {options.map((option) => <option key={option.value} value={option.value}>{option.text}</option>)}
+      </select>
+    </label>
   );
 }
 
