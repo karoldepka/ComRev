@@ -33,15 +33,19 @@ import { MCON_COLUMNS, MCON_ROW_SORT, MCON_TABLE_ID, toMconRow } from '../utils/
 const SNAPSHOT_PATH = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'utils', 'slides', 'mcon.snapshot.json');
 
 const TABLE_DESCRIPTION =
-  'Mantras for the fe /mcon slideshow, shown oldest row first. Mantra text is the Full Name; ' +
+  'Mantras for the fe /mcon slideshow, shown in row order (reorder with Move up/down). Mantra text is the Full Name; ' +
   'Examples is the caption under it. Snapshot for offline/deployed builds: npm run mcon:pull (in fe/).';
+
+const PULL_TIMEOUT_MS = 30_000;
 
 function readSnapshot() {
   return JSON.parse(readFileSync(SNAPSHOT_PATH, 'utf8'));
 }
 
 async function pull(apiBase) {
-  const rows = (await fetchAllRows(apiBase, MCON_TABLE_ID, { sort: MCON_ROW_SORT }))
+  // Bounded, so a hung backend_rs can't stall `npm run deploy`.
+  const signal = AbortSignal.timeout(PULL_TIMEOUT_MS);
+  const rows = (await fetchAllRows(apiBase, MCON_TABLE_ID, { sort: MCON_ROW_SORT, signal }))
     .map(toMconRow)
     .filter((row) => row !== null);
   if (rows.length === 0) {
@@ -63,7 +67,7 @@ async function push(apiBase) {
   const existingIds = new Set((await fetchAllRows(apiBase, MCON_TABLE_ID)).map((row) => row.id));
   const missingRows = rows.filter((row) => !existingIds.has(row.id));
   // One row per request: backend_rs stamps all rows of a request with the
-  // same when_created, and the slideshow is ordered by when_created.
+  // same when_created, which orders the rows that have no manual position yet.
   for (const [index, row] of missingRows.entries()) {
     await upsertRows(apiBase, MCON_TABLE_ID, [row]);
     if ((index + 1) % 25 === 0 || index + 1 === missingRows.length) {

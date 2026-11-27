@@ -100,7 +100,7 @@ async function loadMcon() {
     const apiBase = process.env.EXPO_PUBLIC_STRUCTABLE_API_BASE || LOCAL_STRUCTABLE_API_BASE;
     let rows = [];
     try {
-      rows = await fetchAllRows(apiBase, MCON_TABLE_ID, { sort: MCON_ROW_SORT });
+      rows = await fetchAllRows(apiBase, MCON_TABLE_ID, { sort: MCON_ROW_SORT, signal: AbortSignal.timeout(30_000) });
     } catch (err) {
       console.warn(`Could not load mcon mantras from Structable at ${apiBase} (${err.message}); checking the bundled snapshot.`);
     }

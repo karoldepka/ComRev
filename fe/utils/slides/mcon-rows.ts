@@ -26,8 +26,11 @@ export type MconColumnId = (typeof MCON_COLUMNS)[number]['id'];
 /** The part of a Structable row the mantra slideshow uses. */
 export type MconRow = { id: string; full_name: string } & Partial<Record<MconColumnId, string>>;
 
-/** Slideshow order: oldest row first, so mantras added in Structable are appended. */
-export const MCON_ROW_SORT = 'when_created:asc,id:asc';
+/**
+ * Slideshow order = Structable's manual row order (Move up/down sets `position`).
+ * backend_rs puts rows without a position last, oldest first, so new rows are appended.
+ */
+export const MCON_ROW_SORT = 'position:asc';
 
 const CATEGORY_WITH_INTENSITY = /^(.+?)\s+(\d+(?:\.\d+)?)%$/;
 

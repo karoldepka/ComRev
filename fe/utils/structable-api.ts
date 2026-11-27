@@ -56,7 +56,7 @@ async function requestJson(
   return text ? JSON.parse(text) : null;
 }
 
-/** Every non-deleted row of a table, following pagination. `sort` uses backend_rs syntax, e.g. "when_created:asc,id:asc". */
+/** Every non-deleted row of a table, following pagination. `sort` uses backend_rs syntax, e.g. "position:asc" or "when_created:desc". */
 export async function fetchAllRows(
   apiBase: string,
   tableId: string,
