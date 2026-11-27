@@ -123,9 +123,12 @@ function columnTypes(attribute) {
   }
 }
 
-/** Columns for the attributes of all classes whose instances live in the table, in inheritance order. */
-async function upsertClassColumns(apiBase, tableId, classIds) {
-  const attributes = [...new Map(classIds.flatMap(classAttributes).map((attribute) => [attribute.id, attribute])).values()];
+/**
+ * One column per attribute, in the given order (duplicates dropped). Pass the attributes of the
+ * classes whose instances live in the table, plus any standalone attributes the table needs.
+ */
+async function upsertAttributeColumns(apiBase, tableId, attributeList) {
+  const attributes = [...new Map(attributeList.map((attribute) => [attribute.id, attribute])).values()];
   for (const [index, attribute] of attributes.entries()) {
     await upsertColumn(apiBase, tableId, attribute.id, {
       title: attribute.title,
@@ -226,8 +229,8 @@ async function push(apiBase, sourceDir) {
     title: 'CV',
     description: 'InnoTopic CV: organizations, with their projects as child rows. Website snapshot: npm run cv:pull (in structable/).',
   });
-  await upsertClassColumns(apiBase, CV_TECHNOLOGIES_TABLE_ID, ['technology']);
-  await upsertClassColumns(apiBase, CV_TABLE_ID, ['organization', 'project']);
+  await upsertAttributeColumns(apiBase, CV_TECHNOLOGIES_TABLE_ID, classAttributes('technology'));
+  await upsertAttributeColumns(apiBase, CV_TABLE_ID, ['organization', 'project'].flatMap(classAttributes));
   const technologyIdByName = await pushTechnologies(apiBase, technologies);
   await pushOrganizations(apiBase, organizations, technologyIdByName);
   console.log('✓ CV pushed to Structable');
