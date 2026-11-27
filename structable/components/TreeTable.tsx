@@ -2338,6 +2338,8 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
                             setDraftText('');
                           }}
                         >
+                          {/* Row controls and text share one vertical center; other cells ignore the wrapper. */}
+                          <div className={isTreeControlCell ? 'tree-cell-layout' : 'contents'}>
                           {isTreeControlCell && (
                             <span className="tree-row-controls" style={{ paddingLeft: `${treeRow.depth}ch` }}>
                               {treeRow.hasChildren ? (
@@ -2457,6 +2459,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
                               </span>
                             )}
                           </span>
+                          </div>
                           <div
                             className="resizer"
                             onPointerDown={(e) => { e.stopPropagation(); handleResizerPointerDown(e, col.id); }}
