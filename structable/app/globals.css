@@ -393,6 +393,11 @@
     @apply float-left mr-1 flex items-center gap-0.5;
   }
 
+  /* Same gap left of the row controls as their mr-1 on the right. */
+  .tree-table td.tree-control-td {
+    @apply pl-1;
+  }
+
   .tree-expand-button,
   .row-object-button {
     @apply inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-app border border-transparent bg-transparent p-0 text-app-subtle;

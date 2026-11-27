@@ -2271,6 +2271,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
                                   selectedCols.has(col.id) ? 'col-highlight' : '',
                                 ].filter(Boolean).join(' '),
                             col.isFrozen ? 'sticky-col' : '',
+                            isTreeControlCell ? 'tree-control-td' : '',
                             isClassesColumn ? 'classes-col-td' : '',
                             deletingCols.has(col.id) ? 'col-deleting-cell' : '',
                             flashedCells.has(`${rowId}:${col.id}`) ? 'cell-flash' : '',
