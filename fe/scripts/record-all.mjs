@@ -167,7 +167,7 @@ async function main() {
   const translationIssues = [];
   for (const lang of langs) {
     for (const preset of presets) {
-      const missing = missingPresetTranslations(preset, lang);
+      const missing = await missingPresetTranslations(preset, lang);
       if (missing.length > 0) translationIssues.push({ preset, lang, missing });
     }
   }

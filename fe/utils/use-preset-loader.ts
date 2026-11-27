@@ -10,8 +10,31 @@ import {
   parseCategoriesParam,
   PRESET_REGISTRY,
   reportAudioConfig,
+  type PresetDefinition,
 } from '@/utils/slides/preset-registry';
 import { shiftMusicKind } from '@/utils/music-tracks';
+
+/** True once the preset's loadContent (if it has one) has settled, so its slides include remote content. */
+function usePresetContentLoaded(preset: PresetDefinition | undefined): boolean {
+  const [loadedPreset, setLoadedPreset] = useState<PresetDefinition | null>(null);
+
+  useEffect(() => {
+    if (!preset?.loadContent) return;
+    let cancelled = false;
+    setLoadedPreset(null);
+    preset
+      .loadContent()
+      .catch((error) => console.warn('Could not load preset content:', error))
+      .finally(() => {
+        if (!cancelled) setLoadedPreset(preset);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [preset]);
+
+  return !preset?.loadContent || loadedPreset === preset;
+}
 
 export function usePresetLoader(id: string) {
   const setEffectInstances = useThreeDStore((s) => s.setEffectInstances);
@@ -33,12 +56,13 @@ export function usePresetLoader(id: string) {
   const abVariant = useMemo(() => resolveAbVariant(variant), [variant]);
 
   const preset = PRESET_REGISTRY[id];
+  const contentLoaded = usePresetContentLoaded(preset);
 
   const textSets = useMemo(
-    () => preset?.generateSlides(displayLang, selectedCategories) ?? [],
+    () => (contentLoaded ? preset?.generateSlides(displayLang, selectedCategories) ?? [] : []),
     // id guards against preset change if router reuses component; other values track URL params
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [id, displayLang, selectedCategoriesKey],
+    [id, displayLang, selectedCategoriesKey, contentLoaded],
   );
 
   // The title slide is always textSets[0] (see makeTitleSlide) — override its
@@ -56,7 +80,7 @@ export function usePresetLoader(id: string) {
   );
 
   useEffect(() => {
-    if (!preset) {
+    if (!preset || !contentLoaded) {
       setReady(false);
       return;
     }
@@ -136,6 +160,7 @@ export function usePresetLoader(id: string) {
     };
   }, [
     preset,
+    contentLoaded,
     setEffectInstances,
     setMantraMode,
     applyPresetConfig,

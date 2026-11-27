@@ -199,13 +199,14 @@ export interface ThreeDConfig {
 }
 
 const DB_NAME = 'ComRevConfigDB';
-const DB_VERSION = 6;
+const DB_VERSION = 7;
 const STORE_CONFIGS = 'configs';
 const STORE_PENDING = 'pendingSync';
 const STORE_PRESETS = 'presets';
 const STORE_TRIED_EFFECTS = 'triedEffects';
 const STORE_SOUNDSCAPE_PRESETS = 'soundscapePresets';
 const STORE_LAST_SOUNDSCAPE_STATE = 'lastSoundscapeState';
+const STORE_STRUCTABLE_ROWS = 'structableRows';
 
 export type ConfigSyncPhase =
   'idle' | 'saved-local' | 'syncing' | 'synced' | 'offline' | 'error';
@@ -335,6 +336,9 @@ function openDb(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains(STORE_LAST_SOUNDSCAPE_STATE)) {
         db.createObjectStore(STORE_LAST_SOUNDSCAPE_STATE, { keyPath: 'id' });
+      }
+      if (!db.objectStoreNames.contains(STORE_STRUCTABLE_ROWS)) {
+        db.createObjectStore(STORE_STRUCTABLE_ROWS, { keyPath: 'tableId' });
       }
     };
   });
@@ -1043,6 +1047,41 @@ export async function saveSoundscapePresetOfflineFirst(
       error,
     );
   }
+}
+
+// ── Structable table rows (read cache) ───────────────────────────────────────
+// Last rows fetched from a Structable table, so views that only read one
+// (e.g. the mcon mantra slideshow) keep working offline.
+
+export interface CachedTableRows<Row> {
+  tableId: string;
+  rows: Row[];
+  fetchedAt: string;
+}
+
+export async function saveCachedTableRows<Row>(
+  tableId: string,
+  rows: Row[],
+): Promise<void> {
+  const record: CachedTableRows<Row> = {
+    tableId,
+    rows,
+    fetchedAt: new Date().toISOString(),
+  };
+  await withStore(STORE_STRUCTABLE_ROWS, 'readwrite', (store) =>
+    store.put(record),
+  );
+}
+
+export async function getCachedTableRows<Row>(
+  tableId: string,
+): Promise<CachedTableRows<Row> | null> {
+  const record = await withStore<CachedTableRows<Row> | undefined>(
+    STORE_STRUCTABLE_ROWS,
+    'readonly',
+    (store) => store.get(tableId),
+  );
+  return record ?? null;
 }
 
 // ── Tried-effects tracking ────────────────────────────────────────────────────

@@ -90,10 +90,24 @@ function loadQuotes() {
 
 let mconCache = null;
 
-/** Loads MANTRAS from mcon.data.tsx — the canonical mantra-text -> {examples} map. */
-function loadMcon() {
+/** The mcon mantras a recording will show — live from Structable (table mcon)
+ * when backend_rs is reachable, else the bundled snapshot, like the app. */
+async function loadMcon() {
   if (!mconCache) {
-    mconCache = loadTsDataModule('utils/slides/mcon.data.tsx').MANTRAS ?? {};
+    // Imported lazily so scripts that never check mcon don't load TypeScript sources.
+    const { fetchAllRows, LOCAL_STRUCTABLE_API_BASE } = await import('../../utils/structable-api.ts');
+    const { MCON_ROW_SORT, MCON_TABLE_ID, mantrasFromRows } = await import('../../utils/slides/mcon-rows.ts');
+    const apiBase = process.env.EXPO_PUBLIC_STRUCTABLE_API_BASE || LOCAL_STRUCTABLE_API_BASE;
+    let rows = [];
+    try {
+      rows = await fetchAllRows(apiBase, MCON_TABLE_ID, { sort: MCON_ROW_SORT });
+    } catch (err) {
+      console.warn(`Could not load mcon mantras from Structable at ${apiBase} (${err.message}); checking the bundled snapshot.`);
+    }
+    if (rows.length === 0) {
+      rows = JSON.parse(readFileSync(resolve(__dirname, '..', '..', 'utils/slides/mcon.snapshot.json'), 'utf8')).rows;
+    }
+    mconCache = mantrasFromRows(rows);
   }
   return mconCache;
 }
@@ -128,12 +142,12 @@ const PRESET_MANTRA_LOADERS = {
  * (empty when fully covered, or when `preset` isn't a whole-collection
  * preset this checker knows about).
  */
-export function missingPresetTranslations(preset, lang) {
+export async function missingPresetTranslations(preset, lang) {
   if (!lang || lang === 'en') return [];
   const loader = PRESET_MANTRA_LOADERS[preset];
   if (!loader) return [];
   const mantras = loadMantras(lang);
-  const entries = loader();
+  const entries = await loader();
 
   const requiredKeys = [];
   for (const [title, entry] of Object.entries(entries)) {

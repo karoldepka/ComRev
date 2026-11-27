@@ -44,5 +44,6 @@ export type MantraEntry = {
     'loving' | 'growth' | 'hardcore' | 'dreaming' | 'calm' | 'focus' | string;
   emotion?: string;
   style?: string;
-  categories?: { [key in CategoryKeyHardcoded]?: CategoryInclusionHardcoded };
+  /** Free-form category names: mcon's are edited as text in Structable (see slides/mcon-rows.ts). */
+  categories?: { [category: string]: CategoryInclusionHardcoded | undefined };
 };

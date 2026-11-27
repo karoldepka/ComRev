@@ -16,11 +16,13 @@
     "trim-images": "node ./scripts/trim-svg-margins.js",
     "record": "node ./scripts/record-playwright.mjs",
     "record-obs": "node ./scripts/record-obs.mjs",
-    "record-all": "node ./scripts/record-all.mjs",
+    "record-all": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON ./scripts/record-all.mjs",
     "record-videos": "node ./scripts/record-videos.mjs",
     "upload-youtube": "node ./scripts/upload-youtube.mjs",
     "upload-youtube-batch": "node ./scripts/upload-youtube-batch.mjs",
-    "deploy": "node scripts/generate-build-info.cjs && vercel --prod",
+    "mcon:pull": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/mcon-structable.mjs pull",
+    "mcon:push": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/mcon-structable.mjs push",
+    "deploy": "npm run mcon:pull -- --best-effort && node scripts/generate-build-info.cjs && vercel --prod",
     "postinstall": "node scripts/patch-three-exports.cjs"
   },
   "dependencies": {

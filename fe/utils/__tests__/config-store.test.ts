@@ -221,7 +221,7 @@ describe('config store offline-first sync', () => {
     await store.saveConfigLocally(makeConfig('config-a'));
     await store.markConfigSynced('config-a', 'backend-config-a');
 
-    const upgraded = await openDbVersion(7);
+    const upgraded = await openDbVersion(8);
 
     expect(upgraded.blocked).toBe(false);
     upgraded.db.close();

@@ -1,13 +1,13 @@
 import type { SoundscapeConfig } from '@/store/soundscape-store';
 import type { EffectInstance, EffectType } from '@/utils/config-store';
 import i18n from '@/utils/i18n';
+import type { MantraEntry, MantraText } from '@/utils/mcon.config';
 import type { MusicKind } from '@/utils/music-tracks';
 import { MUSIC_SOURCES } from '@/utils/music-tracks';
 import { estimateReadingTimeMs, TITLE_SLIDE_DURATION_MS_RANGE } from '@/utils/reading-time';
 import { stripBoldTags, wrapRichTextWords } from '@/utils/rich-text';
 import { nanoid } from 'nanoid/non-secure';
-import type { MantraEntry, MantraText } from './mcon.data';
-import { MANTRAS as MCON_MANTRAS } from './mcon.data';
+import { getMconMantras, loadMconMantras } from './mcon-content';
 import { MANTRAS as MOTIVATION_MANTRAS } from './motivation.data';
 import { MANTRAS as PRINCIPLES_MANTRAS } from './principles.data';
 import { MANTRAS as QUOTES_MANTRAS } from './quotes.data';
@@ -41,6 +41,8 @@ export interface PresetDefinition {
   background?: number;
   /** Persistent animated background visual (e.g. mandala) applied for the whole preset, in addition to the mainText instance — see utils/three-text-pipes. */
   backgroundPipe?: { type: EffectType; params?: Record<string, unknown> };
+  /** Fetches content that lives outside the bundle (e.g. mcon's Structable table); awaited before generateSlides. Must not reject. */
+  loadContent?: () => Promise<void>;
   generateSlides: (
     lang?: string,
     categories?: readonly string[],
@@ -293,8 +295,9 @@ export const PRESET_REGISTRY: Record<string, PresetDefinition> = {
   mcon: {
     label: 'Mantras',
     soundscape: { beatHz: 10, carrier: 200, volume: 0.35 }, // alpha — relaxed focus
+    loadContent: loadMconMantras,
     generateSlides: (lang?: string, categories?: readonly string[]) =>
-      makeSlides('mcon', MCON_MANTRAS, lang, categories),
+      makeSlides('mcon', getMconMantras(), lang, categories),
   },
   motivation: {
     label: 'Motivation',
