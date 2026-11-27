@@ -1,0 +1,135 @@
+import { openDB, type IDBPDatabase } from 'idb';
+import type { ApiCustomColumn, ApiHiddenColumn, ApiTable, DataRow, PagedResponse, RowClass } from '../types/table';
+import logger from '../utils/logger';
+import { HAS_BACKEND } from './apiBase';
+
+/**
+ * Offline copies of backend reads, so tables stay readable when the backend is
+ * down or not deployed at all (e.g. a Vercel deploy of this frontend alone).
+ *
+ * Every successful read is cached in IndexedDB under its REST path. A failed
+ * read, or any read when no backend is configured, is answered from the fresher
+ * of that cache and the bundled snapshot (public/snapshots/tables.json, written
+ * by `npm run snapshot`). Writes are unaffected: they queue locally as always.
+ */
+
+type TableSnapshot = {
+  table: ApiTable;
+  columns: ApiCustomColumn[];
+  rows: DataRow[];
+  rowClasses: RowClass[];
+  hiddenColumns: ApiHiddenColumn[];
+};
+
+export type Snapshot = { exportedAt: string; tables: Record<string, TableSnapshot> };
+
+type CachedRead = { path: string; value: unknown; fetchedAt: string };
+
+const SNAPSHOT_URL = '/snapshots/tables.json';
+const CACHE_DB_NAME = 'structable-read-cache';
+const CACHE_STORE = 'reads';
+/** Snapshot rows are already in the table's manual order; only paging is applied offline. */
+const PAGING_PARAMS = new Set(['page', 'per_page', 'sort']);
+
+let cacheDbPromise: Promise<IDBPDatabase> | null = null;
+let snapshotPromise: Promise<Snapshot | null> | null = null;
+
+function openCache(): Promise<IDBPDatabase> {
+  cacheDbPromise ??= openDB(CACHE_DB_NAME, 1, {
+    upgrade(db) {
+      db.createObjectStore(CACHE_STORE, { keyPath: 'path' });
+    },
+  });
+  return cacheDbPromise;
+}
+
+function loadSnapshot(): Promise<Snapshot | null> {
+  snapshotPromise ??= fetch(SNAPSHOT_URL)
+    .then((res) => {
+      if (res.ok) return res.json() as Promise<Snapshot>;
+      logger.warn({ url: SNAPSHOT_URL, status: res.status }, 'no bundled table snapshot');
+      return null;
+    })
+    .catch((error) => {
+      logger.warn({ url: SNAPSHOT_URL, error: String(error) }, 'could not load bundled table snapshot');
+      return null;
+    });
+  return snapshotPromise;
+}
+
+/** `live()` when a backend is configured and answers; otherwise the freshest offline copy of `path`. */
+export async function readThrough<T>(path: string, live: () => Promise<T>): Promise<T> {
+  if (!HAS_BACKEND) {
+    const offline = await offlineRead<T>(path);
+    if (offline === undefined) throw new Error(`No backend configured (NEXT_PUBLIC_API_URL) and no offline copy of ${path}`);
+    return offline;
+  }
+  try {
+    const value = await live();
+    saveRead(path, value);
+    return value;
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') throw error;
+    const offline = await offlineRead<T>(path);
+    if (offline === undefined) throw error;
+    logger.warn({ path, error: String(error) }, 'backend read failed; showing offline copy');
+    return offline;
+  }
+}
+
+function saveRead(path: string, value: unknown): void {
+  const record: CachedRead = { path, value, fetchedAt: new Date().toISOString() };
+  openCache()
+    .then((db) => db.put(CACHE_STORE, record))
+    .catch((error) => logger.warn({ path, error: String(error) }, 'could not cache backend read'));
+}
+
+async function offlineRead<T>(path: string): Promise<T | undefined> {
+  const [cached, snapshot] = await Promise.all([
+    openCache()
+      .then((db) => db.get(CACHE_STORE, path) as Promise<CachedRead | undefined>)
+      .catch((error) => {
+        logger.warn({ path, error: String(error) }, 'could not read cached backend read');
+        return undefined;
+      }),
+    loadSnapshot(),
+  ]);
+  const fromSnapshot = snapshot ? snapshotRead(snapshot, path) : undefined;
+  if (cached && (fromSnapshot === undefined || cached.fetchedAt > snapshot!.exportedAt)) return cached.value as T;
+  return fromSnapshot as T | undefined;
+}
+
+/** Answers a REST read path from the snapshot; undefined for paths it does not cover. */
+export function snapshotRead(snapshot: Snapshot, path: string): unknown {
+  const url = new URL(path, 'http://snapshot.invalid');
+  const parts = url.pathname.split('/').filter(Boolean).map(decodeURIComponent);
+  const tables = Object.values(snapshot.tables);
+  if (parts.length === 1) {
+    switch (parts[0]) {
+      case 'tables': return tables.map((entry) => entry.table);
+      case 'hidden-columns': return tables.flatMap((entry) => entry.hiddenColumns);
+      // Global and possibly private, so never bundled into a published snapshot.
+      case 'flags':
+      case 'remarks':
+      case 'hidden-rows': return [];
+      default: return undefined;
+    }
+  }
+  const [root, tableId, resource] = parts;
+  if (root !== 'tables' || parts.length !== 3) return undefined;
+  const table = snapshot.tables[tableId];
+  switch (resource) {
+    case 'row-classes': return table?.rowClasses ?? [];
+    case 'custom-columns': return table?.columns;
+    case 'data-rows': return table && pageOfRows(table.rows, url.searchParams, path);
+    default: return undefined;
+  }
+}
+
+function pageOfRows(rows: DataRow[], params: URLSearchParams, path: string): PagedResponse {
+  const ignored = [...params.keys()].filter((key) => !PAGING_PARAMS.has(key));
+  if (ignored.length > 0) logger.warn({ path, ignored }, 'offline rows ignore filters and search');
+  const page = Math.max(1, Number(params.get('page')) || 1);
+  const perPage = Math.max(1, Number(params.get('per_page')) || rows.length || 1);
+  return { data: rows.slice((page - 1) * perPage, page * perPage), total: rows.length, page, per_page: perPage };
+}

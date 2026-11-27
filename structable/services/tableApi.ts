@@ -5,6 +5,7 @@ import type {
   ApiHiddenRow, ApiRemark, ApiTable, PagedResponse, RemarkTarget, RowClass,
 } from '../types/table';
 import logger from '../utils/logger';
+import { readThrough } from './offlineReads';
 
 // ── Constants ──────────────────────────────────────────────────────────────────
 
@@ -522,7 +523,11 @@ export class TableApi {
     }
   }
 
-  private async get<T>(path: string, signal?: AbortSignal): Promise<T> {
+  private get<T>(path: string, signal?: AbortSignal): Promise<T> {
+    return readThrough(path, () => this.getLive<T>(path, signal));
+  }
+
+  private async getLive<T>(path: string, signal?: AbortSignal): Promise<T> {
     const url = `${this.base}${path}`;
     let res: Response;
     try {

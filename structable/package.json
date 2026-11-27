@@ -6,7 +6,8 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "next lint"
+    "lint": "next lint",
+    "snapshot": "node scripts/snapshot-tables.mjs"
   },
   "overrides": {
     "@copilotkit/react-core": "1.60.1",

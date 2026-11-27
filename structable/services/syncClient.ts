@@ -8,10 +8,11 @@
 // The WASM module is loaded lazily on first call to `getSyncClient()`.
 // Once loaded it is a singleton; safe to call from multiple components.
 
-import { BehaviorSubject, Observable, Subject } from 'rxjs';
+import { BehaviorSubject, NEVER, Observable, Subject } from 'rxjs';
 import { share, takeUntil } from 'rxjs/operators';
 import logger from '../utils/logger';
-import { REST_BASE } from './apiBase';
+import { HAS_BACKEND, REST_BASE } from './apiBase';
+import { readThrough } from './offlineReads';
 
 // ── Proto-aligned event types (mirrors structable.proto ServerEvent) ──────────
 
@@ -171,8 +172,8 @@ export class SyncClient {
       };
     });
 
-    // share() so multiple consumers reuse one gRPC stream
-    const events$ = rawEvents$.pipe(share());
+    // share() so multiple consumers reuse one gRPC stream. Without a backend there is nothing to stream.
+    const events$ = HAS_BACKEND ? rawEvents$.pipe(share()) : NEVER;
 
     const client = new SyncClient(inner, events$, queueLength$);
     await inner.init();
@@ -240,23 +241,30 @@ export class SyncClient {
 
   // ── Reads ────────────────────────────────────────────────────────────────────
 
-  async fetchFlags():         Promise<import('../types/table').ApiFlag[]>         { return JSON.parse(await this.inner.fetch_flags()); }
-  async fetchRemarks():       Promise<import('../types/table').ApiRemark[]>       { return JSON.parse(await this.inner.fetch_remarks()); }
-  async fetchHiddenRows():    Promise<import('../types/table').ApiHiddenRow[]>    { return JSON.parse(await this.inner.fetch_hidden_rows()); }
-  async fetchHiddenColumns(): Promise<import('../types/table').ApiHiddenColumn[]> { return JSON.parse(await this.inner.fetch_hidden_columns()); }
-  async fetchCustomColumns(tableId = 'gh_repos'): Promise<import('../types/table').ApiCustomColumn[]> { return JSON.parse(await this.inner.fetch_custom_columns(tableId)); }
+  // Keyed by the matching REST path, so these share offline copies with tableApi.
+
+  async fetchFlags():         Promise<import('../types/table').ApiFlag[]>         { return readThrough('/flags', async () => JSON.parse(await this.inner.fetch_flags())); }
+  async fetchRemarks():       Promise<import('../types/table').ApiRemark[]>       { return readThrough('/remarks', async () => JSON.parse(await this.inner.fetch_remarks())); }
+  async fetchHiddenRows():    Promise<import('../types/table').ApiHiddenRow[]>    { return readThrough('/hidden-rows', async () => JSON.parse(await this.inner.fetch_hidden_rows())); }
+  async fetchHiddenColumns(): Promise<import('../types/table').ApiHiddenColumn[]> { return readThrough('/hidden-columns', async () => JSON.parse(await this.inner.fetch_hidden_columns())); }
+  async fetchCustomColumns(tableId = 'gh_repos'): Promise<import('../types/table').ApiCustomColumn[]> {
+    return readThrough(`/tables/${encodeURIComponent(tableId)}/custom-columns`, async () => JSON.parse(await this.inner.fetch_custom_columns(tableId)));
+  }
 
   async fetchDataRows(tableId: string, params: URLSearchParams, _signal?: AbortSignal): Promise<import('../types/table').PagedResponse> {
     const NUM_PARAMS = new Set(['page', 'per_page']);
     const obj: Record<string, string | number> = {};
     params.forEach((v, k) => { obj[k] = NUM_PARAMS.has(k) ? Number(v) : v; });
-    return JSON.parse(await this.inner.fetch_data_rows(tableId, JSON.stringify(obj)));
+    return readThrough(
+      `/tables/${encodeURIComponent(tableId)}/data-rows?${params}`,
+      async () => JSON.parse(await this.inner.fetch_data_rows(tableId, JSON.stringify(obj))),
+    );
   }
 
   // ── Table CRUD ────────────────────────────────────────────────────────────────
 
   async fetchTables(): Promise<import('../types/table').ApiTable[]> {
-    return JSON.parse(await this.inner.fetch_tables());
+    return readThrough('/tables', async () => JSON.parse(await this.inner.fetch_tables()));
   }
   async createTable(payload: { id: string; title: string; tagline?: string | null; description?: string | null }): Promise<void> {
     await this.inner.create_table(JSON.stringify(payload));
@@ -310,9 +318,12 @@ export class SyncClient {
   }
 
   async fetchRowClasses(tableId: string): Promise<import('../types/table').RowClass[]> {
-    const res = await fetch(`${this.restBase}/tables/${encodeURIComponent(tableId)}/row-classes`);
-    if (!res.ok) throw new Error(`fetchRowClasses: HTTP ${res.status}`);
-    return res.json();
+    const path = `/tables/${encodeURIComponent(tableId)}/row-classes`;
+    return readThrough(path, async () => {
+      const res = await fetch(`${this.restBase}${path}`);
+      if (!res.ok) throw new Error(`fetchRowClasses: HTTP ${res.status}`);
+      return res.json();
+    });
   }
 
   async createRowClass(tableId: string, id: string, name: string, color?: string | null): Promise<void> {

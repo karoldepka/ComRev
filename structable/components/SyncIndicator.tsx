@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
+import { HAS_BACKEND } from '../services/apiBase';
 
 type PendingChange = { id: string; description: string; timestamp: number };
 
@@ -9,9 +10,11 @@ type Props = {
   pendingChanges?: PendingChange[];
 };
 
-type SyncState = 'synced' | 'uploading' | 'downloading' | 'offline';
+/** 'local': this build has no backend (see HAS_BACKEND), so nothing ever syncs. */
+type SyncState = 'synced' | 'uploading' | 'downloading' | 'offline' | 'local';
 
 function deriveState(offline: boolean, uploads: boolean, downloading: boolean): SyncState {
+  if (!HAS_BACKEND) return 'local';
   if (offline)     return 'offline';
   if (uploads)     return 'uploading';
   if (downloading) return 'downloading';
@@ -23,7 +26,15 @@ const LABELS: Record<SyncState, string> = {
   uploading:   'Syncing…',
   downloading: 'Loading…',
   offline:     'Offline',
+  local:       'Offline copy · no server',
 };
+
+function stateLabel(state: SyncState, pendingUploads: number): string {
+  const changes = `${pendingUploads} change${pendingUploads !== 1 ? 's' : ''}`;
+  if (state === 'uploading') return `${changes} pending`;
+  if (state === 'local' && pendingUploads > 0) return `${changes} on this device only`;
+  return LABELS[state];
+}
 
 function formatAge(timestamp: number): string {
   const secs = Math.floor((Date.now() - timestamp) / 1000);
@@ -68,9 +79,7 @@ export default function SyncIndicator({ pendingUploads, isDownloading, pendingCh
   }, [isOpen]);
 
   const state = deriveState(isOffline, pendingUploads > 0, isDownloading);
-  const label = state === 'uploading'
-    ? `${pendingUploads} change${pendingUploads !== 1 ? 's' : ''} pending`
-    : LABELS[state];
+  const label = stateLabel(state, pendingUploads);
 
   return (
     <div className="sync-indicator-wrapper" ref={wrapperRef}>
