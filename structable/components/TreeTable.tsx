@@ -76,7 +76,7 @@ import {
 import FileCell from './FileCell';
 import { actionsForClass, type ObjectAction } from '../services/objectActions';
 import { fileRefsOf, resumePendingUploads, subscribePendingFiles } from '../services/fileStore';
-import { type GlobalSearchResult, rowTitle, buildGlobalSearchResults } from './tree-table/search';
+import { type GlobalSearchResult, type SearchScope, rowTitle, buildGlobalSearchResults } from './tree-table/search';
 import {
   errMsg,
   dragSelectKeyFromTarget,
@@ -127,6 +127,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
   // ── Global search ──────────────────────────────────────────────────────────
   const [isGlobalSearchOpen, setIsGlobalSearchOpen] = useState(false);
   const [globalSearchQuery, setGlobalSearchQuery] = useState('');
+  const [globalSearchScope, setGlobalSearchScope] = useState<SearchScope>('all');
   const [pendingSearchTarget, setPendingSearchTarget] = useState<{ rowId: string; columnId: string | null } | null>(null);
   const [pendingSearchColumnId, setPendingSearchColumnId] = useState<string | null>(null);
 
@@ -875,11 +876,12 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
   }, [compiledExprs, rowClasses, referenceLabel]);
 
   const allRowSearch = useAllRowSearch({
-    api, enabled: isGlobalSearchOpen, term: globalSearchTerm, tableId, filters, sort, customColumns,
+    api, enabled: isGlobalSearchOpen, term: globalSearchTerm, scope: globalSearchScope, tableId, filters, sort, customColumns,
   });
 
   const globalSearchResults = useMemo(() => buildGlobalSearchResults({
     needle: globalSearchNeedle,
+    scope: globalSearchScope,
     allLeafColumns,
     visibleLeafColumns,
     hiddenColumnIds: hiddenSet,
@@ -887,7 +889,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
     loadedRows: rows,
     serverRows: allRowSearch.query === globalSearchTerm ? allRowSearch.rows : [],
     cellSearchValue,
-  }), [allLeafColumns, allRowSearch, cellSearchValue, globalSearchNeedle, globalSearchTerm, hiddenSet, rows, treeRows, visibleLeafColumns]);
+  }), [allLeafColumns, allRowSearch, cellSearchValue, globalSearchNeedle, globalSearchScope, globalSearchTerm, hiddenSet, rows, treeRows, visibleLeafColumns]);
 
   const addRowParentRows = useMemo(() => {
     const parentIds = addRowRelation?.parentIds ?? [];
@@ -1913,6 +1915,8 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
         <GlobalSearchDialog
           query={globalSearchQuery}
           onQueryChange={setGlobalSearchQuery}
+          scope={globalSearchScope}
+          onScopeChange={setGlobalSearchScope}
           results={globalSearchResults}
           allRowSearch={allRowSearch}
           isSettling={isGlobalSearchSettling}

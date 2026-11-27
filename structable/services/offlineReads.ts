@@ -32,7 +32,7 @@ const CACHE_DB_NAME = 'structable-read-cache';
 const CACHE_STORE = 'reads';
 /** Some mobile browsers (e.g. in-app WebViews) never settle indexedDB.open; don't let that block the table. */
 const CACHE_READ_TIMEOUT_MS = 2_000;
-/** Snapshot rows are already in the table's manual order; only paging is applied offline. */
+/** Snapshot rows are already in the table's manual order, so sort needs no work offline. */
 const PAGING_PARAMS = new Set(['page', 'per_page', 'sort']);
 
 let cacheDbPromise: Promise<IDBPDatabase> | null = null;
@@ -123,10 +123,35 @@ export function snapshotRead(snapshot: Snapshot, path: string): unknown {
   }
 }
 
+const LIKE_SUFFIX = '_like';
+
+const containsText = (value: unknown, needle: string) =>
+  (typeof value === 'string' || typeof value === 'number') && String(value).toLowerCase().includes(needle);
+
+/** Offline stand-in for backend_rs's `q` (any text field) and `<column>_like` (comma = OR) searches. */
+function searchRows(rows: DataRow[], params: URLSearchParams, path: string): DataRow[] {
+  let matching = rows;
+  const ignored: string[] = [];
+  params.forEach((value, key) => {
+    if (PAGING_PARAMS.has(key)) return;
+    if (key === 'q') {
+      const needle = value.trim().toLowerCase();
+      matching = matching.filter((row) => Object.values(row).some((cell) => containsText(cell, needle)));
+    } else if (key.endsWith(LIKE_SUFFIX)) {
+      const column = key.slice(0, -LIKE_SUFFIX.length);
+      const needles = value.split(',').map((part) => part.trim().toLowerCase()).filter(Boolean);
+      matching = matching.filter((row) => needles.some((needle) => containsText(row[column], needle)));
+    } else {
+      ignored.push(key);
+    }
+  });
+  if (ignored.length > 0) logger.warn({ path, ignored }, 'offline rows ignore these filters');
+  return matching;
+}
+
 function pageOfRows(rows: DataRow[], params: URLSearchParams, path: string): PagedResponse {
-  const ignored = [...params.keys()].filter((key) => !PAGING_PARAMS.has(key));
-  if (ignored.length > 0) logger.warn({ path, ignored }, 'offline rows ignore filters and search');
+  const matching = searchRows(rows, params, path);
   const page = Math.max(1, Number(params.get('page')) || 1);
-  const perPage = Math.max(1, Number(params.get('per_page')) || rows.length || 1);
-  return { data: rows.slice((page - 1) * perPage, page * perPage), total: rows.length, page, per_page: perPage };
+  const perPage = Math.max(1, Number(params.get('per_page')) || matching.length || 1);
+  return { data: matching.slice((page - 1) * perPage, page * perPage), total: matching.length, page, per_page: perPage };
 }

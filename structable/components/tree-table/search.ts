@@ -32,6 +32,15 @@ export type GlobalSearchResult =
       detail: string;
     };
 
+/** What the global search looks at: everything, only column names, or only rows' Full Name. */
+export type SearchScope = 'all' | 'columns' | 'row-names';
+
+export const SEARCH_SCOPES: { scope: SearchScope; label: string; placeholder: string }[] = [
+  { scope: 'all', label: 'All', placeholder: 'Search columns and rows' },
+  { scope: 'columns', label: 'Columns', placeholder: 'Search column names' },
+  { scope: 'row-names', label: 'Row names', placeholder: 'Search row Full Names' },
+];
+
 export function searchText(value: unknown): string {
   if (value == null) return '';
   if (typeof value === 'string') return value;
@@ -64,6 +73,7 @@ export function includesNeedle(value: unknown, needle: string): boolean {
 
 export type GlobalSearchInput = {
   needle: string;
+  scope: SearchScope;
   allLeafColumns: Column[];
   visibleLeafColumns: Column[];
   hiddenColumnIds: Set<string>;
@@ -100,11 +110,17 @@ function matchDetail(match: { col: Column; value: unknown }): string {
   return `${match.col.label}: ${truncateText(searchText(match.value))}`;
 }
 
+/** Row-name search looks only at Full Name, even when that column is hidden. */
+function searchedColumns(input: GlobalSearchInput, columns: Column[]): Column[] {
+  return input.scope === 'row-names' ? input.allLeafColumns.filter((col) => col.id === FULL_NAME_COL_ID) : columns;
+}
+
 function displayedRowResults(input: GlobalSearchInput): GlobalSearchResult[] {
   const results: GlobalSearchResult[] = [];
+  const columns = searchedColumns(input, input.visibleLeafColumns);
   input.treeRows.forEach(({ row, rowId }, rowIndex) => {
     if (!rowId || results.length >= MAX_ROW_RESULTS) return;
-    const match = firstMatch(row, input.visibleLeafColumns, input);
+    const match = firstMatch(row, columns, input);
     if (!match) return;
     results.push({
       id: `displayed:${rowId}:${match.col.id}`,
@@ -122,10 +138,11 @@ function displayedRowResults(input: GlobalSearchInput): GlobalSearchResult[] {
 function allRowResults(input: GlobalSearchInput): GlobalSearchResult[] {
   const loadedRowIds = new Set(input.loadedRows.map((row) => String(row['id'] ?? '')).filter(Boolean));
   const results: GlobalSearchResult[] = [];
+  const columns = searchedColumns(input, input.allLeafColumns);
   for (const row of input.serverRows) {
     const rowId = String(row['id'] ?? '');
     if (!rowId || loadedRowIds.has(rowId)) continue;
-    const match = firstMatch(row, input.allLeafColumns, input);
+    const match = firstMatch(row, columns, input);
     results.push({
       id: `all:${rowId}:${match?.col.id ?? ''}`,
       kind: 'all-row',
@@ -141,5 +158,7 @@ function allRowResults(input: GlobalSearchInput): GlobalSearchResult[] {
 
 export function buildGlobalSearchResults(input: GlobalSearchInput): GlobalSearchResult[] {
   if (input.needle.length === 0) return [];
+  if (input.scope === 'columns') return columnResults(input);
+  if (input.scope === 'row-names') return [...displayedRowResults(input), ...allRowResults(input)];
   return [...columnResults(input), ...displayedRowResults(input), ...allRowResults(input)];
 }

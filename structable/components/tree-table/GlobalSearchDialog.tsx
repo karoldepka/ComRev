@@ -12,7 +12,7 @@ import {
   CommandShortcut,
 } from '../ui/command';
 import type { AllRowSearchState } from '../../hooks/useAllRowSearch';
-import type { GlobalSearchResult } from './search';
+import { SEARCH_SCOPES, type GlobalSearchResult, type SearchScope } from './search';
 
 const RESULT_GROUPS: { kind: GlobalSearchResult['kind']; heading: string }[] = [
   { kind: 'column', heading: 'Columns' },
@@ -23,6 +23,8 @@ const RESULT_GROUPS: { kind: GlobalSearchResult['kind']; heading: string }[] = [
 type Props = {
   query: string;
   onQueryChange: (query: string) => void;
+  scope: SearchScope;
+  onScopeChange: (scope: SearchScope) => void;
   results: GlobalSearchResult[];
   allRowSearch: AllRowSearchState;
   /** Query typed but not yet debounced into `results`; avoids flashing "No matches". */
@@ -31,8 +33,9 @@ type Props = {
   onClose: () => void;
 };
 
-export default function GlobalSearchDialog({ query, onQueryChange, results, allRowSearch, isSettling, onActivate, onClose }: Props) {
+export default function GlobalSearchDialog({ query, onQueryChange, scope, onScopeChange, results, allRowSearch, isSettling, onActivate, onClose }: Props) {
   const hasTerm = query.trim().length > 0;
+  const placeholder = SEARCH_SCOPES.find((option) => option.scope === scope)?.placeholder;
 
   useEffect(() => {
     const focusTimer = setTimeout(() => {
@@ -47,10 +50,24 @@ export default function GlobalSearchDialog({ query, onQueryChange, results, allR
     <CommandDialog open onOpenChange={(open) => { if (!open) onClose(); }}>
       <Command shouldFilter={false}>
         <div className="flex items-center border-b border-app-border">
-          <CommandInput value={query} onValueChange={onQueryChange} placeholder="Search columns and rows" />
+          <CommandInput value={query} onValueChange={onQueryChange} placeholder={placeholder} />
           <CommandShortcut className="mr-3 hidden rounded-app border border-app-border bg-app-soft px-2 py-1 font-semibold tracking-normal sm:inline-block">
             Ctrl Alt F
           </CommandShortcut>
+        </div>
+        <div className="search-scope" role="radiogroup" aria-label="Search in">
+          {SEARCH_SCOPES.map((option) => (
+            <button
+              key={option.scope}
+              type="button"
+              role="radio"
+              aria-checked={scope === option.scope}
+              className="search-scope-option"
+              onClick={() => onScopeChange(option.scope)}
+            >
+              {option.label}
+            </button>
+          ))}
         </div>
         <CommandList>
           {hasTerm && RESULT_GROUPS.map(({ kind, heading }) => {

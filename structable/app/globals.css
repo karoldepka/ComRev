@@ -660,6 +660,25 @@
     @apply shrink-0 text-[0.7rem] tabular-nums text-app-muted;
   }
 
+  .search-scope {
+    @apply flex gap-1 border-b border-app-border px-3 py-1.5;
+  }
+
+  .search-scope-option {
+    @apply cursor-pointer rounded-full border border-transparent px-2.5 py-0.5 text-xs text-app-muted;
+    transition: background 0.15s, color 0.15s, border-color 0.15s;
+  }
+
+  .search-scope-option:hover {
+    @apply bg-app-soft text-app-fg;
+  }
+
+  .search-scope-option[aria-checked='true'] {
+    border-color: color-mix(in srgb, var(--color-primary) 42%, transparent);
+    background: color-mix(in srgb, var(--color-primary) 10%, transparent);
+    color: var(--color-primary);
+  }
+
   .hidden-columns-popover {
     @apply z-50 flex max-h-[50vh] max-w-[min(32rem,calc(100vw-2rem))] flex-wrap gap-1.5 overflow-auto rounded-app border border-app-border bg-app-raised p-2 shadow-popover;
   }
