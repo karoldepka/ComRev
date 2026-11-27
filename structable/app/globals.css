@@ -174,12 +174,13 @@
     }
   }
 
+  /* The 28px indicator sits 6px from the top, the right edge and the bottom of the 40px toolbar (.table-toolbar). */
   .sync-indicator-wrapper {
-    @apply fixed right-3 top-2 z-[10000] flex flex-col items-end gap-1.5;
+    @apply fixed right-1.5 top-1.5 z-[10000] flex flex-col items-end gap-1.5;
   }
 
   .sync-indicator {
-    @apply inline-flex cursor-pointer select-none items-center gap-1 rounded-full border border-app-border bg-app-raised py-1 pl-2 pr-2.5 text-xs text-app-muted shadow-sticky backdrop-blur-md;
+    @apply inline-flex h-7 cursor-pointer select-none items-center gap-1 rounded-full border border-app-border bg-app-raised pl-2 pr-2.5 text-xs text-app-muted shadow-sticky backdrop-blur-md;
     line-height: 1.4;
   }
 
@@ -200,7 +201,7 @@
   .sync-indicator--downloading .sync-dot { background: var(--cyan); }
   .sync-indicator--offline .sync-dot { background: var(--danger); }
   .sync-indicator--icon-only {
-    @apply p-1.5 text-app-subtle;
+    @apply w-7 justify-center p-0 text-app-subtle;
     transition: color 0.4s ease;
   }
   .sync-indicator--has-pending { color: var(--warning); }
