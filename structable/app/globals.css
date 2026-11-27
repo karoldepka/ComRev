@@ -340,6 +340,12 @@
     color: var(--color-primary);
   }
 
+  /* Current / selected row: the number lights up with the row's cells. */
+  .row-num-td.row-highlight {
+    @apply font-semibold;
+    color: var(--color-primary);
+  }
+
   .tree-table tr.tree-child-row td {
     box-shadow: inset 2px 0 0 color-mix(in srgb, var(--color-secondary) 24%, transparent);
   }

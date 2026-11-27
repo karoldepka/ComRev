@@ -27,6 +27,7 @@ import SyncIndicator from './SyncIndicator';
 import { rowVal } from '../utils/rowVal';
 import { useAllRowSearch } from '../hooks/useAllRowSearch';
 import { useRowAnimations } from '../hooks/useRowAnimations';
+import { fetchTablePage } from '../services/pagedRows';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import GlobalSearchDialog from './tree-table/GlobalSearchDialog';
 import { cellMaxHeightStyle, DEFAULT_MAX_CELL_LINES } from './tree-table/cellLines';
@@ -439,13 +440,9 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
 
     setLoading(true);
     setFetchError(null);
-    const params = new URLSearchParams({
-      page: String(page),
-      per_page: String(perPage),
-      sort: sortParam(sort, customColumnsRef.current),
-    });
+    const params = new URLSearchParams({ sort: sortParam(sort, customColumnsRef.current) });
     Object.entries(filters).forEach(([k, v]) => params.set(k, v));
-    api.fetchDataRows(tableId, params, aborter.signal)
+    fetchTablePage((chunkParams) => api.fetchDataRows(tableId, chunkParams, aborter.signal), params, page, perPage)
       .then((payload: PagedResponse) => {
         setRows(payload.data);
         setTotal(payload.total);
@@ -475,7 +472,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
       aborter.abort();
       if (fetchRetryTimerRef.current !== null) { clearTimeout(fetchRetryTimerRef.current); fetchRetryTimerRef.current = null; }
     };
-  }, [page, sort, filters, api, tableId, retryKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [page, perPage, sort, filters, api, tableId, retryKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Fetch row classes ──────────────────────────────────────────────────────
   useEffect(() => {
@@ -2240,7 +2237,10 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
                     {showRowNumbers && (
                       <td
                         key={ROW_NUM_COL_ID}
-                        className="sticky-col row-num-td"
+                        className={[
+                          'sticky-col row-num-td',
+                          selectedRows.has(String(rowIndex)) || cursorPos?.row === rowIndex ? 'row-highlight' : '',
+                        ].filter(Boolean).join(' ')}
                         style={{ left: 0 }}
                         title="Click to select row"
                         onClick={() => {
