@@ -1,7 +1,8 @@
 'use client';
 
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect } from 'react';
 import { createPortal } from 'react-dom';
+import { useClampedMenuPosition } from '../hooks/useClampedMenuPosition';
 import FlagSubmenu from './FlagSubmenu';
 import type { ApiRemark, CellTarget, RemarkTarget, RowClass } from '../types/table';
 import { colType, colFilterParam, colFilterPlaceholder, type ColType } from '../utils/columnFilters';
@@ -73,43 +74,13 @@ export type ContextMenuProps = HeaderMenuProps | CellMenuProps;
 
 export default function ContextMenu(props: ContextMenuProps) {
   const { anchor, cellFlags, cellRemarks, onFlagsChange, onSaveRemark, onClose, availableClasses } = props;
-  const menuRef = useRef<HTMLDivElement>(null);
+  const { ref: menuRef, style: menuStyle } = useClampedMenuPosition(anchor, props.kind === 'header' ? 'end' : 'start');
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
     document.addEventListener('keydown', handler);
     return () => document.removeEventListener('keydown', handler);
   }, [onClose]);
-
-  const [menuStyle, setMenuStyle] = useState<React.CSSProperties>({
-    position: 'absolute',
-    top: anchor.top,
-    left: anchor.left,
-    visibility: 'hidden',
-  });
-
-  useLayoutEffect(() => {
-    const el = menuRef.current;
-    if (!el) return;
-    const { width, height } = el.getBoundingClientRect();
-    const pad = 8;
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
-    let vLeft = props.kind === 'header'
-      ? anchor.left - window.scrollX - width
-      : anchor.left - window.scrollX;
-    let vTop = anchor.top - window.scrollY;
-    if (vLeft < pad)               vLeft = pad;
-    if (vLeft + width  > vw - pad) vLeft = vw - width - pad;
-    if (vTop  < pad)               vTop  = pad;
-    if (vTop  + height > vh - pad) vTop  = vh - height - pad;
-    setMenuStyle({
-      position: 'absolute',
-      top:  vTop  + window.scrollY,
-      left: vLeft + window.scrollX,
-      visibility: 'visible',
-    });
-  }, [anchor.top, anchor.left, props.kind]);
 
   useEffect(() => {
     if (!props.focusOnOpen || props.mode !== 'menu') return;

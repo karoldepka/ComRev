@@ -1,0 +1,56 @@
+import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+
+/** Gap kept between a menu and every window edge. */
+const VIEWPORT_PADDING_PX = 8;
+
+const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(value, max));
+
+export type MenuAnchor = {
+  /** Page coordinates of the menu's top-left corner. */
+  top: number;
+  left: number;
+  /** Page y for the menu's bottom edge when it opens upward instead, e.g. just above the button that opened it. */
+  flipBottom?: number;
+};
+
+/**
+ * Page position for a menu portaled to <body>, nudged so the whole menu stays inside the window
+ * (left edge wins when the menu is wider than the window). A menu that doesn't fit below its
+ * anchor opens upward from `flipBottom` when given and that fits; otherwise it is clamped.
+ * align 'end' puts the menu's right edge at anchor.left. Hidden until measured, so it never
+ * flashes at an off-screen spot.
+ */
+export function useClampedMenuPosition(anchor: MenuAnchor, align: 'start' | 'end' = 'start') {
+  const ref = useRef<HTMLDivElement>(null);
+  const [style, setStyle] = useState<CSSProperties>({
+    position: 'absolute',
+    top: anchor.top,
+    left: anchor.left,
+    visibility: 'hidden',
+  });
+
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    // Measure at the page origin: near the right edge the browser would shrink the menu to fit,
+    // and it would widen again (past the edge) once moved left.
+    element.style.left = '0px';
+    element.style.top = '0px';
+    const { width, height } = element.getBoundingClientRect();
+    const viewportLeft = (align === 'end' ? anchor.left - width : anchor.left) - window.scrollX;
+    let viewportTop = anchor.top - window.scrollY;
+    const fitsBelow = viewportTop + height <= window.innerHeight - VIEWPORT_PADDING_PX;
+    if (!fitsBelow && anchor.flipBottom !== undefined) {
+      const flippedTop = anchor.flipBottom - window.scrollY - height;
+      if (flippedTop >= VIEWPORT_PADDING_PX) viewportTop = flippedTop;
+    }
+    const top = clamp(viewportTop, VIEWPORT_PADDING_PX, window.innerHeight - height - VIEWPORT_PADDING_PX) + window.scrollY;
+    const left = clamp(viewportLeft, VIEWPORT_PADDING_PX, window.innerWidth - width - VIEWPORT_PADDING_PX) + window.scrollX;
+    // Also written directly: React skips style values equal to its last render, which would keep the measuring spot.
+    element.style.top = `${top}px`;
+    element.style.left = `${left}px`;
+    setStyle({ position: 'absolute', top, left, visibility: 'visible' });
+  }, [anchor.top, anchor.left, anchor.flipBottom, align]);
+
+  return { ref, style };
+}

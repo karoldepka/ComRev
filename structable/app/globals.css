@@ -426,7 +426,7 @@
   }
 
   .row-object-menu {
-    @apply z-[210] min-w-36 rounded-md border border-app-border bg-app-raised py-1 text-sm text-app-fg shadow-popover backdrop-blur-md;
+    @apply z-[210] min-w-36 max-w-[calc(100vw-16px)] rounded-md border border-app-border bg-app-raised py-1 text-sm text-app-fg shadow-popover backdrop-blur-md;
   }
 
   .row-object-menu button {
@@ -685,8 +685,9 @@
     @apply bg-app-border;
   }
 
+  /* max-w keeps the 8px window margin useClampedMenuPosition aims for on narrow screens. */
   .context-menu {
-    @apply z-[9999] min-w-40 overflow-hidden rounded-xl py-1;
+    @apply z-[9999] min-w-40 max-w-[calc(100vw-16px)] overflow-hidden rounded-xl py-1;
   }
 
   .context-menu button,

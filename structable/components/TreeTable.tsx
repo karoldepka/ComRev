@@ -9,6 +9,8 @@ import { MANUAL_ORDER_SORT, planChildMove, planSiblingMove, POSITION_FIELD, sort
 import { useColumnPrefs } from '../hooks/useColumnPrefs';
 import { localStore } from '../services/localStore';
 import { useTableSelection } from '../hooks/useTableSelection';
+import type { MenuAnchor } from '../hooks/useClampedMenuPosition';
+import AnchoredMenu from './AnchoredMenu';
 import ContextMenu from './ContextMenu';
 import AddColumnDialog, { type AddColumnPayload } from './AddColumnDialog';
 import AddRowDialog from './AddRowDialog';
@@ -322,7 +324,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
 
   // ── Tree row state ─────────────────────────────────────────────────────────
   const [collapsedRowIds, setCollapsedRowIds] = useState<Set<string>>(new Set());
-  const [rowMenu, setRowMenu] = useState<{ rowId: string; anchor: { top: number; left: number } } | null>(null);
+  const [rowMenu, setRowMenu] = useState<{ rowId: string; anchor: MenuAnchor } | null>(null);
   /** "Move under…" picker; allRows = every row of the table (null while loading). */
   const [moveRowState, setMoveRowState] = useState<{ rowId: string; anchor: { top: number; left: number }; allRows: DataRow[] | null } | null>(null);
   const [addRowRelation, setAddRowRelation] = useState<{
@@ -2338,7 +2340,11 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
                                   const rect = e.currentTarget.getBoundingClientRect();
                                   setRowMenu({
                                     rowId,
-                                    anchor: { top: rect.bottom + window.scrollY + 6, left: rect.left + window.scrollX },
+                                    anchor: {
+                                      top: rect.bottom + window.scrollY + 6,
+                                      left: rect.left + window.scrollX,
+                                      flipBottom: rect.top + window.scrollY - 6,
+                                    },
                                   });
                                 }}
                               >
@@ -2550,10 +2556,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
         />
       )}
       {rowMenu && (
-        <div
-          className="row-object-menu"
-          style={{ position: 'absolute', top: rowMenu.anchor.top, left: rowMenu.anchor.left }}
-        >
+        <AnchoredMenu anchor={rowMenu.anchor} className="row-object-menu">
           {onOpenRowAsTable && (
             <button type="button" onClick={() => { setRowMenu(null); openRowAsTable(rowMenu.rowId); }}>
               Open as table
@@ -2588,7 +2591,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
           >
             Delete row
           </button>
-        </div>
+        </AnchoredMenu>
       )}
       {addColAfter !== null && (
         <AddColumnDialog
