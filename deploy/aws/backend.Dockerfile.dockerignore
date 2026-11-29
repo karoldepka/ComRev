@@ -1,0 +1,10 @@
+**
+!proto/**
+!structable_logger/**
+!sync_core/**
+!backend_rs/Cargo.toml
+!backend_rs/Cargo.lock
+!backend_rs/build.rs
+!backend_rs/src/**
+!backend_rs/databases.toml
+**/target/**
