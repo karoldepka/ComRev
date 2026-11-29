@@ -145,6 +145,10 @@ impl QueuedOp {
                 id: self.data["id"].as_str().unwrap_or("").to_string(),
                 body: self.data["body"].as_str().unwrap_or("").to_string(),
                 kind: self.data["kind"].as_str().unwrap_or("note").to_string(),
+                user_ids_can_read: self.data["user_ids_can_read"]
+                    .as_array()
+                    .map(|ids| ids.iter().filter_map(|id| id.as_str().map(str::to_owned)).collect())
+                    .unwrap_or_default(),
                 targets: self.data["targets"]
                     .as_array()
                     .map(|arr| {
@@ -1312,11 +1316,12 @@ impl serde::Serialize for RemarkTarget {
 impl serde::Serialize for Remark {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
-        let mut st = s.serialize_struct("Remark", 6)?;
+        let mut st = s.serialize_struct("Remark", 7)?;
         st.serialize_field("id", &self.id)?;
         st.serialize_field("body", &self.body)?;
         st.serialize_field("kind", &self.kind)?;
         st.serialize_field("is_private", &self.is_private)?;
+        st.serialize_field("user_ids_can_read", &self.user_ids_can_read)?;
         st.serialize_field("resolved_at", &self.resolved_at)?;
         st.serialize_field("targets", &self.targets)?;
         st.end()
@@ -1412,7 +1417,8 @@ impl serde::Serialize for ServerEvent {
                         "kind": v.kind,
                         "data": v.data.as_ref().map(|d| serde_json::json!({
                             "id": d.id, "body": d.body, "kind": d.kind,
-                            "is_private": d.is_private, "resolved_at": d.resolved_at,
+                            "is_private": d.is_private, "user_ids_can_read": d.user_ids_can_read,
+                            "resolved_at": d.resolved_at,
                             "targets": d.targets.iter().map(|t| serde_json::json!({
                                 "repo_id": t.repo_id, "column_id": t.column_id,
                             })).collect::<Vec<_>>(),

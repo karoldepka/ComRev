@@ -20,6 +20,8 @@ export type ApiRemark = {
   body: string;
   kind: 'note' | 'comment';
   is_private: boolean;
+  /** Ids of the users who may read this object (common to all objects). */
+  user_ids_can_read: string[];
   resolved_at: string | null;
   targets: RemarkTarget[];
 };

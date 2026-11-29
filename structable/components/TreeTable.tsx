@@ -1902,7 +1902,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
     const rid = existingId ?? nanoid();
     recordChange(`Save ${kind}`);
     // Optimistic update
-    const optimistic: ApiRemark = { id: rid, body, kind, is_private: false, resolved_at: null, targets };
+    const optimistic: ApiRemark = { id: rid, body, kind, is_private: false, user_ids_can_read: [], resolved_at: null, targets };
     setCellRemarks((prev) => {
       const next = { ...prev };
       for (const t of targets) {

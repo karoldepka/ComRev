@@ -155,6 +155,7 @@ pub trait DataStore: Send + Sync {
         body: &str,
         kind: &str,
         is_private: bool,
+        user_ids_can_read: &[String],
         resolved_at: Option<chrono::DateTime<chrono::Utc>>,
         targets: &[crate::remark::RemarkTarget],
     ) -> Result<crate::remark::Remark>;

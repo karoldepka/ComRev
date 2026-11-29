@@ -594,5 +594,33 @@ pub const POSTGRES_SCHEMA: &[&str] = &[
     // The upsert_custom_column code already ensures the tables row exists manually, so
     // this FK added no safety beyond what the code already enforces.
     "ALTER TABLE table_custom_columns DROP CONSTRAINT IF EXISTS table_custom_columns_table_id_fkey;",
+    // Read access list: every object carries the ids of the users who may read it
+    // (empty = no per-user grants). GIN-indexed for `user_ids_can_read @> ARRAY[$user]`.
+    r#"
+    DO $$
+    DECLARE
+      tbl TEXT;
+    BEGIN
+      FOR tbl IN
+        SELECT unnest(ARRAY['remarks','custom_columns','cell_flags','hidden_rows','hidden_columns','tables','row_classes','files'])
+        UNION ALL
+        SELECT 't_' || id FROM tables
+      LOOP
+        IF EXISTS (
+          SELECT 1 FROM information_schema.tables
+          WHERE table_schema = current_schema() AND table_name = tbl
+        ) THEN
+          EXECUTE format(
+            'ALTER TABLE %I ADD COLUMN IF NOT EXISTS user_ids_can_read TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[]',
+            tbl
+          );
+          EXECUTE format(
+            'CREATE INDEX IF NOT EXISTS %I ON %I USING GIN (user_ids_can_read)',
+            'idx_' || tbl || '_user_ids_can_read', tbl
+          );
+        END IF;
+      END LOOP;
+    END $$;
+    "#,
 ];
 // Builtin column seeding has moved to seed::upload_to_structable, which uses the DataStore trait.

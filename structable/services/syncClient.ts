@@ -18,7 +18,7 @@ import { readThrough } from './offlineReads';
 
 export type FlagData      = { id: string; key: string; color: string };
 export type RemarkTarget  = { row_id: string; column_id: string };
-export type RemarkData    = { id: string; body: string; kind: 'note'|'comment'; is_private: boolean; resolved_at: string; targets: RemarkTarget[] };
+export type RemarkData    = { id: string; body: string; kind: 'note'|'comment'; is_private: boolean; user_ids_can_read: string[]; resolved_at: string; targets: RemarkTarget[] };
 export type HiddenRowData = { id: string; row_id: string };
 export type HiddenColData = { id: string; column_id: string };
 export type CustomColData = {

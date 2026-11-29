@@ -62,7 +62,7 @@ message ClientOp {
 
 message UpsertFlagOp         { string id = 1; string key = 2; string color = 3; }
 message DeleteFlagOp         { string key = 1; }
-message UpsertRemarkOp       { string id = 1; string body = 2; string kind = 3; repeated RemarkTarget targets = 4; }
+message UpsertRemarkOp       { string id = 1; string body = 2; string kind = 3; repeated RemarkTarget targets = 4; repeated string user_ids_can_read = 5; }
 message DeleteRemarkOp       { string id = 1; }
 message AddHiddenRowOp       { string id = 1; int64  repo_id   = 2; }
 message RemoveHiddenRowOp    { int64  repo_id   = 1; }
@@ -131,6 +131,7 @@ message Remark {
   bool   is_private  = 4;
   string resolved_at = 5; // ISO 8601 or empty string
   repeated RemarkTarget targets = 6;
+  repeated string user_ids_can_read = 7; // ids of the users who may read this object
 }
 
 message HiddenRow { string id = 1; int64  repo_id   = 2; }

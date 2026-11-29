@@ -1235,7 +1235,7 @@ async fn integration_remark_lifecycle() {
     let id = "remark_001";
 
     let remark = store
-        .upsert_remark(id, "Initial body", "note", false, None, &[])
+        .upsert_remark(id, "Initial body", "note", false, &[], None, &[])
         .await
         .expect("upsert_remark failed");
     assert_eq!(remark.id, id);
@@ -1244,7 +1244,7 @@ async fn integration_remark_lifecycle() {
     assert!(!remark.is_private);
 
     store
-        .upsert_remark(id, "Updated body", "comment", true, None, &[])
+        .upsert_remark(id, "Updated body", "comment", true, &["user_a".to_string(), "user_b".to_string()], None, &[])
         .await
         .unwrap();
     let found = store
@@ -1257,6 +1257,7 @@ async fn integration_remark_lifecycle() {
     assert_eq!(found.body, "Updated body");
     assert_eq!(found.kind, "comment");
     assert!(found.is_private);
+    assert_eq!(found.user_ids_can_read, vec!["user_a", "user_b"]);
 
     store.delete_remark(id).await.unwrap();
     assert!(
@@ -1287,7 +1288,7 @@ async fn integration_remark_with_targets() {
     ];
 
     store
-        .upsert_remark(id, "Multi-target remark", "note", false, None, &targets)
+        .upsert_remark(id, "Multi-target remark", "note", false, &[], None, &targets)
         .await
         .unwrap();
 
@@ -1310,7 +1311,7 @@ async fn integration_remark_resolve() {
     let id = "remark_resolve";
 
     store
-        .upsert_remark(id, "To be resolved", "comment", false, None, &[])
+        .upsert_remark(id, "To be resolved", "comment", false, &[], None, &[])
         .await
         .unwrap();
     let before = store
@@ -1324,7 +1325,7 @@ async fn integration_remark_resolve() {
 
     let resolved_at = chrono::Utc::now();
     store
-        .upsert_remark(id, "Resolved", "comment", false, Some(resolved_at), &[])
+        .upsert_remark(id, "Resolved", "comment", false, &[], Some(resolved_at), &[])
         .await
         .unwrap();
     let after = store
@@ -2050,6 +2051,7 @@ async fn integration_ops_log_full_payload_for_remark() {
             "Important body",
             "note",
             false,
+            &[],
             None,
             &targets,
         )

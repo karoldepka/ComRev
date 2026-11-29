@@ -353,7 +353,7 @@ mod tests {
         }
         async fn delete_flag(&self, _: &str) -> anyhow::Result<()> { Ok(()) }
         async fn upsert_remark(&self, op: UpsertRemarkOp) -> anyhow::Result<Remark> {
-            Ok(Remark { id: op.id, body: op.body, kind: op.kind, ..Default::default() })
+            Ok(Remark { id: op.id, body: op.body, kind: op.kind, user_ids_can_read: op.user_ids_can_read, ..Default::default() })
         }
         async fn delete_remark(&self, _: &str) -> anyhow::Result<()> { Ok(()) }
         async fn add_hidden_row(&self, id: &str, repo_id: i64) -> anyhow::Result<HiddenRow> {

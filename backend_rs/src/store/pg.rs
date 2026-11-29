@@ -114,6 +114,7 @@ const TABLES_ROW_JSON: &str = "jsonb_build_object(
    'who_last_modified', who_last_modified,
    'when_last_modified', when_last_modified,
    'modify_count', modify_count,
+   'user_ids_can_read', user_ids_can_read,
    'parent_child', parent_child
  )";
 
@@ -381,6 +382,25 @@ impl PgStore {
         .await
         .map_err(|e| anyhow::anyhow!("ensure_user_table when_deleted index({table_id}): {e}"))?;
 
+        for (what, sql) in [
+            (
+                "column",
+                format!("ALTER TABLE {tname} ADD COLUMN IF NOT EXISTS user_ids_can_read TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[]"),
+            ),
+            (
+                "index",
+                format!(
+                    "CREATE INDEX IF NOT EXISTS \"idx_t_{}_user_ids_can_read\" ON {tname} USING GIN (user_ids_can_read)",
+                    table_id.replace('"', "")
+                ),
+            ),
+        ] {
+            sqlx::query(&sql)
+                .execute(&self.pool)
+                .await
+                .map_err(|e| anyhow::anyhow!("ensure_user_table user_ids_can_read {what}({table_id}): {e}"))?;
+        }
+
         sqlx::query(&format!(
             "CREATE INDEX IF NOT EXISTS \"idx_{table_id}_custom_vals\" \
              ON {tname} USING GIN (custom_vals)"
@@ -566,6 +586,7 @@ impl PgStore {
             "when_created",
             "when_last_modified",
             "modify_count",
+            "user_ids_can_read",
             "classes",
         ];
 
@@ -978,7 +999,7 @@ impl DataStore for PgStore {
 
     async fn list_remarks(&self) -> Result<Vec<Remark>> {
         let rows = sqlx::query_as::<_, RemarkRow>(
-            "SELECT r.id, r.body, r.kind, r.is_private, r.resolved_at,
+            "SELECT r.id, r.body, r.kind, r.is_private, r.user_ids_can_read, r.resolved_at,
                     COALESCE(
                       json_agg(
                         json_build_object('row_id', t.row_id, 'column_id', t.column_id)
@@ -1001,17 +1022,19 @@ impl DataStore for PgStore {
         body: &str,
         kind: &str,
         is_private: bool,
+        user_ids_can_read: &[String],
         resolved_at: Option<chrono::DateTime<chrono::Utc>>,
         targets: &[RemarkTarget],
     ) -> Result<Remark> {
         let mut tx = self.pool.begin().await?;
 
         sqlx::query(
-            "INSERT INTO remarks (id, body, kind, is_private, resolved_at)
-             VALUES ($1, $2, $3, $4, $5)
+            "INSERT INTO remarks (id, body, kind, is_private, user_ids_can_read, resolved_at)
+             VALUES ($1, $2, $3, $4, $5, $6)
              ON CONFLICT (id) DO UPDATE
                SET body = EXCLUDED.body, kind = EXCLUDED.kind,
-                   is_private = EXCLUDED.is_private, resolved_at = EXCLUDED.resolved_at,
+                   is_private = EXCLUDED.is_private, user_ids_can_read = EXCLUDED.user_ids_can_read,
+                   resolved_at = EXCLUDED.resolved_at,
                    when_last_modified = NOW(),
                    modify_count = remarks.modify_count + 1",
         )
@@ -1019,6 +1042,7 @@ impl DataStore for PgStore {
         .bind(body)
         .bind(kind)
         .bind(is_private)
+        .bind(user_ids_can_read)
         .bind(resolved_at)
         .execute(&mut *tx)
         .await?;
@@ -1045,6 +1069,7 @@ impl DataStore for PgStore {
             body: body.to_string(),
             kind: kind.to_string(),
             is_private,
+            user_ids_can_read: user_ids_can_read.to_vec(),
             resolved_at,
             targets: targets.to_vec(),
         })
@@ -1866,6 +1891,7 @@ impl DataStore for PgStore {
                'when_created', when_created, \
                'when_last_modified', when_last_modified, \
                'modify_count', modify_count, \
+               'user_ids_can_read', user_ids_can_read, \
                'classes', COALESCE(classes, '[]'::jsonb), \
                'position', position, \
                'parent_child', COALESCE(parent_child, '[]'::jsonb)) || (custom_vals - 'classes' - 'parent_child' - 'full_name')"
@@ -1980,6 +2006,7 @@ impl DataStore for PgStore {
                        'who_created', who_created, \
                        'when_last_modified', when_last_modified, \
                        'who_last_modified', who_last_modified, \
+                       'user_ids_can_read', user_ids_can_read, \
                        'classes', COALESCE(classes, '[]'::jsonb),\
                        'position', position,\
                        'parent_child', COALESCE(parent_child, '[]'::jsonb)\

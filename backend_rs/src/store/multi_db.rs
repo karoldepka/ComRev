@@ -30,7 +30,7 @@ use crate::types::{PagedResponse, RowQuery};
 /// Fields that are metadata/bookkeeping and should be skipped in cell comparisons.
 const CELL_META_FIELDS: &[&str] = &[
     "id", "table_id", "when_created", "when_last_modified",
-    "who_created", "who_last_modified", "modify_count",
+    "who_created", "who_last_modified", "modify_count", "user_ids_can_read",
 ];
 
 /// Return the names of fields whose values differ between two row JSON objects,
@@ -665,6 +665,7 @@ impl DataStore for MultiStore {
         body: &str,
         kind: &str,
         is_private: bool,
+        user_ids_can_read: &[String],
         resolved_at: Option<chrono::DateTime<chrono::Utc>>,
         targets: &[crate::remark::RemarkTarget],
     ) -> Result<crate::remark::Remark> {
@@ -673,10 +674,11 @@ impl DataStore for MultiStore {
             "remark.upsert",
             serde_json::json!({
                 "id": id, "body": body, "kind": kind, "is_private": is_private,
+                "user_ids_can_read": user_ids_can_read,
                 "resolved_at": resolved_at.map(|dt| dt.to_rfc3339()),
                 "targets": targets.iter().map(|t| serde_json::json!({"row_id": t.row_id, "column_id": t.column_id})).collect::<Vec<_>>(),
             }),
-            upsert_remark(id, body, kind, is_private, resolved_at, targets)
+            upsert_remark(id, body, kind, is_private, user_ids_can_read, resolved_at, targets)
         )
     }
     async fn delete_remark(&self, id: &str) -> Result<()> {
@@ -1338,6 +1340,7 @@ mod tests {
             body: &str,
             kind: &str,
             is_private: bool,
+            user_ids_can_read: &[String],
             resolved_at: Option<chrono::DateTime<chrono::Utc>>,
             targets: &[crate::remark::RemarkTarget],
         ) -> Result<crate::remark::Remark> {
@@ -1348,6 +1351,7 @@ mod tests {
                 body: body.into(),
                 kind: kind.into(),
                 is_private,
+                user_ids_can_read: user_ids_can_read.to_vec(),
                 resolved_at,
                 targets: targets.to_vec(),
             })

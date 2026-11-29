@@ -21,6 +21,9 @@ pub struct Remark {
     pub body: String,
     pub kind: String,
     pub is_private: bool,
+    /// Ids of the users who may read this object (common to all objects).
+    #[serde(default)]
+    pub user_ids_can_read: Vec<String>,
     pub resolved_at: Option<chrono::DateTime<chrono::Utc>>,
     pub targets: Vec<RemarkTarget>,
 }
@@ -32,6 +35,7 @@ pub struct RemarkRow {
     pub body: String,
     pub kind: String,
     pub is_private: bool,
+    pub user_ids_can_read: Vec<String>,
     pub resolved_at: Option<chrono::DateTime<chrono::Utc>>,
     pub targets_json: serde_json::Value,
 }
@@ -45,6 +49,7 @@ impl From<RemarkRow> for Remark {
             body: r.body,
             kind: r.kind,
             is_private: r.is_private,
+            user_ids_can_read: r.user_ids_can_read,
             resolved_at: r.resolved_at,
             targets,
         }
@@ -56,6 +61,8 @@ pub struct UpsertRemark {
     pub body: String,
     pub kind: Option<String>,
     pub is_private: Option<bool>,
+    #[serde(default)]
+    pub user_ids_can_read: Vec<String>,
     pub targets: Vec<RemarkTarget>,
     pub resolved_at: Option<chrono::DateTime<chrono::Utc>>,
 }
@@ -88,6 +95,7 @@ pub async fn upsert(
             &body.body,
             kind,
             is_private,
+            &body.user_ids_can_read,
             body.resolved_at,
             &body.targets,
         )

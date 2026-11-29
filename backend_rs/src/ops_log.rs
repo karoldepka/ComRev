@@ -172,6 +172,7 @@ async fn replay_op(store: &Arc<dyn DataStore>, op: &PendingOp) -> anyhow::Result
                     str_or(p, "body", ""),
                     str_or(p, "kind", "note"),
                     p["is_private"].as_bool().unwrap_or(false),
+                    &string_array(p, "user_ids_can_read")?,
                     resolved_at,
                     &targets,
                 )
