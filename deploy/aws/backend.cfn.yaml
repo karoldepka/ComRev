@@ -1,28 +1,28 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Description: >-
-  Structable Rust backend on ECS Fargate. One task serves REST (:3001) and gRPC-Web (:3002);
-  an ALB routes /structable.Sync/* to gRPC-Web and everything else to REST.
-  CloudFront in front gives an HTTPS URL without needing a domain.
+  Structable Rust backend on a single free-tier EC2 instance (Docker). The container serves
+  REST (:3001) and gRPC-Web (:3002); CloudFront in front gives an HTTPS URL without a domain
+  and routes /structable.Sync/* to gRPC-Web, everything else to REST.
 
 Parameters:
   ImageUri:
     Type: String
     Description: ECR image URI (with tag) of the backend.
-  DatabasesSecretArn:
+  InstanceType:
     Type: String
-    Description: Secrets Manager secret holding the full text of databases.secrets.toml.
+    Description: A free-tier-eligible x86_64 type for this account (deploy.sh picks it).
+  DatabasesSecretsParameter:
+    Type: String
+    Description: SSM Parameter Store SecureString name holding the full text of databases.secrets.toml.
   CloudFrontPrefixList:
     Type: String
     Description: Id of the com.amazonaws.global.cloudfront.origin-facing managed prefix list in this region.
-  Cpu:
-    Type: String
-    Default: "512"
-  Memory:
-    Type: String
-    Default: "1024"
+  AmiId:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
 
 Resources:
-  # ── Network: own VPC, two public subnets (no NAT cost) ──────────────────────
+  # ── Network: own VPC, one public subnet (no NAT, no load balancer) ──────────
   Vpc:
     Type: AWS::EC2::VPC
     Properties:
@@ -45,107 +45,113 @@ Resources:
       RouteTableId: !Ref PublicRouteTable
       DestinationCidrBlock: 0.0.0.0/0
       GatewayId: !Ref InternetGateway
-  SubnetA:
+  Subnet:
     Type: AWS::EC2::Subnet
     Properties:
       VpcId: !Ref Vpc
       CidrBlock: 10.40.0.0/24
       AvailabilityZone: !Select [0, !GetAZs ""]
       MapPublicIpOnLaunch: true
-  SubnetB:
-    Type: AWS::EC2::Subnet
-    Properties:
-      VpcId: !Ref Vpc
-      CidrBlock: 10.40.1.0/24
-      AvailabilityZone: !Select [1, !GetAZs ""]
-      MapPublicIpOnLaunch: true
-  SubnetARoutes:
+  SubnetRoutes:
     Type: AWS::EC2::SubnetRouteTableAssociation
-    Properties: { SubnetId: !Ref SubnetA, RouteTableId: !Ref PublicRouteTable }
-  SubnetBRoutes:
-    Type: AWS::EC2::SubnetRouteTableAssociation
-    Properties: { SubnetId: !Ref SubnetB, RouteTableId: !Ref PublicRouteTable }
-
-  AlbSecurityGroup:
+    Properties: { SubnetId: !Ref Subnet, RouteTableId: !Ref PublicRouteTable }
+  InstanceSecurityGroup:
     Type: AWS::EC2::SecurityGroup
     Properties:
-      GroupDescription: ALB - HTTP from CloudFront only
+      GroupDescription: Backend - REST and gRPC-Web from CloudFront only (no SSH; use SSM)
       VpcId: !Ref Vpc
       SecurityGroupIngress:
-        - IpProtocol: tcp
-          FromPort: 80
-          ToPort: 80
-          SourcePrefixListId: !Ref CloudFrontPrefixList
-  TaskSecurityGroup:
-    Type: AWS::EC2::SecurityGroup
-    Properties:
-      GroupDescription: Backend task - REST and gRPC-Web from the ALB only
-      VpcId: !Ref Vpc
-      SecurityGroupIngress:
-        - { IpProtocol: tcp, FromPort: 3001, ToPort: 3002, SourceSecurityGroupId: !Ref AlbSecurityGroup }
+        - { IpProtocol: tcp, FromPort: 3001, ToPort: 3002, SourcePrefixListId: !Ref CloudFrontPrefixList }
 
-  # ── Load balancer ───────────────────────────────────────────────────────────
-  Alb:
-    Type: AWS::ElasticLoadBalancingV2::LoadBalancer
+  # ── Instance ────────────────────────────────────────────────────────────────
+  LogGroup:
+    Type: AWS::Logs::LogGroup
     Properties:
-      Scheme: internet-facing
-      Subnets: [!Ref SubnetA, !Ref SubnetB]
-      SecurityGroups: [!Ref AlbSecurityGroup]
-      LoadBalancerAttributes:
-        # Long-lived Subscribe streams.
-        - { Key: idle_timeout.timeout_seconds, Value: "3600" }
-  RestTargetGroup:
-    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+      LogGroupName: !Sub /ec2/${AWS::StackName}
+      RetentionInDays: 14
+  InstanceRole:
+    Type: AWS::IAM::Role
     Properties:
-      VpcId: !Ref Vpc
-      TargetType: ip
-      Protocol: HTTP
-      Port: 3001
-      HealthCheckPath: /health
-      TargetGroupAttributes:
-        - { Key: deregistration_delay.timeout_seconds, Value: "15" }
-  GrpcWebTargetGroup:
-    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - { Effect: Allow, Principal: { Service: ec2.amazonaws.com }, Action: sts:AssumeRole }
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore # deploys via SSM Run Command
+        - arn:aws:iam::aws:policy/AmazonEC2ContainerRegistryReadOnly
+      Policies:
+        - PolicyName: backend-runtime
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: ssm:GetParameter
+                Resource: !Sub arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${DatabasesSecretsParameter}
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !GetAtt LogGroup.Arn
+  InstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties: { Roles: [!Ref InstanceRole] }
+  Instance:
+    Type: AWS::EC2::Instance
+    DependsOn: PublicRoute
     Properties:
-      VpcId: !Ref Vpc
-      TargetType: ip
-      Protocol: HTTP
-      Port: 3002
-      # tonic answers a plain GET with a gRPC error status; any HTTP reply means it is up.
-      HealthCheckPath: /
-      Matcher: { HttpCode: "200-499" }
-      TargetGroupAttributes:
-        - { Key: deregistration_delay.timeout_seconds, Value: "15" }
-  Listener:
-    Type: AWS::ElasticLoadBalancingV2::Listener
-    Properties:
-      LoadBalancerArn: !Ref Alb
-      Port: 80
-      Protocol: HTTP
-      DefaultActions:
-        - { Type: forward, TargetGroupArn: !Ref RestTargetGroup }
-  GrpcWebRule:
-    Type: AWS::ElasticLoadBalancingV2::ListenerRule
-    Properties:
-      ListenerArn: !Ref Listener
-      Priority: 20
-      Conditions:
-        - { Field: path-pattern, Values: ["/structable.Sync/*"] }
-      Actions:
-        - { Type: forward, TargetGroupArn: !Ref GrpcWebTargetGroup }
-  # The destructive maintenance endpoints have no auth; never expose them publicly.
-  BlockNukeRule:
-    Type: AWS::ElasticLoadBalancingV2::ListenerRule
-    Properties:
-      ListenerArn: !Ref Listener
-      Priority: 10
-      Conditions:
-        - { Field: path-pattern, Values: ["/NUKE*"] }
-      Actions:
-        - Type: fixed-response
-          FixedResponseConfig: { StatusCode: "403", ContentType: text/plain, MessageBody: forbidden }
+      ImageId: !Ref AmiId
+      InstanceType: !Ref InstanceType
+      IamInstanceProfile: !Ref InstanceProfile
+      SubnetId: !Ref Subnet
+      SecurityGroupIds: [!Ref InstanceSecurityGroup]
+      MetadataOptions: { HttpTokens: required }
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs: { VolumeSize: 20, VolumeType: gp3, DeleteOnTermination: true } # free tier: 30 GB
+      Tags: [{ Key: Name, Value: !Ref AWS::StackName }]
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          set -euxo pipefail
+          # 1 GB RAM instances: add swap so the backend survives load spikes.
+          if [ ! -f /swapfile ]; then
+            dd if=/dev/zero of=/swapfile bs=1M count=2048 && chmod 600 /swapfile
+            mkswap /swapfile && swapon /swapfile && echo '/swapfile none swap sw 0 0' >> /etc/fstab
+          fi
+          dnf install -y docker
+          systemctl enable --now docker
+          cat > /usr/local/bin/structable-run <<'SCRIPT'
+          #!/bin/bash
+          # Usage: structable-run <image-uri> — pull the image and (re)start the backend container.
+          set -euo pipefail
+          image="$1"
+          aws ecr get-login-password --region ${AWS::Region} | docker login --username AWS --password-stdin "${!image%%/*}"
+          docker pull "$image"
+          secrets="$(aws ssm get-parameter --region ${AWS::Region} --name '${DatabasesSecretsParameter}' --with-decryption --query Parameter.Value --output text)"
+          docker rm -f backend 2>/dev/null || true
+          docker run -d --name backend --restart unless-stopped \
+            -p 3001:3001 -p 3002:3002 \
+            --log-driver awslogs --log-opt awslogs-region=${AWS::Region} --log-opt awslogs-group=${LogGroup} \
+            -e DATABASES_SECRETS_TOML_CONTENT="$secrets" \
+            "$image"
+          docker image prune -af
+          SCRIPT
+          chmod 755 /usr/local/bin/structable-run
+          /usr/local/bin/structable-run '${ImageUri}'
 
   # ── HTTPS edge ──────────────────────────────────────────────────────────────
+  # The destructive maintenance endpoints have no auth; never expose them publicly.
+  BlockNukeFunction:
+    Type: AWS::CloudFront::Function
+    Properties:
+      Name: !Sub ${AWS::StackName}-block-nuke
+      AutoPublish: true
+      FunctionConfig: { Comment: Reject /NUKE* endpoints, Runtime: cloudfront-js-2.0 }
+      FunctionCode: |
+        function handler(event) {
+          if (event.request.uri.startsWith('/NUKE')) {
+            return { statusCode: 403, statusDescription: 'Forbidden' };
+          }
+          return event.request;
+        }
   Distribution:
     Type: AWS::CloudFront::Distribution
     Properties:
@@ -154,94 +160,37 @@ Resources:
         Comment: !Ref AWS::StackName
         PriceClass: PriceClass_100
         Origins:
-          - Id: alb
-            DomainName: !GetAtt Alb.DNSName
-            CustomOriginConfig:
-              OriginProtocolPolicy: http-only
-              OriginReadTimeout: 60
-              OriginKeepaliveTimeout: 60
+          - Id: rest
+            DomainName: !GetAtt Instance.PublicDnsName
+            CustomOriginConfig: { OriginProtocolPolicy: http-only, HTTPPort: 3001, OriginReadTimeout: 60 }
+          - Id: grpc-web
+            DomainName: !GetAtt Instance.PublicDnsName
+            CustomOriginConfig: { OriginProtocolPolicy: http-only, HTTPPort: 3002, OriginReadTimeout: 60 }
         DefaultCacheBehavior:
-          TargetOriginId: alb
+          TargetOriginId: rest
           ViewerProtocolPolicy: redirect-to-https
           AllowedMethods: [GET, HEAD, OPTIONS, PUT, PATCH, POST, DELETE]
           CachedMethods: [GET, HEAD]
           Compress: false
           CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad # Managed-CachingDisabled
           OriginRequestPolicyId: 216adef6-5c7f-47e4-b989-5492eafa07d3 # Managed-AllViewer
-
-  # ── ECS ─────────────────────────────────────────────────────────────────────
-  Cluster:
-    Type: AWS::ECS::Cluster
-  LogGroup:
-    Type: AWS::Logs::LogGroup
-    Properties:
-      LogGroupName: !Sub /ecs/${AWS::StackName}
-      RetentionInDays: 30
-  ExecutionRole:
-    Type: AWS::IAM::Role
-    Properties:
-      AssumeRolePolicyDocument:
-        Version: "2012-10-17"
-        Statement:
-          - { Effect: Allow, Principal: { Service: ecs-tasks.amazonaws.com }, Action: sts:AssumeRole }
-      ManagedPolicyArns:
-        - arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy
-      Policies:
-        - PolicyName: read-databases-secret
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
-              - { Effect: Allow, Action: secretsmanager:GetSecretValue, Resource: !Ref DatabasesSecretArn }
-  TaskDefinition:
-    Type: AWS::ECS::TaskDefinition
-    Properties:
-      Family: !Ref AWS::StackName
-      RequiresCompatibilities: [FARGATE]
-      NetworkMode: awsvpc
-      Cpu: !Ref Cpu
-      Memory: !Ref Memory
-      ExecutionRoleArn: !GetAtt ExecutionRole.Arn
-      RuntimePlatform: { CpuArchitecture: X86_64, OperatingSystemFamily: LINUX }
-      ContainerDefinitions:
-        - Name: backend
-          Image: !Ref ImageUri
-          Essential: true
-          PortMappings:
-            - { ContainerPort: 3001, Protocol: tcp }
-            - { ContainerPort: 3002, Protocol: tcp }
-          Secrets:
-            - { Name: DATABASES_SECRETS_TOML_CONTENT, ValueFrom: !Ref DatabasesSecretArn }
-          LogConfiguration:
-            LogDriver: awslogs
-            Options:
-              awslogs-group: !Ref LogGroup
-              awslogs-region: !Ref AWS::Region
-              awslogs-stream-prefix: backend
-  Service:
-    Type: AWS::ECS::Service
-    DependsOn: [Listener, GrpcWebRule]
-    Properties:
-      Cluster: !Ref Cluster
-      LaunchType: FARGATE
-      TaskDefinition: !Ref TaskDefinition
-      # Exactly one instance: startup runs ops-log crash recovery and schema evolution.
-      DesiredCount: 1
-      DeploymentConfiguration: { MinimumHealthyPercent: 0, MaximumPercent: 100 }
-      HealthCheckGracePeriodSeconds: 120
-      NetworkConfiguration:
-        AwsvpcConfiguration:
-          AssignPublicIp: ENABLED
-          Subnets: [!Ref SubnetA, !Ref SubnetB]
-          SecurityGroups: [!Ref TaskSecurityGroup]
-      LoadBalancers:
-        - { ContainerName: backend, ContainerPort: 3001, TargetGroupArn: !Ref RestTargetGroup }
-        - { ContainerName: backend, ContainerPort: 3002, TargetGroupArn: !Ref GrpcWebTargetGroup }
+          FunctionAssociations:
+            - { EventType: viewer-request, FunctionARN: !GetAtt BlockNukeFunction.FunctionMetadata.FunctionARN }
+        CacheBehaviors:
+          - PathPattern: /structable.Sync/*
+            TargetOriginId: grpc-web
+            ViewerProtocolPolicy: https-only
+            AllowedMethods: [GET, HEAD, OPTIONS, PUT, PATCH, POST, DELETE]
+            CachedMethods: [GET, HEAD]
+            Compress: false
+            CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad
+            OriginRequestPolicyId: 216adef6-5c7f-47e4-b989-5492eafa07d3
 
 Outputs:
   BackendUrl:
     Description: Use for both NEXT_PUBLIC_API_URL and NEXT_PUBLIC_GRPC_URL.
     Value: !Sub https://${Distribution.DomainName}
-  AlbUrl:
-    Value: !Sub http://${Alb.DNSName}
+  InstanceId:
+    Value: !Ref Instance
   LogGroup:
     Value: !Ref LogGroup
