@@ -1,0 +1,39 @@
+# Backend + Caddy (automatic HTTPS) on any Linux VPS (Oracle Always Free ARM, Hetzner, …).
+# Only Caddy publishes ports; the backend's REST/gRPC-Web ports stay on the internal network.
+name: structable
+
+services:
+  backend:
+    build:
+      context: ../..
+      dockerfile: deploy/backend.Dockerfile
+    image: structable-backend:latest
+    restart: unless-stopped
+    environment:
+      # Full text of databases.secrets.toml, passed through from the deploying shell.
+      - DATABASES_SECRETS_TOML_CONTENT
+    logging:
+      driver: json-file
+      options: { max-size: 10m, max-file: "5" }
+
+  caddy:
+    image: caddy:2.10
+    restart: unless-stopped
+    depends_on: [backend]
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      - DOMAIN
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data # certificates: keep across deploys (Let's Encrypt rate limits)
+      - caddy_config:/config
+    logging:
+      driver: json-file
+      options: { max-size: 10m, max-file: "3" }
+
+volumes:
+  caddy_data:
+  caddy_config:

@@ -1,5 +1,5 @@
 # Rust backend (REST :3001 + gRPC/gRPC-Web :3002). Build context = repo root:
-#   docker build -f deploy/aws/backend.Dockerfile .
+#   docker build -f deploy/backend.Dockerfile .
 FROM rust:1.95-bookworm AS build
 WORKDIR /src
 COPY proto proto

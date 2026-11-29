@@ -39,7 +39,7 @@ aws ecr describe-repositories --region "$region" --repository-names "$stack_name
 aws ecr put-lifecycle-policy --region "$region" --repository-name "$stack_name" --lifecycle-policy-text \
   '{"rules":[{"rulePriority":1,"description":"keep 2 newest","selection":{"tagStatus":"any","countType":"imageCountMoreThan","countNumber":2},"action":{"type":"expire"}}]}' >/dev/null
 aws ecr get-login-password --region "$region" | docker login --username AWS --password-stdin "$registry"
-docker build --platform linux/amd64 -f "$repo_root/deploy/aws/backend.Dockerfile" -t "$image_uri" "$repo_root"
+docker build --platform linux/amd64 -f "$repo_root/deploy/backend.Dockerfile" -t "$image_uri" "$repo_root"
 docker push "$image_uri"
 
 aws ssm put-parameter --region "$region" --name "$secrets_parameter" --type SecureString --overwrite \
