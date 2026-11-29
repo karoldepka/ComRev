@@ -3,6 +3,17 @@
 # Run as the default sudo user; deploy.sh pipes it over SSH on every deploy.
 set -euo pipefail
 
+# Small VMs (Oracle's free E2.1.Micro has 1 GB): add swap so Docker + backend + Caddy fit.
+mem_kib="$(awk '/MemTotal/ {print $2}' /proc/meminfo)"
+if (( mem_kib < 2000000 )) && [[ ! -f /swapfile ]]; then
+  sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile
+  sudo mkswap /swapfile >/dev/null && sudo swapon /swapfile
+  echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab >/dev/null
+fi
+
+# Ubuntu Minimal images lack curl.
+command -v curl >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q curl ca-certificates; }
+
 if ! command -v docker >/dev/null; then
   curl -fsSL https://get.docker.com | sudo sh
   sudo usermod -aG docker "$USER"

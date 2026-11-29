@@ -22,6 +22,14 @@ The image is built on the server, natively for its CPU (ARM on Oracle), so there
    free-tier accounts. Upgrading the account to Pay-As-You-Go keeps Always Free resources at $0
    and stops the reclaim.
 
+If A1 is out of capacity everywhere, **VM.Standard.E2.1.Micro** (AMD, 1 GB RAM, also Always Free;
+under *Specialty and previous generation*) works too. It's too small to compile Rust, so `deploy.sh`
+builds the x86 image on your machine and streams it over SSH (automatic when the architectures
+match), and `setup-host.sh` adds 2 GB of swap.
+
+If the console's "assign public IPv4" toggle is disabled, assign one after creation: Instance →
+Networking → primary VNIC → IP administration → ⋯ → Edit → Ephemeral public IP.
+
 ## Deploy (and every redeploy)
 
 ```bash
