@@ -622,5 +622,25 @@ pub const POSTGRES_SCHEMA: &[&str] = &[
       END LOOP;
     END $$;
     "#,
+    // Text custom-column indexes on the full value reject long cells ("index row requires N
+    // bytes"); rebuild them on a 256-char prefix, matching pg.rs text_sort_key().
+    r#"
+    DO $$
+    DECLARE
+      ix RECORD;
+    BEGIN
+      FOR ix IN
+        SELECT schemaname, indexname, indexdef FROM pg_indexes
+        WHERE schemaname = current_schema()
+          AND indexname LIKE 'idx_cv_%'
+          AND indexdef ~ 'USING btree \(\((.*)\)\)$'
+          AND indexdef !~ '::(numeric|timestamp)'
+          AND indexdef !~ '(left\(|DESC|ASC)'
+      LOOP
+        EXECUTE format('DROP INDEX %I.%I', ix.schemaname, ix.indexname);
+        EXECUTE regexp_replace(ix.indexdef, 'USING btree \(\((.*)\)\)$', 'USING btree ((left(\1, 256)))');
+      END LOOP;
+    END $$;
+    "#,
 ];
 // Builtin column seeding has moved to seed::upload_to_structable, which uses the DataStore trait.

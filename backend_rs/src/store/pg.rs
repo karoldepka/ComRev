@@ -1583,7 +1583,7 @@ impl DataStore for PgStore {
             ("", "")
         };
         let cast_expr = if cast.is_empty() {
-            jsonb_expr.clone()
+            text_sort_key(&jsonb_expr)
         } else {
             format!("({jsonb_expr}){cast}")
         };
@@ -2342,6 +2342,15 @@ fn push_filter_conditions<'q>(
 
 /// Build the JSONB expression for a column index, using source_path when available.
 /// User-created columns default to their stable column id, not the renameable name/title.
+/// Text columns sort (and are B-tree indexed) by a prefix: an index entry caps at ~2.7 KB, so a
+/// long cell value (a script, pasted notes) would otherwise make every write to it fail.
+/// Must match the `left(…, 256)` in the pg_schema migration of older indexes.
+const TEXT_SORT_PREFIX_CHARS: usize = 256;
+
+fn text_sort_key(expr: &str) -> String {
+    format!("left({expr}, {TEXT_SORT_PREFIX_CHARS})")
+}
+
 fn build_index_expr(id: &str, input: &crate::custom_column::CustomColumnInput) -> String {
     let path = input.source_path.as_deref().unwrap_or(&[]);
     if path.len() >= 2 {
@@ -2567,7 +2576,7 @@ fn col_to_sort_expr(col: &str, col_type: Option<&str>) -> Option<String> {
         _ => "",
     };
     Some(if cast.is_empty() {
-        base
+        text_sort_key(&base)
     } else {
         format!("({base}){cast}")
     })
@@ -2813,7 +2822,7 @@ mod tests {
     fn sort_expr_custom_no_type() {
         assert_eq!(
             col_to_sort_expr("name", None),
-            Some("custom_vals->>'name'".into())
+            Some("left(custom_vals->>'name', 256)".into())
         );
     }
 
@@ -2888,7 +2897,7 @@ mod tests {
     fn sort_single_column_asc() {
         assert_eq!(
             validated_sort(Some("name:asc")),
-            "custom_vals->>'name' ASC NULLS LAST"
+            "left(custom_vals->>'name', 256) ASC NULLS LAST"
         );
     }
 
@@ -2905,7 +2914,7 @@ mod tests {
         let result = validated_sort(Some("stars:desc:integer,name:asc"));
         assert_eq!(
             result,
-            "(custom_vals->>'stars')::numeric DESC NULLS LAST, custom_vals->>'name' ASC NULLS LAST"
+            "(custom_vals->>'stars')::numeric DESC NULLS LAST, left(custom_vals->>'name', 256) ASC NULLS LAST"
         );
     }
 
@@ -2913,7 +2922,7 @@ mod tests {
     fn sort_skips_invalid_columns() {
         // A column name with SQL-injection chars is silently dropped; valid ones survive.
         let result = validated_sort(Some("'; DROP TABLE:asc,name:asc"));
-        assert_eq!(result, "custom_vals->>'name' ASC NULLS LAST");
+        assert_eq!(result, "left(custom_vals->>'name', 256) ASC NULLS LAST");
     }
 
     #[test]
