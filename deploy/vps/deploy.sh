@@ -22,10 +22,29 @@ fi
 
 remote() { ssh "${ssh_options[@]}" "$host" "$@"; }
 
-echo "→ host setup on $host"
+# Per-phase timing: `phase "name"` ends the previous phase (printing its duration) and starts the next.
+deploy_start=$SECONDS phase_start=$SECONDS phase_name=""
+phase() {
+  [[ -n "$phase_name" ]] && echo "  ✓ $phase_name: $((SECONDS - phase_start))s"
+  phase_name="$1" phase_start=$SECONDS
+  [[ -n "$1" ]] && echo "→ $1"
+  return 0
+}
+finish() {
+  local status=$?
+  if (( status != 0 )) && [[ -n "$phase_name" ]]; then
+    echo "  ✗ $phase_name: failed after $((SECONDS - phase_start))s" >&2
+    phase_name=""
+  fi
+  phase ""
+  echo "⏱ total: $((SECONDS - deploy_start))s"
+}
+trap finish EXIT
+
+phase "host setup on $host"
 remote 'bash -s' < "$repo_root/deploy/vps/setup-host.sh"
 
-echo "→ uploading sources"
+phase "uploading sources"
 tar -C "$repo_root" --exclude='*/target' -czf - \
     proto structable_logger sync_core deploy \
     backend_rs/Cargo.toml backend_rs/Cargo.lock backend_rs/build.rs backend_rs/src backend_rs/databases.toml \
@@ -40,24 +59,27 @@ docker_arch() { case "$1" in x86_64|amd64) echo amd64 ;; aarch64|arm64) echo arm
 server_arch="$(docker_arch "$(remote uname -m)")"
 local_arch="$(docker_arch "$(docker version --format '{{.Server.Arch}}' 2>/dev/null || uname -m)")"
 if [[ "$server_arch" == "$local_arch" ]]; then
-  echo "→ building image locally ($local_arch) and streaming it to the server"
+  phase "building image locally ($local_arch)"
   docker build --platform "linux/$local_arch" -f "$repo_root/deploy/backend.Dockerfile" -t structable-backend:latest "$repo_root"
+  phase "streaming image to the server"
   docker save structable-backend:latest | gzip -1 | remote "gunzip | sg docker -c 'docker load'"
   build_flag="--no-build"
 else
-  echo "→ server is $server_arch, this machine $local_arch: building on the server (first build: several minutes)"
+  echo "  server is $server_arch, this machine $local_arch: building on the server (first build: several minutes)"
   build_flag="--build"
 fi
 
-echo "→ starting"
+phase "starting containers"
 # `sg docker` picks up the docker group on the very first run, before a re-login.
 remote "cd $remote_dir/src/deploy/vps && sg docker -c '
   export DOMAIN=$DOMAIN
   export DATABASES_SECRETS_TOML_CONTENT=\"\$(cat $remote_dir/databases.secrets.toml)\"
   docker compose up -d $build_flag --remove-orphans && docker image prune -f >/dev/null'"
 
-echo "→ waiting for https://$DOMAIN/health (startup replays pending ops; can take minutes)"
-for _ in $(seq 180); do
+# Startup replays pending ops before serving (~1 s per op from a far region), so allow a long wait.
+health_wait_min="${HEALTH_WAIT_MIN:-60}"
+phase "waiting for https://$DOMAIN/health (up to ${health_wait_min} min)"
+for _ in $(seq $((health_wait_min * 12))); do
   if curl -fsS --max-time 5 "https://$DOMAIN/health" >/dev/null 2>&1; then
     echo "Backend URL (NEXT_PUBLIC_API_URL and NEXT_PUBLIC_GRPC_URL): https://$DOMAIN"
     echo "Logs: ssh $host 'cd $remote_dir/src/deploy/vps && docker compose logs -f backend'"
@@ -65,5 +87,5 @@ for _ in $(seq 180); do
   fi
   sleep 5
 done
-echo "backend not healthy after 15 min; check: ssh $host 'cd $remote_dir/src/deploy/vps && docker compose logs --tail 100 backend'" >&2
+echo "backend not healthy after ${health_wait_min} min; check: ssh $host 'cd $remote_dir/src/deploy/vps && docker compose logs --tail 100 backend'" >&2
 exit 1
