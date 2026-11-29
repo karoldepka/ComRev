@@ -1082,6 +1082,8 @@ impl DataStore for MultiStore {
     ) -> Result<()> {
         let op_id = nanoid::nanoid!();
         let payload = serde_json::json!({"table_id": table_id, "row_id": row_id, "col_id": col_id, "value": value});
+        // Same rule as fan_out!: a replayed write already owns its logged op.
+        let log_op = !crate::ops_log::is_replaying();
         let results = join_all(self.stores.iter().enumerate().map(|(i, s)| {
             let op_id = op_id.clone();
             let payload = payload.clone();
@@ -1089,13 +1091,17 @@ impl DataStore for MultiStore {
             let name = self.names.get(i).cloned().unwrap_or_else(|| i.to_string());
             async move {
                 let t0 = Instant::now();
-                s.begin_ops_log(&op_id, "row.patch", payload, None).await;
+                if log_op {
+                    s.begin_ops_log(&op_id, "row.patch", payload, None).await;
+                }
                 let result = s.patch_row_value(table_id, row_id, col_id, value).await;
                 let ms = t0.elapsed().as_millis();
                 match &result {
                     Ok(_) => {
                         tracing::info!("store[{name}] patch_row_value write OK in {ms}ms");
-                        s.mark_op_applied(&op_id).await;
+                        if log_op {
+                            s.mark_op_applied(&op_id).await;
+                        }
                     }
                     Err(e) => {
                         tracing::warn!("store[{name}] patch_row_value write FAILED in {ms}ms: {e}")
@@ -1855,6 +1861,19 @@ mod tests {
             .unwrap();
         assert!(p.was_called("patch_row_value"));
         assert!(s.was_called("patch_row_value"));
+    }
+
+    #[tokio::test]
+    async fn replayed_patch_row_value_is_not_logged_again() {
+        // A failing replay that logged a fresh op would add one pending op per restart.
+        let s0 = MockStore::new("store-0", false);
+        let store = MultiStore::new(vec![s0.clone()], None);
+        crate::ops_log::as_replay(store.patch_row_value("_test_", "row-1", "stars", serde_json::json!(1)))
+            .await
+            .unwrap();
+        assert!(s0.was_called("patch_row_value"));
+        assert!(!s0.was_called("begin_ops_log"), "replay must not log a new op");
+        assert!(!s0.was_called("mark_op_applied"), "replay marks the original op, not a new one");
     }
 
     #[tokio::test]

@@ -91,6 +91,12 @@ pub fn is_replaying() -> bool {
     REPLAYING.try_with(|replaying| *replaying).unwrap_or(false)
 }
 
+/// Run `future` as crash-recovery replay does (tests of the no-relog rule).
+#[cfg(test)]
+pub async fn as_replay<F: std::future::Future>(future: F) -> F::Output {
+    REPLAYING.scope(true, future).await
+}
+
 /// On startup: replay any ops that have applied_at = NULL (i.e. logged before a previous crash).
 /// All store write methods are idempotent so replaying is always safe.
 /// Blocks until all pending ops are replayed; the server must not serve reads until this returns.
