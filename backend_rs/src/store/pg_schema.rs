@@ -601,10 +601,10 @@ pub const POSTGRES_SCHEMA: &[&str] = &[
     DECLARE
       tbl TEXT;
     BEGIN
-      FOR tbl IN
-        SELECT unnest(ARRAY['remarks','custom_columns','cell_flags','hidden_rows','hidden_columns','tables','row_classes','files'])
-        UNION ALL
-        SELECT 't_' || id FROM tables
+      -- Materialize the names first: altering `tables` while a loop cursor reads it fails.
+      FOREACH tbl IN ARRAY
+        ARRAY['remarks','custom_columns','cell_flags','hidden_rows','hidden_columns','tables','row_classes','files']
+        || COALESCE((SELECT array_agg('t_' || id) FROM tables), ARRAY[]::TEXT[])
       LOOP
         IF EXISTS (
           SELECT 1 FROM information_schema.tables
