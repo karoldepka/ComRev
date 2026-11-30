@@ -5,6 +5,18 @@ const VIEWPORT_PADDING_PX = 8;
 
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(value, max));
 
+/**
+ * Bottom of the usable window area: the visible viewport (excludes a phone's on-screen keyboard and browser bars),
+ * minus `--menu-bottom-inset` (bars fixed to the bottom of the page, e.g. the outliner toolbar).
+ */
+function usableViewportBottom(): number {
+  const visibleBottom = window.visualViewport
+    ? window.visualViewport.offsetTop + window.visualViewport.height
+    : window.innerHeight;
+  const inset = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--menu-bottom-inset')) || 0;
+  return Math.min(visibleBottom, window.innerHeight) - inset;
+}
+
 export type MenuAnchor = {
   /** Page coordinates of the menu's top-left corner. */
   top: number;
@@ -36,20 +48,25 @@ export function useClampedMenuPosition(anchor: MenuAnchor, align: 'start' | 'end
     // and it would widen again (past the edge) once moved left.
     element.style.left = '0px';
     element.style.top = '0px';
+    // A menu taller than the usable area scrolls inside it instead of running off the bottom.
+    const bottomLimit = usableViewportBottom() - VIEWPORT_PADDING_PX;
+    const maxHeight = Math.max(bottomLimit - VIEWPORT_PADDING_PX, 120);
+    element.style.maxHeight = `${maxHeight}px`;
+    element.style.overflowY = 'auto';
     const { width, height } = element.getBoundingClientRect();
     const viewportLeft = (align === 'end' ? anchor.left - width : anchor.left) - window.scrollX;
     let viewportTop = anchor.top - window.scrollY;
-    const fitsBelow = viewportTop + height <= window.innerHeight - VIEWPORT_PADDING_PX;
+    const fitsBelow = viewportTop + height <= bottomLimit;
     if (!fitsBelow && anchor.flipBottom !== undefined) {
       const flippedTop = anchor.flipBottom - window.scrollY - height;
       if (flippedTop >= VIEWPORT_PADDING_PX) viewportTop = flippedTop;
     }
-    const top = clamp(viewportTop, VIEWPORT_PADDING_PX, window.innerHeight - height - VIEWPORT_PADDING_PX) + window.scrollY;
+    const top = clamp(viewportTop, VIEWPORT_PADDING_PX, bottomLimit - height) + window.scrollY;
     const left = clamp(viewportLeft, VIEWPORT_PADDING_PX, window.innerWidth - width - VIEWPORT_PADDING_PX) + window.scrollX;
     // Also written directly: React skips style values equal to its last render, which would keep the measuring spot.
     element.style.top = `${top}px`;
     element.style.left = `${left}px`;
-    setStyle({ position: 'absolute', top, left, visibility: 'visible' });
+    setStyle({ position: 'absolute', top, left, maxHeight, overflowY: 'auto', visibility: 'visible' });
   }, [anchor.top, anchor.left, anchor.flipBottom, align]);
 
   return { ref, style };

@@ -2074,4 +2074,9 @@ tr.row-drop-after > td {
   body:has(.outliner-toolbar) {
     padding-bottom: calc(56px + env(safe-area-inset-bottom, 0px));
   }
+
+  /* Menus (useClampedMenuPosition) stay above the toolbar. */
+  html:has(.outliner-toolbar) {
+    --menu-bottom-inset: calc(56px + env(safe-area-inset-bottom, 0px));
+  }
 }
