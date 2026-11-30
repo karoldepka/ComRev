@@ -2233,3 +2233,30 @@ async fn integration_place_row_orders_top_level_with_one_key() {
     second.unwrap();
     assert_eq!(order().await, "c,b,a,d");
 }
+
+#[tokio::test]
+async fn integration_recycle_bin_lists_deleted_rows_and_restore_brings_them_back() {
+    let store = setup!();
+    let table_id = "recycle_bin";
+    store.create_table(table_id, "Bin", None, None, None).await.unwrap();
+    for row_id in ["keep", "gone"] {
+        store.create_row(table_id, row_id, Some(row_id), None).await.unwrap();
+    }
+    let ids = |deleted_only: bool| {
+        let store = store.clone();
+        async move {
+            let query = RowQuery { page: 1, per_page: 50, deleted_only, ..Default::default() };
+            let page = store.list_data_rows(table_id, &query).await.unwrap();
+            page.data.iter().map(|row| row["id"].as_str().unwrap().to_string()).collect::<Vec<_>>().join(",")
+        }
+    };
+    store.delete_row(table_id, "gone").await.unwrap();
+    assert_eq!(ids(false).await, "keep");
+    assert_eq!(ids(true).await, "gone", "the bin lists the deleted row");
+
+    store.restore_row(table_id, "gone").await.unwrap();
+    assert_eq!(ids(true).await, "", "restored rows leave the bin");
+    let mut live = ids(false).await.split(',').map(str::to_string).collect::<Vec<_>>();
+    live.sort();
+    assert_eq!(live, vec!["gone", "keep"]);
+}

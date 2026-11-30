@@ -2078,6 +2078,51 @@ tr.row-done .row-object-button {
   opacity: 0.6;
 }
 
+/* Recycle bin: deleted nodes with Restore. */
+.recycle-bin-list {
+  max-height: min(50vh, 24rem);
+  overflow-y: auto;
+  margin: 8px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.recycle-bin-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.recycle-bin-item {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.recycle-bin-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.recycle-bin-meta {
+  flex: none;
+  color: var(--text-muted);
+  font-size: 0.75rem;
+}
+
+.recycle-bin-restore {
+  flex: none;
+  padding: 2px 10px;
+}
+
 /* Node Properties dialog: label / value grid, grouped by section headings. */
 .properties-list {
   display: grid;

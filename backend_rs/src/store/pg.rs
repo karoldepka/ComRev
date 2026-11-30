@@ -2211,7 +2211,17 @@ impl DataStore for PgStore {
                 }
             }
 
-            let order = validated_sort_with_paths(params.sort.as_deref(), &col_types, &col_paths);
+            let order = if params.deleted_only && params.sort.is_none() {
+                "when_deleted DESC".to_string()
+            } else {
+                validated_sort_with_paths(params.sort.as_deref(), &col_types, &col_paths)
+            };
+            // Live rows, or (recycle bin) the deleted ones.
+            let visibility = if params.deleted_only {
+                "when_deleted IS NOT NULL"
+            } else {
+                "when_deleted IS NULL AND id NOT IN (SELECT row_id FROM hidden_rows)"
+            };
             // The total rides along as a window count, saving a separate COUNT round trip.
             let page_rows = {
                 let mut qb = QueryBuilder::new(format!(
@@ -2225,10 +2235,11 @@ impl DataStore for PgStore {
                        'user_ids_can_read', user_ids_can_read, \
                        'classes', COALESCE(classes, '[]'::jsonb),\
                        'position', position,\
-                       'parent_child', COALESCE(parent_child, '[]'::jsonb)\
+                       'parent_child', COALESCE(parent_child, '[]'::jsonb),\
+                       'when_deleted', when_deleted\
                      ) || (custom_vals - 'classes' - 'parent_child' - 'full_name')) AS row FROM {tname} WHERE ",
                 ));
-                qb.push("when_deleted IS NULL AND id NOT IN (SELECT row_id FROM hidden_rows)");
+                qb.push(visibility);
                 push_table_row_filters(&mut qb, params, &col_types);
                 // Stable tiebreak: equal keys (e.g. not-yet-positioned rows) keep creation order across pages.
                 // id compares bytewise so equal keys page identically in every store.
@@ -2242,7 +2253,7 @@ impl DataStore for PgStore {
                 // A page past the end has no rows to carry the count.
                 None if offset > 0 => {
                     let mut qb = QueryBuilder::new(format!("SELECT COUNT(*) FROM {tname} WHERE "));
-                    qb.push("when_deleted IS NULL AND id NOT IN (SELECT row_id FROM hidden_rows)");
+                    qb.push(visibility);
                     push_table_row_filters(&mut qb, params, &col_types);
                     qb.build_query_scalar().fetch_one(&self.pool).await?
                 }

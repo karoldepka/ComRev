@@ -32,3 +32,33 @@ export function nodesToDelete(rootIds: string[], rows: DataRow[]): string[] {
   }
   return order;
 }
+
+/** Every deleted row of the table (the recycle bin), newest deletion first. */
+export async function fetchDeletedRows(
+  fetchPage: (params: URLSearchParams) => Promise<{ data: DataRow[]; total: number }>,
+): Promise<DataRow[]> {
+  const rows: DataRow[] = [];
+  for (let page = 1; ; page++) {
+    const payload = await fetchPage(new URLSearchParams({ deleted: 'only', page: String(page), per_page: '200' }));
+    rows.push(...payload.data);
+    if (payload.data.length === 0 || rows.length >= payload.total) return rows;
+  }
+}
+
+/**
+ * What restoring `rootIds` brings back: the roots and the deleted nodes under them (deleting took the whole
+ * subtree, restoring returns it). Roots first.
+ */
+export function nodesToRestore(rootIds: string[], deletedRows: DataRow[]): string[] {
+  const deleted = new Map(deletedRows.map((row) => [rowId(row), row]));
+  const order: string[] = [];
+  const seen = new Set<string>();
+  const visit = (id: string) => {
+    if (seen.has(id) || !deleted.has(id)) return;
+    seen.add(id);
+    order.push(id);
+    childIdsOf(deleted.get(id)).forEach(visit);
+  };
+  rootIds.forEach(visit);
+  return order;
+}

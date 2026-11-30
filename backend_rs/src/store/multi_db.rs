@@ -314,6 +314,21 @@ fn report_missing(
     send_store_error(tx, method, &format!("{headline}, e.g. {}{rest}", sample.join(", ")));
 }
 
+/// The first store result that succeeds (in store order); every failure is logged.
+async fn first_success<T>(method: &str, futs: Vec<(usize, BoxFuture<'static, Result<T>>)>) -> Result<T> {
+    let mut last_error = None;
+    for (index, fut) in futs {
+        match fut.await {
+            Ok(value) => return Ok(value),
+            Err(e) => {
+                tracing::warn!("{method}: store #{index} failed: {e}");
+                last_error = Some(e);
+            }
+        }
+    }
+    Err(last_error.unwrap_or_else(|| anyhow::anyhow!("{method}: no stores")))
+}
+
 /// Rows per id lookup when confirming a divergence (the stores' page-size cap).
 const CONFIRM_LOOKUP_CHUNK: usize = 200;
 
@@ -1221,6 +1236,11 @@ impl DataStore for MultiStore {
                 )
             })
             .collect();
+        if params.deleted_only {
+            // Recycle bin: the first store that answers. No divergence check: deletion times differ per store, and
+            // a repair would copy "missing" deleted rows back as live ones.
+            return first_success("list_data_rows(deleted)", futs).await;
+        }
         let repair = Some((self.stores.clone(), self.names.clone(), table_id.to_string()));
         self.fan_first_paged("list_data_rows", timeout, futs, repair).await
     }

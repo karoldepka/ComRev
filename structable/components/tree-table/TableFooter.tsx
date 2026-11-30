@@ -2,7 +2,7 @@
 
 import React from 'react';
 import * as Popover from '@radix-ui/react-popover';
-import { SlidersHorizontal } from 'lucide-react';
+import { SlidersHorizontal, Trash2 } from 'lucide-react';
 import JobsIndicator from '../JobsIndicator';
 import type { useJobs } from '../../hooks/useJobs';
 import { MAX_CELL_LINES_OPTIONS } from './cellLines';
@@ -35,6 +35,7 @@ type Props = {
   jobActions: Jobs['actions'];
   doneFilter: DoneFilter;
   onDoneFilterChange: (filter: DoneFilter) => void;
+  onOpenRecycleBin: () => void;
 };
 
 /** All / Not done / Done: which nodes the tree shows. */
@@ -92,6 +93,9 @@ export default function TableFooter(props: Props) {
         <JobsIndicator jobs={props.jobs} actions={props.jobActions} />
       </span>
       <ViewSettings {...props} />
+      <button type="button" className="view-settings-button" aria-label="Recycle bin" title="Recycle bin: deleted nodes" onClick={props.onOpenRecycleBin}>
+        <Trash2 size={14} aria-hidden />
+      </button>
       {hiddenRowCount > 0 && (
         <span className="text-[0.81rem] text-app-muted md:ml-4">
           {hiddenRowCount} row{hiddenRowCount !== 1 ? 's' : ''} hidden

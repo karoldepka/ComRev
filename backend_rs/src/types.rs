@@ -25,6 +25,8 @@ pub struct PagedResponse {
 ///   `q=text`                — full-text search across indexed text columns
 #[derive(Debug, Default, Clone)]
 pub struct RowQuery {
+    /// The recycle bin (`deleted=only`): soft-deleted rows instead of live ones, newest deletion first.
+    pub deleted_only: bool,
     pub sort: Option<String>,
     pub page: u32,
     pub per_page: u32,
@@ -67,7 +69,7 @@ impl RowQuery {
     }
 
     pub fn from_map(map: &HashMap<String, String>) -> Self {
-        const KNOWN: &[&str] = &["sort", "page", "per_page", "q"];
+        const KNOWN: &[&str] = &["sort", "page", "per_page", "q", "deleted", "read_timeout_secs"];
 
         let mut min_map: HashMap<String, f64> = HashMap::new();
         let mut max_map: HashMap<String, f64> = HashMap::new();
@@ -155,6 +157,7 @@ impl RowQuery {
             .collect();
 
         RowQuery {
+            deleted_only: map.get("deleted").is_some_and(|v| matches!(v.as_str(), "only" | "1" | "true")),
             sort: map.get("sort").cloned(),
             page: map.get("page").and_then(|v| v.parse().ok()).unwrap_or(1),
             per_page: map

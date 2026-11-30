@@ -2,7 +2,7 @@
 
 import { useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { toast } from 'sonner';
-import { nodesToDelete } from '../../services/nodeDeletion';
+import { fetchDeletedRows, nodesToDelete, nodesToRestore } from '../../services/nodeDeletion';
 import { fetchAllRows } from '../../services/rowTree';
 import type { SyncClient } from '../../services/syncClient';
 import type { DataRow } from '../../types/table';
@@ -71,6 +71,32 @@ export function useNodeDeletion(deps: Deps) {
       });
   };
 
+  // ── Recycle bin ────────────────────────────────────────────────────────────
+  const [bin, setBin] = useState<{ rows: DataRow[] | null; error: string | null } | null>(null);
+
+  const openBin = () => {
+    const { api, tableId } = deps;
+    if (!api) return;
+    setBin({ rows: null, error: null });
+    fetchDeletedRows((params) => api.fetchDataRows(tableId, params))
+      .then((rows) => setBin((current) => (current ? { rows, error: null } : current)))
+      .catch((err: unknown) => {
+        logger.warn({ err, tableId }, 'recycle bin: could not load deleted rows');
+        setBin((current) => (current ? { rows: [], error: String(err instanceof Error ? err.message : err) } : current));
+      });
+  };
+
+  /** Restore nodes from the bin, with the deleted nodes under them. */
+  const restoreFromBin = (rootIds: string[]) => {
+    const deletedRows = bin?.rows ?? [];
+    const ids = nodesToRestore(rootIds, deletedRows);
+    const byId = new Map(deletedRows.map((row) => [String(row['id'] ?? ''), row]));
+    const rows = ids.map((rowId) => byId.get(rowId)).filter((row): row is DataRow => !!row)
+      .map((row) => ({ ...row, when_deleted: null }));
+    const titles = rootIds.map((rowId) => rowTitle(byId.get(rowId) ?? {}));
+    restore({ ids, rows, label: nodesLabel(titles) });
+  };
+
   const restore = (entry: UndoEntry) => {
     const { api, tableId } = deps;
     if (!api) return;
@@ -120,5 +146,16 @@ export function useNodeDeletion(deps: Deps) {
     });
   };
 
-  return { pending, requestDelete, confirm, cancel: () => setPending(null), undoLastDeletion, nodesLabel };
+  return {
+    pending,
+    requestDelete,
+    confirm,
+    cancel: () => setPending(null),
+    undoLastDeletion,
+    nodesLabel,
+    bin,
+    openBin,
+    closeBin: () => setBin(null),
+    restoreFromBin,
+  };
 }

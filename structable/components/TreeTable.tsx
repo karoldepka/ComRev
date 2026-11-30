@@ -90,6 +90,7 @@ import NodeBreadcrumb from './tree-table/NodeBreadcrumb';
 import AddNodeButton from './tree-table/AddNodeButton';
 import RowBulletButton from './tree-table/RowBulletButton';
 import TimerChip from './tree-table/TimerChip';
+import RecycleBinDialog from './tree-table/RecycleBinDialog';
 import { useNodeDeletion, type PendingDeletion } from './tree-table/useNodeDeletion';
 import { doneFilterPredicate, isDone, useNodeCompletion, type DoneFilter } from './tree-table/useNodeCompletion';
 import NodePropertiesDialog, { type NodeProperties } from './tree-table/NodePropertiesDialog';
@@ -3030,6 +3031,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
       </DragOverlay>
       </DndContext>
       <TableFooter
+        onOpenRecycleBin={deletion.openBin}
         doneFilter={doneFilter}
         onDoneFilterChange={setDoneFilter}
         total={total}
@@ -3205,6 +3207,14 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
           flagsCount={pendingDeleteCol.flags}
           onConfirm={confirmDeleteCustomColumn}
           onCancel={() => setPendingDeleteCol(null)}
+        />
+      )}
+      {deletion.bin && (
+        <RecycleBinDialog
+          deletedRows={deletion.bin.rows}
+          error={deletion.bin.error}
+          onRestore={deletion.restoreFromBin}
+          onClose={() => { deletion.closeBin(); focusTableCell(); }}
         />
       )}
       {deletion.pending && (
