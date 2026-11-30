@@ -80,15 +80,9 @@ import {
   isNumericColumn,
   isNumericCell,
 } from './tree-table/columns';
-import {
-  addNodeShortcut,
-  childRelation,
-  siblingRelation,
-  ROOT_RELATION,
-  ADD_CHILD_SHORTCUT_HINT,
-  type AddNodeShortcut,
-  type RowRelation,
-} from './tree-table/outliner';
+import { SHORTCUT_HINTS, type RowRelation } from './tree-table/outliner';
+import { useOutliner } from './tree-table/useOutliner';
+import OutlinerToolbar from './tree-table/OutlinerToolbar';
 import FileCell from './FileCell';
 import { actionsForClass, type ObjectAction } from '../services/objectActions';
 import { fileRefsOf, resumePendingUploads, subscribePendingFiles } from '../services/fileStore';
@@ -972,38 +966,6 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
     });
   };
 
-  const cursorTreeRow = () =>
-    cursorPos && cursorPos.row >= 0 && cursorPos.row < treeRows.length ? treeRows[cursorPos.row] : null;
-
-  /** Add a node inline (then edit its Full Name) or through the Add-row dialog. */
-  const addNode = (relation: RowRelation, viaDialog: boolean) => {
-    if (viaDialog) {
-      setAddRowRelation(relation);
-      setShowAddRowDialog(true);
-      return;
-    }
-    quickAddRow(relation);
-  };
-
-  /** Outliner shortcut on the selection; returns false when there is nothing to attach the node to. */
-  const addNodeAtCursor = ({ kind, viaDialog }: AddNodeShortcut): boolean => {
-    const treeRow = cursorTreeRow();
-    if (kind === 'sibling') {
-      addNode(treeRow ? siblingRelation(treeRow.rowId, treeRow.parentId) : ROOT_RELATION, viaDialog);
-      return true;
-    }
-    const relation = childRelation(selectedTreeRowIds());
-    if (relation.parentIds.length === 0) return false;
-    addNode(relation, viaDialog);
-    return true;
-  };
-
-  /** Same shortcuts while editing a cell: commit, then add relative to the edited row. */
-  const addNodeFromEditor = ({ kind, viaDialog }: AddNodeShortcut, rowIndex: number, rowId: string) => {
-    const parentId = treeRows[rowIndex]?.parentId;
-    addNode(kind === 'sibling' ? siblingRelation(rowId, parentId) : childRelation([rowId]), viaDialog);
-  };
-
   const cellTargetFromKey = (key: string): CellTarget | null => {
     const parts = key.split(':');
     if (parts[0] !== 'cell') return null;
@@ -1072,6 +1034,24 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
     }, 0);
   };
 
+  /** Sheet-style Tab: the neighbouring real column; false at the edges (Tab then moves focus out of the table). */
+  const stepCursorHorizontally = (delta: -1 | 1): boolean => {
+    if (!cursorPos) return false;
+    const target = cursorPos.col + delta;
+    if (target < 0 || target >= visibleLeafColumns.length) return false;
+    moveCursor(delta < 0 ? 'ArrowLeft' : 'ArrowRight', false);
+    return true;
+  };
+
+  /** Tab in the cell editor: commit, then select the neighbouring cell of the row (stays on the cell at the edges). */
+  const commitEditAndStep = (delta: -1 | 1) => {
+    if (!editingCell) return;
+    const { rowIndex, colId } = editingCell;
+    commitEdit();
+    const colIndex = visibleLeafColumns.findIndex((col) => col.id === colId);
+    selectKey(`cell:${rowIndex}:${visibleLeafColumns[colIndex + delta]?.id ?? colId}`, false);
+  };
+
   const closeCellMenu = () => {
     const returnFocusKey = cellMenu?.returnFocusKey;
     setCellMenu(null);
@@ -1088,12 +1068,11 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
       return;
     }
 
-    const addShortcut = addNodeShortcut(e);
-    if (addShortcut) {
-      // Tab with no row under the cursor keeps its usual focus-navigation meaning.
-      if (e.key === 'Tab' && !cursorTreeRow()) return;
-      e.preventDefault();
-      if (!addNodeAtCursor(addShortcut)) toast.info('Select one or more rows before adding a child.');
+    if (outliner.handleGridKey(e)) return;
+
+    // Sheet-style Tab / Shift+Tab: next / previous cell. At the edges Tab keeps moving focus out of the table.
+    if (e.key === 'Tab' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (stepCursorHorizontally(e.shiftKey ? -1 : 1)) e.preventDefault();
       return;
     }
 
@@ -1831,8 +1810,10 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
   /** Create a row locally + on the server, attached under `relation` (null = root, appended). */
   const insertRow = useCallback((payload: AddRowPayload, relation: RowRelation | null) => {
     if (!api) return;
+    // A top-level sibling carries a manual-order key so it lands right below its neighbour.
+    const newRowValues = { [FULL_NAME_COL_ID]: payload.title, ...(relation?.position ? { [POSITION_FIELD]: relation.position } : {}) };
     setRows((prev) => {
-      const childRow = { id: payload.id, [FULL_NAME_COL_ID]: payload.title, [PARENT_CHILD_FIELD_ID]: [] };
+      const childRow = { id: payload.id, ...newRowValues, [PARENT_CHILD_FIELD_ID]: [] };
       const insertAfterRow = (nextRows: DataRow[]) => {
         if (!relation?.afterSiblingId) return [...nextRows, childRow];
         const idx = nextRows.findIndex((row) => String(row['id'] ?? '') === relation.afterSiblingId);
@@ -1858,7 +1839,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
     setTotal((t) => t + 1);
     const titleSuffix = payload.title ? ` "${payload.title}"` : '';
     recordChange(relation?.parentIds.length ? `Add related row${titleSuffix}` : `Add row${titleSuffix}`);
-    api.createRow(tableId, payload.id, { full_name: payload.title });
+    api.createRow(tableId, payload.id, newRowValues);
     if (relation?.parentIds.length) {
       setCollapsedRowIds((prev) => {
         const next = new Set(prev);
@@ -1881,35 +1862,39 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
     insertRow(payload, addRowRelation);
     setAddRowRelation(null);
     setShowAddRowDialog(false);
+    wrapperRef.current?.focus();
   }, [addRowRelation, insertRow]);
 
-  // Outliner quick-add: create an untitled node and start editing its Full Name once it is in the tree.
-  const pendingEditRowIdRef = useRef<string | null>(null);
-  const quickAddRow = useCallback((relation: RowRelation) => {
-    const id = nanoid();
-    pendingEditRowIdRef.current = id;
-    insertRow({ id, title: '' }, relation);
-  }, [insertRow]);
-
-  useEffect(() => {
-    const rowId = pendingEditRowIdRef.current;
-    if (!rowId) return;
-    pendingEditRowIdRef.current = null;
-    const rowIndex = treeRows.findIndex((treeRow) => treeRow.rowId === rowId);
-    if (rowIndex < 0) {
-      logger.warn({ rowId }, '[outliner] new row is not visible in the tree (filtered or on another page)');
-      return;
-    }
-    const nameColIndex = visibleLeafColumns.findIndex((col) => col.id === FULL_NAME_COL_ID);
-    const colIndex = Math.max(nameColIndex, 0);
-    const colId = visibleLeafColumns[colIndex]?.id;
-    if (!colId) return;
-    setSelectedKeys([`cell:${rowIndex}:${colId}`]);
-    setCursorPos({ row: rowIndex, col: colIndex });
-    if (nameColIndex >= 0 && isCellEditable(FULL_NAME_COL_ID, rowId)) {
-      setEditingCell({ rowIndex, rowId, colId: FULL_NAME_COL_ID, value: '' });
-    }
-  }, [treeRows]); // eslint-disable-line react-hooks/exhaustive-deps
+  const outliner = useOutliner({
+    api,
+    tableId,
+    treeRows,
+    rows,
+    setRows,
+    recordChange,
+    expandRows: (rowIds) => setCollapsedRowIds((prev) => {
+      const next = new Set(prev);
+      rowIds.forEach((rowId) => next.delete(rowId));
+      return next;
+    }),
+    visibleLeafColumns,
+    cursorPos,
+    setCursorPos,
+    setSelectedKeys,
+    editingCell,
+    setEditingCell,
+    readEditorText: () => cellEditorRef.current?.textContent ?? null,
+    commitEdit,
+    focusGrid: () => wrapperRef.current?.focus(),
+    isCellEditable,
+    selectedTreeRowIds,
+    insertRow,
+    openAddRowDialog: (relation) => {
+      setAddRowRelation(relation);
+      setShowAddRowDialog(true);
+    },
+    moveRowBy,
+  });
 
   const handleFlagsChange = useCallback((toSet: Record<string, string>, toDelete: string[]) => {
     if (!api) return;
@@ -2478,12 +2463,10 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
                                 className="cell-editor"
                                 onBlur={commitEdit}
                                 onKeyDown={(e) => {
-                                  const addShortcut = addNodeShortcut(e);
-                                  if (addShortcut) {
+                                  if (outliner.handleEditorKey(e)) return;
+                                  if (e.key === 'Tab' && !e.ctrlKey && !e.metaKey && !e.altKey) {
                                     e.preventDefault();
-                                    commitEdit();
-                                    wrapperRef.current?.focus();
-                                    addNodeFromEditor(addShortcut, editingCell.rowIndex, editingCell.rowId);
+                                    commitEditAndStep(e.shiftKey ? -1 : 1);
                                     return;
                                   }
                                   if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); commitEdit(); wrapperRef.current?.focus(); }
@@ -2663,15 +2646,15 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
           ))}
           <button
             type="button"
-            title={ADD_CHILD_SHORTCUT_HINT}
+            title={SHORTCUT_HINTS.addChild}
             onClick={() => openAddChildDialog(rowMenu.rowId)}
           >
             Add child
           </button>
-          <button type="button" title="Alt+↑" onClick={() => { setRowMenu(null); moveRowBy(rowMenu.rowId, -1); }}>
+          <button type="button" title={SHORTCUT_HINTS.moveUp} onClick={() => { setRowMenu(null); moveRowBy(rowMenu.rowId, -1); }}>
             Move up
           </button>
-          <button type="button" title="Alt+↓" onClick={() => { setRowMenu(null); moveRowBy(rowMenu.rowId, 1); }}>
+          <button type="button" title={SHORTCUT_HINTS.moveDown} onClick={() => { setRowMenu(null); moveRowBy(rowMenu.rowId, 1); }}>
             Move down
           </button>
           <button
@@ -2720,7 +2703,14 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
           api={api}
           tableId={tableId}
           onConfirm={handleAddRowConfirm}
-          onClose={() => { setShowAddRowDialog(false); setAddRowRelation(null); }}
+          onClose={() => { setShowAddRowDialog(false); setAddRowRelation(null); focusTableCell(); }}
+        />
+      )}
+      {outliner.toolbar.visible && !showAddRowDialog && (
+        <OutlinerToolbar
+          enabled={outliner.toolbar.enabled}
+          editing={outliner.toolbar.editing}
+          onAction={outliner.toolbar.onAction}
         />
       )}
       {propertiesCol && (

@@ -1860,3 +1860,56 @@ body:has(.chat-panel) .copilotKitButton {
     font-size: max(16px, 1em) !important;
   }
 }
+
+/* Outliner toolbar: touch-screen add/indent/move commands for the row under the cursor (keyboard users have shortcuts).
+   Sits above the on-screen keyboard (--keyboard-inset from useKeyboardInset) and the home indicator. */
+.outliner-toolbar {
+  display: none;
+}
+
+@media (pointer: coarse), (max-width: 767px) {
+  .outliner-toolbar {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: var(--keyboard-inset, 0px);
+    z-index: 40;
+    display: flex;
+    justify-content: space-around;
+    gap: 2px;
+    padding: 4px max(8px, env(safe-area-inset-left, 0px)) calc(4px + env(safe-area-inset-bottom, 0px));
+    background: var(--surface-raised);
+    border-top: 1px solid var(--border);
+    box-shadow: var(--shadow-panel);
+    backdrop-filter: blur(8px);
+    transition: bottom 160ms ease-out;
+  }
+
+  .outliner-toolbar-button {
+    display: inline-flex;
+    flex: 1 1 0;
+    max-width: 56px;
+    min-height: 44px;
+    align-items: center;
+    justify-content: center;
+    border-radius: 5px;
+    color: var(--app-fg);
+    touch-action: manipulation; /* no double-tap zoom delay */
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .outliner-toolbar-button:active:not(:disabled) {
+    background: var(--highlight-strong);
+    color: var(--color-primary);
+  }
+
+  .outliner-toolbar-button:disabled {
+    color: var(--text-subtle);
+    opacity: 0.5;
+  }
+
+  /* Keep the last rows reachable above the toolbar. */
+  body:has(.outliner-toolbar) {
+    padding-bottom: calc(56px + env(safe-area-inset-bottom, 0px));
+  }
+}

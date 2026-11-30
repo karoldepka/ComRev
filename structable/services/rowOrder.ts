@@ -1,5 +1,6 @@
 import { generateKeyBetween, generateNKeysBetween } from 'fractional-indexing';
 import type { DataRow } from '../types/table';
+import logger from '../utils/logger';
 
 /**
  * Manual row order. Top-level rows carry a fractional-index key in the built-in `position` field
@@ -12,10 +13,20 @@ export const MANUAL_ORDER_SORT = { col: POSITION_FIELD, dir: 'asc' } as const;
 export type MoveDelta = -1 | 1;
 
 const rowId = (row: DataRow): string => String(row['id'] ?? '');
-const positionOf = (row: DataRow): string | null => {
+export const positionOf = (row: DataRow): string | null => {
   const value = row[POSITION_FIELD];
   return typeof value === 'string' && value ? value : null;
 };
+
+/** A key strictly between two (possibly missing) keys; null when they are out of order (position left unset). */
+export function positionBetween(before: string | null, after: string | null): string | null {
+  try {
+    return generateKeyBetween(before, after);
+  } catch (err) {
+    logger.warn({ err, before, after }, 'cannot place a manual-order key between these keys; leaving position unset');
+    return null;
+  }
+}
 
 /** Keys compare bytewise (backend uses COLLATE "C"); JS `<` on ASCII strings agrees. */
 const compareKeys = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);

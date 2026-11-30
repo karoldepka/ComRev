@@ -1,40 +1,56 @@
 /**
- * Tree-outliner keyboard model: add a child or sibling node straight from the keyboard.
+ * Tree-outliner model on top of the sheet-like grid.
  *
- *   Tab                    new child of the current row (inline: start typing its Full Name)
- *   Ctrl/Cmd+Alt+Enter     new child of the selected row(s)
- *   Ctrl/Cmd+Enter         new sibling below the current row
- *   …+Shift                same, through the Add-row dialog (similar-name warning, custom id)
+ * Sheet keys keep their sheet meaning (arrows / Enter / Tab move or edit cells). Outliner commands
+ * use combos sheets leave free:
  *
- * Alt+Enter alone is NOT an add shortcut — it stays the cell/node context menu.
+ *   Ctrl/Cmd+Enter          new sibling below          (inline: start typing its Full Name)
+ *   Ctrl/Cmd+Alt+Enter      new child                  (…+Shift on either: through the Add-row dialog)
+ *   Ctrl/Cmd+]  Ctrl/Cmd+[  indent / outdent           (also while editing a cell)
+ *   Alt+Shift+→ / ←         indent / outdent           (grid only: in text it selects by word on macOS)
+ *
+ * Alt+Enter alone is NOT an outliner command — it stays the cell/node context menu.
+ * On touch screens the same commands come from OutlinerToolbar.
  */
+import { appendUniqueId, insertIdAfter, type TreeRow } from './columns';
+import { positionBetween, positionOf } from '../../services/rowOrder';
+import { descendantIds } from '../../services/rowTree';
+import type { DataRow } from '../../types/table';
 
-/** Where a new row goes: under these parents, optionally right after a sibling. */
+/** Where a new row goes: under these parents, optionally right after a sibling; `position` orders a new top-level row. */
 export type RowRelation = {
   parentIds: string[];
   afterSiblingId?: string | null;
+  position?: string | null;
 };
 
 export type AddNodeKind = 'child' | 'sibling';
 
-export type AddNodeShortcut = {
-  kind: AddNodeKind;
-  /** Open the Add-row dialog instead of creating the node inline. */
-  viaDialog: boolean;
-};
+export type OutlinerCommand =
+  | { type: 'add'; kind: AddNodeKind; viaDialog: boolean }
+  | { type: 'indent' }
+  | { type: 'outdent' };
 
 type KeyLike = Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey'>;
 
-export const ADD_CHILD_SHORTCUT_HINT = 'Tab or Ctrl+Alt+Enter (with Shift: dialog)';
-export const ADD_SIBLING_SHORTCUT_HINT = 'Ctrl+Enter (with Shift: dialog)';
+export const SHORTCUT_HINTS = {
+  addChild: 'Ctrl+Alt+Enter (with Shift: dialog)',
+  addSibling: 'Ctrl+Enter (with Shift: dialog)',
+  indent: 'Ctrl+] or Alt+Shift+→',
+  outdent: 'Ctrl+[ or Alt+Shift+←',
+  moveUp: 'Alt+↑',
+  moveDown: 'Alt+↓',
+} as const;
 
-export function addNodeShortcut(e: KeyLike): AddNodeShortcut | null {
+/** The outliner command for a key press; `inEditor` = typing in a cell (text-editing keys stay text keys). */
+export function outlinerCommand(e: KeyLike, inEditor: boolean): OutlinerCommand | null {
   const modifier = e.ctrlKey || e.metaKey;
-  if (e.key === 'Tab') {
-    return !modifier && !e.altKey && !e.shiftKey ? { kind: 'child', viaDialog: false } : null;
+  if (e.key === 'Enter' && modifier) return { type: 'add', kind: e.altKey ? 'child' : 'sibling', viaDialog: e.shiftKey };
+  if (modifier && !e.altKey && (e.key === ']' || e.key === '[')) return { type: e.key === ']' ? 'indent' : 'outdent' };
+  if (!inEditor && e.altKey && e.shiftKey && !modifier && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
+    return { type: e.key === 'ArrowRight' ? 'indent' : 'outdent' };
   }
-  if (e.key !== 'Enter' || !modifier) return null;
-  return { kind: e.altKey ? 'child' : 'sibling', viaDialog: e.shiftKey };
+  return null;
 }
 
 export const ROOT_RELATION: RowRelation = { parentIds: [] };
@@ -43,6 +59,98 @@ export function childRelation(parentIds: string[]): RowRelation {
   return { parentIds: [...new Set(parentIds)].filter(Boolean) };
 }
 
-export function siblingRelation(rowId: string, parentId: string | null | undefined): RowRelation {
-  return { parentIds: parentId ? [parentId] : [], afterSiblingId: rowId };
+/** Right after `treeRows[index]` under the same parent; a top-level sibling also gets a manual-order key. */
+export function siblingRelation(treeRows: TreeRow[], index: number): RowRelation {
+  const treeRow = treeRows[index];
+  if (treeRow.parentId) return { parentIds: [treeRow.parentId], afterSiblingId: treeRow.rowId };
+  return { parentIds: [], afterSiblingId: treeRow.rowId, position: topLevelPositionAfter(treeRows, index) };
+}
+
+// ── Indent / outdent ─────────────────────────────────────────────────────────
+
+/** A tree restructure: parent → its new full child list, plus an optional manual-order key for a row that becomes top level. */
+export type TreeEdit = {
+  rowId: string;
+  /** The parent the row ends up under (null = top level); written first so a partial failure never orphans the row. */
+  newParentId: string | null;
+  childLists: Map<string, string[]>;
+  position: string | null;
+};
+
+type ChildIdsOf = (rowId: string) => string[];
+
+/** Index of the row's previous sibling in display order, or -1. */
+function previousSiblingIndex(treeRows: TreeRow[], index: number): number {
+  const { depth, parentId } = treeRows[index];
+  for (let i = index - 1; i >= 0; i--) {
+    if (treeRows[i].depth < depth) return -1;
+    if (treeRows[i].depth === depth && treeRows[i].parentId === parentId) return i;
+  }
+  return -1;
+}
+
+/** Index of the row's next sibling in display order, or -1. */
+function nextSiblingIndex(treeRows: TreeRow[], index: number): number {
+  const { depth, parentId } = treeRows[index];
+  for (let i = index + 1; i < treeRows.length; i++) {
+    if (treeRows[i].depth < depth) return -1;
+    if (treeRows[i].depth === depth && treeRows[i].parentId === parentId) return i;
+  }
+  return -1;
+}
+
+/** What the outliner can do with `treeRows[index]` (cheap: for enabling toolbar buttons on every render). */
+export function outlinerAvailability(treeRows: TreeRow[], index: number) {
+  const treeRow = treeRows[index];
+  if (!treeRow) return { row: false, indent: false, outdent: false, moveUp: false, moveDown: false };
+  return {
+    row: true,
+    indent: previousSiblingIndex(treeRows, index) >= 0,
+    outdent: Boolean(treeRow.parentId),
+    moveUp: previousSiblingIndex(treeRows, index) >= 0,
+    moveDown: nextSiblingIndex(treeRows, index) >= 0,
+  };
+}
+
+/** Index of the displayed parent of `treeRows[index]`, or -1 at top level. */
+function parentIndex(treeRows: TreeRow[], index: number): number {
+  const { depth } = treeRows[index];
+  for (let i = index - 1; i >= 0; i--) if (treeRows[i].depth === depth - 1) return i;
+  return -1;
+}
+
+/** Manual-order key for a new top-level row placed right after the top-level row at `index`. */
+function topLevelPositionAfter(treeRows: TreeRow[], index: number): string | null {
+  const nextTopLevel = treeRows.slice(index + 1).find((treeRow) => treeRow.depth === 0);
+  return positionBetween(positionOf(treeRows[index].row), nextTopLevel ? positionOf(nextTopLevel.row) : null);
+}
+
+/** Make the row the last child of its previous sibling. Null when there is no previous sibling. */
+export function planIndent(treeRows: TreeRow[], index: number, rows: DataRow[], childIdsOf: ChildIdsOf): TreeEdit | null {
+  const treeRow = treeRows[index];
+  const siblingIdx = treeRow ? previousSiblingIndex(treeRows, index) : -1;
+  if (siblingIdx < 0) return null;
+  const newParentId = treeRows[siblingIdx].rowId;
+  if (descendantIds(rows, treeRow.rowId).has(newParentId)) return null;
+  const childLists = new Map([[newParentId, appendUniqueId(childIdsOf(newParentId), treeRow.rowId)]]);
+  if (treeRow.parentId) {
+    childLists.set(treeRow.parentId, childIdsOf(treeRow.parentId).filter((id) => id !== treeRow.rowId));
+  }
+  return { rowId: treeRow.rowId, newParentId, childLists, position: null };
+}
+
+/** Move the row up one level, right after its current parent. Null at top level. */
+export function planOutdent(treeRows: TreeRow[], index: number, childIdsOf: ChildIdsOf): TreeEdit | null {
+  const treeRow = treeRows[index];
+  if (!treeRow?.parentId) return null;
+  const parentIdx = parentIndex(treeRows, index);
+  if (parentIdx < 0) return null;
+  const parentId = treeRow.parentId;
+  const grandparentId = treeRows[parentIdx].parentId;
+  const childLists = new Map([[parentId, childIdsOf(parentId).filter((id) => id !== treeRow.rowId)]]);
+  if (grandparentId) {
+    childLists.set(grandparentId, insertIdAfter(childIdsOf(grandparentId), parentId, treeRow.rowId));
+    return { rowId: treeRow.rowId, newParentId: grandparentId, childLists, position: null };
+  }
+  return { rowId: treeRow.rowId, newParentId: null, childLists, position: topLevelPositionAfter(treeRows, parentIdx) };
 }
