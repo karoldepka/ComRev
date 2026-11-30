@@ -29,6 +29,8 @@ export type HardcodedClass = {
   id: string;
   name: string;
   color: string;
+  /** Emoji shown on the handle of nodes of this class (synced into the class row's `icon` cell). */
+  icon: string;
   superclassIds: string[];
   /** Attributes the class uses directly; inherited ones come from superclasses (see classAttributes). */
   attributeIds: string[];
@@ -36,6 +38,9 @@ export type HardcodedClass = {
 
 /** The table whose rows are the classes (hardcoded ones included). */
 export const CLASSES_TABLE_ID = 'classes';
+
+/** Column of the classes table holding a class's icon (an emoji; subclasses without one inherit it). */
+export const CLASS_ICON_COLUMN_ID = 'icon';
 
 export const CV_TECHNOLOGIES_TABLE_ID = 'cv_technologies';
 
@@ -59,22 +64,23 @@ export const HARDCODED_ATTRIBUTES: readonly Attribute[] = [
 
 export const HARDCODED_CLASSES: readonly HardcodedClass[] = [
   // ── Mixins: small reusable attribute sets ─────────────────────────────────
-  { id: 'described', name: 'Described', color: '#94a3b8', superclassIds: [], attributeIds: ['description'] },
-  { id: 'dated', name: 'Dated', color: '#94a3b8', superclassIds: [], attributeIds: ['time_start', 'time_end'] },
-  { id: 'located', name: 'Located', color: '#94a3b8', superclassIds: [], attributeIds: ['locations', 'flags'] },
-  { id: 'branded', name: 'Branded', color: '#94a3b8', superclassIds: [], attributeIds: ['logo_file_name'] },
-  { id: 'skill', name: 'Skill', color: '#94a3b8', superclassIds: [], attributeIds: ['level_have', 'level_want'] },
+  { id: 'described', name: 'Described', color: '#94a3b8', icon: '📝', superclassIds: [], attributeIds: ['description'] },
+  { id: 'dated', name: 'Dated', color: '#94a3b8', icon: '📅', superclassIds: [], attributeIds: ['time_start', 'time_end'] },
+  { id: 'located', name: 'Located', color: '#94a3b8', icon: '📍', superclassIds: [], attributeIds: ['locations', 'flags'] },
+  { id: 'branded', name: 'Branded', color: '#94a3b8', icon: '🏷️', superclassIds: [], attributeIds: ['logo_file_name'] },
+  { id: 'skill', name: 'Skill', color: '#94a3b8', icon: '🎯', superclassIds: [], attributeIds: ['level_have', 'level_want'] },
 
   // ── CV ────────────────────────────────────────────────────────────────────
   {
     id: 'organization',
     name: 'Organization',
     color: '#f97316',
+    icon: '🏢',
     superclassIds: ['described', 'dated', 'located', 'branded'],
     attributeIds: ['linkedin_recommendations'],
   },
-  { id: 'project', name: 'Project', color: '#0ea5e9', superclassIds: ['described'], attributeIds: ['roles', 'technologies', 'show_icons'] },
-  { id: 'technology', name: 'Technology', color: '#22c55e', superclassIds: ['skill'], attributeIds: ['experience_group'] },
+  { id: 'project', name: 'Project', color: '#0ea5e9', icon: '📁', superclassIds: ['described'], attributeIds: ['roles', 'technologies', 'show_icons'] },
+  { id: 'technology', name: 'Technology', color: '#22c55e', icon: '🛠️', superclassIds: ['skill'], attributeIds: ['experience_group'] },
 ];
 
 const ATTRIBUTES_BY_ID = new Map(HARDCODED_ATTRIBUTES.map((attribute) => [attribute.id, attribute]));

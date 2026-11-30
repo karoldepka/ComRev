@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { nanoid } from 'nanoid';
-import { ChevronDown, ChevronRight, CircleDot } from 'lucide-react';
+import { ChevronDown, ChevronRight } from 'lucide-react';
 import { getSyncClient, isRowDeletedError, SyncClient } from '../services/syncClient';
 import { MANUAL_ORDER_SORT, planChildPlace, planSiblingPlace, POSITION_FIELD, sortByPosition, type MoveDelta } from '../services/rowOrder';
 import { useColumnPrefs } from '../hooks/useColumnPrefs';
@@ -86,6 +86,7 @@ import { useNodeZoom } from './tree-table/useNodeZoom';
 import NodeBreadcrumb from './tree-table/NodeBreadcrumb';
 import AddNodeButton from './tree-table/AddNodeButton';
 import RowBulletButton from './tree-table/RowBulletButton';
+import { buildClassBadges, type ClassBadge } from './tree-table/classBadges';
 import { useRowReorderDrag } from './tree-table/useRowReorderDrag';
 import { DndContext, DragOverlay } from '@dnd-kit/core';
 import OutlinerToolbar from './tree-table/OutlinerToolbar';
@@ -721,6 +722,11 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
   treeRowsRef.current = treeRows;
 
   // ── Class picker items: tree-ordered PickerItem[] from /t/classes ──────────
+  /** How each class shows on node handles (icon, else initial in its colour). */
+  const classBadgeById = useMemo(() => buildClassBadges(rowClasses, classDataRows), [rowClasses, classDataRows]);
+  const rowClassBadges = (row: DataRow): ClassBadge[] =>
+    rowClassIds(row).map((classId) => classBadgeById.get(classId)).filter((badge): badge is ClassBadge => !!badge);
+
   const treePickerItems = useMemo((): PickerItem[] => {
     const classMap = new Map(rowClasses.map((cls) => [cls.id, cls]));
     if (classDataRows.length === 0) {
@@ -2567,6 +2573,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
                               <RowBulletButton
                                 pathKey={treeRow.pathKey}
                                 label={`Row actions for ${rowTitle(row)}`}
+                                badges={rowClassBadges(row)}
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   const rect = e.currentTarget.getBoundingClientRect();
@@ -2579,9 +2586,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
                                     },
                                   });
                                 }}
-                              >
-                                <CircleDot size={13} />
-                              </RowBulletButton>
+                              />
                             </span>
                           )}
                           <span className={isTreeControlCell ? 'tree-cell-content' : undefined}>

@@ -1876,6 +1876,38 @@ body:has(.chat-panel) .copilotKitButton {
   cursor: grabbing;
 }
 
+/* A node handle with class badges: icons (emoji) or initials in the class colour, then "+N". */
+.row-object-button.has-class-badges {
+  width: auto;
+  min-width: 1.25rem;
+  gap: 1px;
+  padding-inline: 1px;
+}
+
+.row-handle-icon {
+  font-size: 0.95rem;
+  line-height: 1;
+}
+
+.row-handle-initial {
+  display: inline-flex;
+  width: 1rem;
+  height: 1rem;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  color: #fff;
+  font-size: 0.625rem;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.row-handle-more {
+  color: var(--text-muted);
+  font-size: 0.625rem;
+  line-height: 1;
+}
+
 tr.row-dragging > td {
   opacity: 0.45;
 }
