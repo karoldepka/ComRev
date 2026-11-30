@@ -53,6 +53,9 @@ export const localStore = {
   getMaxCellLines: (tableId: string): number | null => parse(tableKey(tableId, 'max-cell-lines'), null),
   setMaxCellLines: (tableId: string, v: number) => store(tableKey(tableId, 'max-cell-lines'), v),
 
+  getDoneFilter: (tableId: string): 'all' | 'notdone' | 'done' => parse(tableKey(tableId, 'done-filter'), 'all'),
+  setDoneFilter: (tableId: string, v: 'all' | 'notdone' | 'done') => store(tableKey(tableId, 'done-filter'), v),
+
   getShowRowNumbers: (tableId: string): boolean | null => parse(tableKey(tableId, 'show-row-numbers'), null),
   setShowRowNumbers: (tableId: string, v: boolean) => store(tableKey(tableId, 'show-row-numbers'), v),
 };

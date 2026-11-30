@@ -1948,6 +1948,34 @@ tr.row-drop-after > td {
   cursor: grabbing;
 }
 
+/* Footer switch: All / Not done / Done. */
+.done-filter {
+  display: inline-flex;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+}
+
+.done-filter-option {
+  padding: 1px 8px;
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+
+.done-filter-option + .done-filter-option {
+  border-left: 1px solid var(--border);
+}
+
+.done-filter-option[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--color-primary) 14%, transparent);
+  color: var(--app-fg);
+}
+
+.done-filter-option:hover {
+  color: var(--app-fg);
+}
+
 /* Completed nodes: muted, and the node's title crossed out. */
 tr.row-done > td {
   color: var(--text-subtle);

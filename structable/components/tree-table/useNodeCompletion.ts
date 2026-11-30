@@ -15,6 +15,44 @@ export const isDone = (row: DataRow | undefined): boolean => {
   return typeof value === 'string' && value !== '';
 };
 
+/** Which nodes the tree shows. */
+export type DoneFilter = 'all' | 'notdone' | 'done';
+
+export const DONE_FILTER_OPTIONS: { value: DoneFilter; label: string }[] = [
+  { value: 'all', label: 'All' },
+  { value: 'notdone', label: 'Not done' },
+  { value: 'done', label: 'Done' },
+];
+
+/**
+ * Whether a node is shown under `filter`. 'notdone' hides completed nodes (their subtrees go with them);
+ * 'done' shows completed nodes plus the ancestors leading to them, so they keep their place in the tree.
+ * Null = everything is shown.
+ */
+export function doneFilterPredicate(
+  filter: DoneFilter,
+  rowById: Map<string, DataRow>,
+  childIdsByParent: Map<string, string[]>,
+): ((rowId: string) => boolean) | null {
+  if (filter === 'all') return null;
+  if (filter === 'notdone') return (rowId) => !isDone(rowById.get(rowId));
+  const leadsToDone = new Map<string, boolean>();
+  const visit = (rowId: string, branch: Set<string>): boolean => {
+    const known = leadsToDone.get(rowId);
+    if (known !== undefined) return known;
+    if (branch.has(rowId)) return false; // cycle
+    branch.add(rowId);
+    let result = isDone(rowById.get(rowId));
+    for (const childId of childIdsByParent.get(rowId) ?? []) {
+      if (visit(childId, branch)) result = true;
+    }
+    branch.delete(rowId);
+    leadsToDone.set(rowId, result);
+    return result;
+  };
+  return (rowId) => visit(rowId, new Set());
+}
+
 type Deps = {
   api: SyncClient | null;
   tableId: string;

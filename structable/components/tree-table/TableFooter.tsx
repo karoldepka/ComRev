@@ -7,6 +7,7 @@ import JobsIndicator from '../JobsIndicator';
 import type { useJobs } from '../../hooks/useJobs';
 import { MAX_CELL_LINES_OPTIONS } from './cellLines';
 import type { Column } from './columns';
+import { DONE_FILTER_OPTIONS, type DoneFilter } from './useNodeCompletion';
 
 const PER_PAGE_OPTIONS = [25, 50, 100, 250, 500, 1000];
 
@@ -32,7 +33,28 @@ type Props = {
   onAiFillClasses: () => void;
   jobs: Jobs['jobs'];
   jobActions: Jobs['actions'];
+  doneFilter: DoneFilter;
+  onDoneFilterChange: (filter: DoneFilter) => void;
 };
+
+/** All / Not done / Done: which nodes the tree shows. */
+function DoneFilterSwitch({ value, onChange }: { value: DoneFilter; onChange: (filter: DoneFilter) => void }) {
+  return (
+    <span className="done-filter" role="group" aria-label="Show nodes">
+      {DONE_FILTER_OPTIONS.map((option) => (
+        <button
+          key={option.value}
+          type="button"
+          className="done-filter-option"
+          aria-pressed={value === option.value}
+          onClick={() => onChange(option.value)}
+        >
+          {option.label}
+        </button>
+      ))}
+    </span>
+  );
+}
 
 export default function TableFooter(props: Props) {
   const { total, page, totalPages, onPageChange, perPage, onPerPageChange, hiddenRowCount } = props;
@@ -50,6 +72,7 @@ export default function TableFooter(props: Props) {
         </button>
         <JobsIndicator jobs={props.jobs} actions={props.jobActions} />
       </span>
+      <DoneFilterSwitch value={props.doneFilter} onChange={props.onDoneFilterChange} />
       <span className="table-pager">
         <button type="button" aria-label="Previous page" onClick={() => onPageChange(Math.max(1, page - 1))} disabled={page <= 1}>
           ←<span className="hidden md:inline"> Prev</span>

@@ -87,7 +87,7 @@ import NodeBreadcrumb from './tree-table/NodeBreadcrumb';
 import AddNodeButton from './tree-table/AddNodeButton';
 import RowBulletButton from './tree-table/RowBulletButton';
 import TimerChip from './tree-table/TimerChip';
-import { isDone, useNodeCompletion } from './tree-table/useNodeCompletion';
+import { doneFilterPredicate, isDone, useNodeCompletion, type DoneFilter } from './tree-table/useNodeCompletion';
 import NodePropertiesDialog, { type NodeProperties } from './tree-table/NodePropertiesDialog';
 import { useTimeTracking } from './tree-table/useTimeTracking';
 import { formatDuration } from '../services/timeTracking';
@@ -356,6 +356,13 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
 
   // ── Tree row state ─────────────────────────────────────────────────────────
   const [collapsedRowIds, setCollapsedRowIds] = useState<Set<string>>(new Set());
+  /** All / not done / done nodes (per table, per device). */
+  const [doneFilter, setDoneFilterState] = useState<DoneFilter>(() => localStore.getDoneFilter(tableId));
+  useEffect(() => { setDoneFilterState(localStore.getDoneFilter(tableId)); }, [tableId]);
+  const setDoneFilter = (filter: DoneFilter) => {
+    setDoneFilterState(filter);
+    localStore.setDoneFilter(tableId, filter);
+  };
   const [rowMenu, setRowMenu] = useState<{ rowId: string; anchor: MenuAnchor } | null>(null);
   /** "Move under…" picker; allRows = every row of the table (null while loading). */
   const [moveRowState, setMoveRowState] = useState<{ rowId: string; anchor: { top: number; left: number }; allRows: DataRow[] | null } | null>(null);
@@ -685,9 +692,11 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
     }
 
     const result: TreeRow[] = [];
+    const shownByDoneFilter = doneFilterPredicate(doneFilter, rowById, treeChildIdsByParent);
     const pushRow = (row: DataRow, depth: number, parentId: string | null, branch: Set<string>, parentPathKey = '') => {
       const rowId = String(row['id'] ?? '');
       if (!rowId || branch.has(rowId)) return;
+      if (shownByDoneFilter && !shownByDoneFilter(rowId)) return;
       const childIds = treeChildIdsByParent.get(rowId) ?? [];
       const isExpanded = !collapsedRowIds.has(rowId);
       const pathKey = parentPathKey ? `${parentPathKey}/${rowId}` : rowId;
@@ -722,7 +731,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
     const rowsToRender = roots.length > 0 ? roots : visibleRows;
     rowsToRender.forEach((row) => pushRow(row, 0, null, new Set()));
     return result;
-  }, [collapsedRowIds, hiddenRowIds, rows, treeChildIdsByParent, zoomRowId]);
+  }, [collapsedRowIds, doneFilter, hiddenRowIds, rows, treeChildIdsByParent, zoomRowId]);
   /** Flat tables skip the expand-toggle spacer, which only keeps toggles aligned in trees (and costs a phone 24px per row). */
   const anyRowHasChildren = useMemo(() => treeRows.some((treeRow) => treeRow.hasChildren), [treeRows]);
   const tbodyRef = useRowAnimations(useMemo(() => treeRows.map((treeRow) => treeRow.pathKey), [treeRows]));
@@ -2827,6 +2836,8 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
       </DragOverlay>
       </DndContext>
       <TableFooter
+        doneFilter={doneFilter}
+        onDoneFilterChange={setDoneFilter}
         total={total}
         page={page}
         totalPages={totalPages}
