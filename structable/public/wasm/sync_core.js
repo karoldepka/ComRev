@@ -133,11 +133,13 @@ export class SyncClient {
         return ret;
     }
     /**
-     * @param {number} repo_id
+     * @param {string} row_id
      * @returns {Promise<any>}
      */
-    add_hidden_row(repo_id) {
-        const ret = wasm.syncclient_add_hidden_row(this.__wbg_ptr, repo_id);
+    add_hidden_row(row_id) {
+        const ptr0 = passStringToWasm0(row_id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.syncclient_add_hidden_row(this.__wbg_ptr, ptr0, len0);
         return ret;
     }
     /**
@@ -152,6 +154,8 @@ export class SyncClient {
         return ret;
     }
     /**
+     * Create a row (node). Queued like every mutation: stored in IndexedDB first, so it survives being
+     * offline and reloads, then sent (retried until the server answers). `values_json` = initial cells.
      * @param {string} table_id
      * @param {string} row_id
      * @param {string} values_json
@@ -227,6 +231,7 @@ export class SyncClient {
         return ret;
     }
     /**
+     * Delete (soft) a row; queued.
      * @param {string} table_id
      * @param {string} row_id
      * @returns {Promise<any>}
@@ -394,11 +399,13 @@ export class SyncClient {
         return ret;
     }
     /**
-     * @param {number} repo_id
+     * @param {string} row_id
      * @returns {Promise<any>}
      */
-    remove_hidden_row(repo_id) {
-        const ret = wasm.syncclient_remove_hidden_row(this.__wbg_ptr, repo_id);
+    remove_hidden_row(row_id) {
+        const ptr0 = passStringToWasm0(row_id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.syncclient_remove_hidden_row(this.__wbg_ptr, ptr0, len0);
         return ret;
     }
     /**
@@ -479,6 +486,7 @@ export class SyncClient {
         wasm.syncclient_trigger_flush(this.__wbg_ptr);
     }
     /**
+     * Write one cell; queued (repeated edits of the same cell collapse to the latest value).
      * @param {string} table_id
      * @param {string} row_id
      * @param {string} col_id
@@ -1285,27 +1293,27 @@ function __wbg_get_imports() {
             console.warn(arg0);
         },
         __wbindgen_cast_0000000000000001: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 470, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 468, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen__convert__closures_____invoke__h65417e83baa3ea96);
             return ret;
         },
         __wbindgen_cast_0000000000000002: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 607, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 605, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen__convert__closures_____invoke__hbeecec0f4f776524);
             return ret;
         },
         __wbindgen_cast_0000000000000003: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("Event")], shim_idx: 583, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("Event")], shim_idx: 581, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen__convert__closures_____invoke__h5a03c05b96769fc5);
             return ret;
         },
         __wbindgen_cast_0000000000000004: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("IDBVersionChangeEvent")], shim_idx: 213, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("IDBVersionChangeEvent")], shim_idx: 185, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen__convert__closures_____invoke__h7ad00792a0ecd337);
             return ret;
         },
         __wbindgen_cast_0000000000000005: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [], shim_idx: 590, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [], shim_idx: 588, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen__convert__closures_____invoke__h1d8ad3d6f57141da);
             return ret;
         },

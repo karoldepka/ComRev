@@ -40,17 +40,24 @@ export class SyncClient {
     free(): void;
     [Symbol.dispose](): void;
     add_hidden_column(column_id: string): Promise<any>;
-    add_hidden_row(repo_id: number): Promise<any>;
+    add_hidden_row(row_id: string): Promise<any>;
     /**
      * Returns Promise<string> — the column id.
      */
     create_custom_column(payload_json: string): Promise<any>;
+    /**
+     * Create a row (node). Queued like every mutation: stored in IndexedDB first, so it survives being
+     * offline and reloads, then sent (retried until the server answers). `values_json` = initial cells.
+     */
     create_row(table_id: string, row_id: string, values_json: string): Promise<any>;
     create_row_class(table_id: string, id: string, name: string, color: string): Promise<any>;
     create_table(payload_json: string): Promise<any>;
     delete_custom_column(id: string): Promise<any>;
     delete_flag(key: string): Promise<any>;
     delete_remark(id: string): Promise<any>;
+    /**
+     * Delete (soft) a row; queued.
+     */
     delete_row(table_id: string, row_id: string): Promise<any>;
     delete_row_class(table_id: string, id: string): Promise<any>;
     delete_table(id: string): Promise<any>;
@@ -75,7 +82,7 @@ export class SyncClient {
     patch_table(id: string, patch_json: string): Promise<any>;
     queue_length(): number;
     remove_hidden_column(column_id: string): Promise<any>;
-    remove_hidden_row(repo_id: number): Promise<any>;
+    remove_hidden_row(row_id: string): Promise<any>;
     set_column_frozen(table_id: string, column_id: string, is_frozen: boolean): Promise<any>;
     set_column_source_path(table_id: string, column_id: string, path_json: string): Promise<any>;
     set_many_to_many(table_id: string, row_id: string, field_id: string, item_ids_json: string): Promise<any>;
@@ -90,6 +97,9 @@ export class SyncClient {
      * Kick off a flush without awaiting it — safe to call from JS event handlers.
      */
     trigger_flush(): void;
+    /**
+     * Write one cell; queued (repeated edits of the same cell collapse to the latest value).
+     */
     upsert_cell_value(table_id: string, row_id: string, col_id: string, value_json: string): Promise<any>;
     upsert_flag(key: string, color: string): Promise<any>;
     /**
@@ -104,7 +114,7 @@ export interface InitOutput {
     readonly memory: WebAssembly.Memory;
     readonly __wbg_syncclient_free: (a: number, b: number) => void;
     readonly syncclient_add_hidden_column: (a: number, b: number, c: number) => any;
-    readonly syncclient_add_hidden_row: (a: number, b: number) => any;
+    readonly syncclient_add_hidden_row: (a: number, b: number, c: number) => any;
     readonly syncclient_create_custom_column: (a: number, b: number, c: number) => any;
     readonly syncclient_create_row: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => any;
     readonly syncclient_create_row_class: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => any;
@@ -129,7 +139,7 @@ export interface InitOutput {
     readonly syncclient_patch_table: (a: number, b: number, c: number, d: number, e: number) => any;
     readonly syncclient_queue_length: (a: number) => number;
     readonly syncclient_remove_hidden_column: (a: number, b: number, c: number) => any;
-    readonly syncclient_remove_hidden_row: (a: number, b: number) => any;
+    readonly syncclient_remove_hidden_row: (a: number, b: number, c: number) => any;
     readonly syncclient_set_column_frozen: (a: number, b: number, c: number, d: number, e: number, f: number) => any;
     readonly syncclient_set_column_source_path: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => any;
     readonly syncclient_set_many_to_many: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => any;

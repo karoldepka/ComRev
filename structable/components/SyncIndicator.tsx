@@ -33,8 +33,21 @@ const LABELS: Record<SyncState, string> = {
 function stateLabel(state: SyncState, pendingUploads: number): string {
   const changes = `${pendingUploads} change${pendingUploads !== 1 ? 's' : ''}`;
   if (state === 'uploading') return `${changes} pending`;
+  if (state === 'offline' && pendingUploads > 0) return `Offline · ${changes} saved here`;
   if (state === 'local' && pendingUploads > 0) return `${changes} on this device only`;
   return LABELS[state];
+}
+
+/** What the open panel says first: whether the user's changes are safe, and where they are. */
+function panelHeading(state: SyncState, pendingUploads: number, label: string): string {
+  const changes = `${pendingUploads} change${pendingUploads !== 1 ? 's' : ''}`;
+  if (state === 'local') return label;
+  if (state === 'offline') {
+    return pendingUploads === 0
+      ? "Offline. Changes you make are saved on this device and sync when you're back online."
+      : `Offline. ${changes} saved on this device, not synced yet; they sync when you're back online:`;
+  }
+  return pendingUploads === 0 ? 'All changes synced' : `${changes} not synced yet:`;
 }
 
 function formatAge(timestamp: number): string {
@@ -118,13 +131,7 @@ export default function SyncIndicator({ pendingUploads, isDownloading, pendingCh
       {isOpen && (
         <div className="sync-panel" role="dialog" aria-label="Pending changes">
           <div className="sync-panel-header">
-            <span>
-              {iconOnly
-                ? label
-                : pendingUploads === 0
-                  ? 'No pending changes'
-                  : `${pendingUploads} change${pendingUploads !== 1 ? 's' : ''} pending`}
-            </span>
+            <span>{panelHeading(state, pendingUploads, label)}</span>
             <button
               type="button"
               className="sync-panel-close"

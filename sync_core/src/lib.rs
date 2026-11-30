@@ -49,12 +49,6 @@ struct QueuedOp {
 
 fn describe_op(kind: &str, data: &serde_json::Value) -> String {
     let s = |key: &str| data[key].as_str().unwrap_or("").to_string();
-    let i = |key: &str| {
-        data[key]
-            .as_i64()
-            .map(|n| n.to_string())
-            .unwrap_or_default()
-    };
     match kind {
         "upsert_flag" => {
             let color = s("color");
@@ -74,8 +68,14 @@ fn describe_op(kind: &str, data: &serde_json::Value) -> String {
             format!("Save {kind}: \"{preview}{ellipsis}\"")
         }
         "delete_remark" => "Delete remark".to_string(),
-        "add_hidden_row" => format!("Hide row #{}", i("repo_id")),
-        "remove_hidden_row" => format!("Unhide row #{}", i("repo_id")),
+        "add_hidden_row" => format!("Hide row {}", s("row_id")),
+        "remove_hidden_row" => format!("Unhide row {}", s("row_id")),
+        "create_row" => {
+            let name = data["values"]["full_name"].as_str().unwrap_or("").to_string();
+            if name.is_empty() { "Create row".to_string() } else { format!("Create row \"{name}\"") }
+        }
+        "delete_row" => format!("Delete row {}", s("row_id")),
+        "patch_cell" => format!("Edit cell [{}] of row {}", s("col_id"), s("row_id")),
         "add_hidden_col" => {
             let col = s("column_id");
             format!("Hide column [{col}]")
@@ -155,7 +155,7 @@ impl QueuedOp {
                         arr.iter()
                             .filter_map(|t| {
                                 Some(RemarkTarget {
-                                    repo_id: t["repo_id"].as_i64().unwrap_or(0),
+                                    row_id: t["row_id"].as_str().unwrap_or("").to_string(),
                                     column_id: t["column_id"].as_str()?.to_string(),
                                 })
                             })
@@ -168,10 +168,10 @@ impl QueuedOp {
             })),
             "add_hidden_row" => Some(OpPayload::AddHiddenRow(AddHiddenRowOp {
                 id: self.record_id(),
-                repo_id: self.data["repo_id"].as_i64().unwrap_or(0),
+                row_id: self.data["row_id"].as_str().unwrap_or("").to_string(),
             })),
             "remove_hidden_row" => Some(OpPayload::RemoveHiddenRow(RemoveHiddenRowOp {
-                repo_id: self.data["repo_id"].as_i64().unwrap_or(0),
+                row_id: self.data["row_id"].as_str().unwrap_or("").to_string(),
             })),
             "add_hidden_col" => Some(OpPayload::AddHiddenCol(AddHiddenColumnOp {
                 id: self.record_id(),
@@ -232,6 +232,21 @@ impl QueuedOp {
                             .collect()
                     })
                     .unwrap_or_default(),
+            })),
+            "create_row" => Some(OpPayload::CreateRow(CreateRowOp {
+                table_id: self.data["table_id"].as_str().unwrap_or("").to_string(),
+                row_id: self.data["id"].as_str().unwrap_or("").to_string(),
+                values_json: self.data["values"].to_string(),
+            })),
+            "delete_row" => Some(OpPayload::DeleteRow(DeleteRowOp {
+                table_id: self.data["table_id"].as_str().unwrap_or("").to_string(),
+                row_id: self.data["row_id"].as_str().unwrap_or("").to_string(),
+            })),
+            "patch_cell" => Some(OpPayload::PatchCell(PatchCellOp {
+                table_id: self.data["table_id"].as_str().unwrap_or("").to_string(),
+                row_id: self.data["row_id"].as_str().unwrap_or("").to_string(),
+                col_id: self.data["col_id"].as_str().unwrap_or("").to_string(),
+                value_json: self.data["value"].to_string(),
             })),
             _ => None,
         }?;
@@ -435,6 +450,23 @@ async fn http_delete(url: &str) -> Result<JsValue, JsValue> {
 
 // ── Flush logic ────────────────────────────────────────────────────────────────
 
+/// The same queued op (re-enqueueing an id replaces it with a new seq).
+fn is_same_op(queued: &QueuedOp, op: &QueuedOp) -> bool {
+    queued.op_id == op.op_id && queued.seq == op.seq
+}
+
+/// A newer op with the same id was queued while `op` was in flight: its IDB record (same key) must stay.
+fn is_superseded(inner: &Rc<RefCell<Inner>>, op: &QueuedOp) -> bool {
+    inner.borrow().queue.iter().any(|queued| queued.op_id == op.op_id && queued.seq != op.seq)
+}
+
+const RETRY_MAX_DELAY_MS: u32 = 30_000;
+
+/// 1s, 2s, 4s … capped at 30s.
+fn retry_delay_ms(previous_retries: u32) -> u32 {
+    1_000u32.saturating_mul(1u32 << previous_retries.min(5)).min(RETRY_MAX_DELAY_MS)
+}
+
 async fn do_flush(inner: Rc<RefCell<Inner>>) {
     // Guard: don't run multiple flushes concurrently
     {
@@ -495,12 +527,15 @@ async fn do_flush(inner: Rc<RefCell<Inner>>) {
                         "sync_core",
                         &format!("op acknowledged: op_id={} kind={}", op.op_id, op.kind),
                     );
-                    // Persist success: remove from IDB then memory
-                    if let Some(db) = &db_ref {
-                        idb_delete(db, &op.op_id).await;
+                    // Persist success: remove this op (not a newer edit queued under the same id
+                    // while it was in flight) from IDB, then from memory.
+                    if !is_superseded(&inner, &op) {
+                        if let Some(db) = &db_ref {
+                            idb_delete(db, &op.op_id).await;
+                        }
                     }
                     let mut g = inner.borrow_mut();
-                    g.queue.retain(|q| q.op_id != op.op_id);
+                    g.queue.retain(|q| !is_same_op(q, &op));
                     g.notify_queue_change();
 
                     // Emit ack as server event
@@ -516,12 +551,14 @@ async fn do_flush(inner: Rc<RefCell<Inner>>) {
                             op.op_id, op.kind, result.error
                         ),
                     );
-                    // 4xx-style rejection: drop and report
-                    if let Some(db) = &db_ref {
-                        idb_delete(db, &op.op_id).await;
+                    // 4xx-style rejection: drop and report (a newer op under the same id still goes out)
+                    if !is_superseded(&inner, &op) {
+                        if let Some(db) = &db_ref {
+                            idb_delete(db, &op.op_id).await;
+                        }
                     }
                     let mut g = inner.borrow_mut();
-                    g.queue.retain(|q| q.op_id != op.op_id);
+                    g.queue.retain(|q| !is_same_op(q, &op));
                     let msg = format!("Op {} rejected: {}", op.op_id, result.error);
                     g.notify_error(&msg);
                     g.notify_queue_change();
@@ -537,16 +574,19 @@ async fn do_flush(inner: Rc<RefCell<Inner>>) {
                         op.retries + 1,
                     ),
                 );
-                {
+                // Retry forever, backing off (1s, 2s, 4s … 30s) so an offline device doesn't spin;
+                // coming back online triggers an immediate flush (trigger_flush on the 'online' event).
+                let delay_ms = {
                     let mut g = inner.borrow_mut();
                     if let Some(first) = g.queue.first_mut() {
                         first.retries += 1;
                     }
                     g.flushing = false;
-                }
+                    retry_delay_ms(op.retries)
+                };
                 let inner2 = Rc::clone(&inner);
                 wasm_bindgen_futures::spawn_local(async move {
-                    TimeoutFuture::new(1_000).await;
+                    TimeoutFuture::new(delay_ms).await;
                     do_flush(inner2).await;
                 });
                 return;
@@ -576,8 +616,13 @@ fn dedup_val(data: &serde_json::Value, fallback: &str) -> String {
     if let Some(s) = data.get("column_id").and_then(|v| v.as_str()) {
         return s.to_string();
     }
-    if let Some(n) = data.get("repo_id").and_then(|v| v.as_i64()) {
-        return n.to_string();
+    // A cell: repeated edits of it while queued collapse to the latest value.
+    if let (Some(table_id), Some(row_id), Some(col_id)) = (
+        data.get("table_id").and_then(|v| v.as_str()),
+        data.get("row_id").and_then(|v| v.as_str()),
+        data.get("col_id").and_then(|v| v.as_str()),
+    ) {
+        return format!("{table_id}:{row_id}:{col_id}");
     }
     if let (Some(table_id), Some(row_id), Some(field_id)) = (
         data.get("table_id").and_then(|v| v.as_str()),
@@ -585,6 +630,9 @@ fn dedup_val(data: &serde_json::Value, fallback: &str) -> String {
         data.get("field_id").and_then(|v| v.as_str()),
     ) {
         return format!("{table_id}:{row_id}:{field_id}");
+    }
+    if let Some(row_id) = data.get("row_id").and_then(|v| v.as_str()) {
+        return row_id.to_string();
     }
     fallback.to_string()
 }
@@ -844,10 +892,13 @@ impl SyncClient {
             .queue
             .iter()
             .map(|op| {
+                // kind + data let the UI describe the change with names (rows, columns) it knows.
                 serde_json::json!({
                     "id": op.op_id,
                     "description": describe_op(&op.kind, &op.data),
                     "enqueued_at": op.enqueued_at,
+                    "kind": op.kind,
+                    "data": op.data,
                 })
             })
             .collect();
@@ -916,30 +967,23 @@ impl SyncClient {
         })
     }
 
-    pub fn add_hidden_row(&self, repo_id: f64) -> js_sys::Promise {
+    pub fn add_hidden_row(&self, row_id: String) -> js_sys::Promise {
         let inner = Rc::clone(&self.inner);
         future_to_promise(async move {
             enqueue(
                 inner,
                 "add_hidden_row",
-                serde_json::json!({
-                    "id": nanoid::nanoid!(), "repo_id": repo_id as i64,
-                }),
+                serde_json::json!({ "id": nanoid::nanoid!(), "row_id": row_id }),
             )
             .await;
             Ok(JsValue::UNDEFINED)
         })
     }
 
-    pub fn remove_hidden_row(&self, repo_id: f64) -> js_sys::Promise {
+    pub fn remove_hidden_row(&self, row_id: String) -> js_sys::Promise {
         let inner = Rc::clone(&self.inner);
         future_to_promise(async move {
-            enqueue(
-                inner,
-                "remove_hidden_row",
-                serde_json::json!({ "repo_id": repo_id as i64 }),
-            )
-            .await;
+            enqueue(inner, "remove_hidden_row", serde_json::json!({ "row_id": row_id })).await;
             Ok(JsValue::UNDEFINED)
         })
     }
@@ -1174,34 +1218,36 @@ impl SyncClient {
         future_to_promise(async move { http_delete(&format!("{base}/NUKE__DB")).await })
     }
 
+    /// Create a row (node). Queued like every mutation: stored in IndexedDB first, so it survives being
+    /// offline and reloads, then sent (retried until the server answers). `values_json` = initial cells.
     pub fn create_row(
         &self,
         table_id: String,
         row_id: String,
         values_json: String,
     ) -> js_sys::Promise {
-        let base = rest_base(&self.inner.borrow().base_url);
+        let inner = Rc::clone(&self.inner);
         future_to_promise(async move {
-            let payload = serde_json::json!({ "id": row_id, "values": serde_json::from_str::<serde_json::Value>(&values_json).unwrap_or_default() });
-            http_post_json(
-                &format!("{base}/tables/{table_id}/rows"),
-                &payload.to_string(),
-            )
-            .await
+            let values = serde_json::from_str::<serde_json::Value>(&values_json).unwrap_or_default();
+            enqueue(inner, "create_row", serde_json::json!({ "id": row_id, "table_id": table_id, "values": values })).await;
+            Ok(JsValue::UNDEFINED)
         })
     }
 
+    /// Delete (soft) a row; queued.
     pub fn delete_row(
         &self,
         table_id: String,
         row_id: String,
     ) -> js_sys::Promise {
-        let base = rest_base(&self.inner.borrow().base_url);
+        let inner = Rc::clone(&self.inner);
         future_to_promise(async move {
-            http_delete(&format!("{base}/tables/{table_id}/rows/{row_id}")).await
+            enqueue(inner, "delete_row", serde_json::json!({ "table_id": table_id, "row_id": row_id })).await;
+            Ok(JsValue::UNDEFINED)
         })
     }
 
+    /// Write one cell; queued (repeated edits of the same cell collapse to the latest value).
     pub fn upsert_cell_value(
         &self,
         table_id: String,
@@ -1209,14 +1255,16 @@ impl SyncClient {
         col_id: String,
         value_json: String,
     ) -> js_sys::Promise {
-        let base = rest_base(&self.inner.borrow().base_url);
+        let inner = Rc::clone(&self.inner);
         future_to_promise(async move {
-            let payload = serde_json::json!({ "col_id": col_id, "value": serde_json::from_str::<serde_json::Value>(&value_json).unwrap_or_default() });
-            http_patch_json(
-                &format!("{base}/tables/{table_id}/rows/{row_id}/values"),
-                &payload.to_string(),
+            let value = serde_json::from_str::<serde_json::Value>(&value_json).unwrap_or_default();
+            enqueue(
+                inner,
+                "patch_cell",
+                serde_json::json!({ "table_id": table_id, "row_id": row_id, "col_id": col_id, "value": value }),
             )
-            .await
+            .await;
+            Ok(JsValue::UNDEFINED)
         })
     }
 
@@ -1307,7 +1355,7 @@ impl serde::Serialize for RemarkTarget {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
         let mut st = s.serialize_struct("RemarkTarget", 2)?;
-        st.serialize_field("repo_id", &self.repo_id)?;
+        st.serialize_field("row_id", &self.row_id)?;
         st.serialize_field("column_id", &self.column_id)?;
         st.end()
     }
@@ -1333,7 +1381,7 @@ impl serde::Serialize for HiddenRow {
         use serde::ser::SerializeStruct;
         let mut st = s.serialize_struct("HiddenRow", 2)?;
         st.serialize_field("id", &self.id)?;
-        st.serialize_field("repo_id", &self.repo_id)?;
+        st.serialize_field("row_id", &self.row_id)?;
         st.end()
     }
 }
@@ -1420,7 +1468,7 @@ impl serde::Serialize for ServerEvent {
                             "is_private": d.is_private, "user_ids_can_read": d.user_ids_can_read,
                             "resolved_at": d.resolved_at,
                             "targets": d.targets.iter().map(|t| serde_json::json!({
-                                "repo_id": t.repo_id, "column_id": t.column_id,
+                                "row_id": t.row_id, "column_id": t.column_id,
                             })).collect::<Vec<_>>(),
                         })),
                     }),
@@ -1432,7 +1480,7 @@ impl serde::Serialize for ServerEvent {
                     &serde_json::json!({
                         "kind": v.kind,
                         "data": v.data.as_ref().map(|d| serde_json::json!({
-                            "id": d.id, "repo_id": d.repo_id,
+                            "id": d.id, "row_id": d.row_id,
                         })),
                     }),
                 )?;
@@ -1502,6 +1550,17 @@ impl serde::Serialize for ServerEvent {
                 map.serialize_entry(
                     "row_deleted",
                     &serde_json::json!({ "table_id": v.table_id, "row_id": v.row_id }),
+                )?;
+            }
+            Some(server_event::Payload::RowCreated(v)) => {
+                map.serialize_entry(
+                    "row_created",
+                    &serde_json::json!({
+                        "table_id": v.table_id,
+                        "row_id":   v.row_id,
+                        "row":      serde_json::from_str::<serde_json::Value>(&v.row_json)
+                                        .unwrap_or(serde_json::Value::Null),
+                    }),
                 )?;
             }
             Some(server_event::Payload::StoreError(e)) => {

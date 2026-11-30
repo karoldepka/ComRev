@@ -57,6 +57,9 @@ message ClientOp {
     CreateRowClassOp     create_row_class    = 60;
     DeleteRowClassOp     delete_row_class    = 61;
     SetManyToManyOp      set_many_to_many    = 62;
+    CreateRowOp          create_row          = 70;
+    DeleteRowOp          delete_row          = 71;
+    PatchCellOp          patch_cell          = 72;
   }
 }
 
@@ -64,8 +67,9 @@ message UpsertFlagOp         { string id = 1; string key = 2; string color = 3; 
 message DeleteFlagOp         { string key = 1; }
 message UpsertRemarkOp       { string id = 1; string body = 2; string kind = 3; repeated RemarkTarget targets = 4; repeated string user_ids_can_read = 5; }
 message DeleteRemarkOp       { string id = 1; }
-message AddHiddenRowOp       { string id = 1; int64  repo_id   = 2; }
-message RemoveHiddenRowOp    { int64  repo_id   = 1; }
+// Row ids are strings (nanoids); the old numeric repo_id fields are retired.
+message AddHiddenRowOp       { string id = 1; reserved 2; string row_id = 3; }
+message RemoveHiddenRowOp    { reserved 1; string row_id = 2; }
 message AddHiddenColumnOp    { string id = 1; string column_id = 2; }
 message RemoveHiddenColumnOp { string column_id = 1; }
 message CreateCustomColOp    { string id = 1; string title = 2; reserved 3; string expression = 4; string position_after = 5; string description = 6; string table_id = 7; string position_before = 8; repeated string types = 9; repeated string data_types = 10; string ref_table_id = 11; }
@@ -73,6 +77,11 @@ message DeleteCustomColOp    { string id = 1; }
 message CreateRowClassOp     { string id = 1; string table_id = 2; string name = 3; string color = 4; }
 message DeleteRowClassOp     { string id = 1; string table_id = 2; }
 message SetManyToManyOp      { string table_id = 1; string row_id = 2; string field_id = 3; repeated string item_ids = 4; }
+// Rows (nodes) are created, edited and deleted through the queue too, so they survive being offline.
+// values_json: initial cells as a JSON object (full_name, when_created = when the user created it, …).
+message CreateRowOp          { string table_id = 1; string row_id = 2; string values_json = 3; }
+message DeleteRowOp          { string table_id = 1; string row_id = 2; }
+message PatchCellOp          { string table_id = 1; string row_id = 2; string col_id = 3; string value_json = 4; }
 
 // ── Server events (push) ───────────────────────────────────────────────────────
 
@@ -89,6 +98,7 @@ message ServerEvent {
     ManyToManyEvent  many_to_many = 16;
     CellValueEvent   cell_value  = 17;
     RowDeletedEvent  row_deleted = 18;
+    RowCreatedEvent  row_created = 19;
     StoreErrorEvent  store_error = 20;
   }
 }
@@ -113,10 +123,11 @@ message RowClassEvent  { EventKind kind = 1; RowClass data = 2; }
 message ManyToManyEvent { EventKind kind = 1; ManyToManyValue data = 2; }
 message CellValueEvent  { string table_id = 1; string row_id = 2; string col_id = 3; string value_json = 4; }
 message RowDeletedEvent { string table_id = 1; string row_id = 2; }
+message RowCreatedEvent { string table_id = 1; string row_id = 2; string row_json = 3; }
 
 // ── Entity types ───────────────────────────────────────────────────────────────
 
-message RemarkTarget { int64 repo_id = 1; string column_id = 2; }
+message RemarkTarget { reserved 1; string column_id = 2; string row_id = 3; }
 
 message Flag {
   string id    = 1;
@@ -134,7 +145,7 @@ message Remark {
   repeated string user_ids_can_read = 7; // ids of the users who may read this object
 }
 
-message HiddenRow { string id = 1; int64  repo_id   = 2; }
+message HiddenRow { string id = 1; reserved 2; string row_id = 3; }
 message HiddenCol { string id = 1; string column_id = 2; }
 message RowClass { string id = 1; string table_id = 2; string name = 3; string color = 4; }
 message ManyToManyValue { string table_id = 1; string row_id = 2; string field_id = 3; repeated string item_ids = 4; }

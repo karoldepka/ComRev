@@ -3,7 +3,7 @@
 export const memory: WebAssembly.Memory;
 export const __wbg_syncclient_free: (a: number, b: number) => void;
 export const syncclient_add_hidden_column: (a: number, b: number, c: number) => any;
-export const syncclient_add_hidden_row: (a: number, b: number) => any;
+export const syncclient_add_hidden_row: (a: number, b: number, c: number) => any;
 export const syncclient_create_custom_column: (a: number, b: number, c: number) => any;
 export const syncclient_create_row: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => any;
 export const syncclient_create_row_class: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => any;
@@ -28,7 +28,7 @@ export const syncclient_nuke_db: (a: number) => any;
 export const syncclient_patch_table: (a: number, b: number, c: number, d: number, e: number) => any;
 export const syncclient_queue_length: (a: number) => number;
 export const syncclient_remove_hidden_column: (a: number, b: number, c: number) => any;
-export const syncclient_remove_hidden_row: (a: number, b: number) => any;
+export const syncclient_remove_hidden_row: (a: number, b: number, c: number) => any;
 export const syncclient_set_column_frozen: (a: number, b: number, c: number, d: number, e: number, f: number) => any;
 export const syncclient_set_column_source_path: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => any;
 export const syncclient_set_many_to_many: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => any;

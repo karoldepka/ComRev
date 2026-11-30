@@ -72,7 +72,6 @@ export default function TableFooter(props: Props) {
         </button>
         <JobsIndicator jobs={props.jobs} actions={props.jobActions} />
       </span>
-      <DoneFilterSwitch value={props.doneFilter} onChange={props.onDoneFilterChange} />
       <span className="table-pager">
         <button type="button" aria-label="Previous page" onClick={() => onPageChange(Math.max(1, page - 1))} disabled={page <= 1}>
           ←<span className="hidden md:inline"> Prev</span>
@@ -101,16 +100,30 @@ export default function TableFooter(props: Props) {
 }
 
 /** Less-used view settings, behind one icon so they don't crowd the footer. */
-function ViewSettings({ maxCellLines, onMaxCellLinesChange }: Props) {
+/** View settings: which nodes show (filters) and how cells display. An active filter is named on the button. */
+function ViewSettings({ maxCellLines, onMaxCellLinesChange, doneFilter, onDoneFilterChange }: Props) {
+  const activeFilter = DONE_FILTER_OPTIONS.find((option) => option.value === doneFilter && option.value !== 'all');
   return (
     <Popover.Root>
       <Popover.Trigger asChild>
-        <button type="button" className="view-settings-button" aria-label="View settings" title="View settings">
+        <button
+          type="button"
+          className={activeFilter ? 'view-settings-button view-settings-button--filtered' : 'view-settings-button'}
+          aria-label={activeFilter ? `View settings (showing ${activeFilter.label.toLowerCase()} only)` : 'View settings'}
+          title={activeFilter ? `Showing ${activeFilter.label.toLowerCase()} nodes only` : 'View settings'}
+        >
           <SlidersHorizontal size={14} aria-hidden />
+          {activeFilter && <span className="view-settings-filter-label">{activeFilter.label}</span>}
         </button>
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Content side="top" align="end" sideOffset={6} collisionPadding={16} className="view-settings-popover">
+          <div className="view-settings-section">
+            <span className="view-settings-heading">Show</span>
+            <DoneFilterSwitch value={doneFilter} onChange={onDoneFilterChange} />
+          </div>
+          <div className="view-settings-section">
+            <span className="view-settings-heading">Cells</span>
           <FooterSelect
             inPopover
             title="Max lines shown per cell"
@@ -119,6 +132,7 @@ function ViewSettings({ maxCellLines, onMaxCellLinesChange }: Props) {
             options={MAX_CELL_LINES_OPTIONS.map((n) => ({ value: n, text: n === 0 ? 'All' : String(n) }))}
             onChange={onMaxCellLinesChange}
           />
+          </div>
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>

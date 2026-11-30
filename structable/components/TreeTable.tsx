@@ -4,7 +4,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner';
 import { nanoid } from 'nanoid';
 import { ChevronDown, ChevronRight } from 'lucide-react';
-import { getSyncClient, isRowDeletedError, SyncClient } from '../services/syncClient';
+import { getSyncClient, isRowDeletedError, SyncClient, type QueuedChange } from '../services/syncClient';
+import { describeQueuedChange, type ChangeNames } from '../services/pendingChanges';
 import { MANUAL_ORDER_SORT, planChildPlace, planSiblingPlace, POSITION_FIELD, sortByPosition, type MoveDelta } from '../services/rowOrder';
 import { useColumnPrefs } from '../hooks/useColumnPrefs';
 import { localStore } from '../services/localStore';
@@ -137,7 +138,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
   type PendingChange = { id: string; description: string; timestamp: number };
   const [pendingChanges, setPendingChanges] = useState<PendingChange[]>([]);
   const [cellQueueSummary, setCellQueueSummary] = useState<PendingChange[]>([]);
-  const [syncQueueSummary, setSyncQueueSummary] = useState<PendingChange[]>([]);
+  const [syncQueueSummary, setSyncQueueSummary] = useState<QueuedChange[]>([]);
   const recordChange = useCallback((description: string) => {
     const id = nanoid();
     setPendingChanges((prev) => [{ id, description, timestamp: Date.now() }, ...prev].slice(0, 50));
@@ -218,7 +219,16 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
 
   useEffect(() => {
     if (!api) return;
+    // A queued change the server refused is gone: say so, never fail silently.
+    const rejectionsSub = api.rejections$.subscribe((message) => {
+      toast.error(`A change could not be saved: ${truncateText(message, STORE_ERROR_TOAST_MAX_CHARS)}`, { duration: 10000 });
+    });
     const sub = api.events$.subscribe((ev) => {
+      // A row created on another device (or tab) of this table: show it unless it is already here.
+      if ('row_created' in ev && ev.row_created.table_id === tableId && ev.row_created.row) {
+        const created = ev.row_created.row as DataRow;
+        setRows((prev) => (prev.some((row) => String(row['id'] ?? '') === ev.row_created.row_id) ? prev : [...prev, created]));
+      }
       if ('store_error' in ev) {
         // Full text to the console; the toast stays readable (divergence messages can list many ids).
         logger.error({ method: ev.store_error.method, message: ev.store_error.message }, 'store error');
@@ -269,7 +279,10 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
         removeLocalRow(ev.row_deleted.row_id);
       }
     });
-    return () => sub.unsubscribe();
+    return () => {
+      sub.unsubscribe();
+      rejectionsSub.unsubscribe();
+    };
   }, [api, tableId, flashCell, removeLocalRow]);
 
   // Fetch queue summary outside the WASM callback to avoid RefCell reentrancy:
@@ -278,9 +291,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
   // would panic. A separate effect runs after the React render cycle instead.
   useEffect(() => {
     if (!api) return;
-    setSyncQueueSummary(
-      api.getQueueSummary().map((item) => ({ ...item, timestamp: item.enqueued_at || Date.now() }))
-    );
+    setSyncQueueSummary(api.getQueueSummary());
   }, [api, syncPending]);
 
   // Clear pending changes list 3s after everything is synced
@@ -2227,7 +2238,21 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
   // pendingChanges is an in-session activity log; it only fills gaps for items
   // that somehow have no queue entry (e.g. sent so fast they left the queue
   // before the summary was fetched).
-  const queueChanges = [...cellQueueSummary, ...syncQueueSummary];
+  const changeNames: ChangeNames = {
+    rowTitle: (rowId) => {
+      const row = rows.find((candidate) => String(candidate['id'] ?? '') === rowId);
+      return row ? rowTitle(row) : undefined;
+    },
+    columnLabel: (columnId) => allLeafColumns.find((col) => col.id === columnId)?.label,
+  };
+  const queueChanges: PendingChange[] = [
+    ...cellQueueSummary,
+    ...syncQueueSummary.map((change) => ({
+      id: change.id,
+      description: describeQueuedChange(change, changeNames),
+      timestamp: change.enqueued_at || Date.now(),
+    })),
+  ];
   const displayChanges: PendingChange[] = queueChanges.length > 0
     ? queueChanges
     : pendingChanges;
@@ -2590,7 +2615,11 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
                     ].filter(Boolean).join(' ') || undefined}
                     data-tree-depth={treeRow.depth}
                     data-path-key={treeRow.pathKey}
-                    style={onRowClick ? { cursor: 'pointer' } : undefined}
+                    style={{
+                      ...(onRowClick ? { cursor: 'pointer' } : {}),
+                      // Drop marker in the tree column starts at the depth the dragged node lands at (a sibling's).
+                      ...(rowDrag.dropIndicator?.pathKey === treeRow.pathKey ? { '--drop-depth': treeRow.depth } as React.CSSProperties : {}),
+                    }}
                   >
                     {showRowNumbers && (
                       <td

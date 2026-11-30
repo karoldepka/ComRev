@@ -47,8 +47,8 @@ pub trait SyncBackend: Send + std::marker::Sync + 'static {
     async fn delete_flag(&self, key: &str) -> anyhow::Result<()>;
     async fn upsert_remark(&self, op: UpsertRemarkOp) -> anyhow::Result<Remark>;
     async fn delete_remark(&self, id: &str) -> anyhow::Result<()>;
-    async fn add_hidden_row(&self, id: &str, repo_id: i64) -> anyhow::Result<HiddenRow>;
-    async fn remove_hidden_row(&self, repo_id: i64) -> anyhow::Result<()>;
+    async fn add_hidden_row(&self, id: &str, row_id: &str) -> anyhow::Result<HiddenRow>;
+    async fn remove_hidden_row(&self, row_id: &str) -> anyhow::Result<()>;
     async fn add_hidden_col(&self, id: &str, column_id: &str) -> anyhow::Result<HiddenCol>;
     async fn remove_hidden_col(&self, column_id: &str) -> anyhow::Result<()>;
     async fn create_custom_col(
@@ -61,6 +61,10 @@ pub trait SyncBackend: Send + std::marker::Sync + 'static {
     async fn create_row_class(&self, op: CreateRowClassOp) -> anyhow::Result<RowClass>;
     async fn delete_row_class(&self, table_id: &str, id: &str) -> anyhow::Result<()>;
     async fn set_many_to_many(&self, op: SetManyToManyOp) -> anyhow::Result<ManyToManyValue>;
+    /// Create a row (idempotent); returns the stored row as JSON.
+    async fn create_row(&self, op: CreateRowOp) -> anyhow::Result<serde_json::Value>;
+    async fn delete_row(&self, table_id: &str, row_id: &str) -> anyhow::Result<()>;
+    async fn patch_cell(&self, op: PatchCellOp) -> anyhow::Result<()>;
 
     fn event_tx(&self) -> &EventTx;
 }
@@ -223,13 +227,13 @@ impl<B: SyncBackend> SyncServiceImpl<B> {
             }
             OpPayload::AddHiddenRow(p) => {
                 let id = Self::record_id(&op_id, &p.id);
-                let row = self.backend.add_hidden_row(&id, p.repo_id).await?;
-                let resp = serde_json::to_vec(&serde_json::json!({ "id": row.id, "repo_id": row.repo_id }))?;
+                let row = self.backend.add_hidden_row(&id, &p.row_id).await?;
+                let resp = serde_json::to_vec(&serde_json::json!({ "id": row.id, "row_id": row.row_id }))?;
                 Ok((hidden_row_event(EventKind::Upsert, row), resp))
             }
             OpPayload::RemoveHiddenRow(p) => {
-                self.backend.remove_hidden_row(p.repo_id).await?;
-                Ok((hidden_row_event(EventKind::Delete, HiddenRow { id: String::new(), repo_id: p.repo_id }), vec![]))
+                self.backend.remove_hidden_row(&p.row_id).await?;
+                Ok((hidden_row_event(EventKind::Delete, HiddenRow { id: String::new(), row_id: p.row_id }), vec![]))
             }
             OpPayload::AddHiddenCol(p) => {
                 let id = Self::record_id(&op_id, &p.id);
@@ -283,6 +287,24 @@ impl<B: SyncBackend> SyncServiceImpl<B> {
                 }))?;
                 Ok((many_to_many_event(EventKind::Upsert, value), resp))
             }
+            OpPayload::CreateRow(p) => {
+                let table_id = require_table_id(p.table_id.clone(), "CreateRow").map_err(|e| anyhow::anyhow!("{e}"))?;
+                let row_id = p.row_id.clone();
+                let row = self.backend.create_row(p).await?;
+                let resp = serde_json::to_vec(&row)?;
+                Ok((row_created_event(table_id, row_id, row.to_string()), resp))
+            }
+            OpPayload::DeleteRow(p) => {
+                let table_id = require_table_id(p.table_id, "DeleteRow").map_err(|e| anyhow::anyhow!("{e}"))?;
+                self.backend.delete_row(&table_id, &p.row_id).await?;
+                Ok((row_deleted_event(table_id, p.row_id), vec![]))
+            }
+            OpPayload::PatchCell(p) => {
+                require_table_id(p.table_id.clone(), "PatchCell").map_err(|e| anyhow::anyhow!("{e}"))?;
+                let event = cell_value_event(&p.table_id, &p.row_id, &p.col_id, &p.value_json);
+                self.backend.patch_cell(p).await?;
+                Ok((event, vec![]))
+            }
         }
     }
 }
@@ -324,6 +346,13 @@ pub fn row_deleted_event(table_id: impl Into<String>, row_id: impl Into<String>)
         row_id: row_id.into(),
     }))}
 }
+pub fn row_created_event(table_id: impl Into<String>, row_id: impl Into<String>, row_json: impl Into<String>) -> ServerEvent {
+    ServerEvent { payload: Some(server_event::Payload::RowCreated(RowCreatedEvent {
+        table_id: table_id.into(),
+        row_id: row_id.into(),
+        row_json: row_json.into(),
+    }))}
+}
 pub fn store_error_event(method: impl Into<String>, message: impl Into<String>) -> ServerEvent {
     ServerEvent { payload: Some(server_event::Payload::StoreError(StoreErrorEvent { method: method.into(), message: message.into() })) }
 }
@@ -356,10 +385,10 @@ mod tests {
             Ok(Remark { id: op.id, body: op.body, kind: op.kind, user_ids_can_read: op.user_ids_can_read, ..Default::default() })
         }
         async fn delete_remark(&self, _: &str) -> anyhow::Result<()> { Ok(()) }
-        async fn add_hidden_row(&self, id: &str, repo_id: i64) -> anyhow::Result<HiddenRow> {
-            Ok(HiddenRow { id: id.into(), repo_id })
+        async fn add_hidden_row(&self, id: &str, row_id: &str) -> anyhow::Result<HiddenRow> {
+            Ok(HiddenRow { id: id.into(), row_id: row_id.into() })
         }
-        async fn remove_hidden_row(&self, _: i64) -> anyhow::Result<()> { Ok(()) }
+        async fn remove_hidden_row(&self, _: &str) -> anyhow::Result<()> { Ok(()) }
         async fn add_hidden_col(&self, id: &str, column_id: &str) -> anyhow::Result<HiddenCol> {
             Ok(HiddenCol { id: id.into(), column_id: column_id.into() })
         }
@@ -380,6 +409,11 @@ mod tests {
                 item_ids: op.item_ids,
             })
         }
+        async fn create_row(&self, op: CreateRowOp) -> anyhow::Result<serde_json::Value> {
+            Ok(serde_json::json!({ "id": op.row_id }))
+        }
+        async fn delete_row(&self, _: &str, _: &str) -> anyhow::Result<()> { Ok(()) }
+        async fn patch_cell(&self, _: PatchCellOp) -> anyhow::Result<()> { Ok(()) }
         fn event_tx(&self) -> &EventTx { unimplemented!() }
     }
 
@@ -438,6 +472,39 @@ mod tests {
         let op = OpPayload::DeleteFlag(DeleteFlagOp { key: "header:name".into() });
         let (_, resp) = svc.dispatch("op:del".into(), op).await.unwrap();
         assert!(resp.is_empty());
+    }
+
+    #[tokio::test]
+    async fn dispatch_create_row_broadcasts_row_created() {
+        let svc = SyncServiceImpl { backend: DummyBackend };
+        let op = OpPayload::CreateRow(CreateRowOp {
+            table_id: "t1".into(), row_id: "r1".into(), values_json: r#"{"full_name":"A"}"#.into(),
+        });
+        let (ev, resp) = svc.dispatch("create_row:r1".into(), op).await.unwrap();
+        match ev.payload {
+            Some(server_event::Payload::RowCreated(created)) => {
+                assert_eq!((created.table_id.as_str(), created.row_id.as_str()), ("t1", "r1"));
+            }
+            other => panic!("expected RowCreated, got {other:?}"),
+        }
+        assert!(!resp.is_empty());
+    }
+
+    #[tokio::test]
+    async fn dispatch_patch_cell_broadcasts_cell_value() {
+        let svc = SyncServiceImpl { backend: DummyBackend };
+        let op = OpPayload::PatchCell(PatchCellOp {
+            table_id: "t1".into(), row_id: "r1".into(), col_id: "when_done".into(), value_json: "null".into(),
+        });
+        let (ev, _) = svc.dispatch("patch_cell:t1:r1:when_done".into(), op).await.unwrap();
+        assert!(matches!(ev.payload, Some(server_event::Payload::CellValue(_))));
+    }
+
+    #[tokio::test]
+    async fn dispatch_row_ops_require_table_id() {
+        let svc = SyncServiceImpl { backend: DummyBackend };
+        let op = OpPayload::DeleteRow(DeleteRowOp { table_id: String::new(), row_id: "r1".into() });
+        assert!(svc.dispatch("delete_row:r1".into(), op).await.is_err());
     }
 
     #[tokio::test]

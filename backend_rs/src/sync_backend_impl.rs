@@ -38,7 +38,7 @@ impl SyncBackend for AppState {
             .into_iter()
             .map(|r| HiddenRow {
                 id: r.id,
-                repo_id: r.row_id.parse().unwrap_or(0),
+                row_id: r.row_id,
             })
             .collect())
     }
@@ -104,11 +104,7 @@ impl SyncBackend for AppState {
             .targets
             .iter()
             .map(|t| crate::remark::RemarkTarget {
-                row_id: if t.repo_id == 0 {
-                    String::new()
-                } else {
-                    t.repo_id.to_string()
-                },
+                row_id: t.row_id.clone(),
                 column_id: t.column_id.clone(),
             })
             .collect();
@@ -123,16 +119,40 @@ impl SyncBackend for AppState {
         Ok(self.store.delete_remark(id).await?)
     }
 
-    async fn add_hidden_row(&self, id: &str, repo_id: i64) -> anyhow::Result<HiddenRow> {
-        let row = self.store.add_hidden_row(id, &repo_id.to_string()).await?;
+    async fn add_hidden_row(&self, id: &str, row_id: &str) -> anyhow::Result<HiddenRow> {
+        let row = self.store.add_hidden_row(id, row_id).await?;
         Ok(HiddenRow {
             id: row.id,
-            repo_id,
+            row_id: row.row_id,
         })
     }
 
-    async fn remove_hidden_row(&self, repo_id: i64) -> anyhow::Result<()> {
-        Ok(self.store.remove_hidden_row(&repo_id.to_string()).await?)
+    async fn remove_hidden_row(&self, row_id: &str) -> anyhow::Result<()> {
+        Ok(self.store.remove_hidden_row(row_id).await?)
+    }
+
+    async fn create_row(&self, op: CreateRowOp) -> anyhow::Result<serde_json::Value> {
+        let values: serde_json::Value = serde_json::from_str(&op.values_json).unwrap_or_default();
+        crate::data_row::create_row_with_values(
+            &self.store,
+            &op.table_id,
+            &op.row_id,
+            None,
+            None,
+            None,
+            values.as_object(),
+        )
+        .await
+    }
+
+    async fn delete_row(&self, table_id: &str, row_id: &str) -> anyhow::Result<()> {
+        Ok(self.store.delete_row(table_id, row_id).await?)
+    }
+
+    async fn patch_cell(&self, op: PatchCellOp) -> anyhow::Result<()> {
+        let value: serde_json::Value = serde_json::from_str(&op.value_json)
+            .map_err(|e| anyhow::anyhow!("patch_cell: value is not JSON: {e}"))?;
+        Ok(self.store.patch_row_value(&op.table_id, &op.row_id, &op.col_id, value).await?)
     }
 
     async fn add_hidden_col(&self, id: &str, column_id: &str) -> anyhow::Result<HiddenCol> {
@@ -223,11 +243,7 @@ fn remark_to_proto(r: &crate::remark::Remark) -> Remark {
             .targets
             .iter()
             .map(|t| RemarkTarget {
-                repo_id: if t.row_id.is_empty() {
-                    0
-                } else {
-                    t.row_id.parse().unwrap_or(0)
-                },
+                row_id: t.row_id.clone(),
                 column_id: t.column_id.clone(),
             })
             .collect(),
