@@ -224,6 +224,23 @@ async fn replay_op(store: &Arc<dyn DataStore>, op: &PendingOp) -> anyhow::Result
                 )
                 .await?;
         }
+        "many_to_many.place" => {
+            store
+                .place_many_to_many_item(
+                    str(p, "table_id")?,
+                    str(p, "row_id")?,
+                    str(p, "field_id")?,
+                    str(p, "item_id")?,
+                    p["after_id"].as_str().unwrap_or(""),
+                    p["before_id"].as_str().unwrap_or(""),
+                )
+                .await?;
+        }
+        "many_to_many.remove_item" => {
+            store
+                .remove_many_to_many_item(str(p, "table_id")?, str(p, "row_id")?, str(p, "field_id")?, str(p, "item_id")?)
+                .await?;
+        }
         "many_to_many.set" => {
             let item_ids = string_array(p, "item_ids")?;
             store

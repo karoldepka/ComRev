@@ -134,7 +134,7 @@ export function useOutliner(deps: Deps) {
     if (edit.newParentId) deps.expandRows([edit.newParentId]);
     deps.recordChange(description);
     pendingFocusRef.current = focus;
-    applyMove(api, tableId, edit.childLists, edit.newParentId)
+    applyMove(api, tableId, edit.rowId, edit.childLists, deps.rows)
       .catch((err: unknown) => toast.error(`Failed to ${description.toLowerCase()}: ${errMsg(err)}`));
     if (edit.position) {
       api.upsertCellValue(edit.rowId, POSITION_FIELD, edit.position, tableId)

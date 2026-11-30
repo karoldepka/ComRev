@@ -65,6 +65,9 @@ pub trait SyncBackend: Send + std::marker::Sync + 'static {
     async fn create_row(&self, op: CreateRowOp) -> anyhow::Result<serde_json::Value>;
     async fn delete_row(&self, table_id: &str, row_id: &str) -> anyhow::Result<()>;
     async fn patch_cell(&self, op: PatchCellOp) -> anyhow::Result<()>;
+    /// Place / remove one item of an ordered relation list; return the resulting list.
+    async fn place_relation_item(&self, op: PlaceRelationItemOp) -> anyhow::Result<ManyToManyValue>;
+    async fn remove_relation_item(&self, op: RemoveRelationItemOp) -> anyhow::Result<ManyToManyValue>;
 
     fn event_tx(&self) -> &EventTx;
 }
@@ -299,6 +302,18 @@ impl<B: SyncBackend> SyncServiceImpl<B> {
                 self.backend.delete_row(&table_id, &p.row_id).await?;
                 Ok((row_deleted_event(table_id, p.row_id), vec![]))
             }
+            OpPayload::PlaceRelationItem(p) => {
+                require_table_id(p.table_id.clone(), "PlaceRelationItem").map_err(|e| anyhow::anyhow!("{e}"))?;
+                let value = self.backend.place_relation_item(p).await?;
+                let resp = serde_json::to_vec(&serde_json::json!({ "row_id": value.row_id, "item_ids": value.item_ids }))?;
+                Ok((many_to_many_event(EventKind::Upsert, value), resp))
+            }
+            OpPayload::RemoveRelationItem(p) => {
+                require_table_id(p.table_id.clone(), "RemoveRelationItem").map_err(|e| anyhow::anyhow!("{e}"))?;
+                let value = self.backend.remove_relation_item(p).await?;
+                let resp = serde_json::to_vec(&serde_json::json!({ "row_id": value.row_id, "item_ids": value.item_ids }))?;
+                Ok((many_to_many_event(EventKind::Upsert, value), resp))
+            }
             OpPayload::PatchCell(p) => {
                 require_table_id(p.table_id.clone(), "PatchCell").map_err(|e| anyhow::anyhow!("{e}"))?;
                 let event = cell_value_event(&p.table_id, &p.row_id, &p.col_id, &p.value_json);
@@ -414,6 +429,12 @@ mod tests {
         }
         async fn delete_row(&self, _: &str, _: &str) -> anyhow::Result<()> { Ok(()) }
         async fn patch_cell(&self, _: PatchCellOp) -> anyhow::Result<()> { Ok(()) }
+        async fn place_relation_item(&self, op: PlaceRelationItemOp) -> anyhow::Result<ManyToManyValue> {
+            Ok(ManyToManyValue { table_id: op.table_id, row_id: op.row_id, field_id: op.field_id, item_ids: vec![op.item_id] })
+        }
+        async fn remove_relation_item(&self, op: RemoveRelationItemOp) -> anyhow::Result<ManyToManyValue> {
+            Ok(ManyToManyValue { table_id: op.table_id, row_id: op.row_id, field_id: op.field_id, item_ids: vec![] })
+        }
         fn event_tx(&self) -> &EventTx { unimplemented!() }
     }
 
@@ -498,6 +519,22 @@ mod tests {
         });
         let (ev, _) = svc.dispatch("patch_cell:t1:r1:when_done".into(), op).await.unwrap();
         assert!(matches!(ev.payload, Some(server_event::Payload::CellValue(_))));
+    }
+
+    #[tokio::test]
+    async fn dispatch_place_relation_item_broadcasts_resulting_list() {
+        let svc = SyncServiceImpl { backend: DummyBackend };
+        let op = OpPayload::PlaceRelationItem(PlaceRelationItemOp {
+            table_id: "t1".into(), row_id: "parent".into(), field_id: "parent_child".into(),
+            item_id: "child".into(), after_id: "older".into(), before_id: String::new(),
+        });
+        let (ev, _) = svc.dispatch("place_relation_item:t1:parent:parent_child:child".into(), op).await.unwrap();
+        match ev.payload {
+            Some(server_event::Payload::ManyToMany(event)) => {
+                assert_eq!(event.data.map(|value| value.item_ids), Some(vec!["child".to_string()]));
+            }
+            other => panic!("expected ManyToMany, got {other:?}"),
+        }
     }
 
     #[tokio::test]

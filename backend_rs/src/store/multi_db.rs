@@ -969,6 +969,36 @@ impl DataStore for MultiStore {
         )
     }
 
+    async fn place_many_to_many_item(
+        &self,
+        table_id: &str,
+        row_id: &str,
+        field_id: &str,
+        item_id: &str,
+        after_id: &str,
+        before_id: &str,
+    ) -> Result<Vec<String>> {
+        fan_out!(
+            self,
+            "many_to_many.place",
+            serde_json::json!({"table_id": table_id, "row_id": row_id, "field_id": field_id, "item_id": item_id, "after_id": after_id, "before_id": before_id}),
+            place_many_to_many_item(table_id, row_id, field_id, item_id, after_id, before_id)
+        )
+    }
+    async fn remove_many_to_many_item(
+        &self,
+        table_id: &str,
+        row_id: &str,
+        field_id: &str,
+        item_id: &str,
+    ) -> Result<Vec<String>> {
+        fan_out!(
+            self,
+            "many_to_many.remove_item",
+            serde_json::json!({"table_id": table_id, "row_id": row_id, "field_id": field_id, "item_id": item_id}),
+            remove_many_to_many_item(table_id, row_id, field_id, item_id)
+        )
+    }
     async fn set_many_to_many_assignments(
         &self,
         table_id: &str,
@@ -1644,6 +1674,30 @@ mod tests {
         ) -> Result<()> {
             self.record("remove_many_to_many_assignments");
             self.fail()
+        }
+        async fn place_many_to_many_item(
+            &self,
+            _table_id: &str,
+            _row_id: &str,
+            _field_id: &str,
+            item_id: &str,
+            _after_id: &str,
+            _before_id: &str,
+        ) -> Result<Vec<String>> {
+            self.record("place_many_to_many_item");
+            self.fail()?;
+            Ok(vec![item_id.to_string()])
+        }
+        async fn remove_many_to_many_item(
+            &self,
+            _table_id: &str,
+            _row_id: &str,
+            _field_id: &str,
+            _item_id: &str,
+        ) -> Result<Vec<String>> {
+            self.record("remove_many_to_many_item");
+            self.fail()?;
+            Ok(vec![])
         }
         async fn set_many_to_many_assignments(
             &self,

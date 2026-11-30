@@ -224,6 +224,22 @@ impl SyncBackend for AppState {
         })
     }
 
+    async fn place_relation_item(&self, op: PlaceRelationItemOp) -> anyhow::Result<ManyToManyValue> {
+        let item_ids = self
+            .store
+            .place_many_to_many_item(&op.table_id, &op.row_id, &op.field_id, &op.item_id, &op.after_id, &op.before_id)
+            .await?;
+        Ok(ManyToManyValue { table_id: op.table_id, row_id: op.row_id, field_id: op.field_id, item_ids })
+    }
+
+    async fn remove_relation_item(&self, op: RemoveRelationItemOp) -> anyhow::Result<ManyToManyValue> {
+        let item_ids = self
+            .store
+            .remove_many_to_many_item(&op.table_id, &op.row_id, &op.field_id, &op.item_id)
+            .await?;
+        Ok(ManyToManyValue { table_id: op.table_id, row_id: op.row_id, field_id: op.field_id, item_ids })
+    }
+
     fn event_tx(&self) -> &EventTx {
         &self.event_tx
     }

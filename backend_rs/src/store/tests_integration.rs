@@ -2161,3 +2161,41 @@ async fn live_db_per_request_timeout_override() {
         .unwrap();
     assert!(page.total >= 1);
 }
+
+// ── Relation lists: one item at a time ────────────────────────────────────────
+
+#[tokio::test]
+async fn integration_place_relation_items_keep_concurrent_edits() {
+    let store = setup!();
+    let table_id = "outline_children";
+    store.create_table(table_id, "Outline", None, None, None).await.unwrap();
+    for row_id in ["parent", "a", "b", "c", "d", "e"] {
+        store.create_row(table_id, row_id, None, None).await.unwrap();
+    }
+    let children = |list: Vec<String>| list.join(",");
+    let place = |item: &'static str, after: &'static str, before: &'static str| {
+        let store = store.clone();
+        async move { store.place_many_to_many_item(table_id, "parent", "parent_child", item, after, before).await.unwrap() }
+    };
+
+    assert_eq!(children(place("a", "", "").await), "a");
+    assert_eq!(children(place("b", "a", "").await), "a,b");
+    assert_eq!(children(place("c", "", "a").await), "c,a,b", "empty after = first");
+
+    // Two devices add a child at the same time, both after b: neither is lost.
+    let (_, _) = tokio::join!(place("d", "b", ""), place("e", "b", ""));
+    let list = fetch_row(store.as_ref(), table_id, "parent").await.unwrap()["parent_child"].clone();
+    let ids: Vec<&str> = list.as_array().unwrap().iter().filter_map(|id| id.as_str()).collect();
+    assert_eq!(ids.len(), 5, "concurrent adds both kept: {ids:?}");
+    assert_eq!(&ids[..3], &["c", "a", "b"]);
+
+    // Move one child: only it moves; its anchor gone -> falls back to before_id.
+    let moved = children(place("b", "zzz_gone", "c").await);
+    assert!(moved.starts_with("b,c,a"), "b moved before c: {moved}");
+    let after_remove = store.remove_many_to_many_item(table_id, "parent", "parent_child", "a").await.unwrap();
+    assert!(!after_remove.contains(&"a".to_string()));
+    assert_eq!(
+        fetch_row(store.as_ref(), table_id, "parent").await.unwrap()["parent_child"].as_array().unwrap().len(),
+        4
+    );
+}

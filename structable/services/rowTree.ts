@@ -78,12 +78,51 @@ export function planMove(rows: DataRow[], id: string, newParentId: string | null
   return changes;
 }
 
-/** Persist a planned move. The new parent is written first so a partial failure never orphans the row. */
-export async function applyMove(api: SyncClient, tableId: string, changes: Map<string, string[]>, newParentId: string | null): Promise<void> {
-  const ordered = [...changes].sort(([a], [b]) => Number(b === newParentId) - Number(a === newParentId));
-  for (const [parentId, childIds] of ordered) {
-    await api.setManyToMany(tableId, parentId, PARENT_CHILD_FIELD, childIds);
+/** One change to one parent's children: place the item between neighbours, or remove it. */
+export type ChildEdit =
+  | { kind: 'place'; parentId: string; itemId: string; afterId: string; beforeId: string }
+  | { kind: 'remove'; parentId: string; itemId: string };
+
+/**
+ * The per-child edits that turn each parent's old children list into its new one for ONE moved/added item.
+ * Never the whole list: concurrent edits of other children (another device) survive. The item is placed
+ * relative to both neighbours (the server falls back to the second if the first moved meanwhile).
+ * Places come first, so a failure part-way never leaves the item without a parent.
+ */
+export function childEditsForItem(itemId: string, newLists: Map<string, string[]>, oldListOf: (parentId: string) => string[]): ChildEdit[] {
+  const places: ChildEdit[] = [];
+  const removes: ChildEdit[] = [];
+  for (const [parentId, next] of newLists) {
+    const previous = oldListOf(parentId);
+    const at = next.indexOf(itemId);
+    if (at >= 0) {
+      const afterId = next[at - 1] ?? '';
+      const beforeId = next[at + 1] ?? '';
+      const was = previous.indexOf(itemId);
+      const unchanged = was >= 0 && (previous[was - 1] ?? '') === afterId && (previous[was + 1] ?? '') === beforeId;
+      if (!unchanged) places.push({ kind: 'place', parentId, itemId, afterId, beforeId });
+    } else if (previous.includes(itemId)) {
+      removes.push({ kind: 'remove', parentId, itemId });
+    }
   }
+  return [...places, ...removes];
+}
+
+/** Send child edits (queued: stored on the device first, then synced). */
+export async function applyChildEdits(api: SyncClient, tableId: string, edits: ChildEdit[]): Promise<void> {
+  for (const edit of edits) {
+    if (edit.kind === 'place') {
+      await api.placeRelationItem(tableId, edit.parentId, PARENT_CHILD_FIELD, edit.itemId, edit.afterId, edit.beforeId);
+    } else {
+      await api.removeRelationItem(tableId, edit.parentId, PARENT_CHILD_FIELD, edit.itemId);
+    }
+  }
+}
+
+/** Persist a planned move of `itemId` (see planMove) as per-child edits. */
+export function applyMove(api: SyncClient, tableId: string, itemId: string, changes: Map<string, string[]>, rows: DataRow[]): Promise<void> {
+  const rowById = new Map(rows.map((row) => [rowId(row), row]));
+  return applyChildEdits(api, tableId, childEditsForItem(itemId, changes, (parentId) => childIdsOf(rowById.get(parentId))));
 }
 
 /**

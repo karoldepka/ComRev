@@ -211,6 +211,29 @@ pub trait DataStore: Send + Sync {
         item_ids: &[String],
     ) -> Result<()>;
 
+    /// Put ONE item of an ordered relation list (e.g. a child in `parent_child`) right after `after_id`;
+    /// if `after_id` is no longer in the list, right before `before_id`; else first when `after_id` is empty,
+    /// last otherwise. Writes only that item's position key, so concurrent edits of other items survive.
+    /// Returns the resulting list.
+    async fn place_many_to_many_item(
+        &self,
+        table_id: &str,
+        row_id: &str,
+        field_id: &str,
+        item_id: &str,
+        after_id: &str,
+        before_id: &str,
+    ) -> Result<Vec<String>>;
+
+    /// Remove ONE item from a relation list; returns the resulting list.
+    async fn remove_many_to_many_item(
+        &self,
+        table_id: &str,
+        row_id: &str,
+        field_id: &str,
+        item_id: &str,
+    ) -> Result<Vec<String>>;
+
     /// Atomically replace all items assigned to a many-to-many field and sync
     /// the denormalized JSONB column on the row.
     async fn set_many_to_many_assignments(

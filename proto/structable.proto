@@ -60,6 +60,8 @@ message ClientOp {
     CreateRowOp          create_row          = 70;
     DeleteRowOp          delete_row          = 71;
     PatchCellOp          patch_cell          = 72;
+    PlaceRelationItemOp  place_relation_item = 73;
+    RemoveRelationItemOp remove_relation_item = 74;
   }
 }
 
@@ -82,6 +84,11 @@ message SetManyToManyOp      { string table_id = 1; string row_id = 2; string fi
 message CreateRowOp          { string table_id = 1; string row_id = 2; string values_json = 3; }
 message DeleteRowOp          { string table_id = 1; string row_id = 2; }
 message PatchCellOp          { string table_id = 1; string row_id = 2; string col_id = 3; string value_json = 4; }
+// One item of an ordered relation list (e.g. a child in parent_child), never the whole list, so concurrent
+// edits of other items survive. Place: right after after_id; if it is gone, right before before_id; else
+// first when after_id is empty, last otherwise.
+message PlaceRelationItemOp  { string table_id = 1; string row_id = 2; string field_id = 3; string item_id = 4; string after_id = 5; string before_id = 6; }
+message RemoveRelationItemOp { string table_id = 1; string row_id = 2; string field_id = 3; string item_id = 4; }
 
 // ── Server events (push) ───────────────────────────────────────────────────────
 

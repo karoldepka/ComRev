@@ -61,7 +61,7 @@ Rules that make it converge (every device ends with the same data, in any delive
 | Row create | idempotent by row id (a second create is a no-op) |
 | Row delete | tombstone (`when_deleted`); wins over edits with an older `hlc` |
 | Manual order | fractional-index keys (`position`): inserting between two keys never rewrites others |
-| Children of a node | **target:** per-child add/remove/move ops with fractional positions, not whole-list replacement (two devices adding children concurrently must both survive) |
+| Children of a node | per-child ops, never the whole list: *place item after A / before B* and *remove item*; each assignment has its own fractional `position` key (hex, e.g. `80` < `817f80` < `8180`), so a move writes one key and concurrent edits of other children survive. A place whose anchor moved meanwhile falls back to its other neighbour. |
 | Remarks, flags | objects with ids: upsert/delete by id |
 | Timestamps | `when_created` = the user's action time (client), earliest wins on repair; `when_last_modified` stamped on any data change |
 
@@ -136,7 +136,7 @@ server refusals. Each must end converged, with nothing lost and an honest status
 | HLC timestamps and `tx_id` on ops | **todo** |
 | Batched apply (`ApplyOps`) | **todo** (one request per op today) |
 | Read path = cache + pending ops replayed | **todo** (after an offline reload, unsynced nodes are queued but not shown) |
-| Children as per-child positioned ops (not whole-list `set_many_to_many`) | **todo** (concurrent child adds can drop one) |
+| Children as per-child positioned ops (not whole-list `set_many_to_many`) | done (`place_relation_item` / `remove_relation_item`; integration test with two concurrent adds) |
 | Change feed with cursor; catch-up after reconnect; echo suppression | **todo** |
 | One flusher per browser (Web Locks + BroadcastChannel) | **todo** |
 | Tables, columns frozen/source path: still direct REST | **todo**: move to the queue |

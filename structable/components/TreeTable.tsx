@@ -37,7 +37,7 @@ import TableFooter from './tree-table/TableFooter';
 import RowClassEditor from './RowClassEditor';
 import ItemPicker, { type PickerItem } from './ItemPicker';
 import { useReferenceRows } from '../hooks/useReferenceRows';
-import { applyMove, descendantIds, fetchAllRows, planMove, subtreeView, treePickerItems as treePickerItemsFor } from '../services/rowTree';
+import { applyChildEdits, applyMove, childEditsForItem, descendantIds, fetchAllRows, planMove, subtreeView, treePickerItems as treePickerItemsFor } from '../services/rowTree';
 import { colFilterParam } from '../utils/columnFilters';
 import logger from '../utils/logger';
 
@@ -1752,7 +1752,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
       if (!parentRow || !childIds) return;
       setRows((prev) => prev.map((row) => String(row['id'] ?? '') === parentId ? { ...row, [PARENT_CHILD_FIELD_ID]: childIds } : row));
       recordChange('Reorder row');
-      api.setManyToMany(tableId, parentId, PARENT_CHILD_FIELD_ID, childIds)
+      applyChildEdits(api, tableId, childEditsForItem(rowId, new Map([[parentId, childIds]]), () => relationshipIds(parentRow, PARENT_CHILD_FIELD_ID)))
         .catch((err: unknown) => toast.error(`Failed to reorder row: ${errMsg(err)}`));
       keepCursorOn(rowId);
       return;
@@ -1833,7 +1833,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
       return changes.has(id) ? { ...row, [PARENT_CHILD_FIELD_ID]: changes.get(id) } : row;
     }));
     if (newParentId) setCollapsedRowIds((prev) => { const next = new Set(prev); next.delete(newParentId); return next; });
-    applyMove(api, tableId, changes, newParentId)
+    applyMove(api, tableId, rowId, changes, allRows)
       .catch((err: unknown) => toast.error(`Failed to move row: ${errMsg(err)}`));
   }, [api, recordChange, tableId]);
 
@@ -2124,7 +2124,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
         const nextChildren = relation.afterSiblingId
           ? insertIdAfter(existingIds, relation.afterSiblingId, payload.id)
           : appendUniqueId(existingIds, payload.id);
-        api.setManyToMany(tableId, parentId, PARENT_CHILD_FIELD_ID, nextChildren)
+        applyChildEdits(api, tableId, childEditsForItem(payload.id, new Map([[parentId, nextChildren]]), () => existingIds))
           .catch((err: unknown) => toast.error(`Failed to attach child row: ${errMsg(err)}`));
       });
     }

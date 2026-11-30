@@ -100,6 +100,8 @@ interface WasmSyncClient {
   create_row_class(tableId: string, id: string, name: string, color: string): Promise<void>;
   delete_row_class(tableId: string, id: string): Promise<void>;
   set_many_to_many(tableId: string, rowId: string, fieldId: string, itemIdsJson: string): Promise<void>;
+  place_relation_item(tableId: string, rowId: string, fieldId: string, itemId: string, afterId: string, beforeId: string): Promise<void>;
+  remove_relation_item(tableId: string, rowId: string, fieldId: string, itemId: string): Promise<void>;
 
   fetch_flags(): Promise<string>;
   fetch_remarks(): Promise<string>;
@@ -353,6 +355,14 @@ export class SyncClient {
     await this.inner.set_many_to_many(tableId, rowId, fieldId, JSON.stringify(itemIds));
   }
 
+  /** Put one item of a relation list (e.g. a child) after `afterId` (else before `beforeId`); queued. */
+  placeRelationItem(tableId: string, rowId: string, fieldId: string, itemId: string, afterId: string, beforeId: string): Promise<void> {
+    return this.inner.place_relation_item(tableId, rowId, fieldId, itemId, afterId, beforeId);
+  }
+  /** Remove one item from a relation list; queued. */
+  removeRelationItem(tableId: string, rowId: string, fieldId: string, itemId: string): Promise<void> {
+    return this.inner.remove_relation_item(tableId, rowId, fieldId, itemId);
+  }
   async setRowClasses(tableId: string, rowId: string, classIds: string[]): Promise<void> {
     await this.setManyToMany(tableId, rowId, 'classes', classIds);
   }

@@ -76,6 +76,8 @@ fn describe_op(kind: &str, data: &serde_json::Value) -> String {
         }
         "delete_row" => format!("Delete row {}", s("row_id")),
         "patch_cell" => format!("Edit cell [{}] of row {}", s("col_id"), s("row_id")),
+        "place_relation_item" => format!("Place {} in [{}] of row {}", s("item_id"), s("field_id"), s("row_id")),
+        "remove_relation_item" => format!("Remove {} from [{}] of row {}", s("item_id"), s("field_id"), s("row_id")),
         "add_hidden_col" => {
             let col = s("column_id");
             format!("Hide column [{col}]")
@@ -241,6 +243,20 @@ impl QueuedOp {
             "delete_row" => Some(OpPayload::DeleteRow(DeleteRowOp {
                 table_id: self.data["table_id"].as_str().unwrap_or("").to_string(),
                 row_id: self.data["row_id"].as_str().unwrap_or("").to_string(),
+            })),
+            "place_relation_item" => Some(OpPayload::PlaceRelationItem(PlaceRelationItemOp {
+                table_id: self.data["table_id"].as_str().unwrap_or("").to_string(),
+                row_id: self.data["row_id"].as_str().unwrap_or("").to_string(),
+                field_id: self.data["field_id"].as_str().unwrap_or("").to_string(),
+                item_id: self.data["item_id"].as_str().unwrap_or("").to_string(),
+                after_id: self.data["after_id"].as_str().unwrap_or("").to_string(),
+                before_id: self.data["before_id"].as_str().unwrap_or("").to_string(),
+            })),
+            "remove_relation_item" => Some(OpPayload::RemoveRelationItem(RemoveRelationItemOp {
+                table_id: self.data["table_id"].as_str().unwrap_or("").to_string(),
+                row_id: self.data["row_id"].as_str().unwrap_or("").to_string(),
+                field_id: self.data["field_id"].as_str().unwrap_or("").to_string(),
+                item_id: self.data["item_id"].as_str().unwrap_or("").to_string(),
             })),
             "patch_cell" => Some(OpPayload::PatchCell(PatchCellOp {
                 table_id: self.data["table_id"].as_str().unwrap_or("").to_string(),
@@ -615,6 +631,15 @@ fn dedup_val(data: &serde_json::Value, fallback: &str) -> String {
     }
     if let Some(s) = data.get("column_id").and_then(|v| v.as_str()) {
         return s.to_string();
+    }
+    // One item of a relation list: repeated moves of it while queued collapse to the latest.
+    if let (Some(table_id), Some(row_id), Some(field_id), Some(item_id)) = (
+        data.get("table_id").and_then(|v| v.as_str()),
+        data.get("row_id").and_then(|v| v.as_str()),
+        data.get("field_id").and_then(|v| v.as_str()),
+        data.get("item_id").and_then(|v| v.as_str()),
+    ) {
+        return format!("{table_id}:{row_id}:{field_id}:{item_id}");
     }
     // A cell: repeated edits of it while queued collapse to the latest value.
     if let (Some(table_id), Some(row_id), Some(col_id)) = (
@@ -1243,6 +1268,51 @@ impl SyncClient {
         let inner = Rc::clone(&self.inner);
         future_to_promise(async move {
             enqueue(inner, "delete_row", serde_json::json!({ "table_id": table_id, "row_id": row_id })).await;
+            Ok(JsValue::UNDEFINED)
+        })
+    }
+
+    /// Put one item of an ordered relation list (e.g. a child) after `after_id` / before `before_id`; queued.
+    pub fn place_relation_item(
+        &self,
+        table_id: String,
+        row_id: String,
+        field_id: String,
+        item_id: String,
+        after_id: String,
+        before_id: String,
+    ) -> js_sys::Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            enqueue(
+                inner,
+                "place_relation_item",
+                serde_json::json!({
+                    "table_id": table_id, "row_id": row_id, "field_id": field_id,
+                    "item_id": item_id, "after_id": after_id, "before_id": before_id,
+                }),
+            )
+            .await;
+            Ok(JsValue::UNDEFINED)
+        })
+    }
+
+    /// Remove one item from a relation list; queued.
+    pub fn remove_relation_item(
+        &self,
+        table_id: String,
+        row_id: String,
+        field_id: String,
+        item_id: String,
+    ) -> js_sys::Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            enqueue(
+                inner,
+                "remove_relation_item",
+                serde_json::json!({ "table_id": table_id, "row_id": row_id, "field_id": field_id, "item_id": item_id }),
+            )
+            .await;
             Ok(JsValue::UNDEFINED)
         })
     }

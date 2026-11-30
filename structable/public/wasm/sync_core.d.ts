@@ -80,9 +80,17 @@ export class SyncClient {
     constructor(base_url: string);
     nuke_db(): Promise<any>;
     patch_table(id: string, patch_json: string): Promise<any>;
+    /**
+     * Put one item of an ordered relation list (e.g. a child) after `after_id` / before `before_id`; queued.
+     */
+    place_relation_item(table_id: string, row_id: string, field_id: string, item_id: string, after_id: string, before_id: string): Promise<any>;
     queue_length(): number;
     remove_hidden_column(column_id: string): Promise<any>;
     remove_hidden_row(row_id: string): Promise<any>;
+    /**
+     * Remove one item from a relation list; queued.
+     */
+    remove_relation_item(table_id: string, row_id: string, field_id: string, item_id: string): Promise<any>;
     set_column_frozen(table_id: string, column_id: string, is_frozen: boolean): Promise<any>;
     set_column_source_path(table_id: string, column_id: string, path_json: string): Promise<any>;
     set_many_to_many(table_id: string, row_id: string, field_id: string, item_ids_json: string): Promise<any>;
@@ -137,9 +145,11 @@ export interface InitOutput {
     readonly syncclient_new: (a: number, b: number) => number;
     readonly syncclient_nuke_db: (a: number) => any;
     readonly syncclient_patch_table: (a: number, b: number, c: number, d: number, e: number) => any;
+    readonly syncclient_place_relation_item: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number) => any;
     readonly syncclient_queue_length: (a: number) => number;
     readonly syncclient_remove_hidden_column: (a: number, b: number, c: number) => any;
     readonly syncclient_remove_hidden_row: (a: number, b: number, c: number) => any;
+    readonly syncclient_remove_relation_item: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => any;
     readonly syncclient_set_column_frozen: (a: number, b: number, c: number, d: number, e: number, f: number) => any;
     readonly syncclient_set_column_source_path: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => any;
     readonly syncclient_set_many_to_many: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => any;

@@ -5,6 +5,7 @@ use std::{
 
 use anyhow::Result;
 use async_trait::async_trait;
+use fractional_index::FractionalIndex;
 use sqlx::{postgres::PgPoolOptions, PgPool, Postgres, QueryBuilder, Row};
 
 use super::DataStore;
@@ -1472,6 +1473,78 @@ impl DataStore for PgStore {
         Ok(())
     }
 
+    async fn place_many_to_many_item(
+        &self,
+        table_id: &str,
+        row_id: &str,
+        field_id: &str,
+        item_id: &str,
+        after_id: &str,
+        before_id: &str,
+    ) -> Result<Vec<String>> {
+        validate_field_id(field_id)?;
+        self.ensure_many_to_many_field(table_id, field_id).await?;
+        let mut transaction = self.pool.begin().await?;
+        lock_relation_list(&mut transaction, table_id, row_id, field_id).await?;
+        validate_many_to_many_items(&mut transaction, table_id, field_id, &[item_id.to_string()]).await?;
+        let items = positioned_relation_items(&mut transaction, table_id, row_id, field_id).await?;
+        let others: Vec<&(String, String)> = items.iter().filter(|(id, _)| id != item_id).collect();
+        let index_of = |id: &str| (!id.is_empty()).then(|| others.iter().position(|(other, _)| other == id)).flatten();
+        let slot = match (index_of(after_id), index_of(before_id)) {
+            (Some(after), _) => after + 1,
+            (None, Some(before)) => before,
+            (None, None) if after_id.is_empty() => 0,
+            (None, None) => others.len(),
+        };
+        let key_at = |index: usize| others.get(index).and_then(|(_, key)| FractionalIndex::from_string(key).ok());
+        let lower = slot.checked_sub(1).and_then(key_at);
+        let upper = key_at(slot);
+        let position = FractionalIndex::new(lower.as_ref(), upper.as_ref())
+            .ok_or_else(|| anyhow::anyhow!("cannot order {item_id} between its neighbours in {field_id} of {row_id}"))?
+            .to_string();
+        sqlx::query(
+            "INSERT INTO many_to_many_assignments (table_id, row_id, field_id, item_id, position, when_created)
+             VALUES ($1, $2, $3, $4, $5, clock_timestamp())
+             ON CONFLICT (table_id, row_id, field_id, item_id) DO UPDATE SET position = EXCLUDED.position",
+        )
+        .bind(table_id)
+        .bind(row_id)
+        .bind(field_id)
+        .bind(item_id)
+        .bind(&position)
+        .execute(&mut *transaction)
+        .await?;
+        let list = sync_many_to_many_jsonb(&mut transaction, table_id, row_id, field_id).await?;
+        transaction.commit().await?;
+        Ok(list)
+    }
+
+    async fn remove_many_to_many_item(
+        &self,
+        table_id: &str,
+        row_id: &str,
+        field_id: &str,
+        item_id: &str,
+    ) -> Result<Vec<String>> {
+        validate_field_id(field_id)?;
+        self.ensure_many_to_many_field(table_id, field_id).await?;
+        let mut transaction = self.pool.begin().await?;
+        lock_relation_list(&mut transaction, table_id, row_id, field_id).await?;
+        sqlx::query(
+            "DELETE FROM many_to_many_assignments
+             WHERE table_id = $1 AND row_id = $2 AND field_id = $3 AND item_id = $4",
+        )
+        .bind(table_id)
+        .bind(row_id)
+        .bind(field_id)
+        .bind(item_id)
+        .execute(&mut *transaction)
+        .await?;
+        let list = sync_many_to_many_jsonb(&mut transaction, table_id, row_id, field_id).await?;
+        transaction.commit().await?;
+        Ok(list)
+    }
+
     async fn set_many_to_many_assignments(
         &self,
         table_id: &str,
@@ -2565,16 +2638,73 @@ fn ensure_all_exist(found: i64, item_ids: &[String], message: impl FnOnce() -> S
 
 /// Recompute the current item_ids for (row_id, field_id) from many_to_many_assignments
 /// and write them to the denormalized JSONB column on the per-table row.
-async fn sync_many_to_many_jsonb(
+/// One writer per relation list at a time (other lists are not blocked); released at commit.
+async fn lock_relation_list(
     transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     table_id: &str,
     row_id: &str,
     field_id: &str,
 ) -> Result<()> {
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(format!("m2m:{table_id}:{row_id}:{field_id}"))
+        .execute(&mut **transaction)
+        .await?;
+    Ok(())
+}
+
+/// The list's items in order with their position keys. A list written before positions existed gets keys
+/// once, in its current order (a one-time migration of that list).
+async fn positioned_relation_items(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    table_id: &str,
+    row_id: &str,
+    field_id: &str,
+) -> Result<Vec<(String, String)>> {
+    let rows: Vec<(String, Option<String>)> = sqlx::query_as(
+        "SELECT item_id, position FROM many_to_many_assignments
+         WHERE table_id = $1 AND row_id = $2 AND field_id = $3
+         ORDER BY position NULLS LAST, when_created",
+    )
+    .bind(table_id)
+    .bind(row_id)
+    .bind(field_id)
+    .fetch_all(&mut **transaction)
+    .await?;
+    if rows.iter().all(|(_, position)| position.is_some()) {
+        return Ok(rows.into_iter().map(|(id, position)| (id, position.unwrap_or_default())).collect());
+    }
+    let mut previous: Option<FractionalIndex> = None;
+    let mut keyed = Vec::with_capacity(rows.len());
+    for (item_id, _) in rows {
+        let key = FractionalIndex::new(previous.as_ref(), None).unwrap_or_default();
+        sqlx::query(
+            "UPDATE many_to_many_assignments SET position = $5
+             WHERE table_id = $1 AND row_id = $2 AND field_id = $3 AND item_id = $4",
+        )
+        .bind(table_id)
+        .bind(row_id)
+        .bind(field_id)
+        .bind(&item_id)
+        .bind(key.to_string())
+        .execute(&mut **transaction)
+        .await?;
+        keyed.push((item_id, key.to_string()));
+        previous = Some(key);
+    }
+    Ok(keyed)
+}
+
+/// Recompute the row's denormalized list column from the assignments; returns the list.
+async fn sync_many_to_many_jsonb(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    table_id: &str,
+    row_id: &str,
+    field_id: &str,
+) -> Result<Vec<String>> {
     let item_ids: Vec<String> = sqlx::query_scalar(
         "SELECT item_id FROM many_to_many_assignments
          WHERE row_id = $1 AND field_id = $2 AND table_id = $3
-         ORDER BY when_created",
+         ORDER BY position NULLS LAST, when_created",
     )
     .bind(row_id)
     .bind(field_id)
@@ -2610,7 +2740,7 @@ async fn sync_many_to_many_jsonb(
         return Err(super::MissingReference(format!("row '{row_id}' does not exist in table '{table_id}'")).into());
     }
 
-    Ok(())
+    Ok(item_ids)
 }
 
 /// A cell upsert skips soft-deleted rows (`WHERE when_deleted IS NULL`), so no affected row means deleted.
