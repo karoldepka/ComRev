@@ -87,6 +87,7 @@ import NodeBreadcrumb from './tree-table/NodeBreadcrumb';
 import AddNodeButton from './tree-table/AddNodeButton';
 import RowBulletButton from './tree-table/RowBulletButton';
 import TimerChip from './tree-table/TimerChip';
+import NodePropertiesDialog, { type NodeProperties } from './tree-table/NodePropertiesDialog';
 import { useTimeTracking } from './tree-table/useTimeTracking';
 import { formatDuration } from '../services/timeTracking';
 import { buildClassBadges, type ClassBadge } from './tree-table/classBadges';
@@ -366,6 +367,8 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
   // ── Add-column / add-row dialogs ──────────────────────────────────────────
   const [addColAfter, setAddColAfter] = useState<string | null>(null);
   const [showAddRowDialog, setShowAddRowDialog] = useState(false);
+  /** Node whose Properties dialog is open. */
+  const [propertiesRowId, setPropertiesRowId] = useState<string | null>(null);
   /** The Add-row dialog lets the user pick the parent (view root or an ancestor) instead of a fixed relation. */
   const [addRowChoosesParent, setAddRowChoosesParent] = useState(false);
   type PendingDelete = { colId: string; label: string; notes: number; comments: number; flags: number };
@@ -2153,6 +2156,27 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
     ? queueChanges
     : pendingChanges;
 
+  /** Everything the Properties dialog shows about the open node (null when closed or the row is gone). */
+  const nodeProperties = ((): NodeProperties | null => {
+    if (!propertiesRowId) return null;
+    const row = rows.find((candidate) => String(candidate['id'] ?? '') === propertiesRowId);
+    if (!row) return null;
+    const tracked = timeTracking.trackedSeconds(propertiesRowId);
+    const url = typeof window === 'undefined' ? ''
+      : `${window.location.origin}${window.location.pathname}#${encodeURIComponent(propertiesRowId)}--${encodeURIComponent(FULL_NAME_COL_ID)}`;
+    return {
+      row,
+      tableId,
+      badges: rowClassBadges(row),
+      parents: rows.filter((candidate) => relationshipIds(candidate, PARENT_CHILD_FIELD_ID).includes(propertiesRowId)),
+      childCount: relationshipIds(row, PARENT_CHILD_FIELD_ID).length,
+      descendantCount: descendantIds(rows, propertiesRowId).size,
+      tracked: tracked > 0 ? formatDuration(tracked) : null,
+      timerRunning: timeTracking.isRunning(propertiesRowId),
+      url,
+    };
+  })();
+
   return (
     <>
       <SyncIndicator pendingUploads={pendingUploads} isDownloading={isDownloading} pendingChanges={displayChanges} />
@@ -2834,6 +2858,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
             })),
           ]}
           availableClasses={rowClasses}
+          onShowProperties={() => { menuActionTakesFocusRef.current = true; setPropertiesRowId(cellMenu.targets[0].rowId); }}
           onClose={closeCellMenu}
         />
       )}
@@ -2888,6 +2913,10 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
           >
             Delete row
           </button>
+          <div className="menu-divider" />
+          <button type="button" onClick={() => { setRowMenu(null); setPropertiesRowId(rowMenu.rowId); }}>
+            Properties
+          </button>
         </AnchoredMenu>
       )}
       {addColAfter !== null && (
@@ -2924,6 +2953,13 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
           onConfirm={handleAddRowConfirm}
           parentChoices={addRowChoosesParent ? viewRootParentChoices : undefined}
           onClose={() => { setShowAddRowDialog(false); setAddRowRelation(null); setAddRowChoosesParent(false); focusTableCell(); }}
+        />
+      )}
+      {nodeProperties && (
+        <NodePropertiesDialog
+          {...nodeProperties}
+          onClose={() => { setPropertiesRowId(null); focusTableCell(); }}
+          onOpenNode={(rowId) => setPropertiesRowId(rowId)}
         />
       )}
       {timeTracking.running && <TimerChip timer={timeTracking.running} onStop={timeTracking.stop} />}

@@ -66,6 +66,8 @@ export type CellMenuProps = BaseProps & {
   rowActions?: { id: string; label: string; run: () => void }[];
   onHideCols:   (colIds: string[]) => void;
   onHideRows:   (rowIds: string[]) => void;
+  /** Show the target node's properties (last item, as in Windows). */
+  onShowProperties?: () => void;
 };
 
 export type ContextMenuProps = HeaderMenuProps | CellMenuProps;
@@ -328,7 +330,7 @@ export default function ContextMenu(props: ContextMenuProps) {
     const {
       targets, mode, draftText,
       setDraftText, onSetMode,
-      onOpenTarget, onOpenRowAsTable, rowActions, onHideCols, onHideRows,
+      onOpenTarget, onOpenRowAsTable, rowActions, onHideCols, onHideRows, onShowProperties,
     } = props;
 
     const n = targets.length;
@@ -436,6 +438,17 @@ export default function ContextMenu(props: ContextMenuProps) {
               >
                 {rowsToHide.length === 1 ? 'Hide row' : `Hide ${rowsToHide.length} rows`}
               </button>
+            )}
+            {isSingle && onShowProperties && (
+              <>
+                <div className="menu-divider" />
+                <button
+                  type="button"
+                  onClick={(e) => { e.stopPropagation(); onShowProperties(); onClose(); }}
+                >
+                  Properties
+                </button>
+              </>
             )}
           </>
         )}

@@ -1948,6 +1948,63 @@ tr.row-drop-after > td {
   cursor: grabbing;
 }
 
+/* Node Properties dialog: label / value grid, grouped by section headings. */
+.properties-list {
+  display: grid;
+  grid-template-columns: minmax(7em, auto) 1fr;
+  gap: 6px 12px;
+  margin: 8px 0;
+  font-size: 0.875rem;
+}
+
+.properties-list dt {
+  color: var(--text-muted);
+}
+
+.properties-list dd {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.properties-list .properties-section {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+  color: var(--app-fg);
+  font-weight: 600;
+}
+
+.properties-classes {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.properties-link {
+  color: var(--color-secondary);
+  text-decoration: underline;
+}
+
+.properties-url {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.properties-copy {
+  margin-left: 4px;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.properties-copy:hover {
+  color: var(--app-fg);
+  border-color: var(--border-strong);
+}
+
 /* Time tracking: a static ring on the handle of the node being timed (no animation: peripheral vision). */
 .row-object-button.is-timing {
   box-shadow: 0 0 0 2px var(--color-primary);
