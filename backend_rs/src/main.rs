@@ -134,6 +134,7 @@ async fn main() -> anyhow::Result<()> {
     // ── REST API (port 3001) ───────────────────────────────────────────────────
 
     let rest_app = Router::new()
+        .route("/", get(root))
         .route("/health", get(health))
         .route("/data-rows", get(data_row::list_data_rows))
         // Compatibility route for older frontend builds.
@@ -279,6 +280,16 @@ where
             }
         }
     }
+}
+
+/// The root has no UI (the frontend is a separate app); say what this is instead of a bare 404.
+async fn root() -> axum::Json<serde_json::Value> {
+    axum::Json(serde_json::json!({
+        "service": "structable backend",
+        "status": "ok",
+        "health": "/health",
+        "tables": "/tables"
+    }))
 }
 
 async fn health() -> axum::Json<serde_json::Value> {
