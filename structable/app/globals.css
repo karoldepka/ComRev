@@ -423,8 +423,18 @@
     @apply inline-block h-6 w-6;
   }
 
+  /* Centered the same way as the row controls beside it (an inline-block on a text line sits off-center). */
   .tree-cell-content {
-    @apply min-w-0 flex-1;
+    @apply flex min-w-0 flex-1 items-center;
+  }
+
+  /* Text, editor, chips: fill the width like before. */
+  .tree-cell-content > * {
+    @apply min-w-0 max-w-full flex-auto;
+  }
+
+  .tree-cell-content > .cell-clamp {
+    @apply block;
   }
 
   /* Mouse users don't need the bigger touch targets. */
@@ -1885,6 +1895,9 @@ body:has(.chat-panel) .copilotKitButton {
 }
 
 .row-handle-icon {
+  display: inline-flex;
+  height: 1rem;
+  align-items: center;
   font-size: 0.95rem;
   line-height: 1;
 }
@@ -1933,6 +1946,66 @@ tr.row-drop-after > td {
   box-shadow: var(--shadow-popover);
   color: var(--app-fg);
   cursor: grabbing;
+}
+
+/* Time tracking: a static ring on the handle of the node being timed (no animation: peripheral vision). */
+.row-object-button.is-timing {
+  box-shadow: 0 0 0 2px var(--color-primary);
+}
+
+/* The running timer, bottom-left above the footer (and above the outliner toolbar on touch screens). */
+.timer-chip {
+  position: fixed;
+  left: max(16px, env(safe-area-inset-left, 0px));
+  bottom: calc(48px + var(--menu-bottom-inset, 0px));
+  z-index: 41;
+  display: inline-flex;
+  max-width: min(28em, calc(100vw - 104px));
+  align-items: center;
+  gap: 6px;
+  padding: 4px 4px 4px 10px;
+  border: 1px solid var(--color-primary);
+  border-radius: 9999px;
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-panel);
+  color: var(--app-fg);
+  font-size: 0.8125rem;
+}
+
+.timer-chip-icon {
+  flex: none;
+  color: var(--color-primary);
+}
+
+.timer-chip-elapsed {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.timer-chip-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-muted);
+}
+
+.timer-chip-stop {
+  display: inline-flex;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  color: var(--color-primary);
+  touch-action: manipulation;
+}
+
+.timer-chip-stop:hover,
+.timer-chip-stop:focus-visible {
+  background: var(--highlight-strong);
 }
 
 /* Zoomed view: virtual root (Home = whole table) › ancestors › current node. Scrolls sideways on narrow screens. */

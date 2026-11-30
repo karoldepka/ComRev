@@ -14,6 +14,10 @@ type Props = {
   label: string;
   /** The node's classes, in the row's order. */
   badges: ClassBadge[];
+  /** A timer is running on this node. */
+  timing?: boolean;
+  /** e.g. "1h 05m tracked" (tooltip). */
+  trackedLabel?: string;
   onClick: (e: MouseEvent<HTMLButtonElement>) => void;
 };
 
@@ -30,7 +34,7 @@ function Badge({ badge }: { badge: ClassBadge }) {
  * A node's handle: shows its classes' icons (a plain bullet when it has none).
  * Click opens the row menu; drag (press and hold on touch) reorders the node among its siblings.
  */
-export default function RowBulletButton({ pathKey, label, badges, onClick }: Props) {
+export default function RowBulletButton({ pathKey, label, badges, timing = false, trackedLabel, onClick }: Props) {
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({ id: pathKey });
   const visible = badges.slice(0, MAX_VISIBLE_BADGES);
   const hidden = badges.length - visible.length;
@@ -41,9 +45,15 @@ export default function RowBulletButton({ pathKey, label, badges, onClick }: Pro
       {...attributes}
       {...listeners}
       type="button"
-      className={['row-object-button', badges.length > 0 ? 'has-class-badges' : '', isDragging ? 'is-dragging' : ''].filter(Boolean).join(' ')}
-      aria-label={classNames ? `${label} (${classNames})` : label}
-      title={`${classNames ? `${classNames}. ` : ''}Row actions (drag to reorder)`}
+      className={[
+        'row-object-button',
+        badges.length > 0 ? 'has-class-badges' : '',
+        timing ? 'is-timing' : '',
+        isDragging ? 'is-dragging' : '',
+      ].filter(Boolean).join(' ')}
+      aria-label={[label, classNames && `(${classNames})`, timing && 'timer running'].filter(Boolean).join(' ')}
+      title={[classNames && `${classNames}.`, timing ? 'Timer running.' : '', trackedLabel && `${trackedLabel}.`, 'Row actions (drag to reorder)']
+        .filter(Boolean).join(' ')}
       onClick={onClick}
     >
       {visible.length === 0 ? (

@@ -86,6 +86,9 @@ import { useNodeZoom } from './tree-table/useNodeZoom';
 import NodeBreadcrumb from './tree-table/NodeBreadcrumb';
 import AddNodeButton from './tree-table/AddNodeButton';
 import RowBulletButton from './tree-table/RowBulletButton';
+import TimerChip from './tree-table/TimerChip';
+import { useTimeTracking } from './tree-table/useTimeTracking';
+import { formatDuration } from '../services/timeTracking';
 import { buildClassBadges, type ClassBadge } from './tree-table/classBadges';
 import { useRowReorderDrag } from './tree-table/useRowReorderDrag';
 import { DndContext, DragOverlay } from '@dnd-kit/core';
@@ -726,6 +729,12 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
   // ── Class picker items: tree-ordered PickerItem[] from /t/classes ──────────
   /** How each class shows on node handles (icon, else initial in its colour). */
   const classBadgeById = useMemo(() => buildClassBadges(rowClasses, classDataRows), [rowClasses, classDataRows]);
+  /** "1h 05m tracked" for a node's handle tooltip; undefined when nothing was tracked. */
+  const trackedLabel = (rowId: string): string | undefined => {
+    const seconds = timeTracking.trackedSeconds(rowId);
+    return seconds > 0 ? `${formatDuration(seconds)} tracked` : undefined;
+  };
+
   const rowClassBadges = (row: DataRow): ClassBadge[] =>
     rowClassIds(row).map((classId) => classBadgeById.get(classId)).filter((badge): badge is ClassBadge => !!badge);
 
@@ -1158,6 +1167,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
       { id: 'outliner-add-child', label: 'Add child', run: takeFocus(() => outliner.runOnRow({ type: 'add', kind: 'child', viaDialog: false }, rowIndex)) },
       { id: 'outliner-add-sibling', label: 'Add sibling below', run: takeFocus(() => outliner.runOnRow({ type: 'add', kind: 'sibling', viaDialog: false }, rowIndex)) },
       { id: 'outliner-zoom-in', label: 'Zoom in (show only this node)', run: takeFocus(() => zoomIntoRow(rowId)) },
+      { id: 'time-tracking-toggle', label: timeTracking.menuLabel(rowId), run: () => timeTracking.toggle(rowId) },
     ];
   };
 
@@ -1246,6 +1256,14 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
 
     if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) return;
     e.preventDefault();
+
+    // Alt+T starts / stops time tracking on the row under the cursor.
+    if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.code === 'KeyT') {
+      e.preventDefault();
+      const rowId = cursorPos ? treeRows[cursorPos.row]?.rowId : undefined;
+      if (rowId) timeTracking.toggle(rowId);
+      return;
+    }
 
     // Alt+→ zooms into the row under the cursor, Alt+← steps out to the parent (like browser Forward / Back).
     if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
@@ -1681,6 +1699,11 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
   }, [api, rows, treeRows, isManualOrder, tableId, recordChange, cursorPos, allColumnsForSelection, selectKey, handleCellWriteError]);
 
   const rowDrag = useRowReorderDrag(treeRows, moveRowTo);
+
+  const timeTracking = useTimeTracking(api, tableId, (nodeId) => {
+    const row = rows.find((candidate) => String(candidate['id'] ?? '') === nodeId);
+    return row ? rowTitle(row) : nodeId;
+  });
 
   /** Move a row one step up/down among its siblings (the occurrence under the cursor when the row shows twice). */
   const moveRowBy = useCallback((rowId: string, delta: MoveDelta) => {
@@ -2583,6 +2606,8 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
                                 pathKey={treeRow.pathKey}
                                 label={`Row actions for ${rowTitle(row)}`}
                                 badges={rowClassBadges(row)}
+                                timing={timeTracking.isRunning(rowId)}
+                                trackedLabel={trackedLabel(rowId)}
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   const rect = e.currentTarget.getBoundingClientRect();
@@ -2833,6 +2858,13 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
           </button>
           <button
             type="button"
+            title={SHORTCUT_HINTS.toggleTimer}
+            onClick={() => { setRowMenu(null); timeTracking.toggle(rowMenu.rowId); }}
+          >
+            {timeTracking.menuLabel(rowMenu.rowId)}
+          </button>
+          <button
+            type="button"
             title={SHORTCUT_HINTS.addChild}
             onClick={() => openAddChildDialog(rowMenu.rowId)}
           >
@@ -2894,6 +2926,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
           onClose={() => { setShowAddRowDialog(false); setAddRowRelation(null); setAddRowChoosesParent(false); focusTableCell(); }}
         />
       )}
+      {timeTracking.running && <TimerChip timer={timeTracking.running} onStop={timeTracking.stop} />}
       {!showAddRowDialog && (
         <AddNodeButton onClick={openAddNodeDialog} targetLabel={viewRootParentChoices[0]?.label ?? 'top level'} />
       )}

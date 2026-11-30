@@ -21,7 +21,16 @@ function store(key: string, value: unknown): void {
   if (typeof window !== 'undefined') localStorage.setItem(key, JSON.stringify(value));
 }
 
+/** The timer running on this device (any table), so it survives reloads and shows on every table. */
+export type StoredRunningTimer = {
+  period: { id: string; nodeTableId: string; nodeId: string; started: string; ended: string | null };
+  nodeTitle: string;
+};
+
 export const localStore = {
+  getRunningTimer: (): StoredRunningTimer | null => parse(`${PREFIX}:running-timer`, null),
+  setRunningTimer: (v: StoredRunningTimer | null) => store(`${PREFIX}:running-timer`, v),
+
   getColumnWidths: (tableId: string): Record<string, number>  => parse(tableKey(tableId, 'column-widths'), {}),
   setColumnWidths: (tableId: string, v: Record<string, number>) => store(tableKey(tableId, 'column-widths'), v),
 
