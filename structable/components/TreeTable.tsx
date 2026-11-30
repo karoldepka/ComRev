@@ -1144,7 +1144,31 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
     });
   };
 
+  /** Alt+Enter / menu key on a header: the same menu as right-clicking it, anchored under it. */
+  const openHeaderMenu = (headerKey: string) => {
+    const rect = wrapperRef.current?.querySelector(`[data-key="${CSS.escape(headerKey)}"]`)?.getBoundingClientRect();
+    const anchor = { top: (rect?.bottom ?? 0) + window.scrollY, left: (rect?.left ?? 0) + window.scrollX };
+    if (headerKey === ROW_NUM_HEADER_KEY) {
+      setRowNumberHeaderMenu(anchor);
+      return;
+    }
+    const columnId = headerKey.split(':')[1];
+    if (columnId === ADD_COL_VIRTUAL_ID) {
+      setAddColAfter(allLeafColumns[allLeafColumns.length - 1]?.id ?? '');
+      return;
+    }
+    setMenuAnchor(anchor);
+    setOpenMenuColumn(columnId);
+  };
+
   const openSelectedCellMenu = () => {
+    // A header (the cursor's, or a selected group header): its column menu.
+    const headerKey = (cursorPos && cursorPos.row < 0 ? cursorToKeyFn(cursorPos) : null)
+      ?? selectedKeys.find((key) => key.startsWith('header:'));
+    if (headerKey?.startsWith('header:')) {
+      openHeaderMenu(headerKey);
+      return;
+    }
     // On '#' the target is the whole row: its node menu.
     if (cursorOnRowNumber() && cursorPos) {
       const key = cursorToKeyFn(cursorPos);
