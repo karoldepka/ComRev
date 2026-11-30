@@ -223,6 +223,14 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
     const rejectionsSub = api.rejections$.subscribe((message) => {
       toast.error(`A change could not be saved: ${truncateText(message, STORE_ERROR_TOAST_MAX_CHARS)}`, { duration: 10000 });
     });
+    /**
+     * The value is already on screen: our own change coming back from the server (or no change at all).
+     * Nothing to update and nothing to highlight — only changes made elsewhere flash.
+     */
+    const alreadyShown = (rowId: string, colId: string, value: unknown) => {
+      const row = rowsRef.current.find((candidate) => String(candidate['id'] ?? '') === rowId);
+      return row !== undefined && JSON.stringify(row[colId] ?? null) === JSON.stringify(value ?? null);
+    };
     const sub = api.events$.subscribe((ev) => {
       // A row created on another device (or tab) of this table: show it unless it is already here.
       if ('row_created' in ev && ev.row_created.table_id === tableId && ev.row_created.row) {
@@ -251,6 +259,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
       }
       if ('many_to_many' in ev && ev.many_to_many.data.table_id === tableId && ev.many_to_many.data.field_id === CLASSES_COL_ID) {
         const assignment = ev.many_to_many.data;
+        if (alreadyShown(assignment.row_id, CLASSES_COL_ID, assignment.item_ids)) return;
         setRows((prev) => prev.map((row) =>
           String(row['id'] ?? '') === assignment.row_id
             ? { ...row, [CLASSES_COL_ID]: assignment.item_ids }
@@ -260,6 +269,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
       }
       if ('many_to_many' in ev && ev.many_to_many.data.table_id === tableId && ev.many_to_many.data.field_id === PARENT_CHILD_FIELD_ID) {
         const assignment = ev.many_to_many.data;
+        if (alreadyShown(assignment.row_id, PARENT_CHILD_FIELD_ID, assignment.item_ids)) return;
         setRows((prev) => prev.map((row) =>
           String(row['id'] ?? '') === assignment.row_id
             ? { ...row, [PARENT_CHILD_FIELD_ID]: assignment.item_ids }
@@ -269,6 +279,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
       }
       if ('cell_value' in ev && ev.cell_value.table_id === tableId) {
         const { row_id, col_id, value } = ev.cell_value;
+        if (alreadyShown(row_id, col_id, value)) return;
         setRows((prev) => {
           const next = prev.map((row) => String(row['id'] ?? '') === row_id ? { ...row, [col_id]: value } : row);
           return col_id === POSITION_FIELD && isManualOrderRef.current ? sortByPosition(next) : next;
@@ -747,6 +758,9 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
   const anyRowHasChildren = useMemo(() => treeRows.some((treeRow) => treeRow.hasChildren), [treeRows]);
   const tbodyRef = useRowAnimations(useMemo(() => treeRows.map((treeRow) => treeRow.pathKey), [treeRows]));
   /** Latest tree rows for deferred callbacks (e.g. re-selecting a row after it moved). */
+  /** Latest rows for event handlers (which outlive renders). */
+  const rowsRef = useRef(rows);
+  rowsRef.current = rows;
   const treeRowsRef = useRef(treeRows);
   treeRowsRef.current = treeRows;
 
