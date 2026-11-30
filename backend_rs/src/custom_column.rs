@@ -71,16 +71,35 @@ impl Default for CustomColumnInput {
     }
 }
 
+/// How values of a column type are stored and filtered.
+fn storage_kind(column_type: &str) -> &'static str {
+    match column_type {
+        "integer" | "bigint" | "numeric" | "rating" => "numeric",
+        "boolean" => "boolean",
+        "categorical" => "categorical",
+        _ => "text",
+    }
+}
+
 impl CustomColumnInput {
     pub fn effective_types(&self) -> Vec<String> {
         self.types
             .clone()
             .unwrap_or_else(|| vec!["text".to_string()])
     }
+    /// Storage kinds (`numeric` | `text` | `categorical` | `boolean`); when unset, derived from `types`
+    /// (e.g. a `timestamptz` or `url` column is stored as text).
     pub fn effective_data_types(&self) -> Vec<String> {
-        self.data_types
-            .clone()
-            .unwrap_or_else(|| self.effective_types())
+        self.data_types.clone().unwrap_or_else(|| {
+            let mut kinds: Vec<String> = Vec::new();
+            for column_type in self.effective_types() {
+                let kind = storage_kind(&column_type).to_string();
+                if !kinds.contains(&kind) {
+                    kinds.push(kind);
+                }
+            }
+            kinds
+        })
     }
 }
 
@@ -207,6 +226,15 @@ mod tests {
             ..input_defaults()
         };
         assert_eq!(input.effective_data_types(), vec!["numeric"]);
+    }
+
+    #[test]
+    fn effective_data_types_stores_timestamps_and_urls_as_text() {
+        let input = CustomColumnInput {
+            types: Some(vec!["timestamptz".into(), "url".into()]),
+            ..input_defaults()
+        };
+        assert_eq!(input.effective_data_types(), vec!["text"]);
     }
 
     #[test]
