@@ -9,7 +9,7 @@ import { describeQueuedChange, type ChangeNames } from '../services/pendingChang
 import { MANUAL_ORDER_SORT, planChildPlace, POSITION_FIELD, sortByPosition, type MoveDelta } from '../services/rowOrder';
 import { useColumnPrefs } from '../hooks/useColumnPrefs';
 import { localStore } from '../services/localStore';
-import { useTableSelection } from '../hooks/useTableSelection';
+import { cellKeyRowId, useTableSelection } from '../hooks/useTableSelection';
 import type { MenuAnchor } from '../hooks/useClampedMenuPosition';
 import AnchoredMenu from './AnchoredMenu';
 import ContextMenu from './ContextMenu';
@@ -841,7 +841,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
     pendingFocusColRef.current = null;
     const rowIndex = cursorPos && cursorPos.row >= 0 ? cursorPos.row : 0;
     if (treeRows.length === 0) return;
-    const key = `cell:${rowIndex}:${colId}`;
+    const key = cellKey(rowIndex, colId);
     setSelectedKeys([key]);
     setCursorPos({ row: rowIndex, col: colIdx });
   }, [visibleLeafColumns, treeRows.length]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -934,6 +934,10 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
     [leafHeaderKey],
   );
 
+  /** Stable ids of the displayed rows (tree paths), in display order: what selection keys refer to. */
+  const treeRowIds = useMemo(() => treeRows.map((treeRow) => treeRow.pathKey), [treeRows]);
+  const rowIndexById = useMemo(() => new Map(treeRowIds.map((id, index) => [id, index])), [treeRowIds]);
+
   const {
     selectedKeys, setSelectedKeys,
     cursorPos, setCursorPos,
@@ -942,7 +946,15 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
     selectKey: selectKeyHook, moveCursor,
     beginDrag, extendDrag, endDrag,
     cursorToKey: cursorToKeyFn,
-  } = useTableSelection(allColumnsForSelection, leafHeaderKeyWithVirtual, treeRows.length);
+  } = useTableSelection(allColumnsForSelection, leafHeaderKeyWithVirtual, treeRowIds);
+
+  /** Key of a body cell at a row position (keys hold the row's stable id, so they survive row changes). */
+  const cellKey = useCallback((rowIndex: number, colId: string) => `cell:${treeRows[rowIndex]?.pathKey ?? ''}:${colId}`, [treeRows]);
+  /** Current row position of a `cell:` key, or -1 when that row is not displayed. */
+  const rowIndexOfKey = useCallback((key: string): number => {
+    const rowId = cellKeyRowId(key);
+    return rowId === null ? -1 : rowIndexById.get(rowId) ?? -1;
+  }, [rowIndexById]);
 
   const selectKey = useCallback((key: string, multi: boolean, shift?: boolean) => {
     selectKeyHook(key, multi, shift);
@@ -1085,7 +1097,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
 
   const selectedTreeRowIds = (): string[] => {
     const ids = Array.from(selectedRows)
-      .map((rowIndex) => treeRows[parseInt(rowIndex, 10)]?.rowId)
+      .map((id) => treeRows[rowIndexById.get(id) ?? -1]?.rowId)
       .filter((id): id is string => !!id);
     if (ids.length > 0) return [...new Set(ids)];
     if (cursorPos && cursorPos.row >= 0 && cursorPos.row < treeRows.length) {
@@ -1131,7 +1143,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
   const cellTargetFromKey = (key: string): CellTarget | null => {
     const parts = key.split(':');
     if (parts[0] !== 'cell') return null;
-    const rowIndex = parseInt(parts[1], 10);
+    const rowIndex = rowIndexOfKey(key);
     const colId = parts.slice(2).join(':');
     if (!Number.isFinite(rowIndex) || colId === ADD_COL_VIRTUAL_ID) return null;
     const rowId = treeRows[rowIndex]?.rowId;
@@ -1239,7 +1251,8 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
     window.setTimeout(() => {
       const cursorKey = cursorPos ? cursorToKeyFn(cursorPos) : null;
       const exists = key && wrapperRef.current?.querySelector(`[data-key="${CSS.escape(key)}"]`);
-      if (key && key !== cursorKey && exists) selectKey(key, false);
+      // A cell inside the current selection keeps the selection (e.g. a menu opened on a multi-row selection).
+      if (key && key !== cursorKey && exists && !selectedKeys.includes(key)) selectKey(key, false);
       else wrapperRef.current?.focus({ preventScroll: true });
     }, 0);
   };
@@ -1292,7 +1305,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
   /** Select whole rows (every visible cell) of the displayed rows whose path is accepted. */
   const selectTreeRows = (accept: (treeRow: TreeRow) => boolean): string => {
     const keys = treeRowsRef.current.flatMap((treeRow, rowIndex) =>
-      (accept(treeRow) ? visibleLeafColumns.map((col) => `cell:${rowIndex}:${col.id}`) : []));
+      (accept(treeRow) ? visibleLeafColumns.map((col) => `cell:${treeRow.pathKey}:${col.id}`) : []));
     setSelectedKeys(keys);
     return keys.join('|');
   };
@@ -1331,7 +1344,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
     while (parentIndex >= 0 && treeRows[parentIndex].depth !== depth - 1) parentIndex--;
     const colId = allColumnsForSelection[cursorPos.col]?.id;
     if (parentIndex < 0 || !colId) return false;
-    selectKey(`cell:${parentIndex}:${colId}`, false);
+    selectKey(cellKey(parentIndex, colId), false);
     return true;
   };
 
@@ -1409,7 +1422,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
       if (selectedColumnId === CLASSES_COL_ID && cursorPos && cursorPos.row >= 0 && cursorPos.row < treeRows.length) {
         e.preventDefault();
         const rowId = treeRows[cursorPos.row]?.rowId ?? '';
-        const key = `cell:${cursorPos.row}:${CLASSES_COL_ID}`;
+        const key = cellKey(cursorPos.row, CLASSES_COL_ID);
         const rect = wrapperRef.current?.querySelector(`[data-key="${CSS.escape(key)}"]`)?.getBoundingClientRect();
         setClassEditorState({
           rowId,
@@ -1427,7 +1440,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
         const row = treeRows[cursorPos.row]?.row;
         if (col && row && isCellEditable(col.id, String(row['id'] ?? '')) && isReferenceColumn(col)) {
           e.preventDefault();
-          const key = `cell:${cursorPos.row}:${col.id}`;
+          const key = cellKey(cursorPos.row, col.id);
           const rect = wrapperRef.current?.querySelector(`[data-key="${CSS.escape(key)}"]`)?.getBoundingClientRect();
           openReferenceEditor(cursorPos.row, String(row['id'] ?? ''), col.id, { top: rect?.bottom ?? 0, left: rect?.left ?? 0 });
         } else if (col && row && isCellEditable(col.id, String(row['id'] ?? '')) && !isRatingColumn(col) && !isFileColumn(col)) {
@@ -1548,11 +1561,11 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
   }, []);
 
   const restoreEditCursor = useCallback((rowIndex: number, colId: string) => {
-    const key = `cell:${rowIndex}:${colId}`;
+    const key = cellKey(rowIndex, colId);
     setSelectedKeys([key]);
     const colIdx = selectableColumns.findIndex((c) => c.id === colId);
     if (colIdx >= 0) setCursorPos({ row: rowIndex, col: colIdx });
-  }, [setSelectedKeys, setCursorPos, selectableColumns]);
+  }, [setSelectedKeys, setCursorPos, selectableColumns, cellKey]);
 
   const handleCellWriteError = useCallback((rowId: string, err: unknown) => {
     if (isRowDeletedError(err)) {
@@ -1675,13 +1688,14 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
     // Update URL hash: #rowId--colId (skip for virtual columns)
     if (key.startsWith('cell:')) {
       const parts = key.split(':');
-      const ri = parseInt(parts[1], 10);
+      const ri = rowIndexOfKey(key);
       const colId = parts.slice(2).join(':');
       if (colId !== ADD_COL_VIRTUAL_ID) {
         const row = treeRows[ri]?.row;
         if (row) {
           const rowId = String(row['id'] ?? '');
           const hash = `#${encodeURIComponent(rowId)}--${encodeURIComponent(colId)}`;
+          appliedHashRef.current = hash.slice(1);
           history.replaceState(
             null,
             '',
@@ -1692,22 +1706,34 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
     }
   }, [cursorPos, treeRows]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // On rows load, jump to the cell referenced in the URL hash.
+  /**
+   * A cell link (#rowId--colId) that is new — page load, a pasted link, Back — selects that cell once its row is
+   * loaded. Links the cursor writes itself, or already applied, are skipped: re-applying on every row change would
+   * replace the user's selection (e.g. after completing nodes).
+   */
+  const appliedHashRef = useRef<string | null>(null);
+  const [hashChanges, setHashChanges] = useState(0);
+  useEffect(() => {
+    const onHashChange = () => setHashChanges((n) => n + 1);
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
   useEffect(() => {
     if (treeRows.length === 0 || typeof window === 'undefined') return;
     const hash = window.location.hash.slice(1);
-    if (!hash) return;
+    if (!hash || hash === appliedHashRef.current) return;
     const sepIdx = hash.indexOf('--');
     if (sepIdx < 0) return;
     const targetRowId = decodeURIComponent(hash.slice(0, sepIdx));
     const targetColId = decodeURIComponent(hash.slice(sepIdx + 2));
     const ri = treeRows.findIndex((r) => r.rowId === targetRowId);
-    if (ri < 0) return;
-    const bodyKey = `cell:${ri}:${targetColId}`;
+    if (ri < 0) return; // its row is not loaded (yet)
+    appliedHashRef.current = hash;
+    const bodyKey = cellKey(ri, targetColId);
     const el = wrapperRef.current?.querySelector(`[data-key="${CSS.escape(bodyKey)}"]`);
     el?.scrollIntoView({ block: 'center', inline: 'nearest' });
     selectKey(bodyKey, false);
-  }, [treeRows]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [treeRows, hashChanges]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleSort = (col: string, dir: 'asc' | 'desc') => {
     const column = allLeafColumns.find((c) => c.id === col);
@@ -1778,8 +1804,8 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
       ? columnId
       : visibleLeafColumns[0]?.id;
     if (!selectedColumnId) return;
-    selectKey(`cell:${rowIndex}:${selectedColumnId}`, false);
-  }, [selectKey, visibleLeafColumns]);
+    selectKey(cellKey(rowIndex, selectedColumnId), false);
+  }, [selectKey, visibleLeafColumns, cellKey]);
 
   const activateGlobalSearchResult = useCallback((result: GlobalSearchResult | undefined) => {
     if (!result) return;
@@ -1863,7 +1889,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
     const keepCursorOn = (id: string) => setTimeout(() => {
       const index = treeRowsRef.current.findIndex((candidate) => candidate.rowId === id);
       const colId = cursorPos ? allColumnsForSelection[cursorPos.col]?.id : undefined;
-      if (index >= 0 && colId) selectKey(`cell:${index}:${colId}`, false);
+      if (index >= 0 && colId) selectKey(`cell:${treeRowsRef.current[index].pathKey}:${colId}`, false);
     }, 0);
 
     if (treeRow.parentId) {
@@ -2739,20 +2765,20 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
                     {showRowNumbers && (
                       <td
                         key={ROW_NUM_COL_ID}
-                        data-key={`cell:${rowIndex}:${ROW_NUM_COL_ID}`}
+                        data-key={cellKey(rowIndex, ROW_NUM_COL_ID)}
                         className={[
                           'sticky-col row-num-td',
-                          selectedRows.has(String(rowIndex)) || cursorPos?.row === rowIndex ? 'row-highlight' : '',
-                          selectedSet.has(`cell:${rowIndex}:${ROW_NUM_COL_ID}`) ? 'cell-selected' : '',
+                          selectedRows.has(treeRow.pathKey) || cursorPos?.row === rowIndex ? 'row-highlight' : '',
+                          selectedSet.has(cellKey(rowIndex, ROW_NUM_COL_ID)) ? 'cell-selected' : '',
                         ].filter(Boolean).join(' ')}
                         style={{ left: 0 }}
                         title="Select the whole row (right-click: node menu)"
-                        onClick={(e) => selectKey(`cell:${rowIndex}:${ROW_NUM_COL_ID}`, e.metaKey || e.ctrlKey, e.shiftKey)}
+                        onClick={(e) => selectKey(cellKey(rowIndex, ROW_NUM_COL_ID), e.metaKey || e.ctrlKey, e.shiftKey)}
                         onContextMenu={(e) => {
                           e.preventDefault();
                           // Right-click inside the selection keeps it (the menu acts on all selected rows).
-                          if (!selectedRows.has(String(rowIndex))) selectKey(`cell:${rowIndex}:${ROW_NUM_COL_ID}`, false);
-                          const rowIds = selectedRows.has(String(rowIndex)) ? rowWithSelection(rowId) : [rowId];
+                          if (!selectedRows.has(treeRow.pathKey)) selectKey(cellKey(rowIndex, ROW_NUM_COL_ID), false);
+                          const rowIds = selectedRows.has(treeRow.pathKey) ? rowWithSelection(rowId) : [rowId];
                           openRowMenuAt(rowId, { bottom: e.clientY, left: e.clientX, top: e.clientY }, rowIds);
                         }}
                       >
@@ -2760,7 +2786,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
                       </td>
                     )}
                     {visibleLeafColumns.map((col: Column, colIdx: number) => {
-                      const bodyKey = `cell:${rowIndex}:${col.id}`;
+                      const bodyKey = cellKey(rowIndex, col.id);
                       const noteKey = `${rowId}:${col.id}`;
                       const isClassesColumn = col.id === CLASSES_COL_ID;
                       const isTreeControlCell = colIdx === 0;
@@ -2778,7 +2804,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
                             selectedSet.has(bodyKey)
                               ? 'cell-selected'
                               : [
-                                  selectedRows.has(String(rowIndex)) ? 'row-highlight' : '',
+                                  selectedRows.has(treeRow.pathKey) ? 'row-highlight' : '',
                                   selectedCols.has(col.id) ? 'col-highlight' : '',
                                 ].filter(Boolean).join(' '),
                             col.isFrozen ? 'sticky-col' : '',
@@ -2816,8 +2842,9 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
                             const targets: CellTarget[] = (isSelected && selBodyKeys.length > 1)
                               ? selBodyKeys.map((k) => {
                                   const p = k.split(':');
+                                  const keyRowIndex = rowIndexOfKey(k);
                                   return {
-                                    rowId: treeRows[parseInt(p[1], 10)]?.rowId ?? '',
+                                    rowId: treeRows[keyRowIndex]?.rowId ?? '',
                                     colId: p[2],
                                   };
                                 })
@@ -2958,14 +2985,14 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
                     })}
                     <td
                       key="__add-col__"
-                      data-key={`cell:${rowIndex}:${ADD_COL_VIRTUAL_ID}`}
+                      data-key={cellKey(rowIndex, ADD_COL_VIRTUAL_ID)}
                       className={[
                         'add-col-td',
-                        selectedSet.has(`cell:${rowIndex}:${ADD_COL_VIRTUAL_ID}`)
+                        selectedSet.has(cellKey(rowIndex, ADD_COL_VIRTUAL_ID))
                           ? 'cell-selected'
                           : selectedCols.has(ADD_COL_VIRTUAL_ID) ? 'col-highlight' : '',
                       ].filter(Boolean).join(' ') || undefined}
-                      onClick={(e) => selectKey(`cell:${rowIndex}:${ADD_COL_VIRTUAL_ID}`, e.metaKey || e.ctrlKey, e.shiftKey)}
+                      onClick={(e) => selectKey(cellKey(rowIndex, ADD_COL_VIRTUAL_ID), e.metaKey || e.ctrlKey, e.shiftKey)}
                     />
                   </tr>
                 );

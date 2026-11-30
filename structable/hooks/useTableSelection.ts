@@ -1,53 +1,47 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 type Column = { id: string; subColumns?: Column[] };
 type CursorPos = { row: number; col: number };
 type ArrowDirection = 'ArrowUp' | 'ArrowDown' | 'ArrowLeft' | 'ArrowRight';
 
-function keyToCursor(key: string, leafCols: Column[], numRows: number): CursorPos | null {
-  if (key.startsWith('header:')) {
-    const colId = key.split(':')[1];
-    const idx = leafCols.findIndex((c) => c.id === colId);
-    return idx >= 0 ? { row: -1, col: idx } : null;
-  }
+/**
+ * Selection is kept by identity, never by on-screen position: a body cell's key is `cell:<rowId>:<columnId>`
+ * where rowId is the displayed row's stable id (its tree path — a node shown under two parents is two rows).
+ * So adding, deleting, moving, filtering or completing rows never shifts the selection onto other rows.
+ * Positions ({row, col}) are derived from the current rows, for arrow-key arithmetic only.
+ */
+type Layout = { cols: Column[]; headerKeys: Map<string, string>; rowIds: string[]; rowIndexById: Map<string, number> };
+
+/** The row id inside a `cell:` key. */
+export const cellKeyRowId = (key: string): string | null => (key.startsWith('cell:') ? key.split(':')[1] ?? null : null);
+
+function keyToCursor(key: string, layout: Layout): CursorPos | null {
+  const parts = key.split(':');
+  const col = layout.cols.findIndex((c) => c.id === (key.startsWith('cell:') ? parts.slice(2).join(':') : parts[1]));
+  if (col < 0) return null;
+  if (key.startsWith('header:')) return { row: -1, col };
+  if (key.startsWith('add-row:')) return { row: layout.rowIds.length, col };
   if (key.startsWith('cell:')) {
-    const parts = key.split(':');
-    const idx = leafCols.findIndex((c) => c.id === parts[2]);
-    return idx >= 0 ? { row: parseInt(parts[1], 10), col: idx } : null;
-  }
-  if (key.startsWith('add-row:')) {
-    const colId = key.split(':')[1];
-    const idx = leafCols.findIndex((c) => c.id === colId);
-    return idx >= 0 ? { row: numRows, col: idx } : null;
+    const row = layout.rowIndexById.get(parts[1]);
+    return row === undefined ? null : { row, col };
   }
   return null;
 }
 
-function cursorToKey(
-  pos: CursorPos,
-  leafCols: Column[],
-  leafHeaderKey: Map<string, string>,
-  numRows: number,
-): string | null {
-  if (pos.col < 0 || pos.col >= leafCols.length) return null;
-  const col = leafCols[pos.col];
-  if (pos.row === -1) return leafHeaderKey.get(col.id) ?? null;
-  if (pos.row === numRows) return `add-row:${col.id}`;
-  if (pos.row < 0 || pos.row >= numRows) return null;
-  return `cell:${pos.row}:${col.id}`;
+function cursorToKey(pos: CursorPos, layout: Layout): string | null {
+  if (pos.col < 0 || pos.col >= layout.cols.length) return null;
+  const col = layout.cols[pos.col];
+  if (pos.row === -1) return layout.headerKeys.get(col.id) ?? null;
+  if (pos.row === layout.rowIds.length) return `add-row:${col.id}`;
+  if (pos.row < 0 || pos.row > layout.rowIds.length) return null;
+  return `cell:${layout.rowIds[pos.row]}:${col.id}`;
 }
 
-function keysInRange(
-  anchor: CursorPos,
-  pos: CursorPos,
-  leafCols: Column[],
-  leafHeaderKey: Map<string, string>,
-  numRows: number,
-): string[] {
+function keysInRange(anchor: CursorPos, pos: CursorPos, layout: Layout): string[] {
   const keys: string[] = [];
   for (let r = Math.min(anchor.row, pos.row); r <= Math.max(anchor.row, pos.row); r++) {
     for (let c = Math.min(anchor.col, pos.col); c <= Math.max(anchor.col, pos.col); c++) {
-      const key = cursorToKey({ row: r, col: c }, leafCols, leafHeaderKey, numRows);
+      const key = cursorToKey({ row: r, col: c }, layout);
       if (key) keys.push(key);
     }
   }
@@ -70,38 +64,73 @@ function movePosition(pos: CursorPos, direction: ArrowDirection, leafColumnCount
   return { row, col };
 }
 
+/** `rowIds`: the displayed rows' stable ids, in display order. */
 export function useTableSelection(
   visibleLeafColumns: Column[],
   leafHeaderKey: Map<string, string>,
-  numRows: number,
+  rowIds: string[],
 ) {
-  const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
-  const [cursorPos, setCursorPos] = useState<CursorPos | null>(null);
-  const anchorPosRef = useRef<CursorPos | null>(null);
-  const selectedKeysRef = useRef(selectedKeys);
-  selectedKeysRef.current = selectedKeys;
+  const layout = useMemo<Layout>(() => ({
+    cols: visibleLeafColumns,
+    headerKeys: leafHeaderKey,
+    rowIds,
+    rowIndexById: new Map(rowIds.map((id, index) => [id, index])),
+  }), [visibleLeafColumns, leafHeaderKey, rowIds]);
+  const layoutRef = useRef(layout);
+  layoutRef.current = layout;
+
+  const [storedKeys, setSelectedKeys] = useState<string[]>([]);
+  const [cursorKey, setCursorKey] = useState<string | null>(null);
+  const anchorKeyRef = useRef<string | null>(null);
   // Mouse drag-select: `base` is kept (Ctrl/Cmd-drag adds the range to the existing selection).
-  const dragRef = useRef<{ anchorKey: string; anchor: CursorPos; base: string[]; lastKey: string } | null>(null);
+  const dragRef = useRef<{ anchorKey: string; base: string[]; lastKey: string } | null>(null);
+
+  // Keys of rows that are no longer displayed drop out (they come back if the row does, e.g. undo/filter).
+  const selectedKeys = useMemo(
+    () => storedKeys.filter((key) => !key.startsWith('cell:') || layout.rowIndexById.has(key.split(':')[1])),
+    [storedKeys, layout],
+  );
+  const cursorPos = useMemo(() => (cursorKey ? keyToCursor(cursorKey, layout) : null), [cursorKey, layout]);
+
+  // The cursor's row disappeared (deleted, filtered out): the cursor stays at the same place on screen.
+  const lastCursorPosRef = useRef<CursorPos | null>(null);
+  useLayoutEffect(() => {
+    if (cursorPos) {
+      lastCursorPosRef.current = cursorPos;
+      return;
+    }
+    const last = lastCursorPosRef.current;
+    if (!cursorKey || !last || last.row < 0) return;
+    const row = Math.min(last.row, layout.rowIds.length - 1);
+    const key = row >= 0 ? cursorToKey({ row, col: last.col }, layout) : null;
+    setCursorKey(key);
+    if (key && selectedKeys.length === 0) setSelectedKeys([key]);
+  }, [cursorPos, cursorKey, layout, selectedKeys.length]);
+
+  const setCursorPos = useCallback((pos: CursorPos | null) => {
+    setCursorKey(pos ? cursorToKey(pos, layoutRef.current) : null);
+  }, []);
+
+  const positionOf = (key: string | null) => (key ? keyToCursor(key, layoutRef.current) : null);
 
   const beginDrag = useCallback((key: string, additive: boolean) => {
-    const anchor = keyToCursor(key, visibleLeafColumns, numRows);
-    if (!anchor) return;
-    dragRef.current = { anchorKey: key, anchor, base: additive ? selectedKeysRef.current : [], lastKey: key };
-  }, [visibleLeafColumns, numRows]);
+    if (!keyToCursor(key, layoutRef.current)) return;
+    dragRef.current = { anchorKey: key, base: additive ? storedKeys : [], lastKey: key };
+  }, [storedKeys]);
 
   /** Returns true once the drag has left its starting cell (i.e. it is a range drag, not a click). */
   const extendDrag = useCallback((key: string): boolean => {
     const drag = dragRef.current;
     if (!drag || key === drag.lastKey) return !!drag && drag.lastKey !== drag.anchorKey;
-    const pos = keyToCursor(key, visibleLeafColumns, numRows);
-    if (!pos) return drag.lastKey !== drag.anchorKey;
+    const anchor = keyToCursor(drag.anchorKey, layoutRef.current);
+    const pos = keyToCursor(key, layoutRef.current);
+    if (!anchor || !pos) return drag.lastKey !== drag.anchorKey;
     drag.lastKey = key;
-    const range = keysInRange(drag.anchor, pos, visibleLeafColumns, leafHeaderKey, numRows);
-    setSelectedKeys([...new Set([...drag.base, ...range])]);
-    anchorPosRef.current = drag.anchor;
-    setCursorPos(pos);
+    setSelectedKeys([...new Set([...drag.base, ...keysInRange(anchor, pos, layoutRef.current)])]);
+    anchorKeyRef.current = drag.anchorKey;
+    setCursorKey(key);
     return true;
-  }, [visibleLeafColumns, leafHeaderKey, numRows]);
+  }, []);
 
   /** Returns true if the finished drag was a range drag (the following click should be ignored). */
   const endDrag = useCallback((): boolean => {
@@ -111,43 +140,45 @@ export function useTableSelection(
   }, []);
 
   const selectKey = useCallback((key: string, multi: boolean, shift?: boolean) => {
-    const pos = keyToCursor(key, visibleLeafColumns, numRows);
-    if (shift && anchorPosRef.current && pos) {
-      setSelectedKeys(keysInRange(anchorPosRef.current, pos, visibleLeafColumns, leafHeaderKey, numRows));
-      setCursorPos(pos);
-    } else {
-      setSelectedKeys((prev) => {
-        const has = prev.includes(key);
-        if (multi) return has ? prev.filter((k) => k !== key) : [...prev, key];
-        return [key]; // single-click always selects; deselecting by re-clicking is non-standard in spreadsheets
-      });
-      if (!multi) anchorPosRef.current = pos;
-      setCursorPos(pos);
+    const anchor = positionOf(anchorKeyRef.current);
+    const pos = positionOf(key);
+    if (shift && anchor && pos) {
+      setSelectedKeys(keysInRange(anchor, pos, layoutRef.current));
+      setCursorKey(key);
+      return;
     }
-  }, [visibleLeafColumns, leafHeaderKey, numRows]);
+    setSelectedKeys((prev) => {
+      const has = prev.includes(key);
+      if (multi) return has ? prev.filter((k) => k !== key) : [...prev, key];
+      return [key]; // single-click always selects; deselecting by re-clicking is non-standard in spreadsheets
+    });
+    if (!multi) anchorKeyRef.current = key;
+    setCursorKey(key);
+  }, []);
 
   const moveCursor = useCallback((direction: ArrowDirection, extend = false) => {
-    setCursorPos((cur) => {
-      const pos = cur ?? (numRows > 0 && visibleLeafColumns.length > 0 ? { row: 0, col: 0 } : null);
-      if (!pos) return cur;
-      const newPos = movePosition(pos, direction, visibleLeafColumns.length, numRows);
-      const key = cursorToKey(newPos, visibleLeafColumns, leafHeaderKey, numRows);
-      if (extend) {
-        const anchor = anchorPosRef.current ?? pos;
-        anchorPosRef.current = anchor;
-        setSelectedKeys(keysInRange(anchor, newPos, visibleLeafColumns, leafHeaderKey, numRows));
-      } else {
-        if (key) setSelectedKeys([key]);
-        anchorPosRef.current = newPos;
-      }
-      return newPos;
-    });
-  }, [visibleLeafColumns, leafHeaderKey, numRows]);
+    const current = layoutRef.current;
+    const pos = positionOf(cursorKey) ?? (current.rowIds.length > 0 && current.cols.length > 0 ? { row: 0, col: 0 } : null);
+    if (!pos) return;
+    const newPos = movePosition(pos, direction, current.cols.length, current.rowIds.length);
+    const key = cursorToKey(newPos, current);
+    if (!key) return;
+    if (extend) {
+      const anchor = positionOf(anchorKeyRef.current) ?? pos;
+      if (!anchorKeyRef.current) anchorKeyRef.current = cursorToKey(pos, current);
+      setSelectedKeys(keysInRange(anchor, newPos, current));
+    } else {
+      setSelectedKeys([key]);
+      anchorKeyRef.current = key;
+    }
+    setCursorKey(key);
+  }, [cursorKey]);
 
-  const selectedSet  = new Set(selectedKeys); // stable reference only needed in render
-  const selectedRows = new Set(selectedKeys.filter((k) => k.startsWith('cell:')).map((k) => k.split(':')[1]));
+  const selectedSet = new Set(selectedKeys); // stable reference only needed in render
+  /** Ids of rows with a selected cell. */
+  const selectedRows = new Set(selectedKeys.map(cellKeyRowId).filter((id): id is string => id !== null));
   const selectedCols = new Set([
-    ...selectedKeys.filter((k) => k.startsWith('cell:')).map((k) => k.split(':')[2]),
+    ...selectedKeys.filter((k) => k.startsWith('cell:')).map((k) => k.split(':').slice(2).join(':')),
     ...selectedKeys.filter((k) => k.startsWith('header:')).map((k) => k.split(':')[1]),
     ...selectedKeys.filter((k) => k.startsWith('add-row:')).map((k) => k.split(':')[1]),
   ]);
@@ -161,7 +192,6 @@ export function useTableSelection(
     selectKey,
     moveCursor,
     beginDrag, extendDrag, endDrag,
-    cursorToKey: (pos: CursorPos) =>
-      cursorToKey(pos, visibleLeafColumns, leafHeaderKey, numRows),
+    cursorToKey: (pos: CursorPos) => cursorToKey(pos, layoutRef.current),
   };
 }

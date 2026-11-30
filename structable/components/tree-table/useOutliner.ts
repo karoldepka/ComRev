@@ -90,7 +90,7 @@ export function useOutliner(deps: Deps) {
     const colIndex = Math.max(0, visibleLeafColumns.findIndex((col) => col.id === pending.colId));
     const colId = visibleLeafColumns[colIndex]?.id;
     if (!colId) return;
-    deps.setSelectedKeys([`cell:${rowIndex}:${colId}`]);
+    deps.setSelectedKeys([`cell:${treeRows[rowIndex].pathKey}:${colId}`]);
     deps.setCursorPos({ row: rowIndex, col: colIndex });
     const rowId = treeRows[rowIndex].rowId;
     if (pending.editValue !== null && colId === pending.colId && deps.isCellEditable(colId, rowId)) {
@@ -238,7 +238,7 @@ export function useOutliner(deps: Deps) {
     pendingFocusRef.current = null;
     const colIndex = visibleLeafColumns.findIndex((col) => col.id === FULL_NAME_COL_ID);
     if (colIndex < 0) return;
-    deps.setSelectedKeys([`cell:${rowIndex}:${FULL_NAME_COL_ID}`]);
+    deps.setSelectedKeys([`cell:${treeRow.pathKey}:${FULL_NAME_COL_ID}`]);
     deps.setCursorPos({ row: rowIndex, col: colIndex });
     deps.setEditingCell({ rowIndex, rowId: treeRow.rowId, colId: FULL_NAME_COL_ID, value: value == null ? '' : String(value) });
   };

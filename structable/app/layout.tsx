@@ -22,7 +22,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <CopilotProvider>
           {children}
         </CopilotProvider>
-        <Toaster position="bottom-right" richColors />
+        <Toaster position="bottom-right" theme="dark" richColors />
       </body>
     </html>
   );
