@@ -77,6 +77,8 @@ import {
   isMultiReferenceColumn,
   referenceIds,
   isFileColumn,
+  isNumericColumn,
+  isNumericCell,
 } from './tree-table/columns';
 import FileCell from './FileCell';
 import { actionsForClass, type ObjectAction } from '../services/objectActions';
@@ -2298,6 +2300,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
                             isClassesColumn ? 'classes-col-td' : '',
                             deletingCols.has(col.id) ? 'col-deleting-cell' : '',
                             flashedCells.has(`${rowId}:${col.id}`) ? 'cell-flash' : '',
+                            isNumericCell(col, rowVal(row, col.id, col.sourcePath)) ? 'cell-numeric' : '',
                           ].filter(Boolean).join(' ') || undefined}
                           style={{ ...(col.isFrozen ? { left: frozenLeftByColumn.get(col.id) ?? 0 } : undefined), ...flagStyle }}
                           onClick={(e) => { selectKey(bodyKey, e.metaKey || e.ctrlKey, e.shiftKey); onRowClick?.(rowId); }}
@@ -2450,7 +2453,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
                                   colId={col.id}
                                   sourcePath={col.sourcePath}
                                   types={col.types}
-                                  formatNumericStrings={col.filterType === 'numeric' || col.types?.includes('numeric')}
+                                  formatNumericStrings={isNumericColumn(col)}
                                   compiledExpr={compiledExprs.get(col.id)}
                                   hasNote={cellRemarks[noteKey]?.some((r) => r.kind === 'note') ?? false}
                                   hasComment={cellRemarks[noteKey]?.some((r) => r.kind === 'comment') ?? false}

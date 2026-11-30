@@ -436,6 +436,12 @@
     }
   }
 
+  /* Numbers right-align so digits line up by place value. */
+  td.cell-numeric {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+
   /* Long values (e.g. scripts) don't blow up row height; the editor shows the full text. */
   .cell-clamp {
     display: inline-block;

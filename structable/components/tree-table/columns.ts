@@ -3,6 +3,7 @@ import type { ColumnDataType } from '../AddColumnDialog';
 import { isRatingColumnType } from '../RatingStars';
 import type { ColType } from '../../utils/columnFilters';
 import logger from '../../utils/logger';
+import { formatNumericStringWithSpaces } from '../../utils/formatting';
 import type { ApiCustomColumn, DataRow } from '../../types/table';
 import type { StoredSort } from '../../services/localStore';
 
@@ -148,6 +149,17 @@ export function columnTypesForDataType(columnType: ColumnDataType): { types: str
 
 export function isRatingColumn(column: Column): boolean {
   return isRatingColumnType(column.types);
+}
+
+export function isNumericColumn(column: Column): boolean {
+  return column.filterType === 'numeric' || Boolean(column.types?.includes('numeric'));
+}
+
+/** A cell showing a number (right-aligned): a JSON number, or a numeric string in a numeric column. Ratings render as stars. */
+export function isNumericCell(column: Column, value: unknown): boolean {
+  if (isRatingColumn(column)) return false;
+  if (typeof value === 'number') return Number.isFinite(value);
+  return typeof value === 'string' && isNumericColumn(column) && formatNumericStringWithSpaces(value) !== null;
 }
 
 export const REFERENCE_TYPE = 'reference';
