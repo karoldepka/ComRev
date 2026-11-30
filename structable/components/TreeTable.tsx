@@ -393,7 +393,8 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
     setDoneFilterState(filter);
     localStore.setDoneFilter(tableId, filter);
   };
-  const [rowMenu, setRowMenu] = useState<{ rowId: string; anchor: MenuAnchor } | null>(null);
+  /** Node menu: `rowIds` = every node it acts on (several when opened on a multi-row selection). */
+  const [rowMenu, setRowMenu] = useState<{ rowId: string; rowIds?: string[]; anchor: MenuAnchor } | null>(null);
   /** "Move under…" picker; allRows = every row of the table (null while loading). */
   const [moveRowState, setMoveRowState] = useState<{ rowId: string; anchor: { top: number; left: number }; allRows: DataRow[] | null } | null>(null);
   const [addRowRelation, setAddRowRelation] = useState<RowRelation | null>(null);
@@ -1142,9 +1143,10 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
     Boolean(cursorPos && cursorPos.row >= 0 && cursorPos.row < treeRows.length && selectableColumns[cursorPos.col]?.id === ROW_NUM_COL_ID);
 
   /** The node's menu (same as its bullet's), anchored at an element. */
-  const openRowMenuAt = (rowId: string, rect: DOMRect | { bottom: number; left: number; top: number }) => {
+  const openRowMenuAt = (rowId: string, rect: DOMRect | { bottom: number; left: number; top: number }, rowIds: string[] = [rowId]) => {
     setRowMenu({
       rowId,
+      rowIds,
       anchor: { top: rect.bottom + window.scrollY + 2, left: rect.left + window.scrollX, flipBottom: rect.top + window.scrollY - 2 },
     });
   };
@@ -1178,7 +1180,8 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
     if (cursorOnRowNumber() && cursorPos) {
       const key = cursorToKeyFn(cursorPos);
       const rect = key ? wrapperRef.current?.querySelector(`[data-key="${CSS.escape(key)}"]`)?.getBoundingClientRect() : undefined;
-      openRowMenuAt(treeRows[cursorPos.row].rowId, rect ?? { bottom: 0, left: 0, top: 0 });
+      const cursorRowId = treeRows[cursorPos.row].rowId;
+      openRowMenuAt(cursorRowId, rect ?? { bottom: 0, left: 0, top: 0 }, rowWithSelection(cursorRowId));
       return;
     }
     const cursorKey = cursorPos ? cursorToKeyFn(cursorPos) : null;
@@ -2746,8 +2749,10 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
                         onClick={(e) => selectKey(`cell:${rowIndex}:${ROW_NUM_COL_ID}`, e.metaKey || e.ctrlKey, e.shiftKey)}
                         onContextMenu={(e) => {
                           e.preventDefault();
-                          selectKey(`cell:${rowIndex}:${ROW_NUM_COL_ID}`, false);
-                          openRowMenuAt(rowId, { bottom: e.clientY, left: e.clientX, top: e.clientY });
+                          // Right-click inside the selection keeps it (the menu acts on all selected rows).
+                          if (!selectedRows.has(String(rowIndex))) selectKey(`cell:${rowIndex}:${ROW_NUM_COL_ID}`, false);
+                          const rowIds = selectedRows.has(String(rowIndex)) ? rowWithSelection(rowId) : [rowId];
+                          openRowMenuAt(rowId, { bottom: e.clientY, left: e.clientX, top: e.clientY }, rowIds);
                         }}
                       >
                         {rowIndex + 1}
@@ -3098,6 +3103,26 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
       )}
       {rowMenu && (
         <AnchoredMenu anchor={rowMenu.anchor} className="row-object-menu" onClose={() => { setRowMenu(null); focusTableCell(); }}>
+          {(rowMenu.rowIds?.length ?? 1) > 1 ? (
+            <>
+              <div className="row-object-menu-heading">{rowMenu.rowIds?.length} nodes</div>
+              <button
+                type="button"
+                title={SHORTCUT_HINTS.toggleDone}
+                onClick={() => { setRowMenu(null); completion.toggleDone(rowMenu.rowIds ?? [rowMenu.rowId]); }}
+              >
+                {completion.doneLabel(rowMenu.rowIds ?? [rowMenu.rowId])}
+              </button>
+              <button
+                type="button"
+                title="Delete (with everything under them; can be undone)"
+                onClick={() => { setRowMenu(null); deletion.requestDelete(rowMenu.rowIds ?? [rowMenu.rowId]); }}
+              >
+                Delete {rowMenu.rowIds?.length} nodes
+              </button>
+            </>
+          ) : (
+            <>
           {onOpenRowAsTable && (
             <button type="button" onClick={() => { setRowMenu(null); openRowAsTable(rowMenu.rowId); }}>
               Open as table
@@ -3159,6 +3184,8 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
           <button type="button" onClick={() => { setRowMenu(null); setPropertiesRowId(rowMenu.rowId); }}>
             Properties
           </button>
+            </>
+          )}
         </AnchoredMenu>
       )}
       {addColAfter !== null && (

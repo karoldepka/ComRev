@@ -465,6 +465,10 @@
     @apply z-[210] min-w-36 max-w-[calc(100vw-16px)] rounded-md border border-app-border bg-app-raised py-1 text-sm text-app-fg shadow-popover backdrop-blur-md;
   }
 
+  .row-object-menu-heading {
+    @apply px-3 pb-1 pt-1.5 text-xs font-semibold text-app-muted;
+  }
+
   .row-object-menu button {
     @apply block w-full cursor-pointer border-0 bg-transparent px-3 py-1.5 text-left text-sm text-app-fg;
   }
