@@ -2063,7 +2063,8 @@ impl DataStore for PgStore {
                 qb.push("when_deleted IS NULL AND id NOT IN (SELECT row_id FROM hidden_rows)");
                 push_table_row_filters(&mut qb, params, &col_types);
                 // Stable tiebreak: equal keys (e.g. not-yet-positioned rows) keep creation order across pages.
-                qb.push(format!(" ORDER BY {order}, when_created ASC, id"));
+                // id compares bytewise so equal keys page identically in every store.
+                qb.push(format!(" ORDER BY {order}, when_created ASC, id COLLATE \"C\""));
                 qb.push(" LIMIT ").push_bind(per_page);
                 qb.push(" OFFSET ").push_bind(offset);
                 qb.build().fetch_all(&self.pool).await?
@@ -2185,37 +2186,60 @@ impl DataStore for PgStore {
         }
 
         let json_array = serde_json::Value::Array(rows.to_vec());
-        // Only overwrite existing row if incoming when_last_modified is strictly newer.
-        // Preserves the incoming timestamp rather than bumping to NOW().
+        // A repair copies the row as the other store has it: creation metadata, relation fields and the
+        // manual-order key are real columns, not custom values. Cells are only overwritten by a strictly newer
+        // when_last_modified (keeping that timestamp, not NOW()); fields the incoming row lacks are left alone.
+        // when_created converges on the earliest value either store has, so stores page the same rows alike.
+        let newer = "(i.when_last_modified IS NOT NULL AND (t.when_last_modified IS NULL OR i.when_last_modified > t.when_last_modified))";
         let count: i64 = sqlx::query_scalar(&format!(
             "WITH incoming AS (
                SELECT DISTINCT ON (row_id)
                  COALESCE(r->>'id', r->>'github_id')        AS row_id,
                  COALESCE(NULLIF(r->>'full_name', ''), NULLIF(r->>'title', ''), NULLIF(r->>'name', ''),
                           COALESCE(r->>'id', r->>'github_id')) AS full_name,
+                 (r->>'when_created')::timestamptz           AS when_created,
+                 r->>'who_created'                           AS who_created,
                  (r->>'when_last_modified')::timestamptz     AS when_last_modified,
+                 r->>'who_last_modified'                     AS who_last_modified,
+                 CASE WHEN jsonb_typeof(r->'classes') = 'array' THEN r->'classes' END           AS classes,
+                 CASE WHEN jsonb_typeof(r->'parent_child') = 'array' THEN r->'parent_child' END AS parent_child,
+                 NULLIF(r->>'{ROW_POSITION_COL}', '')        AS position,
+                 r ? '{ROW_POSITION_COL}'                    AS has_position,
                  -- Physical columns and relation fields are not custom values.
-                 r - ARRAY['id', 'full_name', 'classes', 'parent_child', 'who_created', 'when_created',
+                 r - ARRAY['id', 'full_name', 'classes', 'parent_child', '{ROW_POSITION_COL}', 'who_created', 'when_created',
                            'who_last_modified', 'when_last_modified', 'modify_count', 'user_ids_can_read'] AS custom_vals
                FROM jsonb_array_elements($1::jsonb) AS r
                WHERE COALESCE(r->>'id', r->>'github_id') IS NOT NULL
                ORDER BY row_id
              ),
-             upserted AS (
-               INSERT INTO {tname} (id, full_name, custom_vals, when_created, when_last_modified)
-               SELECT row_id, full_name, custom_vals, NOW(), when_last_modified FROM incoming
-               ON CONFLICT (id) DO UPDATE SET
-                 full_name          = COALESCE(NULLIF(EXCLUDED.full_name, ''), {tname}.full_name),
-                 custom_vals        = {tname}.custom_vals || EXCLUDED.custom_vals,
-                 when_last_modified = EXCLUDED.when_last_modified,
-                 modify_count       = {tname}.modify_count + 1
-               WHERE EXCLUDED.when_last_modified IS NOT NULL
-                 AND (
-                   {tname}.when_last_modified IS NULL
-                   OR EXCLUDED.when_last_modified > {tname}.when_last_modified
-                 )
+             updated AS (
+               UPDATE {tname} AS t SET
+                 full_name          = CASE WHEN {newer} THEN COALESCE(NULLIF(i.full_name, ''), t.full_name) ELSE t.full_name END,
+                 custom_vals        = CASE WHEN {newer} THEN t.custom_vals || i.custom_vals ELSE t.custom_vals END,
+                 classes            = CASE WHEN {newer} THEN COALESCE(i.classes, t.classes) ELSE t.classes END,
+                 parent_child       = CASE WHEN {newer} THEN COALESCE(i.parent_child, t.parent_child) ELSE t.parent_child END,
+                 {ROW_POSITION_COL} = CASE WHEN {newer} AND i.has_position THEN i.position ELSE t.{ROW_POSITION_COL} END,
+                 who_last_modified  = CASE WHEN {newer} THEN COALESCE(i.who_last_modified, t.who_last_modified) ELSE t.who_last_modified END,
+                 when_last_modified = CASE WHEN {newer} THEN i.when_last_modified ELSE t.when_last_modified END,
+                 modify_count       = t.modify_count + CASE WHEN {newer} THEN 1 ELSE 0 END,
+                 when_created       = LEAST(t.when_created, COALESCE(i.when_created, t.when_created)),
+                 who_created        = CASE WHEN i.when_created < t.when_created THEN COALESCE(i.who_created, t.who_created)
+                                           ELSE COALESCE(t.who_created, i.who_created) END
+               FROM incoming AS i
+               WHERE t.id = i.row_id AND ({newer} OR i.when_created < t.when_created)
                RETURNING 1
-             ) SELECT COUNT(*) FROM upserted",
+             ),
+             inserted AS (
+               INSERT INTO {tname} (id, full_name, custom_vals, classes, parent_child, {ROW_POSITION_COL},
+                                    when_created, who_created, when_last_modified, who_last_modified)
+               SELECT row_id, full_name, custom_vals, COALESCE(classes, '[]'::jsonb), COALESCE(parent_child, '[]'::jsonb),
+                      position, COALESCE(when_created, NOW()), who_created, when_last_modified, who_last_modified
+               FROM incoming AS i
+               WHERE NOT EXISTS (SELECT 1 FROM {tname} AS t WHERE t.id = i.row_id)
+               ON CONFLICT (id) DO NOTHING
+               RETURNING 1
+             )
+             SELECT (SELECT COUNT(*) FROM updated) + (SELECT COUNT(*) FROM inserted)",
         ))
         .bind(json_array)
         .fetch_one(&self.pool)
@@ -2401,8 +2425,13 @@ fn push_filter_conditions<'q>(
 /// Must match the `left(…, 256)` in the pg_schema migration of older indexes.
 const TEXT_SORT_PREFIX_CHARS: usize = 256;
 
+/// Text order must not depend on a store's default collation (e.g. Supabase en_US vs Neon C): the stores
+/// would page rows differently and readers would see the order flip with whichever store answers first.
+/// ICU's root collation sorts naturally and is available in every Postgres we target.
+const TEXT_SORT_COLLATION: &str = "\"und-x-icu\"";
+
 fn text_sort_key(expr: &str) -> String {
-    format!("left({expr}, {TEXT_SORT_PREFIX_CHARS})")
+    format!("left({expr}, {TEXT_SORT_PREFIX_CHARS}) COLLATE {TEXT_SORT_COLLATION}")
 }
 
 fn build_index_expr(id: &str, input: &crate::custom_column::CustomColumnInput) -> String {
@@ -2593,8 +2622,9 @@ fn path_to_jsonb_value_expr(path: &str) -> Option<String> {
 /// "stars_diff.6h"   → custom_vals->'stars_diff'->>'6h'
 /// "a.b.c"           → custom_vals->'a'->'b'->>'c'
 fn path_to_jsonb_expr(path: &str) -> Option<String> {
-    if path == "full_name" {
-        return Some("full_name".to_string());
+    // Physical columns (`id` lets readers fetch specific rows, e.g. to confirm a divergence).
+    if path == "full_name" || path == "id" {
+        return Some(path.to_string());
     }
     let parts = validated_path_parts(path)?;
     let n = parts.len();
@@ -2619,7 +2649,7 @@ fn col_to_sort_expr(col: &str, col_type: Option<&str>) -> Option<String> {
         "id" | "when_created" | "who_created" | "when_last_modified" | "who_last_modified" => {
             return Some(col.to_string());
         }
-        "full_name" => return Some("full_name".to_string()),
+        "full_name" => return Some(format!("full_name COLLATE {TEXT_SORT_COLLATION}")),
         "classes" | ROW_POSITION_COL => return Some(col.to_string()),
         _ => path_to_jsonb_expr(col)?,
     };
@@ -2868,7 +2898,7 @@ mod tests {
     fn sort_expr_builtin_full_name() {
         assert_eq!(
             col_to_sort_expr("full_name", None),
-            Some("full_name".into())
+            Some("full_name COLLATE \"und-x-icu\"".into())
         );
     }
 
@@ -2876,7 +2906,7 @@ mod tests {
     fn sort_expr_custom_no_type() {
         assert_eq!(
             col_to_sort_expr("name", None),
-            Some("left(custom_vals->>'name', 256)".into())
+            Some("left(custom_vals->>'name', 256) COLLATE \"und-x-icu\"".into())
         );
     }
 
@@ -2951,7 +2981,7 @@ mod tests {
     fn sort_single_column_asc() {
         assert_eq!(
             validated_sort(Some("name:asc")),
-            "left(custom_vals->>'name', 256) ASC NULLS LAST"
+            "left(custom_vals->>'name', 256) COLLATE \"und-x-icu\" ASC NULLS LAST"
         );
     }
 
@@ -2968,7 +2998,7 @@ mod tests {
         let result = validated_sort(Some("stars:desc:integer,name:asc"));
         assert_eq!(
             result,
-            "(custom_vals->>'stars')::numeric DESC NULLS LAST, left(custom_vals->>'name', 256) ASC NULLS LAST"
+            "(custom_vals->>'stars')::numeric DESC NULLS LAST, left(custom_vals->>'name', 256) COLLATE \"und-x-icu\" ASC NULLS LAST"
         );
     }
 
@@ -2976,7 +3006,7 @@ mod tests {
     fn sort_skips_invalid_columns() {
         // A column name with SQL-injection chars is silently dropped; valid ones survive.
         let result = validated_sort(Some("'; DROP TABLE:asc,name:asc"));
-        assert_eq!(result, "left(custom_vals->>'name', 256) ASC NULLS LAST");
+        assert_eq!(result, "left(custom_vals->>'name', 256) COLLATE \"und-x-icu\" ASC NULLS LAST");
     }
 
     #[test]

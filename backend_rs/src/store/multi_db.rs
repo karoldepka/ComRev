@@ -291,6 +291,60 @@ fn send_store_error(tx: &Option<crate::sync_service::EventTx>, method: &str, msg
     }
 }
 
+/// Ids named in the user-facing divergence message; the server log keeps the full list.
+const USER_MESSAGE_SAMPLE_IDS: usize = 3;
+
+/// Logs a divergence (items one store has and another lacks) with every id, and tells users only the count + a few ids.
+fn report_missing(
+    tx: &Option<crate::sync_service::EventTx>,
+    method: &str,
+    noun: &str,
+    present_in: &str,
+    missing_from: &str,
+    ids: &[impl AsRef<str> + std::fmt::Debug],
+) {
+    let headline = format!(
+        "DATA DIVERGENCE [{method}]: {} {noun}(s) in store[{present_in}] but missing from store[{missing_from}]",
+        ids.len()
+    );
+    tracing::error!("{headline}: {ids:?}");
+    let sample: Vec<&str> = ids.iter().take(USER_MESSAGE_SAMPLE_IDS).map(|id| id.as_ref()).collect();
+    let more = ids.len().saturating_sub(sample.len());
+    let rest = if more > 0 { format!(" and {more} more (see server log)") } else { String::new() };
+    send_store_error(tx, method, &format!("{headline}, e.g. {}{rest}", sample.join(", ")));
+}
+
+/// Rows per id lookup when confirming a divergence (the stores' page-size cap).
+const CONFIRM_LOOKUP_CHUNK: usize = 200;
+
+type PagedRepair = Option<(Vec<Arc<dyn DataStore>>, Vec<String>, String)>;
+
+/// Of `ids` (absent from the page a store returned), the ones that store really lacks. Stores can order a page
+/// differently (collation, equal sort keys), which moves rows to other pages without them being missing.
+/// If the lookup fails, every id is kept: a false report beats a hidden divergence, and repair is idempotent.
+async fn confirm_missing(repair: &PagedRepair, lacking_idx: usize, ids: Vec<&String>) -> Vec<String> {
+    let ids: Vec<String> = ids.into_iter().cloned().collect();
+    let Some((stores, _, table_id)) = repair else { return ids };
+    let Some(store) = stores.get(lacking_idx) else { return ids };
+    let mut found = HashSet::new();
+    for chunk in ids.chunks(CONFIRM_LOOKUP_CHUNK) {
+        let query = RowQuery {
+            page: 1,
+            per_page: chunk.len() as u32,
+            value_filters: vec![("id".to_string(), chunk.to_vec())],
+            ..Default::default()
+        };
+        match store.list_data_rows(table_id, &query).await {
+            Ok(page) => found.extend(page.data.iter().map(paged_item_id)),
+            Err(e) => {
+                tracing::warn!("divergence check: id lookup in store #{lacking_idx} failed, keeping all {} id(s): {e}", ids.len());
+                return ids;
+            }
+        }
+    }
+    ids.into_iter().filter(|id| !found.contains(id)).collect()
+}
+
 /// Copies items that `sink_name` lacks from `source_name` into it, logging each failure.
 async fn repair_missing(
     method: &str,
@@ -397,22 +451,12 @@ impl MultiStore {
                         let only_in_first: Vec<&String> = first_keys.difference(&keys).collect();
                         let only_in_other: Vec<&String> = keys.difference(&first_keys).collect();
                         if !only_in_first.is_empty() {
-                            let msg = format!(
-                                "DATA DIVERGENCE [{method}]: {} key(s) in store[{first_name}] but missing from store[{name}]: {:?}",
-                                only_in_first.len(), only_in_first,
-                            );
-                            tracing::error!("{msg}");
-                            send_store_error(&event_tx, method, &msg);
+                            report_missing(&event_tx, method, "key", &first_name, &name, &only_in_first);
                             let repairers = only_in_first.iter().filter_map(|key| first_repairers.get(*key).cloned());
                             repair_missing(method, &first_name, &name, stores.get(other_idx), repairers).await;
                         }
                         if !only_in_other.is_empty() {
-                            let msg = format!(
-                                "DATA DIVERGENCE [{method}]: {} key(s) in store[{name}] but missing from store[{first_name}]: {:?}",
-                                only_in_other.len(), only_in_other,
-                            );
-                            tracing::error!("{msg}");
-                            send_store_error(&event_tx, method, &msg);
+                            report_missing(&event_tx, method, "key", &name, &first_name, &only_in_other);
                             let missing: HashSet<&String> = only_in_other.iter().copied().collect();
                             let repairers: Vec<Repairer> = items
                                 .iter()
@@ -442,7 +486,7 @@ impl MultiStore {
         method: &'static str,
         timeout: Duration,
         futs: Vec<(usize, BoxFuture<'static, Result<PagedResponse>>)>,
-        repair: Option<(Vec<Arc<dyn DataStore>>, Vec<String>, String)>,
+        repair: PagedRepair,
     ) -> Result<PagedResponse> {
         let names = self.names.clone();
         let mut unordered: FuturesUnordered<_> = futs
@@ -514,24 +558,21 @@ impl MultiStore {
                             page.data.iter().map(|r| (paged_item_id(r), r.clone())).collect();
                         let other_ids: HashSet<String> = other_rows.keys().cloned().collect();
 
-                        let only_in_first: Vec<&String> = first_ids.difference(&other_ids).collect();
-                        let only_in_other: Vec<&String> = other_ids.difference(&first_ids).collect();
                         let in_both: Vec<&String> = first_ids.intersection(&other_ids).collect();
+                        let only_in_first =
+                            confirm_missing(&repair, other_idx, first_ids.difference(&other_ids).collect()).await;
+                        let only_in_other =
+                            confirm_missing(&repair, first_idx, other_ids.difference(&first_ids).collect()).await;
 
                         // ── Rows only in first store → transplant to other store ──────────
                         if !only_in_first.is_empty() {
-                            let msg = format!(
-                                "DATA DIVERGENCE [{method}]: {} id(s) in store[{first_name}] but missing from store[{name}]: {:?}",
-                                only_in_first.len(), only_in_first,
-                            );
-                            tracing::error!("{msg}");
-                            send_store_error(&event_tx, method, &msg);
+                            report_missing(&event_tx, method, "id", &first_name, &name, &only_in_first);
 
                             if let Some((ref stores, ref store_names, ref table_id)) = repair {
                                 if let Some(sink) = stores.get(other_idx) {
                                     let rows: Vec<serde_json::Value> = only_in_first
                                         .iter()
-                                        .filter_map(|id| first_rows.get(*id).cloned())
+                                        .filter_map(|id| first_rows.get(id).cloned())
                                         .collect();
                                     let sink_name = store_names.get(other_idx).map(String::as_str).unwrap_or("?");
                                     tracing::info!("REPAIR [{method}]: transplanting {} row(s) store[{first_name}] → store[{sink_name}]", rows.len());
@@ -544,18 +585,13 @@ impl MultiStore {
 
                         // ── Rows only in other store → transplant to first store ──────────
                         if !only_in_other.is_empty() {
-                            let msg = format!(
-                                "DATA DIVERGENCE [{method}]: {} id(s) in store[{name}] but missing from store[{first_name}]: {:?}",
-                                only_in_other.len(), only_in_other,
-                            );
-                            tracing::error!("{msg}");
-                            send_store_error(&event_tx, method, &msg);
+                            report_missing(&event_tx, method, "id", &name, &first_name, &only_in_other);
 
                             if let Some((ref stores, ref store_names, ref table_id)) = repair {
                                 if let Some(sink) = stores.get(first_idx) {
                                     let rows: Vec<serde_json::Value> = only_in_other
                                         .iter()
-                                        .filter_map(|id| other_rows.get(*id).cloned())
+                                        .filter_map(|id| other_rows.get(id).cloned())
                                         .collect();
                                     let other_name = store_names.get(other_idx).map(String::as_str).unwrap_or("?");
                                     let sink_name = store_names.get(first_idx).map(String::as_str).unwrap_or("?");
