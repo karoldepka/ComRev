@@ -53,6 +53,21 @@ Most operations objects should have an option whether to make them public or pri
 * comments indicate something actionable that needs to be dealt with (or replied to). There should be a "resolve" button on comments. Notes do not require "resolve" button.
 * There should be as much as possible unification of the code for notes and comments - generalized name of the "base class": "remark". It should be possible to switch between note and comment, also after creation of the remark.
 
+## UX principles
+We follow UX patterns from Workflowy (outlining) and Google Sheets (grid editing), unless they conflict with this Constitution.
+
+The user should always feel confident in the app:
+* **Instant**: every action shows on screen immediately; content never waits for the network.
+* **Nothing is ever lost**: every change is stored on the device before anything else (crash, reload, offline, server error); refused changes are kept and shown, never dropped silently.
+* **Honest status**: one sync indicator (top-right) says the truth — synced / syncing (N pending) / offline (N saved here) / needs attention. Never "synced" while anything is pending. Clicking it lists the pending changes in plain words (names, not ids).
+* **Calm**: no flicker or jumping; state transitions animate smoothly; remote changes highlight briefly without moving the scroll position or the cursor; offline is a normal mode, not an error.
+* **Nothing hidden without a sign**: an active filter, a zoomed view or a hidden column is always visible on screen, so missing data never looks like lost data.
+* **Predictable conflicts**: the later edit of the same cell wins; different cells never conflict; a delete is reported to whoever is still editing it.
+* **Keyboard-first, touch-equal**: every outliner command has a shortcut and a touch control; focus always stays where the user is working.
+* A plain keypress never starts editing a cell (no type-to-overwrite).
+
+The sync algorithm that delivers this: `docs/sync.md` (UX → model → client → server, and what is still to build).
+
 ## Code structure
 * de-duplicate code as much as possible
 * keep methods, functions, classes, components small

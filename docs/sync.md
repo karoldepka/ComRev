@@ -1,0 +1,143 @@
+# Sync & offline — design
+
+How Structable keeps every change safe and in sync, top-down: what the user experiences, the
+model that makes it true, then client and server internals. The UX rules here are binding (see
+the "UX principles" in `CLAUDE.md`); the internals describe the target design. The last section
+says what exists today and what is still to build.
+
+---
+
+## 1. What the user experiences
+
+**The promise:** *anything you did is kept, even offline, and the app never claims more than is true.*
+
+1. **Every action is instant.** Typing, adding a node, indenting, completing, reordering: the screen
+   changes immediately. Nothing waits for the network; there is no "saving…" spinner on the content.
+2. **Saved here first.** An action is written to this device (IndexedDB) the moment it happens. Closing
+   the tab, a crash or a reload loses nothing: on reopening, the change is still there and still pending.
+3. **One honest status, top-right.** The sync indicator is the only place sync is shown:
+   | State | Shown | Means |
+   |---|---|---|
+   | All synced | quiet dot | every change of this device reached the server |
+   | Syncing | "N changes pending" | changes are on their way |
+   | Offline | "Offline · N changes saved here" | saved on this device, will sync by themselves |
+   | Needs attention | warning colour | a change was refused, or this device cannot store changes |
+   It never shows "synced" while anything is pending, and transitions are smoothed (no flicker for
+   sub-second round trips: peripheral vision is sensitive to movement).
+4. **Click the status to see exactly what is pending**, in words, not ids: *Add "Buy milk"*, *Mark
+   "Plan" complete*, *Set Examples of "Smile" to "…"*, with how long ago.
+5. **Offline is a normal mode, not an error.** No error toasts for being offline; the app keeps
+   working, including after a reload (cached data plus the pending changes laid over it).
+6. **Nothing disappears silently.** If the server refuses a change it is not thrown away: it stays in
+   the panel with the reason and *Retry* / *Discard* / *Copy*. A filter that hides nodes is named on
+   screen. A node deleted elsewhere while you edited it is reported, not overwritten quietly.
+7. **Other devices' changes appear live** (a brief highlight, never a jump of the scroll position or
+   of the cursor).
+8. **Conflicts resolve predictably**: the later edit of the same cell wins; edits of different cells
+   or nodes never conflict; a delete wins over older edits. When a remote edit replaces what you see,
+   the cell flashes so you notice.
+
+## 2. Model: everything is an operation
+
+Every user action becomes one or more **operations** (ops). The op log is the source of truth for
+changes; tables are the materialised result.
+
+```
+Op {
+  op_id     nanoid, unique worldwide (idempotency key)
+  client_id device/tab that created it
+  hlc       hybrid logical clock timestamp (wall clock + counter): total order across devices
+  tx_id     groups ops of one user action (one undo step; applied all-or-nothing), or null
+  kind      create_row | delete_row | patch_cell | set_relation | upsert_remark | …
+  payload   ids are nanoids; values are JSON
+}
+```
+
+Rules that make it converge (every device ends with the same data, in any delivery order):
+
+| Data | Merge rule |
+|---|---|
+| Cell `(table, row, column)` | last-writer-wins register ordered by `hlc` (ties: `client_id`) |
+| Row create | idempotent by row id (a second create is a no-op) |
+| Row delete | tombstone (`when_deleted`); wins over edits with an older `hlc` |
+| Manual order | fractional-index keys (`position`): inserting between two keys never rewrites others |
+| Children of a node | **target:** per-child add/remove/move ops with fractional positions, not whole-list replacement (two devices adding children concurrently must both survive) |
+| Remarks, flags | objects with ids: upsert/delete by id |
+| Timestamps | `when_created` = the user's action time (client), earliest wins on repair; `when_last_modified` stamped on any data change |
+
+Ops are **idempotent** (applying one twice changes nothing) and **commutative per key** (order of
+delivery does not matter once `hlc` orders them), so retries, duplicates and reordering are safe.
+
+## 3. Client internals (sync_core, Rust → WASM)
+
+**Write path (per action):**
+1. Build the op(s) with a new `op_id`, the next `hlc`, a `tx_id` for multi-op actions.
+2. **Persist** to the IndexedDB queue (write-ahead) and apply optimistically to the in-memory view.
+   If IndexedDB is unavailable, keep going in memory but set the status to *needs attention*
+   ("changes are not stored on this device").
+3. **Coalesce** while queued: a newer op with the same logical key (same cell, same relation, same
+   hidden column…) replaces the queued one, so a burst of typing sends one write. An op already in
+   flight is never dropped by its successor (ack removes only the exact `(op_id, seq)` it confirms).
+4. **Flush** in FIFO order (per-client order keeps "create node" before "edit node"), as **batches**
+   (up to ~100 ops or ~256 KB per request) to cut round trips.
+
+**Retry:** network/server errors → exponential backoff 1 s, 2 s, 4 s … 30 s with jitter, forever.
+Flush immediately on `online`, on tab focus/visibility, and when the subscription reconnects.
+
+**Refusals:** a definite refusal (validation, permission) moves the op to a *rejected* store in
+IndexedDB, never deletes it; the panel offers Retry / Discard / Copy.
+
+**One flusher per browser:** tabs share one IndexedDB queue; a Web Lock (`navigator.locks`) elects the
+tab that flushes; a BroadcastChannel tells other tabs about queue changes and server events.
+
+**Read path:** server snapshots are cached in IndexedDB (`offlineReads`); every read returns
+*cached snapshot + pending ops replayed on top* (the same apply function as optimistic updates),
+so a reload while offline still shows the user's unsynced work.
+
+**Live updates:** a gRPC-Web server stream delivers events. Each event carries `op_id` and the
+server's change-feed cursor; the client ignores echoes of its own ops, and after any disconnect asks
+for *changes since cursor* so nothing broadcast while away is missed.
+
+## 4. Server internals (backend_rs + sync_core service)
+
+1. **Receive** a batch; for each op: if `op_id` is already in the ops log, return the stored result
+   (idempotent replay).
+2. **Validate** (ids, table exists, permissions); a refusal names the reason.
+3. **Apply** through `MultiStore`: the op is written to the ops log first, then to every configured
+   database; a crash mid-way is replayed at startup; divergence between databases is detected on
+   read and repaired (by id, earliest `when_created`, newest `when_last_modified`).
+4. **Ack** only after the op is durable in at least one database; per-op results in the batch reply.
+5. **Broadcast** the resulting event with its cursor to subscribers.
+
+Efficiency: coalescing and batching on the client, cursors instead of refetching, indexes on every
+column, subtree reads for zoomed views, connection-pool caps per database.
+
+## 5. Verification
+
+Fault-injection tests: offline for hours with hundreds of ops; reload/crash between persist and send;
+server crash mid-op (startup replay); duplicate and reordered delivery; two tabs flushing; two devices
+editing the same cell / adding children to the same node concurrently; IndexedDB unavailable;
+server refusals. Each must end converged, with nothing lost and an honest status.
+
+---
+
+## 6. Where we are (2026-11-30)
+
+| Area | Status |
+|---|---|
+| Queue in IndexedDB, FIFO, retry forever with backoff | done (sync_core) |
+| Rows: create / delete / cell edits through the queue | done (were direct REST, lost offline) |
+| String row ids end to end (remark targets, hidden rows) | done (were coerced to numbers → 0) |
+| Coalescing without dropping an in-flight successor | done |
+| Pending changes listed in words; offline wording | done |
+| Refused changes reported to the user | done (toast); **todo:** keep them in a rejected store with Retry/Discard |
+| `when_created` from the client, `when_last_modified` on every change | done |
+| Ops log + crash replay + divergence repair on the server | done |
+| HLC timestamps and `tx_id` on ops | **todo** |
+| Batched apply (`ApplyOps`) | **todo** (one request per op today) |
+| Read path = cache + pending ops replayed | **todo** (after an offline reload, unsynced nodes are queued but not shown) |
+| Children as per-child positioned ops (not whole-list `set_many_to_many`) | **todo** (concurrent child adds can drop one) |
+| Change feed with cursor; catch-up after reconnect; echo suppression | **todo** |
+| One flusher per browser (Web Locks + BroadcastChannel) | **todo** |
+| Tables, columns frozen/source path: still direct REST | **todo**: move to the queue |
+| Status smoothing + "needs attention" state | **todo** |
