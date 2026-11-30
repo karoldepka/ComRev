@@ -142,9 +142,12 @@
   }
 
   /* Phones: navigation leads, so it stays on the first line; the row count and AI actions wrap below it. */
-  .table-note-count,
   .table-note-actions {
     @apply order-last md:order-none;
+  }
+
+  .table-pagination {
+    @apply inline-flex flex-wrap items-center gap-x-2 gap-y-1;
   }
 
   .table-note-actions {
@@ -152,7 +155,7 @@
   }
 
   .table-pager {
-    @apply inline-flex items-center gap-1 md:ml-4;
+    @apply inline-flex items-center gap-1;
   }
 
   /* Phones get finger-sized page buttons; desktop keeps the bare text links. */

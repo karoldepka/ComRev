@@ -60,8 +60,27 @@ export default function TableFooter(props: Props) {
   const { total, page, totalPages, onPageChange, perPage, onPerPageChange, hiddenRowCount } = props;
   return (
     <div className="table-note">
-      <span className="table-note-count">
-        {total.toLocaleString()} rows<span className="hidden md:inline"> — page {page} of {totalPages}</span>
+      {/* Pagination together: where you are, how to move, how many per page. */}
+      <span className="table-pagination">
+        <span className="table-note-count">
+          {total.toLocaleString()} rows<span className="hidden md:inline"> — page {page} of {totalPages}</span>
+        </span>
+        <span className="table-pager">
+          <button type="button" aria-label="Previous page" onClick={() => onPageChange(Math.max(1, page - 1))} disabled={page <= 1}>
+            ←<span className="hidden md:inline"> Prev</span>
+          </button>
+          <span className="md:hidden">{page}/{totalPages}</span>
+          <button type="button" aria-label="Next page" onClick={() => onPageChange(Math.min(totalPages, page + 1))} disabled={page >= totalPages}>
+            <span className="hidden md:inline">Next </span>→
+          </button>
+        </span>
+        <FooterSelect
+          title="Rows per page"
+          label="Rows per page:"
+          value={perPage}
+          options={PER_PAGE_OPTIONS.map((n) => ({ value: n, text: String(n) }))}
+          onChange={onPerPageChange}
+        />
       </span>
       <span className="table-note-actions">
         <button type="button" className="ai-fill-trigger-button" onClick={props.onAiFill} title="Fill columns using AI">
@@ -72,22 +91,6 @@ export default function TableFooter(props: Props) {
         </button>
         <JobsIndicator jobs={props.jobs} actions={props.jobActions} />
       </span>
-      <span className="table-pager">
-        <button type="button" aria-label="Previous page" onClick={() => onPageChange(Math.max(1, page - 1))} disabled={page <= 1}>
-          ←<span className="hidden md:inline"> Prev</span>
-        </button>
-        <span className="md:hidden">{page}/{totalPages}</span>
-        <button type="button" aria-label="Next page" onClick={() => onPageChange(Math.min(totalPages, page + 1))} disabled={page >= totalPages}>
-          <span className="hidden md:inline">Next </span>→
-        </button>
-      </span>
-      <FooterSelect
-        title="Rows per page"
-        label="Rows per page:"
-        value={perPage}
-        options={PER_PAGE_OPTIONS.map((n) => ({ value: n, text: String(n) }))}
-        onChange={onPerPageChange}
-      />
       <ViewSettings {...props} />
       {hiddenRowCount > 0 && (
         <span className="text-[0.81rem] text-app-muted md:ml-4">
@@ -152,7 +155,7 @@ type FooterSelectProps = {
 function FooterSelect({ title, label, inPopover = false, value, options, onChange }: FooterSelectProps) {
   return (
     <label
-      className={inPopover ? 'view-settings-field' : 'inline-flex items-center gap-1.5 text-[0.82rem] text-app-muted md:ml-4'}
+      className={inPopover ? 'view-settings-field' : 'inline-flex items-center gap-1.5 text-[0.82rem] text-app-muted'}
       title={title}
     >
       {label && <span className={inPopover ? undefined : 'hidden md:inline'}>{label}</span>}
