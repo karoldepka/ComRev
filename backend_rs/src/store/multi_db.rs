@@ -155,6 +155,14 @@ impl MergeKey for crate::hidden_column::HiddenColumn {
     fn merge_key(&self) -> String {
         self.column_id.clone()
     }
+    fn repairer(&self) -> Option<Repairer> {
+        let (id, column_id) = (self.id.clone(), self.column_id.clone());
+        Some(Arc::new(move |store: Arc<dyn DataStore>| {
+            let (id, column_id) = (id.clone(), column_id.clone());
+            Box::pin(async move { store.add_hidden_column(&id, &column_id).await.map(|_| ()) })
+                as BoxFuture<'static, Result<()>>
+        }))
+    }
 }
 impl MergeKey for crate::custom_column::CustomColumn {
     fn merge_key(&self) -> String {
