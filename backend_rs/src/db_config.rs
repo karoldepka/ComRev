@@ -329,6 +329,7 @@ mod tests {
             database: None,
             tls: None,
             options: None,
+            max_connections: None,
         }
     }
 
@@ -446,6 +447,7 @@ mod tests {
     fn postgres_with_options() {
         let e = DbEntry {
             options: Some("sslmode=require&channel_binding=require".into()),
+            max_connections: None,
             ..entry_with_user("postgres", "u")
         };
         let url = build_url(&e, Some("p")).unwrap();

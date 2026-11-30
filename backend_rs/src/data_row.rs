@@ -70,18 +70,32 @@ pub struct CreateRowBody {
     pub id: String,
     pub full_name: Option<String>,
     pub title: Option<String>,
+    /// Initial cell values; `full_name`/`title` name the row, `when_created` is when the user created it
+    /// (clients queue creations offline), every other key is written as a cell (e.g. `position`).
     pub values: Option<serde_json::Value>,
     pub who_created: Option<String>,
+    pub when_created: Option<chrono::DateTime<chrono::Utc>>,
 }
+
+/// `values` keys that describe the new row itself rather than cells to write.
+const CREATE_ROW_META_KEYS: &[&str] = &["id", "full_name", "title", "when_created", "who_created", "when_last_modified"];
 
 pub async fn create_row(
     State(state): State<AppState>,
     Path(table_id): Path<String>,
     Json(body): Json<CreateRowBody>,
 ) -> Result<(StatusCode, axum::Json<serde_json::Value>), (StatusCode, String)> {
-    let row = state
+    let values = body.values.as_ref().and_then(|values| values.as_object());
+    let when_created = body.when_created.or_else(|| {
+        values
+            .and_then(|values| values.get("when_created"))
+            .and_then(|v| v.as_str())
+            .and_then(|ts| chrono::DateTime::parse_from_rfc3339(ts).ok())
+            .map(|ts| ts.with_timezone(&chrono::Utc))
+    });
+    let mut row = state
         .store
-        .create_row(
+        .create_row_at(
             &table_id,
             &body.id,
             body.full_name
@@ -100,9 +114,23 @@ pub async fn create_row(
                         .and_then(|v| v.as_str())
                 }),
             body.who_created.as_deref(),
+            when_created,
         )
         .await
         .map_err(|e| db_err("row.create", e))?;
+    for (col_id, value) in values.into_iter().flatten() {
+        if CREATE_ROW_META_KEYS.contains(&col_id.as_str()) {
+            continue;
+        }
+        state
+            .store
+            .patch_row_value(&table_id, &body.id, col_id, value.clone())
+            .await
+            .map_err(|e| db_err("row.create.value", e))?;
+        if let Some(fields) = row.as_object_mut() {
+            fields.insert(col_id.clone(), value.clone());
+        }
+    }
     Ok((StatusCode::CREATED, axum::Json(row)))
 }
 

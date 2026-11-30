@@ -1960,8 +1960,15 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
   /** Create a row locally + on the server, attached under `relation` (null = root, appended). */
   const insertRow = useCallback((payload: AddRowPayload, relation: RowRelation | null) => {
     if (!api) return;
-    // A top-level sibling carries a manual-order key so it lands right below its neighbour.
-    const newRowValues = { [FULL_NAME_COL_ID]: payload.title, ...(relation?.position ? { [POSITION_FIELD]: relation.position } : {}) };
+    // Created now (the server keeps this time even if the request is sent later); a top-level sibling also
+    // carries a manual-order key so it lands right below its neighbour.
+    const now = new Date().toISOString();
+    const newRowValues = {
+      [FULL_NAME_COL_ID]: payload.title,
+      when_created: now,
+      when_last_modified: now,
+      ...(relation?.position ? { [POSITION_FIELD]: relation.position } : {}),
+    };
     setRows((prev) => {
       const childRow = { id: payload.id, ...newRowValues, [PARENT_CHILD_FIELD_ID]: [] };
       const insertAfterRow = (nextRows: DataRow[]) => {

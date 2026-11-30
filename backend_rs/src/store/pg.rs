@@ -426,6 +426,27 @@ impl PgStore {
         .await
         .map_err(|e| anyhow::anyhow!("ensure_user_table when_deleted index({table_id}): {e}"))?;
 
+        // Every node has both timestamps: when_last_modified starts at creation and any change to the
+        // row's data (cells, children, classes, order, deletion) stamps it (see set_row_when_last_modified).
+        for (what, sql) in [
+            ("backfill", format!("UPDATE {tname} SET when_last_modified = when_created WHERE when_last_modified IS NULL")),
+            ("default", format!("ALTER TABLE {tname} ALTER COLUMN when_last_modified SET DEFAULT NOW()")),
+            ("not null", format!("ALTER TABLE {tname} ALTER COLUMN when_last_modified SET NOT NULL")),
+            (
+                "trigger",
+                format!(
+                    "CREATE OR REPLACE TRIGGER \"trg_t_{}_when_last_modified\" BEFORE UPDATE ON {tname} \
+                     FOR EACH ROW EXECUTE FUNCTION set_row_when_last_modified()",
+                    table_id.replace('"', "")
+                ),
+            ),
+        ] {
+            sqlx::query(&sql)
+                .execute(&self.pool)
+                .await
+                .map_err(|e| anyhow::anyhow!("ensure_user_table when_last_modified {what}({table_id}): {e}"))?;
+        }
+
         for (what, sql) in [
             (
                 "column",
@@ -1912,12 +1933,13 @@ impl DataStore for PgStore {
         ensure_row_written(result, table_id, row_id)
     }
 
-    async fn create_row(
+    async fn create_row_at(
         &self,
         table_id: &str,
         row_id: &str,
         title: Option<&str>,
         who_created: Option<&str>,
+        when_created: Option<chrono::DateTime<chrono::Utc>>,
     ) -> Result<serde_json::Value> {
         if table_id == TABLES_REGISTRY_ID {
             // A row of the tables meta-table is a table: register it and create its physical table.
@@ -1944,14 +1966,15 @@ impl DataStore for PgStore {
                'parent_child', COALESCE(parent_child, '[]'::jsonb)) || (custom_vals - 'classes' - 'parent_child' - 'full_name')"
         );
         let inserted: Option<serde_json::Value> = sqlx::query_scalar(&format!(
-            "INSERT INTO {tname} (id, full_name, who_created)
-             VALUES ($1, $2, $3)
+            "INSERT INTO {tname} (id, full_name, who_created, when_created, when_last_modified)
+             VALUES ($1, $2, $3, LEAST(COALESCE($4, NOW()), NOW()), LEAST(COALESCE($4, NOW()), NOW()))
              ON CONFLICT (id) DO NOTHING
              RETURNING ({row_json_expr})",
         ))
         .bind(row_id)
         .bind(full_name)
         .bind(who_created)
+        .bind(when_created)
         .fetch_optional(&self.pool)
         .await?;
         let row = match inserted {

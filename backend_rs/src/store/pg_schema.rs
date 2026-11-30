@@ -14,6 +14,21 @@ pub const POSTGRES_SCHEMA: &[&str] = &[
     );
     "#,
     r#"
+    CREATE OR REPLACE FUNCTION set_row_when_last_modified()
+    RETURNS TRIGGER LANGUAGE plpgsql AS $$
+    BEGIN
+      -- Rows (nodes): any change to their data stamps when_last_modified, unless the UPDATE sets it itself
+      -- (sync repair keeps the other store's time). Updates touching only creation metadata, or nothing, don't.
+      IF NEW.when_last_modified IS NOT DISTINCT FROM OLD.when_last_modified
+         AND (to_jsonb(NEW) - 'when_last_modified' - 'when_created' - 'who_created' - 'modify_count')
+             IS DISTINCT FROM (to_jsonb(OLD) - 'when_last_modified' - 'when_created' - 'who_created' - 'modify_count') THEN
+        NEW.when_last_modified := NOW();
+      END IF;
+      RETURN NEW;
+    END;
+    $$;
+    "#,
+    r#"
     CREATE OR REPLACE FUNCTION set_when_last_modified()
     RETURNS TRIGGER LANGUAGE plpgsql AS $$
     BEGIN

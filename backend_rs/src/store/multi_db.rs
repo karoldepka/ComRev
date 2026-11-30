@@ -1194,18 +1194,21 @@ impl DataStore for MultiStore {
         let repair = Some((self.stores.clone(), self.names.clone(), table_id.to_string()));
         self.fan_first_paged("list_data_rows", timeout, futs, repair).await
     }
-    async fn create_row(
+    async fn create_row_at(
         &self,
         table_id: &str,
         row_id: &str,
         title: Option<&str>,
         who_created: Option<&str>,
+        when_created: Option<chrono::DateTime<chrono::Utc>>,
     ) -> Result<serde_json::Value> {
+        // Every store records the same creation time (a crash replay too), even when the client sent none.
+        let when_created = Some(when_created.unwrap_or_else(chrono::Utc::now));
         fan_out!(
             self,
             "row.create",
-            serde_json::json!({"table_id": table_id, "row_id": row_id, "title": title, "who_created": who_created}),
-            create_row(table_id, row_id, title, who_created)
+            serde_json::json!({"table_id": table_id, "row_id": row_id, "title": title, "who_created": who_created, "when_created": when_created}),
+            create_row_at(table_id, row_id, title, who_created, when_created)
         )
     }
     async fn delete_row(&self, table_id: &str, row_id: &str) -> Result<()> {
@@ -1790,12 +1793,13 @@ mod tests {
                 errors: vec![],
             })
         }
-        async fn create_row(
+        async fn create_row_at(
             &self,
             table_id: &str,
             row_id: &str,
             _title: Option<&str>,
             _who_created: Option<&str>,
+            _when_created: Option<chrono::DateTime<chrono::Utc>>,
         ) -> Result<serde_json::Value> {
             self.record("create_row");
             self.fail()?;

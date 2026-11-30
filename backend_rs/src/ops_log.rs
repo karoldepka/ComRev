@@ -318,12 +318,17 @@ async fn replay_op(store: &Arc<dyn DataStore>, op: &PendingOp) -> anyhow::Result
             store.delete_table(str(p, "id")?).await?;
         }
         "row.create" => {
+            let when_created = p["when_created"]
+                .as_str()
+                .and_then(|ts| chrono::DateTime::parse_from_rfc3339(ts).ok())
+                .map(|ts| ts.with_timezone(&chrono::Utc));
             store
-                .create_row(
+                .create_row_at(
                     str(p, "table_id")?,
                     str(p, "row_id")?,
                     p["title"].as_str(),
                     p["who_created"].as_str(),
+                    when_created,
                 )
                 .await?;
         }

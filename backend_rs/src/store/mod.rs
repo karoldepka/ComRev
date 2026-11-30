@@ -298,13 +298,27 @@ pub trait DataStore: Send + Sync {
         params: &crate::types::RowQuery,
     ) -> Result<crate::types::PagedResponse>;
 
-    /// Create a new row (idempotent: if `row_id` already exists the existing row is returned).
+    /// Create a new row (idempotent: if `row_id` already exists the existing row is returned), created now.
+    #[cfg(test)]
     async fn create_row(
         &self,
         table_id: &str,
         row_id: &str,
         title: Option<&str>,
         who_created: Option<&str>,
+    ) -> Result<serde_json::Value> {
+        self.create_row_at(table_id, row_id, title, who_created, None).await
+    }
+
+    /// `create_row` with the time the user created it (offline clients send it later); None = now.
+    /// Both when_created and when_last_modified start at that time (never in the future).
+    async fn create_row_at(
+        &self,
+        table_id: &str,
+        row_id: &str,
+        title: Option<&str>,
+        who_created: Option<&str>,
+        when_created: Option<chrono::DateTime<chrono::Utc>>,
     ) -> Result<serde_json::Value>;
 
     /// Soft-delete a row by setting when_deleted = NOW(). Idempotent.
