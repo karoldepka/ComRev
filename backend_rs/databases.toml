@@ -16,6 +16,8 @@ driver = "postgres"
 host   = "aws-0-eu-west-1.pooler.supabase.com"
 port   = 5432
 dbname = "postgres"
+# The session pooler allows 15 clients in total, shared by every backend (local, VPS, tests).
+max_connections = 5
 
 [[database]]
 id      = "postgres_neon"

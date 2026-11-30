@@ -16,6 +16,15 @@
 use anyhow::Result;
 use serde::Deserialize;
 use std::collections::HashMap;
+use std::sync::OnceLock;
+
+/// Per-database connection pool caps from `databases.toml` (`max_connections`), by database id.
+static MAX_CONNECTIONS: OnceLock<HashMap<String, u32>> = OnceLock::new();
+
+/// The configured pool cap of `db_id`, if `databases.toml` sets one.
+pub fn max_connections(db_id: &str) -> Option<u32> {
+    MAX_CONNECTIONS.get()?.get(db_id).copied()
+}
 
 // ── Config file shapes ────────────────────────────────────────────────────────
 
@@ -40,6 +49,9 @@ struct DbEntry {
     tls: Option<bool>,
     /// Extra query-string parameters appended to the URL (e.g. "sslmode=require&channel_binding=require").
     options: Option<String>,
+    /// Connection pool cap for this database (overrides PG_MAX_CONNECTIONS). Keep the sum over every backend
+    /// sharing the database under its limit, e.g. Supabase's session pooler allows 15 clients in total.
+    max_connections: Option<u32>,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -138,6 +150,14 @@ pub fn load() -> Result<Option<Vec<(String, String)>>> {
             "db_config: extra_env vars applied"
         );
     }
+
+    let _ = MAX_CONNECTIONS.set(
+        config
+            .database
+            .iter()
+            .filter_map(|entry| entry.max_connections.map(|max| (entry.id.clone(), max)))
+            .collect(),
+    );
 
     let entries: Vec<(String, String)> = config
         .database

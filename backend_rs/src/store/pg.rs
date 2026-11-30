@@ -224,9 +224,8 @@ impl PgStore {
 
     pub async fn connect(db_id: &str, url: &str) -> Result<Self> {
         let short = url.split('@').last().unwrap_or(url);
-        let max_conn = std::env::var("PG_MAX_CONNECTIONS")
-            .ok()
-            .and_then(|s| s.parse::<u32>().ok())
+        let max_conn = crate::db_config::max_connections(db_id)
+            .or_else(|| std::env::var("PG_MAX_CONNECTIONS").ok().and_then(|s| s.parse::<u32>().ok()))
             .unwrap_or(10);
         let acquire_secs = std::env::var("PG_ACQUIRE_TIMEOUT_SECS")
             .ok()
