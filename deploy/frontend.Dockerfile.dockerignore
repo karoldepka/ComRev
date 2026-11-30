@@ -1,0 +1,7 @@
+**
+!pnpm-lock.yaml
+!package.json
+!structable/**
+structable/node_modules
+structable/.next
+structable/tsconfig.tsbuildinfo
