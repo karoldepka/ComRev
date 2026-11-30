@@ -1,12 +1,12 @@
 'use client';
 
 import type { ComponentType, MouseEvent } from 'react';
-import { ArrowDown, ArrowUp, Check, CornerDownRight, IndentDecrease, IndentIncrease, Pencil, Plus } from 'lucide-react';
+import { ArrowDown, ArrowUp, Check, CornerDownRight, Focus, IndentDecrease, IndentIncrease, Pencil, Plus } from 'lucide-react';
 import { useKeyboardInset } from '../../hooks/useKeyboardInset';
 import { SHORTCUT_HINTS } from './outliner';
 
 export type OutlinerToolbarAction =
-  | 'add-sibling' | 'add-child' | 'indent' | 'outdent' | 'move-up' | 'move-down' | 'edit' | 'done';
+  | 'add-sibling' | 'add-child' | 'indent' | 'outdent' | 'move-up' | 'move-down' | 'zoom-in' | 'edit' | 'done';
 
 type Props = {
   /** Which actions apply to the current row (others render disabled). */
@@ -24,6 +24,7 @@ const BUTTONS: ButtonSpec[] = [
   { action: 'indent', label: 'Indent', hint: SHORTCUT_HINTS.indent, Icon: IndentIncrease },
   { action: 'move-up', label: 'Move up', hint: SHORTCUT_HINTS.moveUp, Icon: ArrowUp },
   { action: 'move-down', label: 'Move down', hint: SHORTCUT_HINTS.moveDown, Icon: ArrowDown },
+  { action: 'zoom-in', label: 'Zoom in', hint: SHORTCUT_HINTS.zoomIn, Icon: Focus },
 ];
 
 /** Keep focus (and the on-screen keyboard) where it is: tapping a button must not blur the cell editor. */

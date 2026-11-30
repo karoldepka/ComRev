@@ -51,10 +51,16 @@ type Deps = {
   insertRow: (payload: AddRowPayload, relation: RowRelation | null) => void;
   openAddRowDialog: (relation: RowRelation) => void;
   moveRowBy: (rowId: string, delta: MoveDelta) => void;
+  /** Node the view is zoomed into (null = virtual root): where rows go when nothing is selected. */
+  viewRootId: string | null;
+  zoomIntoRow: (rowId: string) => void;
 };
 
-/** Where the cursor goes once the tree re-renders: the row (under that parent), optionally reopening its editor. */
-type PendingFocus = { rowId: string; parentId: string | null; colId: string | null; editValue: string | null };
+/**
+ * Where the cursor goes once the tree re-renders: the row (under that parent; rowId null = the first row),
+ * optionally reopening its editor.
+ */
+type PendingFocus = { rowId: string | null; parentId: string | null; colId: string | null; editValue: string | null };
 
 /**
  * Outliner commands (add child/sibling, indent, outdent, move) from the keyboard and the touch toolbar.
@@ -69,8 +75,12 @@ export function useOutliner(deps: Deps) {
     const pending = pendingFocusRef.current;
     if (!pending) return;
     pendingFocusRef.current = null;
-    const rowIndex = findRowIndex(treeRows, pending.rowId, pending.parentId);
+    const rowIndex = pending.rowId === null ? (treeRows.length > 0 ? 0 : -1) : findRowIndex(treeRows, pending.rowId, pending.parentId);
     if (rowIndex < 0) {
+      if (pending.rowId === null) {
+        deps.focusGrid();
+        return;
+      }
       logger.warn({ rowId: pending.rowId }, '[outliner] row is not visible in the tree (filtered or on another page)');
       deps.focusGrid();
       return;
@@ -80,12 +90,21 @@ export function useOutliner(deps: Deps) {
     if (!colId) return;
     deps.setSelectedKeys([`cell:${rowIndex}:${colId}`]);
     deps.setCursorPos({ row: rowIndex, col: colIndex });
-    if (pending.editValue !== null && colId === pending.colId && deps.isCellEditable(colId, pending.rowId)) {
-      deps.setEditingCell({ rowIndex, rowId: pending.rowId, colId, value: pending.editValue });
+    const rowId = treeRows[rowIndex].rowId;
+    if (pending.editValue !== null && colId === pending.colId && deps.isCellEditable(colId, rowId)) {
+      deps.setEditingCell({ rowIndex, rowId, colId, value: pending.editValue });
     } else {
       deps.focusGrid();
     }
   }, [treeRows]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const viewRootRelation = deps.viewRootId ? childRelation([deps.viewRootId]) : ROOT_RELATION;
+
+  /** Put the cursor on `rowId` (null = first row) once the tree next re-renders, e.g. after zooming. */
+  const focusAfterRender = (rowId: string | null, parentId: string | null) => {
+    const colId = visibleLeafColumns[cursorPos?.col ?? -1]?.id ?? FULL_NAME_COL_ID;
+    pendingFocusRef.current = { rowId, parentId, colId, editValue: null };
+  };
 
   const childIdsOf = (rowId: string) =>
     relationshipIds(deps.rows.find((row) => String(row['id'] ?? '') === rowId), PARENT_CHILD_FIELD_ID);
@@ -128,15 +147,12 @@ export function useOutliner(deps: Deps) {
     const treeRow = treeRows[rowIndex];
     if (command.type === 'add') {
       if (command.kind === 'sibling') {
-        addNode(treeRow ? siblingRelation(treeRows, rowIndex) : ROOT_RELATION, command.viaDialog);
+        addNode(treeRow ? siblingRelation(treeRows, rowIndex) : viewRootRelation, command.viaDialog);
         return true;
       }
       const parentIds = fromEditor && treeRow ? [treeRow.rowId] : deps.selectedTreeRowIds();
-      const relation = childRelation(parentIds);
-      if (relation.parentIds.length === 0) {
-        toast.info('Select one or more rows before adding a child.');
-        return false;
-      }
+      // Nothing selected: a child of the view root (the zoomed node, or the virtual root = top level).
+      const relation = parentIds.length > 0 ? childRelation(parentIds) : viewRootRelation;
       addNode(relation, command.viaDialog);
       return true;
     }
@@ -145,7 +161,7 @@ export function useOutliner(deps: Deps) {
       ? planIndent(treeRows, rowIndex, deps.rows, childIdsOf)
       : planOutdent(treeRows, rowIndex, childIdsOf);
     if (!edit) {
-      toast.info(command.type === 'indent' ? 'Nothing above to indent under.' : 'Already at the top level.');
+      toast.info(command.type === 'indent' ? 'Nothing above to indent under.' : 'Already at the top of this view.');
       return false;
     }
     const focus = { rowId: edit.rowId, parentId: edit.newParentId, colId, editValue };
@@ -173,6 +189,11 @@ export function useOutliner(deps: Deps) {
     run(command, rowIndex, visibleLeafColumns[cursorPos?.col ?? -1]?.id ?? null, false, null);
   };
 
+  /** Run a command on one row (e.g. from its context menu): a new child goes under that row, not the selection. */
+  const runOnRow = (command: OutlinerCommand, rowIndex: number) => {
+    run(command, rowIndex, visibleLeafColumns[cursorPos?.col ?? -1]?.id ?? FULL_NAME_COL_ID, true, null);
+  };
+
   /** Grid (not editing) key handler; true when the key was an outliner command. */
   const handleGridKey = (e: KeyboardEvent): boolean => {
     const command = outlinerCommand(e, false);
@@ -197,7 +218,8 @@ export function useOutliner(deps: Deps) {
   const toolbarRowId = treeRows[toolbarRowIndex]?.rowId;
   const toolbarEnabled: Partial<Record<OutlinerToolbarAction, boolean>> = {
     'add-sibling': true,
-    'add-child': availability.row,
+    'add-child': true,
+    'zoom-in': availability.row,
     indent: availability.indent,
     outdent: availability.outdent,
     'move-up': availability.moveUp,
@@ -232,15 +254,24 @@ export function useOutliner(deps: Deps) {
         deps.moveRowBy(toolbarRowId, action === 'move-up' ? -1 : 1);
         return;
       }
+      case 'zoom-in': {
+        if (!toolbarRowId) return;
+        if (editing) commitEditorText();
+        deps.zoomIntoRow(toolbarRowId);
+        return;
+      }
       case 'edit': return startEditingName(toolbarRowIndex);
       case 'done': if (editing) commitEditorText(); return;
     }
   };
 
   return {
+    focusAfterRender,
+    runOnRow,
     handleGridKey,
     handleEditorKey,
-    toolbar: { visible: toolbarRowIndex >= 0 && toolbarRowIndex < treeRows.length, enabled: toolbarEnabled, editing: Boolean(editingCell), onAction: onToolbarAction },
+    // Always offered on touch screens (CSS hides it for mouse users): adding works with nothing selected too.
+    toolbar: { visible: true, enabled: toolbarEnabled, editing: Boolean(editingCell), onAction: onToolbarAction },
   };
 }
 

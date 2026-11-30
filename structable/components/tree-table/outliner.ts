@@ -1,13 +1,15 @@
 /**
  * Tree-outliner model on top of the sheet-like grid.
  *
- * Sheet keys keep their sheet meaning (arrows / Enter / Tab move or edit cells). Outliner commands
- * use combos sheets leave free:
+ * Arrows / Enter keep their sheet meaning (move, edit). Tab / Shift+Tab are outliner keys (indent / outdent),
+ * as in outliners; the other commands use combos sheets leave free:
  *
  *   Ctrl/Cmd+Enter          new sibling below          (inline: start typing its Full Name)
  *   Ctrl/Cmd+Alt+Enter      new child                  (…+Shift on either: through the Add-row dialog)
+ *   Tab / Shift+Tab         indent / outdent           (also while editing a cell)
  *   Ctrl/Cmd+]  Ctrl/Cmd+[  indent / outdent           (also while editing a cell)
  *   Alt+Shift+→ / ←         indent / outdent           (grid only: in text it selects by word on macOS)
+ *   Alt+→ / Alt+←           zoom into the row / out to its parent (grid only; the view root is in the URL)
  *
  * Alt+Enter alone is NOT an outliner command — it stays the cell/node context menu.
  * On touch screens the same commands come from OutlinerToolbar.
@@ -36,15 +38,18 @@ type KeyLike = Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'altKey' | 's
 export const SHORTCUT_HINTS = {
   addChild: 'Ctrl+Alt+Enter (with Shift: dialog)',
   addSibling: 'Ctrl+Enter (with Shift: dialog)',
-  indent: 'Ctrl+] or Alt+Shift+→',
-  outdent: 'Ctrl+[ or Alt+Shift+←',
+  indent: 'Tab, Ctrl+] or Alt+Shift+→',
+  outdent: 'Shift+Tab, Ctrl+[ or Alt+Shift+←',
   moveUp: 'Alt+↑',
   moveDown: 'Alt+↓',
+  zoomIn: 'Alt+→',
+  zoomOut: 'Alt+← or browser Back',
 } as const;
 
 /** The outliner command for a key press; `inEditor` = typing in a cell (text-editing keys stay text keys). */
 export function outlinerCommand(e: KeyLike, inEditor: boolean): OutlinerCommand | null {
   const modifier = e.ctrlKey || e.metaKey;
+  if (e.key === 'Tab' && !modifier && !e.altKey) return { type: e.shiftKey ? 'outdent' : 'indent' };
   if (e.key === 'Enter' && modifier) return { type: 'add', kind: e.altKey ? 'child' : 'sibling', viaDialog: e.shiftKey };
   if (modifier && !e.altKey && (e.key === ']' || e.key === '[')) return { type: e.key === ']' ? 'indent' : 'outdent' };
   if (!inEditor && e.altKey && e.shiftKey && !modifier && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
@@ -106,7 +111,8 @@ export function outlinerAvailability(treeRows: TreeRow[], index: number) {
   return {
     row: true,
     indent: previousSiblingIndex(treeRows, index) >= 0,
-    outdent: Boolean(treeRow.parentId),
+    // Depth 0 is the top of the view (a zoomed view's top rows still have the zoomed node as parent).
+    outdent: treeRow.depth > 0,
     moveUp: previousSiblingIndex(treeRows, index) >= 0,
     moveDown: nextSiblingIndex(treeRows, index) >= 0,
   };

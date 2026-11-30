@@ -14,7 +14,7 @@ import AnchoredMenu from './AnchoredMenu';
 import ContextMenu from './ContextMenu';
 import AddColumnDialog, { type AddColumnPayload } from './AddColumnDialog';
 import AddRowDialog from './AddRowDialog';
-import type { AddRowPayload } from './AddRowDialog';
+import type { AddRowPayload, ParentChoice } from './AddRowDialog';
 import ColumnDeleteConfirmDialog from './ColumnDeleteConfirmDialog';
 import RowDeleteConfirmDialog from './RowDeleteConfirmDialog';
 import ColumnPropertiesDialog, { type ColumnPropertiesPayload } from './ColumnPropertiesDialog';
@@ -36,7 +36,7 @@ import TableFooter from './tree-table/TableFooter';
 import RowClassEditor from './RowClassEditor';
 import ItemPicker, { type PickerItem } from './ItemPicker';
 import { useReferenceRows } from '../hooks/useReferenceRows';
-import { applyMove, descendantIds, fetchAllRows, planMove, treePickerItems as treePickerItemsFor } from '../services/rowTree';
+import { applyMove, descendantIds, fetchAllRows, planMove, subtreeView, treePickerItems as treePickerItemsFor } from '../services/rowTree';
 import { colFilterParam } from '../utils/columnFilters';
 import logger from '../utils/logger';
 
@@ -80,13 +80,19 @@ import {
   isNumericColumn,
   isNumericCell,
 } from './tree-table/columns';
-import { SHORTCUT_HINTS, type RowRelation } from './tree-table/outliner';
+import { childRelation, ROOT_RELATION, SHORTCUT_HINTS, type RowRelation } from './tree-table/outliner';
 import { useOutliner } from './tree-table/useOutliner';
+import { useNodeZoom } from './tree-table/useNodeZoom';
+import NodeBreadcrumb from './tree-table/NodeBreadcrumb';
+import AddNodeButton from './tree-table/AddNodeButton';
 import OutlinerToolbar from './tree-table/OutlinerToolbar';
 import FileCell from './FileCell';
 import { actionsForClass, type ObjectAction } from '../services/objectActions';
 import { fileRefsOf, resumePendingUploads, subscribePendingFiles } from '../services/fileStore';
-import { type GlobalSearchResult, type SearchScope, rowTitle, buildGlobalSearchResults } from './tree-table/search';
+import { type GlobalSearchResult, type SearchScope, rowTitle, buildGlobalSearchResults, truncateText } from './tree-table/search';
+
+/** Store-error toasts stay short; the full message goes to the console. */
+const STORE_ERROR_TOAST_MAX_CHARS = 240;
 import {
   errMsg,
   dragSelectKeyFromTarget,
@@ -205,7 +211,9 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
     if (!api) return;
     const sub = api.events$.subscribe((ev) => {
       if ('store_error' in ev) {
-        toast.error(`Store error (${ev.store_error.method}): ${ev.store_error.message}`, {
+        // Full text to the console; the toast stays readable (divergence messages can list many ids).
+        logger.error({ method: ev.store_error.method, message: ev.store_error.message }, 'store error');
+        toast.error(`Store error (${ev.store_error.method}): ${truncateText(ev.store_error.message, STORE_ERROR_TOAST_MAX_CHARS)}`, {
           id: `store-error-${ev.store_error.method}`,
           duration: 8000,
         });
@@ -275,6 +283,9 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
 
   // ── Repo data ──────────────────────────────────────────────────────────────
   const [rows, setRows] = useState<DataRow[]>([]);
+  /** Node the view is zoomed into (null = the virtual root: the whole table) and the path down to it. */
+  const { zoomRowId, zoomTo } = useNodeZoom(tableId);
+  const [zoomPath, setZoomPath] = useState<DataRow[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
@@ -348,6 +359,8 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
   // ── Add-column / add-row dialogs ──────────────────────────────────────────
   const [addColAfter, setAddColAfter] = useState<string | null>(null);
   const [showAddRowDialog, setShowAddRowDialog] = useState(false);
+  /** The Add-row dialog lets the user pick the parent (view root or an ancestor) instead of a fixed relation. */
+  const [addRowChoosesParent, setAddRowChoosesParent] = useState(false);
   type PendingDelete = { colId: string; label: string; notes: number; comments: number; flags: number };
   const [pendingDeleteCol, setPendingDeleteCol] = useState<PendingDelete | null>(null);
   const [deletingCols, setDeletingCols] = useState<Set<string>>(new Set());
@@ -435,6 +448,37 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api, bootstrapRetryKey]);
 
+  /** Zoomed view: the node's whole subtree (every page) plus its ancestors, independent of paging and filters. */
+  const loadZoomedSubtree = (nodeId: string, signal: AbortSignal) => {
+    if (!api) return;
+    fetchAllRows(api, tableId)
+      .then((allRows) => {
+        if (signal.aborted) return;
+        const view = subtreeView(allRows, nodeId);
+        if (!view) {
+          toast.error('That node no longer exists; showing the whole table.');
+          zoomTo(null, { replace: true });
+          return;
+        }
+        setRows(view.rows);
+        setZoomPath(view.path);
+        setTotal(view.rows.length - view.path.length);
+        setLoading(false);
+        setFetchError(null);
+      })
+      .catch((err: unknown) => {
+        if (signal.aborted) return;
+        const msg = errMsg(err);
+        setFetchError(msg);
+        toast.error(`Failed to load node: ${msg}`, { id: 'fetch-data-rows-error' });
+        // Retry forever, like the paged load.
+        fetchRetryTimerRef.current = setTimeout(() => {
+          fetchRetryTimerRef.current = null;
+          setRetryKey((k) => k + 1);
+        }, 1_000);
+      });
+  };
+
   // ── Fetch data rows (with abort to prevent race conditions) ───────────────
   useEffect(() => {
     if (!api) return;
@@ -445,6 +489,11 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
 
     setLoading(true);
     setFetchError(null);
+    if (zoomRowId) {
+      loadZoomedSubtree(zoomRowId, aborter.signal);
+      return () => aborter.abort();
+    }
+    setZoomPath([]);
     const params = new URLSearchParams({ sort: sortParam(sort, customColumnsRef.current) });
     Object.entries(filters).forEach(([k, v]) => params.set(k, v));
     fetchTablePage((chunkParams) => api.fetchDataRows(tableId, chunkParams, aborter.signal), params, page, perPage)
@@ -477,7 +526,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
       aborter.abort();
       if (fetchRetryTimerRef.current !== null) { clearTimeout(fetchRetryTimerRef.current); fetchRetryTimerRef.current = null; }
     };
-  }, [page, perPage, sort, filters, api, tableId, retryKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [page, perPage, sort, filters, api, tableId, retryKey, zoomRowId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Fetch row classes ──────────────────────────────────────────────────────
   useEffect(() => {
@@ -648,11 +697,19 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
       }
     };
 
+    if (zoomRowId) {
+      // Zoomed: the node is the view root (shown in the breadcrumb); its children are the top level.
+      for (const childId of treeChildIdsByParent.get(zoomRowId) ?? []) {
+        const child = rowById.get(childId);
+        if (child) pushRow(child, 0, zoomRowId, new Set([zoomRowId]));
+      }
+      return result;
+    }
     const roots = visibleRows.filter((row) => !parentsByChild.has(String(row['id'] ?? '')));
     const rowsToRender = roots.length > 0 ? roots : visibleRows;
     rowsToRender.forEach((row) => pushRow(row, 0, null, new Set()));
     return result;
-  }, [collapsedRowIds, hiddenRowIds, rows, treeChildIdsByParent]);
+  }, [collapsedRowIds, hiddenRowIds, rows, treeChildIdsByParent, zoomRowId]);
   /** Flat tables skip the expand-toggle spacer, which only keeps toggles aligned in trees (and costs a phone 24px per row). */
   const anyRowHasChildren = useMemo(() => treeRows.some((treeRow) => treeRow.hasChildren), [treeRows]);
   const tbodyRef = useRowAnimations(useMemo(() => treeRows.map((treeRow) => treeRow.pathKey), [treeRows]));
@@ -909,6 +966,33 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
     cellSearchValue,
   }), [allLeafColumns, allRowSearch, cellSearchValue, globalSearchNeedle, globalSearchScope, globalSearchTerm, hiddenSet, rows, treeRows, visibleLeafColumns]);
 
+  /** Where a new node can go from this view: the view root first, then each ancestor up to the virtual root. */
+  const viewRootParentChoices = useMemo<ParentChoice[]>(() => [
+    ...[...zoomPath].reverse().map((row) => ({ id: String(row['id'] ?? ''), label: rowTitle(row) })),
+    { id: null, label: 'Top level (whole table)' },
+  ], [zoomPath]);
+
+  /** Zoom into a node; the cursor lands on its first child. */
+  const zoomIntoRow = (rowId: string) => {
+    outliner.focusAfterRender(null, rowId);
+    zoomTo(rowId);
+  };
+
+  /** Step out to the zoomed node's parent (or the virtual root); the cursor lands on the node we left. */
+  const zoomOut = () => {
+    if (!zoomRowId) return;
+    const parent = zoomPath[zoomPath.length - 2];
+    const parentId = parent ? String(parent['id'] ?? '') : null;
+    outliner.focusAfterRender(zoomRowId, parentId);
+    zoomTo(parentId);
+  };
+
+  const openAddNodeDialog = () => {
+    setAddRowRelation(null);
+    setAddRowChoosesParent(true);
+    setShowAddRowDialog(true);
+  };
+
   const addRowParentRows = useMemo(() => {
     const parentIds = addRowRelation?.parentIds ?? [];
     if (parentIds.length === 0) return [];
@@ -917,7 +1001,8 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
       .filter((row): row is DataRow => !!row);
   }, [addRowRelation, rows]);
 
-  const totalPages = Math.max(1, Math.ceil(total / perPage));
+  // A zoomed view shows the node's whole subtree at once.
+  const totalPages = zoomRowId ? 1 : Math.max(1, Math.ceil(total / perPage));
 
   // ── Handlers ──────────────────────────────────────────────────────────────
 
@@ -1030,32 +1115,53 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
       const cell = focusKey
         ? wrapperRef.current?.querySelector<HTMLElement>(`[data-key="${CSS.escape(focusKey)}"]`)
         : null;
-      (cell ?? wrapperRef.current)?.focus();
+      cell?.focus();
+      // Not every cell is focusable (e.g. the add-row line): keep the keyboard in the grid anyway.
+      if (!cell || document.activeElement !== cell) wrapperRef.current?.focus();
     }, 0);
   };
 
-  /** Sheet-style Tab: the neighbouring real column; false at the edges (Tab then moves focus out of the table). */
-  const stepCursorHorizontally = (delta: -1 | 1): boolean => {
-    if (!cursorPos) return false;
-    const target = cursorPos.col + delta;
-    if (target < 0 || target >= visibleLeafColumns.length) return false;
-    moveCursor(delta < 0 ? 'ArrowLeft' : 'ArrowRight', false);
-    return true;
-  };
-
-  /** Tab in the cell editor: commit, then select the neighbouring cell of the row (stays on the cell at the edges). */
-  const commitEditAndStep = (delta: -1 | 1) => {
-    if (!editingCell) return;
-    const { rowIndex, colId } = editingCell;
-    commitEdit();
-    const colIndex = visibleLeafColumns.findIndex((col) => col.id === colId);
-    selectKey(`cell:${rowIndex}:${visibleLeafColumns[colIndex + delta]?.id ?? colId}`, false);
-  };
+  /** Set by a menu action that moves focus itself (e.g. opens the new node's editor): closing must not steal it back. */
+  const menuActionTakesFocusRef = useRef(false);
 
   const closeCellMenu = () => {
     const returnFocusKey = cellMenu?.returnFocusKey;
     setCellMenu(null);
+    if (menuActionTakesFocusRef.current) {
+      menuActionTakesFocusRef.current = false;
+      return;
+    }
     focusTableCell(returnFocusKey);
+  };
+
+  /** Outliner entries of a row's Alt+Enter menu. */
+  const outlinerMenuActions = (rowId: string) => {
+    const rowIndex = cursorPos && treeRows[cursorPos.row]?.rowId === rowId
+      ? cursorPos.row
+      : treeRows.findIndex((treeRow) => treeRow.rowId === rowId);
+    const takeFocus = (action: () => void) => () => {
+      menuActionTakesFocusRef.current = true;
+      action();
+    };
+    return [
+      { id: 'outliner-add-child', label: 'Add child', run: takeFocus(() => outliner.runOnRow({ type: 'add', kind: 'child', viaDialog: false }, rowIndex)) },
+      { id: 'outliner-add-sibling', label: 'Add sibling below', run: takeFocus(() => outliner.runOnRow({ type: 'add', kind: 'sibling', viaDialog: false }, rowIndex)) },
+      { id: 'outliner-zoom-in', label: 'Zoom in (show only this node)', run: takeFocus(() => zoomIntoRow(rowId)) },
+    ];
+  };
+
+  /** Move the cursor (same column) to the displayed parent of its row; false at the top of the view. */
+  const moveCursorToParent = (): boolean => {
+    if (!cursorPos || cursorPos.row < 0 || cursorPos.row >= treeRows.length) return false;
+    const { depth } = treeRows[cursorPos.row];
+    if (depth === 0) return false;
+    // The nearest row above at depth-1 is this occurrence's parent (a node can show under several parents).
+    let parentIndex = cursorPos.row - 1;
+    while (parentIndex >= 0 && treeRows[parentIndex].depth !== depth - 1) parentIndex--;
+    const colId = allColumnsForSelection[cursorPos.col]?.id;
+    if (parentIndex < 0 || !colId) return false;
+    selectKey(`cell:${parentIndex}:${colId}`, false);
+    return true;
   };
 
   const handleTableKeyDown = (e: React.KeyboardEvent) => {
@@ -1068,13 +1174,10 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
       return;
     }
 
+    // Tab with no row under the cursor keeps moving focus (so keyboard users can leave the table).
+    const onBodyRow = Boolean(cursorPos && cursorPos.row >= 0 && cursorPos.row < treeRows.length);
+    if (e.key === 'Tab' && !onBodyRow) return;
     if (outliner.handleGridKey(e)) return;
-
-    // Sheet-style Tab / Shift+Tab: next / previous cell. At the edges Tab keeps moving focus out of the table.
-    if (e.key === 'Tab' && !e.ctrlKey && !e.metaKey && !e.altKey) {
-      if (stepCursorHorizontally(e.shiftKey ? -1 : 1)) e.preventDefault();
-      return;
-    }
 
     if (e.key === 'Enter') {
       // Alt+Enter (without Ctrl/Cmd) is the cell/node context menu.
@@ -1108,8 +1211,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
       }
       if (cursorPos && cursorPos.row === treeRows.length) {
         e.preventDefault();
-        setAddRowRelation(null);
-        setShowAddRowDialog(true);
+        openAddNodeDialog();
         return;
       }
       if (cursorPos && cursorPos.row >= 0) {
@@ -1133,6 +1235,17 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
 
     if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) return;
     e.preventDefault();
+
+    // Alt+→ zooms into the row under the cursor, Alt+← steps out to the parent (like browser Forward / Back).
+    if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
+      if (e.key === 'ArrowRight') {
+        const rowId = cursorPos ? treeRows[cursorPos.row]?.rowId : undefined;
+        if (rowId) zoomIntoRow(rowId);
+      } else {
+        zoomOut();
+      }
+      return;
+    }
 
     if (e.ctrlKey && e.altKey && e.shiftKey && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
       setRowsRecursivelyExpanded(e.key === 'ArrowRight');
@@ -1160,16 +1273,27 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
           setCollapsedRowIds((prev) => new Set(prev).add(treeRow.rowId));
           return;
         }
-        if (treeRow.parentId) {
-          const parentIndex = treeRows.findIndex((candidate) => candidate.rowId === treeRow.parentId);
-          if (parentIndex >= 0) {
-            const colId = allColumnsForSelection[cursorPos.col]?.id;
-            if (colId) selectKey(`cell:${parentIndex}:${colId}`, false);
-            return;
-          }
-        }
+        if (moveCursorToParent()) return;
       }
       if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') return;
+    }
+
+    // Sheet-style Ctrl/Cmd+← / →: jump to the first / last column; Ctrl+← already in the first column goes to the parent.
+    if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && cursorPos) {
+      const targetCol = e.key === 'ArrowLeft' ? 0 : visibleLeafColumns.length - 1;
+      if (cursorPos.col !== targetCol) {
+        const key = cursorToKeyFn({ row: cursorPos.row, col: targetCol });
+        if (key) selectKey(key, false);
+        return;
+      }
+      if (e.key === 'ArrowRight') return;
+    }
+
+    // Outliner: ← in the leftmost column goes to the parent node (in a zoomed view, out to the zoomed node).
+    if (e.key === 'ArrowLeft' && !e.shiftKey && !e.altKey && cursorPos?.col === 0
+      && cursorPos.row >= 0 && cursorPos.row < treeRows.length) {
+      if (!moveCursorToParent() && treeRows[cursorPos.row].depth === 0) zoomOut();
+      return;
     }
 
     moveCursor(e.key as 'ArrowUp' | 'ArrowDown' | 'ArrowLeft' | 'ArrowRight', e.shiftKey);
@@ -1508,12 +1632,14 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
     }, 0);
 
     if (treeRow.parentId) {
-      const parent = treeRows.find((candidate) => candidate.rowId === treeRow.parentId);
-      const childIds = planChildMove(parent?.childIds ?? [], siblings.map((s) => s.rowId), rowId, delta);
-      if (!parent || !childIds) return;
-      setRows((prev) => prev.map((row) => String(row['id'] ?? '') === parent.rowId ? { ...row, [PARENT_CHILD_FIELD_ID]: childIds } : row));
+      // The parent may be the zoomed node, which is loaded but not displayed.
+      const parentId = treeRow.parentId;
+      const parentRow = rows.find((candidate) => String(candidate['id'] ?? '') === parentId);
+      const childIds = planChildMove(relationshipIds(parentRow, PARENT_CHILD_FIELD_ID), siblings.map((s) => s.rowId), rowId, delta);
+      if (!parentRow || !childIds) return;
+      setRows((prev) => prev.map((row) => String(row['id'] ?? '') === parentId ? { ...row, [PARENT_CHILD_FIELD_ID]: childIds } : row));
       recordChange('Reorder row');
-      api.setManyToMany(tableId, parent.rowId, PARENT_CHILD_FIELD_ID, childIds)
+      api.setManyToMany(tableId, parentId, PARENT_CHILD_FIELD_ID, childIds)
         .catch((err: unknown) => toast.error(`Failed to reorder row: ${errMsg(err)}`));
       keepCursorOn(rowId);
       return;
@@ -1537,7 +1663,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
       });
     }
     keepCursorOn(rowId);
-  }, [api, treeRows, isManualOrder, tableId, recordChange, cursorPos, allColumnsForSelection, selectKey, handleCellWriteError]);
+  }, [api, rows, treeRows, isManualOrder, tableId, recordChange, cursorPos, allColumnsForSelection, selectKey, handleCellWriteError]);
 
   const openMoveRow = useCallback((rowId: string, anchor: { top: number; left: number }) => {
     if (!api) return;
@@ -1859,11 +1985,18 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
   }, [api, recordChange, rows, tableId]);
 
   const handleAddRowConfirm = useCallback((payload: AddRowPayload) => {
-    insertRow(payload, addRowRelation);
+    const chosenParent = payload.parentId === undefined ? undefined : payload.parentId;
+    insertRow(payload, chosenParent === undefined ? addRowRelation : chosenParent ? childRelation([chosenParent]) : ROOT_RELATION);
+    // An ancestor of the zoomed node is outside this view: say where the new node went.
+    if (chosenParent !== undefined && chosenParent !== (zoomRowId ?? null)) {
+      const parent = chosenParent ? rows.find((row) => String(row['id'] ?? '') === chosenParent) : undefined;
+      toast.success(`Added "${payload.title}" under ${parent ? `"${rowTitle(parent)}"` : 'the top level'}`);
+    }
     setAddRowRelation(null);
+    setAddRowChoosesParent(false);
     setShowAddRowDialog(false);
     wrapperRef.current?.focus();
-  }, [addRowRelation, insertRow]);
+  }, [addRowRelation, insertRow, rows, zoomRowId]);
 
   const outliner = useOutliner({
     api,
@@ -1894,6 +2027,8 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
       setShowAddRowDialog(true);
     },
     moveRowBy,
+    viewRootId: zoomRowId,
+    zoomIntoRow: (rowId) => zoomIntoRow(rowId),
   });
 
   const handleFlagsChange = useCallback((toSet: Record<string, string>, toDelete: string[]) => {
@@ -1977,6 +2112,9 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
           onActivate={activateGlobalSearchResult}
           onClose={closeGlobalSearch}
         />
+      )}
+      {zoomRowId && zoomPath.length > 0 && (
+        <NodeBreadcrumb path={zoomPath} onNavigate={(rowId) => (rowId === null || rowId !== zoomRowId) && zoomTo(rowId)} />
       )}
       {rows.length === 0 && columns.length === 0 ? (
         fetchError
@@ -2464,11 +2602,6 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
                                 onBlur={commitEdit}
                                 onKeyDown={(e) => {
                                   if (outliner.handleEditorKey(e)) return;
-                                  if (e.key === 'Tab' && !e.ctrlKey && !e.metaKey && !e.altKey) {
-                                    e.preventDefault();
-                                    commitEditAndStep(e.shiftKey ? -1 : 1);
-                                    return;
-                                  }
                                   if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); commitEdit(); wrapperRef.current?.focus(); }
                                   if (e.key === 'Escape') { e.preventDefault(); cancelEdit(); wrapperRef.current?.focus(); }
                                 }}
@@ -2524,7 +2657,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
               })}
               <tr
                 className="add-row-tr"
-                onDoubleClick={() => { setAddRowRelation(null); setShowAddRowDialog(true); }}
+                onDoubleClick={openAddNodeDialog}
               >
                 {showRowNumbers && (
                   <td className="add-row-td sticky-col row-num-td" style={{ left: 0 }} aria-hidden="true" />
@@ -2623,11 +2756,14 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
           onOpenRowAsTable={onOpenRowAsTable && cellMenu.targets.length === 1
             ? () => openRowAsTable(cellMenu.targets[0].rowId)
             : undefined}
-          rowActions={objectActions.map((action) => ({
-            id: action.id,
-            label: action.label,
-            run: () => runObjectAction(action, cellMenu.targets[0].rowId),
-          }))}
+          rowActions={[
+            ...outlinerMenuActions(cellMenu.targets[0].rowId),
+            ...objectActions.map((action) => ({
+              id: action.id,
+              label: action.label,
+              run: () => runObjectAction(action, cellMenu.targets[0].rowId),
+            })),
+          ]}
           availableClasses={rowClasses}
           onClose={closeCellMenu}
         />
@@ -2644,6 +2780,13 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
               {action.label}
             </button>
           ))}
+          <button
+            type="button"
+            title={SHORTCUT_HINTS.zoomIn}
+            onClick={() => { setRowMenu(null); zoomIntoRow(rowMenu.rowId); }}
+          >
+            Zoom in (show only this node)
+          </button>
           <button
             type="button"
             title={SHORTCUT_HINTS.addChild}
@@ -2703,8 +2846,12 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
           api={api}
           tableId={tableId}
           onConfirm={handleAddRowConfirm}
-          onClose={() => { setShowAddRowDialog(false); setAddRowRelation(null); focusTableCell(); }}
+          parentChoices={addRowChoosesParent ? viewRootParentChoices : undefined}
+          onClose={() => { setShowAddRowDialog(false); setAddRowRelation(null); setAddRowChoosesParent(false); focusTableCell(); }}
         />
+      )}
+      {!showAddRowDialog && (
+        <AddNodeButton onClick={openAddNodeDialog} targetLabel={viewRootParentChoices[0]?.label ?? 'top level'} />
       )}
       {outliner.toolbar.visible && !showAddRowDialog && (
         <OutlinerToolbar

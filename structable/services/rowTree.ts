@@ -85,3 +85,31 @@ export async function applyMove(api: SyncClient, tableId: string, changes: Map<s
     await api.setManyToMany(tableId, parentId, PARENT_CHILD_FIELD, childIds);
   }
 }
+
+/**
+ * What a view zoomed into one node needs: `path` from the top down to the node, and `rows` = that path + the node's
+ * descendants. Ancestors are kept (not displayed) so adding a row under one of them extends its real child list.
+ */
+export type SubtreeView = { rows: DataRow[]; path: DataRow[] };
+
+/** Null when `focusId` is not a row of the table (e.g. deleted). Cycle-safe; a multi-parent node's path follows its first parent. */
+export function subtreeView(rows: DataRow[], focusId: string): SubtreeView | null {
+  const rowById = new Map(rows.map((row) => [rowId(row), row]));
+  const focus = rowById.get(focusId);
+  if (!focus) return null;
+  const descendants = [...descendantIds(rows, focusId)]
+    .map((id) => rowById.get(id))
+    .filter((row): row is DataRow => !!row && rowId(row) !== focusId);
+
+  const parentById = new Map<string, string>();
+  for (const row of rows) for (const childId of childIdsOf(row)) if (!parentById.has(childId)) parentById.set(childId, rowId(row));
+  const path = [focus];
+  const seen = new Set([focusId]);
+  for (let parentId = parentById.get(focusId); parentId && !seen.has(parentId); parentId = parentById.get(parentId)) {
+    seen.add(parentId);
+    const parent = rowById.get(parentId);
+    if (!parent) break;
+    path.unshift(parent);
+  }
+  return { rows: [...path, ...descendants], path };
+}
