@@ -3,6 +3,7 @@
 import { useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { useClampedMenuPosition } from '../hooks/useClampedMenuPosition';
+import { useMenuKeyboard } from '../hooks/useMenuKeyboard';
 import FlagSubmenu from './FlagSubmenu';
 import type { ApiRemark, CellTarget, RemarkTarget, RowClass } from '../types/table';
 import { colType, colFilterParam, colFilterPlaceholder, type ColType } from '../utils/columnFilters';
@@ -84,39 +85,8 @@ export default function ContextMenu(props: ContextMenuProps) {
     return () => document.removeEventListener('keydown', handler);
   }, [onClose]);
 
-  useEffect(() => {
-    if (!props.focusOnOpen || props.mode !== 'menu') return;
-    const timer = window.setTimeout(() => {
-      const firstButton = menuRef.current?.querySelector<HTMLButtonElement>('button:not(:disabled)');
-      firstButton?.focus();
-    }, 0);
-    return () => window.clearTimeout(timer);
-  }, [anchor.top, anchor.left, props.focusOnOpen, props.mode, menuRef]);
-
-  const handleMenuKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
-    if (
-      e.target instanceof HTMLElement
-      && e.target.closest('input, textarea, select, [contenteditable], [role="textbox"]')
-    ) {
-      return;
-    }
-    const buttons = Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? []);
-    if (buttons.length === 0) return;
-
-    e.preventDefault();
-    e.stopPropagation();
-    const currentIndex = buttons.findIndex((button) => button === document.activeElement);
-    let nextIndex = 0;
-    if (e.key === 'End') {
-      nextIndex = buttons.length - 1;
-    } else if (e.key === 'ArrowUp') {
-      nextIndex = currentIndex <= 0 ? buttons.length - 1 : currentIndex - 1;
-    } else if (e.key === 'ArrowDown') {
-      nextIndex = currentIndex < 0 || currentIndex >= buttons.length - 1 ? 0 : currentIndex + 1;
-    }
-    buttons[nextIndex]?.focus();
-  };
+  // Keyboard-first: the first item gets focus whenever the menu shows its list of actions.
+  const handleMenuKeyDown = useMenuKeyboard(menuRef, { focusOnOpen: props.mode === 'menu', focusKey: `${anchor.top}:${anchor.left}:${props.mode}` });
 
   if (typeof document === 'undefined') return null;
 

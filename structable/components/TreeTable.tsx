@@ -1265,6 +1265,17 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
     ];
   };
 
+  // When a menu closes and focus would be left on nothing, the keyboard goes back to the table
+  // (editors and dialogs opened by a menu item take focus themselves and are left alone).
+  const anyMenuOpen = Boolean(rowMenu || rowNumberHeaderMenu || openMenuColumn || cellMenu);
+  useEffect(() => {
+    if (anyMenuOpen) return;
+    const timer = window.setTimeout(() => {
+      if (!document.activeElement || document.activeElement === document.body) focusTableCell();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [anyMenuOpen]); // eslint-disable-line react-hooks/exhaustive-deps
+
   /** Last Ctrl+A: which node's children it selected, so pressing it again widens to that node's whole subtree. */
   const lastSelectAllRef = useRef<{ scopePath: string; level: 'children' | 'subtree'; signature: string } | null>(null);
 
@@ -2643,7 +2654,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
                                     setOpenMenuColumn(null); setMenuAnchor(null);
                                   }}
                                   availableClasses={rowClasses}
-                                  onClose={() => { setOpenMenuColumn(null); setMenuAnchor(null); }}
+                                  onClose={() => { setOpenMenuColumn(null); setMenuAnchor(null); focusTableCell(); }}
                                 />
                               )}
                             </span>
@@ -3068,14 +3079,14 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
         />
       )}
       {rowNumberHeaderMenu && (
-        <AnchoredMenu anchor={rowNumberHeaderMenu} className="row-object-menu">
+        <AnchoredMenu anchor={rowNumberHeaderMenu} className="row-object-menu" onClose={() => { setRowNumberHeaderMenu(null); focusTableCell(); }}>
           <button type="button" onClick={() => { setRowNumberHeaderMenu(null); setShowRowNumbers(false); }}>
             Hide row numbers
           </button>
         </AnchoredMenu>
       )}
       {rowMenu && (
-        <AnchoredMenu anchor={rowMenu.anchor} className="row-object-menu">
+        <AnchoredMenu anchor={rowMenu.anchor} className="row-object-menu" onClose={() => { setRowMenu(null); focusTableCell(); }}>
           {onOpenRowAsTable && (
             <button type="button" onClick={() => { setRowMenu(null); openRowAsTable(rowMenu.rowId); }}>
               Open as table
