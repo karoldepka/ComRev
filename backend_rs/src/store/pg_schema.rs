@@ -17,7 +17,11 @@ pub const POSTGRES_SCHEMA: &[&str] = &[
     CREATE OR REPLACE FUNCTION set_when_last_modified()
     RETURNS TRIGGER LANGUAGE plpgsql AS $$
     BEGIN
-      NEW.when_last_modified := NOW();
+      -- An UPDATE that sets when_last_modified itself (sync repair, replication) keeps it;
+      -- any other UPDATE is stamped now.
+      IF NEW.when_last_modified IS NOT DISTINCT FROM OLD.when_last_modified THEN
+        NEW.when_last_modified := NOW();
+      END IF;
       RETURN NEW;
     END;
     $$;

@@ -105,8 +105,15 @@ fn fan_read_timeout(override_secs: Option<u64>) -> Duration {
 
 // ── MergeKey — deduplication key for list results ─────────────────────────────
 
+/// Copies one item into a store that is missing it (divergence repair).
+type Repairer = Arc<dyn Fn(Arc<dyn DataStore>) -> BoxFuture<'static, Result<()>> + Send + Sync>;
+
 trait MergeKey {
     fn merge_key(&self) -> String;
+    /// How to copy this item into a store that lacks it; None = report divergence only.
+    fn repairer(&self) -> Option<Repairer> {
+        None
+    }
 }
 
 impl MergeKey for crate::flag::CellFlag {
@@ -117,6 +124,26 @@ impl MergeKey for crate::flag::CellFlag {
 impl MergeKey for crate::remark::Remark {
     fn merge_key(&self) -> String {
         self.id.clone()
+    }
+    fn repairer(&self) -> Option<Repairer> {
+        let remark = self.clone();
+        Some(Arc::new(move |store: Arc<dyn DataStore>| {
+            let remark = remark.clone();
+            Box::pin(async move {
+                store
+                    .upsert_remark(
+                        &remark.id,
+                        &remark.body,
+                        &remark.kind,
+                        remark.is_private,
+                        &remark.user_ids_can_read,
+                        remark.resolved_at,
+                        &remark.targets,
+                    )
+                    .await
+                    .map(|_| ())
+            }) as BoxFuture<'static, Result<()>>
+        }))
     }
 }
 impl MergeKey for crate::hidden_row::HiddenRow {
@@ -230,6 +257,27 @@ fn send_store_error(tx: &Option<crate::sync_service::EventTx>, method: &str, msg
     }
 }
 
+/// Copies items that `sink_name` lacks from `source_name` into it, logging each failure.
+async fn repair_missing(
+    method: &str,
+    source_name: &str,
+    sink_name: &str,
+    sink: Option<&Arc<dyn DataStore>>,
+    repairers: impl Iterator<Item = Repairer>,
+) {
+    let Some(sink) = sink else { return };
+    let repairers: Vec<Repairer> = repairers.collect();
+    if repairers.is_empty() {
+        return;
+    }
+    tracing::info!("REPAIR [{method}]: copying {} item(s) store[{source_name}] → store[{sink_name}]", repairers.len());
+    for repairer in repairers {
+        if let Err(e) = repairer(sink.clone()).await {
+            tracing::error!("REPAIR [{method}]: copy into store[{sink_name}] failed: {e}");
+        }
+    }
+}
+
 impl MultiStore {
     /// Fan a list read: return on first-success, broadcast store errors immediately,
     /// check divergence against remaining stores in a background task.
@@ -287,9 +335,14 @@ impl MultiStore {
         }
 
         let event_tx = self.event_tx.clone();
+        let stores = self.stores.clone();
         let first_keys: HashSet<String> = first_data.iter().map(MergeKey::merge_key).collect();
+        let first_repairers: HashMap<String, Repairer> = first_data
+            .iter()
+            .filter_map(|item| item.repairer().map(|repairer| (item.merge_key(), repairer)))
+            .collect();
         tokio::spawn(async move {
-            while let Some((_, name, result)) = unordered.next().await {
+            while let Some((other_idx, name, result)) = unordered.next().await {
                 match result {
                     Ok(items) => {
                         let keys: HashSet<String> = items.iter().map(MergeKey::merge_key).collect();
@@ -302,6 +355,8 @@ impl MultiStore {
                             );
                             tracing::error!("{msg}");
                             send_store_error(&event_tx, method, &msg);
+                            let repairers = only_in_first.iter().filter_map(|key| first_repairers.get(*key).cloned());
+                            repair_missing(method, &first_name, &name, stores.get(other_idx), repairers).await;
                         }
                         if !only_in_other.is_empty() {
                             let msg = format!(
@@ -310,6 +365,13 @@ impl MultiStore {
                             );
                             tracing::error!("{msg}");
                             send_store_error(&event_tx, method, &msg);
+                            let missing: HashSet<&String> = only_in_other.iter().copied().collect();
+                            let repairers: Vec<Repairer> = items
+                                .iter()
+                                .filter(|item| missing.contains(&item.merge_key()))
+                                .filter_map(MergeKey::repairer)
+                                .collect();
+                            repair_missing(method, &name, &first_name, stores.get(first_idx), repairers.into_iter()).await;
                         }
                     }
                     Err(e) => {
@@ -320,8 +382,6 @@ impl MultiStore {
                 }
             }
         });
-        let _ = first_idx; // used only for divergence labelling above
-
         Ok(first_data)
     }
 
@@ -1219,6 +1279,7 @@ mod tests {
         fail_all: bool,
         // configurable list responses
         flags: Vec<crate::flag::CellFlag>,
+        remarks: Vec<crate::remark::Remark>,
     }
 
     impl MockStore {
@@ -1228,6 +1289,7 @@ mod tests {
                 calls: Arc::new(Mutex::new(vec![])),
                 fail_all,
                 flags: vec![],
+                remarks: vec![],
             })
         }
         fn with_flags(name: &'static str, flags: Vec<crate::flag::CellFlag>) -> Arc<Self> {
@@ -1236,6 +1298,16 @@ mod tests {
                 calls: Arc::new(Mutex::new(vec![])),
                 fail_all: false,
                 flags,
+                remarks: vec![],
+            })
+        }
+        fn with_remarks(name: &'static str, remarks: Vec<crate::remark::Remark>) -> Arc<Self> {
+            Arc::new(Self {
+                name,
+                calls: Arc::new(Mutex::new(vec![])),
+                fail_all: false,
+                flags: vec![],
+                remarks,
             })
         }
         fn record(&self, m: &str) {
@@ -1338,7 +1410,7 @@ mod tests {
         async fn list_remarks(&self) -> Result<Vec<crate::remark::Remark>> {
             self.record("list_remarks");
             self.fail()?;
-            Ok(vec![])
+            Ok(self.remarks.clone())
         }
         async fn upsert_remark(
             &self,
@@ -1709,6 +1781,32 @@ mod tests {
     }
 
     // ── Write fan-out ─────────────────────────────────────────────────────────
+
+    #[tokio::test]
+    async fn list_remarks_copies_a_remark_missing_from_one_store_into_it() {
+        let remark = crate::remark::Remark {
+            id: "remark_1".into(),
+            body: "hello".into(),
+            kind: "note".into(),
+            is_private: false,
+            user_ids_can_read: vec![],
+            resolved_at: None,
+            targets: vec![],
+        };
+        let has_it = MockStore::with_remarks("store-a", vec![remark]);
+        let lacks_it = MockStore::new("store-b", false);
+        let store = MultiStore::new(vec![has_it.clone(), lacks_it.clone()], None);
+        store.list_remarks().await.unwrap();
+        // The repair runs in a background task after the first store answers.
+        for _ in 0..100 {
+            if lacks_it.was_called("upsert_remark") {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(lacks_it.was_called("upsert_remark"), "the store lacking the remark must receive it");
+        assert!(!has_it.was_called("upsert_remark"), "the store that has it must not be written");
+    }
 
     #[tokio::test]
     async fn writes_fan_out_to_all_stores() {

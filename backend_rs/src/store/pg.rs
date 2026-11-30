@@ -177,6 +177,51 @@ fn schema_statement_id(stmt: &str) -> String {
 }
 
 impl PgStore {
+    /// Upserts registry rows (shaped like TABLES_ROW_JSON) into `tables`, keeping the incoming
+    /// `when_last_modified`; an existing entry changes only when the incoming one is strictly newer.
+    async fn reconcile_tables_registry(&self, rows: &[serde_json::Value]) -> Result<usize> {
+        let count: i64 = sqlx::query_scalar(
+            "WITH incoming AS (
+               SELECT DISTINCT ON (r->>'id')
+                 r->>'id' AS id,
+                 COALESCE(NULLIF(r->>'full_name', ''), NULLIF(r->>'title', ''), r->>'id') AS title,
+                 r->>'description' AS description,
+                 r->>'tagline' AS tagline,
+                 r->>'who_created' AS who_created,
+                 COALESCE((r->>'when_created')::timestamptz, NOW()) AS when_created,
+                 r->>'who_last_modified' AS who_last_modified,
+                 (r->>'when_last_modified')::timestamptz AS when_last_modified,
+                 COALESCE(ARRAY(SELECT jsonb_array_elements_text(r->'user_ids_can_read')), ARRAY[]::TEXT[]) AS user_ids_can_read,
+                 COALESCE(r->'parent_child', '[]'::jsonb) AS parent_child
+               FROM jsonb_array_elements($1::jsonb) AS r
+               WHERE r->>'id' IS NOT NULL AND r->>'when_last_modified' IS NOT NULL
+               ORDER BY r->>'id'
+             ),
+             upserted AS (
+               INSERT INTO tables AS t (id, title, description, tagline, who_created, when_created,
+                                        who_last_modified, when_last_modified, user_ids_can_read, parent_child)
+               SELECT id, title, description, tagline, who_created, when_created,
+                      who_last_modified, when_last_modified, user_ids_can_read, parent_child FROM incoming
+               ON CONFLICT (id) DO UPDATE SET
+                 title              = EXCLUDED.title,
+                 description        = EXCLUDED.description,
+                 tagline            = COALESCE(EXCLUDED.tagline, t.tagline),
+                 who_last_modified  = EXCLUDED.who_last_modified,
+                 when_last_modified = EXCLUDED.when_last_modified,
+                 user_ids_can_read  = EXCLUDED.user_ids_can_read,
+                 parent_child       = EXCLUDED.parent_child,
+                 modify_count       = t.modify_count + 1
+               WHERE EXCLUDED.when_last_modified > t.when_last_modified
+               RETURNING 1
+             ) SELECT COUNT(*) FROM upserted",
+        )
+        .bind(serde_json::Value::Array(rows.to_vec()))
+        .fetch_one(&self.pool)
+        .await?;
+        tracing::info!(upserted = count, "reconcile_tables_registry");
+        Ok(count as usize)
+    }
+
     pub async fn connect(db_id: &str, url: &str) -> Result<Self> {
         let short = url.split('@').last().unwrap_or(url);
         let max_conn = std::env::var("PG_MAX_CONNECTIONS")
@@ -2046,6 +2091,10 @@ impl DataStore for PgStore {
     async fn upsert_rows_batch(&self, table_id: &str, rows: &[serde_json::Value]) -> Result<usize> {
         if rows.is_empty() {
             return Ok(0);
+        }
+        if table_id == "tables" {
+            // The tables registry is read from `tables`, not a `t_tables` row table (see list_data_rows).
+            return self.reconcile_tables_registry(rows).await;
         }
         self.ensure_user_table(table_id).await?;
         let tname = user_table_ident(table_id);

@@ -15,7 +15,7 @@ pub struct RemarkTarget {
     pub column_id: String,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Remark {
     pub id: String,
     pub body: String,
