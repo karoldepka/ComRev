@@ -87,6 +87,7 @@ import NodeBreadcrumb from './tree-table/NodeBreadcrumb';
 import AddNodeButton from './tree-table/AddNodeButton';
 import RowBulletButton from './tree-table/RowBulletButton';
 import TimerChip from './tree-table/TimerChip';
+import { isDone, useNodeCompletion } from './tree-table/useNodeCompletion';
 import NodePropertiesDialog, { type NodeProperties } from './tree-table/NodePropertiesDialog';
 import { useTimeTracking } from './tree-table/useTimeTracking';
 import { formatDuration } from '../services/timeTracking';
@@ -1171,6 +1172,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
       { id: 'outliner-add-sibling', label: 'Add sibling below', run: takeFocus(() => outliner.runOnRow({ type: 'add', kind: 'sibling', viaDialog: false }, rowIndex)) },
       { id: 'outliner-zoom-in', label: 'Zoom in (show only this node)', run: takeFocus(() => zoomIntoRow(rowId)) },
       { id: 'time-tracking-toggle', label: timeTracking.menuLabel(rowId), run: () => timeTracking.toggle(rowId) },
+      { id: 'node-done-toggle', label: completion.doneLabel(rowWithSelection(rowId)), run: () => completion.toggleDone(rowWithSelection(rowId)) },
     ];
   };
 
@@ -1259,6 +1261,13 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
 
     if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) return;
     e.preventDefault();
+
+    // Alt+X marks the selected nodes complete (or not complete again).
+    if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.code === 'KeyX') {
+      e.preventDefault();
+      completion.toggleDone(selectedTreeRowIds());
+      return;
+    }
 
     // Alt+T starts / stops time tracking on the row under the cursor.
     if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.code === 'KeyT') {
@@ -1709,6 +1718,16 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
   }, [api, rows, treeRows, isManualOrder, tableId, recordChange, cursorPos, allColumnsForSelection, selectKey, handleCellWriteError]);
 
   const rowDrag = useRowReorderDrag(treeRows, moveRowTo);
+
+  const completion = useNodeCompletion({
+    api, tableId, rows, setRows, customColumns, setCustomColumns, recordChange, onWriteError: handleCellWriteError,
+  });
+
+  /** The row and, when it is part of the selection, every selected row (menus act on the whole selection). */
+  const rowWithSelection = (rowId: string): string[] => {
+    const selected = selectedTreeRowIds();
+    return selected.includes(rowId) ? selected : [rowId];
+  };
 
   const timeTracking = useTimeTracking(api, tableId, (nodeId) => {
     const row = rows.find((candidate) => String(candidate['id'] ?? '') === nodeId);
@@ -2516,6 +2535,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
                       treeRow.depth > 0 ? 'tree-child-row' : '',
                       deletingRows.has(rowId) ? 'row-deleting' : '',
                       rowDrag.activeRow?.pathKey === treeRow.pathKey ? 'row-dragging' : '',
+                      isDone(row) ? 'row-done' : '',
                       rowDrag.dropIndicator?.pathKey === treeRow.pathKey ? `row-drop-${rowDrag.dropIndicator.edge}` : '',
                     ].filter(Boolean).join(' ') || undefined}
                     data-tree-depth={treeRow.depth}
@@ -2894,6 +2914,13 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
             onClick={() => { setRowMenu(null); timeTracking.toggle(rowMenu.rowId); }}
           >
             {timeTracking.menuLabel(rowMenu.rowId)}
+          </button>
+          <button
+            type="button"
+            title={SHORTCUT_HINTS.toggleDone}
+            onClick={() => { setRowMenu(null); completion.toggleDone(rowWithSelection(rowMenu.rowId)); }}
+          >
+            {completion.doneLabel(rowWithSelection(rowMenu.rowId))}
           </button>
           <button
             type="button"

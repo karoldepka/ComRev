@@ -1948,6 +1948,19 @@ tr.row-drop-after > td {
   cursor: grabbing;
 }
 
+/* Completed nodes: muted, and the node's title crossed out. */
+tr.row-done > td {
+  color: var(--text-subtle);
+}
+
+tr.row-done .tree-cell-content {
+  text-decoration: line-through;
+}
+
+tr.row-done .row-object-button {
+  opacity: 0.6;
+}
+
 /* Node Properties dialog: label / value grid, grouped by section headings. */
 .properties-list {
   display: grid;
