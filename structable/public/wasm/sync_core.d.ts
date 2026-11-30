@@ -84,6 +84,10 @@ export class SyncClient {
      * Put one item of an ordered relation list (e.g. a child) after `after_id` / before `before_id`; queued.
      */
     place_relation_item(table_id: string, row_id: string, field_id: string, item_id: string, after_id: string, before_id: string): Promise<any>;
+    /**
+     * Put a row in the manual order after `after_id` / before `before_id`; queued (repeated moves collapse).
+     */
+    place_row(table_id: string, row_id: string, after_id: string, before_id: string): Promise<any>;
     queue_length(): number;
     remove_hidden_column(column_id: string): Promise<any>;
     remove_hidden_row(row_id: string): Promise<any>;
@@ -150,6 +154,7 @@ export interface InitOutput {
     readonly syncclient_nuke_db: (a: number) => any;
     readonly syncclient_patch_table: (a: number, b: number, c: number, d: number, e: number) => any;
     readonly syncclient_place_relation_item: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number) => any;
+    readonly syncclient_place_row: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => any;
     readonly syncclient_queue_length: (a: number) => number;
     readonly syncclient_remove_hidden_column: (a: number, b: number, c: number) => any;
     readonly syncclient_remove_hidden_row: (a: number, b: number, c: number) => any;

@@ -15,15 +15,14 @@
  * On touch screens the same commands come from OutlinerToolbar.
  */
 import { appendUniqueId, insertIdAfter, type TreeRow } from './columns';
-import { positionBetween, positionOf } from '../../services/rowOrder';
 import { descendantIds } from '../../services/rowTree';
 import type { DataRow } from '../../types/table';
 
-/** Where a new row goes: under these parents, optionally right after a sibling; `position` orders a new top-level row. */
+/** Where a new row goes: under these parents, optionally right after a sibling (and before the next one). */
 export type RowRelation = {
   parentIds: string[];
   afterSiblingId?: string | null;
-  position?: string | null;
+  beforeSiblingId?: string | null;
 };
 
 export type AddNodeKind = 'child' | 'sibling';
@@ -66,22 +65,28 @@ export function childRelation(parentIds: string[]): RowRelation {
   return { parentIds: [...new Set(parentIds)].filter(Boolean) };
 }
 
-/** Right after `treeRows[index]` under the same parent; a top-level sibling also gets a manual-order key. */
+/** Right after `treeRows[index]` under the same parent (and before its next sibling). */
 export function siblingRelation(treeRows: TreeRow[], index: number): RowRelation {
   const treeRow = treeRows[index];
-  if (treeRow.parentId) return { parentIds: [treeRow.parentId], afterSiblingId: treeRow.rowId };
-  return { parentIds: [], afterSiblingId: treeRow.rowId, position: topLevelPositionAfter(treeRows, index) };
+  const beforeSiblingId = nextSiblingId(treeRows, index);
+  if (treeRow.parentId) return { parentIds: [treeRow.parentId], afterSiblingId: treeRow.rowId, beforeSiblingId };
+  return { parentIds: [], afterSiblingId: treeRow.rowId, beforeSiblingId };
+}
+
+function nextSiblingId(treeRows: TreeRow[], index: number): string | null {
+  const next = nextSiblingIndex(treeRows, index);
+  return next >= 0 ? treeRows[next].rowId : null;
 }
 
 // ── Indent / outdent ─────────────────────────────────────────────────────────
 
-/** A tree restructure: parent → its new full child list, plus an optional manual-order key for a row that becomes top level. */
+/** A tree restructure: parent → its new child list; a row that becomes top level is placed after/before rows. */
 export type TreeEdit = {
   rowId: string;
   /** The parent the row ends up under (null = top level); written first so a partial failure never orphans the row. */
   newParentId: string | null;
   childLists: Map<string, string[]>;
-  position: string | null;
+  topLevelPlacement: { afterId: string; beforeId: string } | null;
 };
 
 type ChildIdsOf = (rowId: string) => string[];
@@ -138,10 +143,10 @@ function parentIndex(treeRows: TreeRow[], index: number): number {
   return -1;
 }
 
-/** Manual-order key for a new top-level row placed right after the top-level row at `index`. */
-function topLevelPositionAfter(treeRows: TreeRow[], index: number): string | null {
+/** Where a row lands at the top level right after the top-level row at `index`: after it, before the next one. */
+function topLevelPlacementAfter(treeRows: TreeRow[], index: number): { afterId: string; beforeId: string } {
   const nextTopLevel = treeRows.slice(index + 1).find((treeRow) => treeRow.depth === 0);
-  return positionBetween(positionOf(treeRows[index].row), nextTopLevel ? positionOf(nextTopLevel.row) : null);
+  return { afterId: treeRows[index].rowId, beforeId: nextTopLevel?.rowId ?? '' };
 }
 
 /** Make the row the last child of its previous sibling. Null when there is no previous sibling. */
@@ -155,7 +160,7 @@ export function planIndent(treeRows: TreeRow[], index: number, rows: DataRow[], 
   if (treeRow.parentId) {
     childLists.set(treeRow.parentId, childIdsOf(treeRow.parentId).filter((id) => id !== treeRow.rowId));
   }
-  return { rowId: treeRow.rowId, newParentId, childLists, position: null };
+  return { rowId: treeRow.rowId, newParentId, childLists, topLevelPlacement: null };
 }
 
 /** Move the row up one level, right after its current parent. Null at top level. */
@@ -169,7 +174,7 @@ export function planOutdent(treeRows: TreeRow[], index: number, childIdsOf: Chil
   const childLists = new Map([[parentId, childIdsOf(parentId).filter((id) => id !== treeRow.rowId)]]);
   if (grandparentId) {
     childLists.set(grandparentId, insertIdAfter(childIdsOf(grandparentId), parentId, treeRow.rowId));
-    return { rowId: treeRow.rowId, newParentId: grandparentId, childLists, position: null };
+    return { rowId: treeRow.rowId, newParentId: grandparentId, childLists, topLevelPlacement: null };
   }
-  return { rowId: treeRow.rowId, newParentId: null, childLists, position: topLevelPositionAfter(treeRows, parentIdx) };
+  return { rowId: treeRow.rowId, newParentId: null, childLists, topLevelPlacement: topLevelPlacementAfter(treeRows, parentIdx) };
 }

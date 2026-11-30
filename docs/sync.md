@@ -60,7 +60,7 @@ Rules that make it converge (every device ends with the same data, in any delive
 | Cell `(table, row, column)` | last-writer-wins register ordered by `hlc` (ties: `client_id`) |
 | Row create | idempotent by row id (a second create is a no-op) |
 | Row delete | tombstone (`when_deleted`); wins over edits with an older `hlc` |
-| Manual order | fractional-index keys (`position`): inserting between two keys never rewrites others |
+| Manual order (top level) | one *place row after A / before B* op; the server computes the row's fractional `position` key (a table without valid keys gets them once, server-side); a move never rewrites other rows |
 | Children of a node | per-child ops, never the whole list: *place item after A / before B* and *remove item*; each assignment has its own fractional `position` key (hex, e.g. `80` < `817f80` < `8180`), so a move writes one key and concurrent edits of other children survive. A place whose anchor moved meanwhile falls back to its other neighbour. |
 | Remarks, flags | objects with ids: upsert/delete by id |
 | Timestamps | `when_created` = the user's action time (client), earliest wins on repair; `when_last_modified` stamped on any data change |

@@ -2076,6 +2076,67 @@ impl DataStore for PgStore {
         Ok(())
     }
 
+    async fn place_row(&self, table_id: &str, row_id: &str, after_id: &str, before_id: &str) -> Result<String> {
+        self.ensure_user_table(table_id).await?;
+        let tname = user_table_ident(table_id);
+        let mut transaction = self.pool.begin().await?;
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+            .bind(format!("row-order:{table_id}"))
+            .execute(&mut *transaction)
+            .await?;
+        let mut rows: Vec<(String, Option<String>)> = sqlx::query_as(&format!(
+            "SELECT id, {ROW_POSITION_COL} FROM {tname} WHERE when_deleted IS NULL
+             ORDER BY {ROW_POSITION_COL} NULLS LAST, when_created, id COLLATE \"C\""
+        ))
+        .fetch_all(&mut *transaction)
+        .await?;
+        // One-time: rows without a valid key (never ordered, or keyed by an older scheme) get keys in their
+        // current manual order, in one statement.
+        if rows.iter().any(|(_, key)| key.as_deref().and_then(|k| FractionalIndex::from_string(k).ok()).is_none()) {
+            let mut previous: Option<FractionalIndex> = None;
+            for (_, key) in rows.iter_mut() {
+                let next = FractionalIndex::new(previous.as_ref(), None).unwrap_or_default();
+                *key = Some(next.to_string());
+                previous = Some(next);
+            }
+            let ids: Vec<&str> = rows.iter().map(|(id, _)| id.as_str()).collect();
+            let keys: Vec<&str> = rows.iter().map(|(_, key)| key.as_deref().unwrap_or_default()).collect();
+            sqlx::query(&format!(
+                "UPDATE {tname} AS t SET {ROW_POSITION_COL} = k.key
+                 FROM unnest($1::text[], $2::text[]) AS k(id, key) WHERE t.id = k.id"
+            ))
+            .bind(&ids)
+            .bind(&keys)
+            .execute(&mut *transaction)
+            .await?;
+        }
+        let others: Vec<&(String, Option<String>)> = rows.iter().filter(|(id, _)| id != row_id).collect();
+        let index_of = |id: &str| (!id.is_empty()).then(|| others.iter().position(|(other, _)| other == id)).flatten();
+        let slot = match (index_of(after_id), index_of(before_id)) {
+            (Some(after), _) => after + 1,
+            (None, Some(before)) => before,
+            (None, None) if after_id.is_empty() => 0,
+            (None, None) => others.len(),
+        };
+        let key_at = |index: usize| others.get(index).and_then(|(_, key)| key.as_deref()).and_then(|key| FractionalIndex::from_string(key).ok());
+        let lower = slot.checked_sub(1).and_then(key_at);
+        let upper = key_at(slot);
+        let position = FractionalIndex::new(lower.as_ref(), upper.as_ref())
+            .ok_or_else(|| anyhow::anyhow!("cannot order row {row_id} between its neighbours"))?
+            .to_string();
+        let result = sqlx::query(&format!(
+            "UPDATE {tname} SET {ROW_POSITION_COL} = $2, modify_count = modify_count + 1
+             WHERE id = $1 AND when_deleted IS NULL"
+        ))
+        .bind(row_id)
+        .bind(&position)
+        .execute(&mut *transaction)
+        .await?;
+        ensure_row_written(result, table_id, row_id)?;
+        transaction.commit().await?;
+        Ok(position)
+    }
+
     async fn restore_row(&self, table_id: &str, row_id: &str) -> Result<()> {
         self.ensure_user_table(table_id).await?;
         let tname = user_table_ident(table_id);

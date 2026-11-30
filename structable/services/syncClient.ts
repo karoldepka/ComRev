@@ -119,6 +119,7 @@ interface WasmSyncClient {
   create_row(tableId: string, rowId: string, valuesJson: string): Promise<void>;
   delete_row(tableId: string, rowId: string): Promise<void>;
   restore_row(tableId: string, rowId: string): Promise<void>;
+  place_row(tableId: string, rowId: string, afterId: string, beforeId: string): Promise<void>;
   upsert_cell_value(tableId: string, rowId: string, colId: string, valueJson: string): Promise<void>;
   set_column_frozen(tableId: string, columnId: string, isFrozen: boolean): Promise<string>;
   set_column_source_path(tableId: string, columnId: string, pathJson: string): Promise<string>;
@@ -305,6 +306,10 @@ export class SyncClient {
 
   async createRow(tableId: string, rowId: string, values: Record<string, unknown> = {}): Promise<void> {
     await this.inner.create_row(tableId, rowId, JSON.stringify(values));
+  }
+  /** Put a row in the manual order after `afterId` / before `beforeId` (queued; the server computes the key). */
+  placeRow(tableId: string, rowId: string, afterId: string, beforeId: string): Promise<void> {
+    return this.inner.place_row(tableId, rowId, afterId, beforeId);
   }
   /** Undo a soft delete (queued); the row comes back where it was. */
   async restoreRow(tableId: string, rowId: string): Promise<void> {

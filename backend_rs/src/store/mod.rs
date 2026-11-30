@@ -347,6 +347,11 @@ pub trait DataStore: Send + Sync {
     /// Soft-delete a row by setting when_deleted = NOW(). Idempotent.
     async fn delete_row(&self, table_id: &str, row_id: &str) -> Result<()>;
 
+    /// Put a row in the table's manual order right after `after_id` (if gone: right before `before_id`; else
+    /// first when `after_id` is empty, last otherwise). Writes only this row's `position` key; a table whose
+    /// rows lack (valid) keys gets them once, in their current manual order. Returns the new key.
+    async fn place_row(&self, table_id: &str, row_id: &str, after_id: &str, before_id: &str) -> Result<String>;
+
     /// Undo a soft delete (the row comes back where it was: parents still list it). Idempotent.
     async fn restore_row(&self, table_id: &str, row_id: &str) -> Result<()>;
 

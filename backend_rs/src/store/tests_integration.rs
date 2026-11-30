@@ -2199,3 +2199,37 @@ async fn integration_place_relation_items_keep_concurrent_edits() {
         4
     );
 }
+
+#[tokio::test]
+async fn integration_place_row_orders_top_level_with_one_key() {
+    let store = setup!();
+    let table_id = "outline_top_level";
+    store.create_table(table_id, "Top level", None, None, None).await.unwrap();
+    for row_id in ["a", "b", "c", "d"] {
+        store.create_row(table_id, row_id, None, None).await.unwrap();
+    }
+    let order = || {
+        let store = store.clone();
+        async move {
+            let page = store
+                .list_data_rows(table_id, &RowQuery { page: 1, per_page: 50, sort: Some("position:asc".into()), ..Default::default() })
+                .await
+                .unwrap();
+            page.data.iter().map(|row| row["id"].as_str().unwrap().to_string()).collect::<Vec<_>>().join(",")
+        }
+    };
+
+    // Rows without keys get them once (creation order), then only the moved row's key changes.
+    store.place_row(table_id, "d", "", "a").await.unwrap();
+    assert_eq!(order().await, "d,a,b,c");
+    store.place_row(table_id, "a", "c", "").await.unwrap();
+    assert_eq!(order().await, "d,b,c,a");
+    // Anchor gone -> falls back to the other neighbour.
+    store.place_row(table_id, "b", "missing", "d").await.unwrap();
+    assert_eq!(order().await, "b,d,c,a");
+    // Two devices move different rows at once: both moves land.
+    let (first, second) = tokio::join!(store.place_row(table_id, "c", "", "b"), store.place_row(table_id, "a", "b", "d"));
+    first.unwrap();
+    second.unwrap();
+    assert_eq!(order().await, "c,b,a,d");
+}

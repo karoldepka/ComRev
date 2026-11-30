@@ -63,6 +63,7 @@ message ClientOp {
     PlaceRelationItemOp  place_relation_item = 73;
     RemoveRelationItemOp remove_relation_item = 74;
     RestoreRowOp         restore_row         = 75;
+    PlaceRowOp           place_row           = 76;
   }
 }
 
@@ -86,6 +87,9 @@ message CreateRowOp          { string table_id = 1; string row_id = 2; string va
 message DeleteRowOp          { string table_id = 1; string row_id = 2; }
 // Undo of a soft delete: the row comes back where it was.
 message RestoreRowOp         { string table_id = 1; string row_id = 2; }
+// A row's place in the table's manual order (top level): after after_id (if gone: before before_id).
+// The server computes the position key, so a move is always one small op.
+message PlaceRowOp           { string table_id = 1; string row_id = 2; string after_id = 3; string before_id = 4; }
 message PatchCellOp          { string table_id = 1; string row_id = 2; string col_id = 3; string value_json = 4; }
 // One item of an ordered relation list (e.g. a child in parent_child), never the whole list, so concurrent
 // edits of other items survive. Place: right after after_id; if it is gone, right before before_id; else

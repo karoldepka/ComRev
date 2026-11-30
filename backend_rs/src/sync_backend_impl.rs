@@ -149,6 +149,10 @@ impl SyncBackend for AppState {
         Ok(self.store.delete_row(table_id, row_id).await?)
     }
 
+    async fn place_row(&self, op: PlaceRowOp) -> anyhow::Result<String> {
+        Ok(self.store.place_row(&op.table_id, &op.row_id, &op.after_id, &op.before_id).await?)
+    }
+
     async fn restore_row(&self, table_id: &str, row_id: &str) -> anyhow::Result<serde_json::Value> {
         self.store.restore_row(table_id, row_id).await?;
         // The restored row as stored (create is idempotent: it only reads the existing row back).

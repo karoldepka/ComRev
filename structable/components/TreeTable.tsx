@@ -6,7 +6,7 @@ import { nanoid } from 'nanoid';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { getSyncClient, isRowDeletedError, SyncClient, type QueuedChange } from '../services/syncClient';
 import { describeQueuedChange, type ChangeNames } from '../services/pendingChanges';
-import { MANUAL_ORDER_SORT, planChildPlace, planSiblingPlace, POSITION_FIELD, sortByPosition, type MoveDelta } from '../services/rowOrder';
+import { MANUAL_ORDER_SORT, planChildPlace, POSITION_FIELD, sortByPosition, type MoveDelta } from '../services/rowOrder';
 import { useColumnPrefs } from '../hooks/useColumnPrefs';
 import { localStore } from '../services/localStore';
 import { useTableSelection } from '../hooks/useTableSelection';
@@ -283,6 +283,11 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
       if ('cell_value' in ev && ev.cell_value.table_id === tableId) {
         const { row_id, col_id, value } = ev.cell_value;
         if (alreadyShown(row_id, col_id, value)) return;
+        // The key the server computed for our own move: the page already shows that order.
+        if (col_id === POSITION_FIELD && ownPlacementsRef.current.delete(row_id)) {
+          setRows((prev) => prev.map((row) => (String(row['id'] ?? '') === row_id ? { ...row, [POSITION_FIELD]: value } : row)));
+          return;
+        }
         setRows((prev) => {
           const next = prev.map((row) => String(row['id'] ?? '') === row_id ? { ...row, [col_id]: value } : row);
           return col_id === POSITION_FIELD && isManualOrderRef.current ? sortByPosition(next) : next;
@@ -1830,6 +1835,17 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
     onRowClick?.(target.rowId);
   }, [onRowClick, tableId]);
 
+  /** Rows whose manual-order key this client just asked the server for: its answer must not re-sort the page. */
+  const ownPlacementsRef = useRef(new Set<string>());
+
+  /** Put a top-level row after/before rows: one queued op; the server computes the key. */
+  const placeTopLevelRow = useCallback((rowId: string, afterId: string, beforeId: string) => {
+    if (!api) return;
+    ownPlacementsRef.current.add(rowId);
+    api.placeRow(tableId, rowId, afterId, beforeId)
+      .catch((err: unknown) => logger.error({ err, rowId }, 'place row failed to queue'));
+  }, [api, tableId]);
+
   /**
    * Place the displayed row `pathKey` at index `to` among its siblings (manual order; `to` counts the final order).
    * Shared by Alt+↑/↓, the row menu, the touch toolbar and drag-and-drop.
@@ -1860,25 +1876,20 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
       return;
     }
 
-    // Top level: what is displayed becomes the manual order (also when another sort was active).
-    const changes = planSiblingPlace(siblings.map((s) => s.row), rowId, to, !isManualOrder);
-    if (changes.size === 0) return;
-    setRows((prev) => sortByPosition(prev.map((row) => {
-      const key = changes.get(String(row['id'] ?? ''));
-      return key ? { ...row, [POSITION_FIELD]: key } : row;
-    })));
+    // Top level: one op "put it after A / before B" (the server computes its key); the view shows manual order.
+    const others = siblings.filter((sibling) => sibling.rowId !== rowId);
+    if (to < 0 || to > others.length || siblings.indexOf(treeRow) === to) return;
+    const afterId = others[to - 1]?.rowId ?? '';
+    const beforeId = others[to]?.rowId ?? '';
+    setRows((prev) => moveRowInList(prev, rowId, afterId, beforeId));
     recordChange('Reorder row');
-    const writes = [...changes].map(([id, key]) => api.upsertCellValue(id, POSITION_FIELD, key, tableId)
-      .catch((err: unknown) => handleCellWriteError(id, err)));
-    // Switch the view to manual order once the keys are saved (the switch refetches rows).
+    placeTopLevelRow(rowId, afterId, beforeId);
     if (!isManualOrder) {
-      void Promise.all(writes).then(() => {
-        setSort({ ...MANUAL_ORDER_SORT });
-        toast.info('Sorted by manual order');
-      });
+      setSort({ ...MANUAL_ORDER_SORT });
+      toast.info('Sorted by manual order');
     }
     keepCursorOn(rowId);
-  }, [api, rows, treeRows, isManualOrder, tableId, recordChange, cursorPos, allColumnsForSelection, selectKey, handleCellWriteError]);
+  }, [api, rows, treeRows, isManualOrder, tableId, recordChange, cursorPos, allColumnsForSelection, selectKey, placeTopLevelRow]);
 
   const rowDrag = useRowReorderDrag(treeRows, moveRowTo);
 
@@ -2168,15 +2179,9 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
   /** Create a row locally + on the server, attached under `relation` (null = root, appended). */
   const insertRow = useCallback((payload: AddRowPayload, relation: RowRelation | null) => {
     if (!api) return;
-    // Created now (the server keeps this time even if the request is sent later); a top-level sibling also
-    // carries a manual-order key so it lands right below its neighbour.
+    // Created now (the server keeps this time even if the request is sent later).
     const now = new Date().toISOString();
-    const newRowValues = {
-      [FULL_NAME_COL_ID]: payload.title,
-      when_created: now,
-      when_last_modified: now,
-      ...(relation?.position ? { [POSITION_FIELD]: relation.position } : {}),
-    };
+    const newRowValues = { [FULL_NAME_COL_ID]: payload.title, when_created: now, when_last_modified: now };
     setRows((prev) => {
       const childRow = { id: payload.id, ...newRowValues, [PARENT_CHILD_FIELD_ID]: [] };
       const insertAfterRow = (nextRows: DataRow[]) => {
@@ -2205,6 +2210,10 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
     const titleSuffix = payload.title ? ` "${payload.title}"` : '';
     recordChange(relation?.parentIds.length ? `Add related row${titleSuffix}` : `Add row${titleSuffix}`);
     api.createRow(tableId, payload.id, newRowValues);
+    // A top-level sibling lands right below its neighbour in the manual order (queued after the create).
+    if (!relation?.parentIds.length && relation?.afterSiblingId) {
+      placeTopLevelRow(payload.id, relation.afterSiblingId, relation.beforeSiblingId ?? '');
+    }
     if (relation?.parentIds.length) {
       setCollapsedRowIds((prev) => {
         const next = new Set(prev);
@@ -2221,7 +2230,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
           .catch((err: unknown) => toast.error(`Failed to attach child row: ${errMsg(err)}`));
       });
     }
-  }, [api, recordChange, rows, tableId]);
+  }, [api, recordChange, rows, tableId, placeTopLevelRow]);
 
   /** Adds the row from the Add-row dialog; returns where it went (for focusing it). */
   const handleAddRowConfirm = useCallback((payload: AddRowPayload): RowRelation | null => {
@@ -2269,6 +2278,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
       setShowAddRowDialog(true);
     },
     moveRowBy,
+    placeTopLevelRow,
     viewRootId: zoomRowId,
     zoomIntoRow: (rowId) => zoomIntoRow(rowId),
   });
@@ -3310,4 +3320,16 @@ function DeletionSummary({ pending, label }: { pending: PendingDeletion; label: 
       <p className="dialog-context">You can undo this: Undo in the message that follows, or Ctrl+Z.</p>
     </>
   );
+}
+
+/** `rows` with `rowId` moved right after `afterId` (else right before `beforeId`, else first). */
+function moveRowInList(rows: DataRow[], rowId: string, afterId: string, beforeId: string): DataRow[] {
+  const idOf = (row: DataRow) => String(row['id'] ?? '');
+  const moving = rows.find((row) => idOf(row) === rowId);
+  if (!moving) return rows;
+  const rest = rows.filter((row) => row !== moving);
+  const after = afterId ? rest.findIndex((row) => idOf(row) === afterId) : -1;
+  const before = beforeId ? rest.findIndex((row) => idOf(row) === beforeId) : -1;
+  const at = after >= 0 ? after + 1 : before >= 0 ? before : 0;
+  return [...rest.slice(0, at), moving, ...rest.slice(at)];
 }

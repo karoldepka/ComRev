@@ -76,6 +76,7 @@ fn describe_op(kind: &str, data: &serde_json::Value) -> String {
         }
         "delete_row" => format!("Delete row {}", s("row_id")),
         "restore_row" => format!("Restore row {}", s("row_id")),
+        "place_row" => format!("Reorder row {}", s("row_id")),
         "patch_cell" => format!("Edit cell [{}] of row {}", s("col_id"), s("row_id")),
         "place_relation_item" => format!("Place {} in [{}] of row {}", s("item_id"), s("field_id"), s("row_id")),
         "remove_relation_item" => format!("Remove {} from [{}] of row {}", s("item_id"), s("field_id"), s("row_id")),
@@ -258,6 +259,12 @@ impl QueuedOp {
                 row_id: self.data["row_id"].as_str().unwrap_or("").to_string(),
                 field_id: self.data["field_id"].as_str().unwrap_or("").to_string(),
                 item_id: self.data["item_id"].as_str().unwrap_or("").to_string(),
+            })),
+            "place_row" => Some(OpPayload::PlaceRow(PlaceRowOp {
+                table_id: self.data["table_id"].as_str().unwrap_or("").to_string(),
+                row_id: self.data["row_id"].as_str().unwrap_or("").to_string(),
+                after_id: self.data["after_id"].as_str().unwrap_or("").to_string(),
+                before_id: self.data["before_id"].as_str().unwrap_or("").to_string(),
             })),
             "restore_row" => Some(OpPayload::RestoreRow(RestoreRowOp {
                 table_id: self.data["table_id"].as_str().unwrap_or("").to_string(),
@@ -1316,6 +1323,20 @@ impl SyncClient {
                 inner,
                 "remove_relation_item",
                 serde_json::json!({ "table_id": table_id, "row_id": row_id, "field_id": field_id, "item_id": item_id }),
+            )
+            .await;
+            Ok(JsValue::UNDEFINED)
+        })
+    }
+
+    /// Put a row in the manual order after `after_id` / before `before_id`; queued (repeated moves collapse).
+    pub fn place_row(&self, table_id: String, row_id: String, after_id: String, before_id: String) -> js_sys::Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            enqueue(
+                inner,
+                "place_row",
+                serde_json::json!({ "table_id": table_id, "row_id": row_id, "after_id": after_id, "before_id": before_id }),
             )
             .await;
             Ok(JsValue::UNDEFINED)

@@ -64,6 +64,8 @@ pub trait SyncBackend: Send + std::marker::Sync + 'static {
     /// Create a row (idempotent); returns the stored row as JSON.
     async fn create_row(&self, op: CreateRowOp) -> anyhow::Result<serde_json::Value>;
     async fn delete_row(&self, table_id: &str, row_id: &str) -> anyhow::Result<()>;
+    /// Place a row in the manual order; returns its new position key.
+    async fn place_row(&self, op: PlaceRowOp) -> anyhow::Result<String>;
     /// Undo a soft delete; returns the restored row as JSON.
     async fn restore_row(&self, table_id: &str, row_id: &str) -> anyhow::Result<serde_json::Value>;
     async fn patch_cell(&self, op: PatchCellOp) -> anyhow::Result<()>;
@@ -316,6 +318,13 @@ impl<B: SyncBackend> SyncServiceImpl<B> {
                 let resp = serde_json::to_vec(&serde_json::json!({ "row_id": value.row_id, "item_ids": value.item_ids }))?;
                 Ok((many_to_many_event(EventKind::Upsert, value), resp))
             }
+            OpPayload::PlaceRow(p) => {
+                let table_id = require_table_id(p.table_id.clone(), "PlaceRow").map_err(|e| anyhow::anyhow!("{e}"))?;
+                let row_id = p.row_id.clone();
+                let position = self.backend.place_row(p).await?;
+                let value_json = serde_json::to_string(&position)?;
+                Ok((cell_value_event(table_id, row_id, "position", value_json.clone()), value_json.into_bytes()))
+            }
             OpPayload::RestoreRow(p) => {
                 let table_id = require_table_id(p.table_id, "RestoreRow").map_err(|e| anyhow::anyhow!("{e}"))?;
                 let row = self.backend.restore_row(&table_id, &p.row_id).await?;
@@ -436,6 +445,7 @@ mod tests {
             Ok(serde_json::json!({ "id": op.row_id }))
         }
         async fn delete_row(&self, _: &str, _: &str) -> anyhow::Result<()> { Ok(()) }
+        async fn place_row(&self, _: PlaceRowOp) -> anyhow::Result<String> { Ok("80".into()) }
         async fn restore_row(&self, _: &str, row_id: &str) -> anyhow::Result<serde_json::Value> {
             Ok(serde_json::json!({ "id": row_id }))
         }

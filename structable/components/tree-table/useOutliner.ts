@@ -20,7 +20,7 @@ import {
 import type { OutlinerToolbarAction } from './OutlinerToolbar';
 import type { AddRowPayload } from '../AddRowDialog';
 import { applyMove } from '../../services/rowTree';
-import { POSITION_FIELD, type MoveDelta } from '../../services/rowOrder';
+import type { MoveDelta } from '../../services/rowOrder';
 import type { SyncClient } from '../../services/syncClient';
 import type { DataRow } from '../../types/table';
 import logger from '../../utils/logger';
@@ -51,6 +51,8 @@ type Deps = {
   insertRow: (payload: AddRowPayload, relation: RowRelation | null) => void;
   openAddRowDialog: (relation: RowRelation) => void;
   moveRowBy: (rowId: string, delta: MoveDelta) => void;
+  /** Put a top-level row after/before rows (one queued op; the server computes the key). */
+  placeTopLevelRow: (rowId: string, afterId: string, beforeId: string) => void;
   /** Node the view is zoomed into (null = virtual root): where rows go when nothing is selected. */
   viewRootId: string | null;
   zoomIntoRow: (rowId: string) => void;
@@ -129,16 +131,15 @@ export function useOutliner(deps: Deps) {
       const id = String(row['id'] ?? '');
       const childIds = edit.childLists.get(id);
       const withChildren = childIds ? { ...row, [PARENT_CHILD_FIELD_ID]: childIds } : row;
-      return id === edit.rowId && edit.position ? { ...withChildren, [POSITION_FIELD]: edit.position } : withChildren;
+      return withChildren;
     }), edit));
     if (edit.newParentId) deps.expandRows([edit.newParentId]);
     deps.recordChange(description);
     pendingFocusRef.current = focus;
     applyMove(api, tableId, edit.rowId, edit.childLists, deps.rows)
       .catch((err: unknown) => toast.error(`Failed to ${description.toLowerCase()}: ${errMsg(err)}`));
-    if (edit.position) {
-      api.upsertCellValue(edit.rowId, POSITION_FIELD, edit.position, tableId)
-        .catch((err: unknown) => toast.error(`Failed to save row order: ${errMsg(err)}`));
+    if (edit.topLevelPlacement) {
+      deps.placeTopLevelRow(edit.rowId, edit.topLevelPlacement.afterId, edit.topLevelPlacement.beforeId);
     }
   };
 
