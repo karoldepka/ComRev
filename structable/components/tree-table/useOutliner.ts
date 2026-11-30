@@ -100,10 +100,13 @@ export function useOutliner(deps: Deps) {
 
   const viewRootRelation = deps.viewRootId ? childRelation([deps.viewRootId]) : ROOT_RELATION;
 
-  /** Put the cursor on `rowId` (null = first row) once the tree next re-renders, e.g. after zooming. */
-  const focusAfterRender = (rowId: string | null, parentId: string | null) => {
-    const colId = visibleLeafColumns[cursorPos?.col ?? -1]?.id ?? FULL_NAME_COL_ID;
-    pendingFocusRef.current = { rowId, parentId, colId, editValue: null };
+  /**
+   * Put the cursor on `rowId` (null = first row) once the tree next re-renders, e.g. after zooming or adding
+   * a node; `colId` defaults to the cursor's current column.
+   */
+  const focusAfterRender = (rowId: string | null, parentId: string | null, colId?: string) => {
+    const column = colId ?? visibleLeafColumns[cursorPos?.col ?? -1]?.id ?? FULL_NAME_COL_ID;
+    pendingFocusRef.current = { rowId, parentId, colId: column, editValue: null };
   };
 
   const childIdsOf = (rowId: string) =>

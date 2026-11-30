@@ -2130,9 +2130,11 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
     }
   }, [api, recordChange, rows, tableId]);
 
-  const handleAddRowConfirm = useCallback((payload: AddRowPayload) => {
+  /** Adds the row from the Add-row dialog; returns where it went (for focusing it). */
+  const handleAddRowConfirm = useCallback((payload: AddRowPayload): RowRelation | null => {
     const chosenParent = payload.parentId === undefined ? undefined : payload.parentId;
-    insertRow(payload, chosenParent === undefined ? addRowRelation : chosenParent ? childRelation([chosenParent]) : ROOT_RELATION);
+    const relation = chosenParent === undefined ? addRowRelation : chosenParent ? childRelation([chosenParent]) : ROOT_RELATION;
+    insertRow(payload, relation);
     // An ancestor of the zoomed node is outside this view: say where the new node went.
     if (chosenParent !== undefined && chosenParent !== (zoomRowId ?? null)) {
       const parent = chosenParent ? rows.find((row) => String(row['id'] ?? '') === chosenParent) : undefined;
@@ -2142,6 +2144,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
     setAddRowChoosesParent(false);
     setShowAddRowDialog(false);
     wrapperRef.current?.focus({ preventScroll: true });
+    return relation;
   }, [addRowRelation, insertRow, rows, zoomRowId]);
 
   const outliner = useOutliner({
@@ -3065,7 +3068,11 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
           parentRows={addRowParentRows}
           api={api}
           tableId={tableId}
-          onConfirm={handleAddRowConfirm}
+          onConfirm={(payload) => {
+            // The new node gets the cursor (its Full Name cell) as soon as it is in the tree.
+            const relation = handleAddRowConfirm(payload);
+            outliner.focusAfterRender(payload.id, relation?.parentIds[0] ?? zoomRowId ?? null, FULL_NAME_COL_ID);
+          }}
           parentChoices={addRowChoosesParent ? viewRootParentChoices : undefined}
           onClose={() => { setShowAddRowDialog(false); setAddRowRelation(null); setAddRowChoosesParent(false); focusTableCell(); }}
         />
