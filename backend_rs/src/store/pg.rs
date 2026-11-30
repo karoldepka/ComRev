@@ -631,8 +631,11 @@ impl PgStore {
             "when_created",
             "when_last_modified",
             "modify_count",
+            "who_last_modified",
             "user_ids_can_read",
+            // Relation fields (RELATION_FIELDS) are physical columns, not custom ones.
             "classes",
+            "parent_child",
         ];
 
         let Some(obj) = sample.as_object() else {
@@ -2191,7 +2194,9 @@ impl DataStore for PgStore {
                  COALESCE(NULLIF(r->>'full_name', ''), NULLIF(r->>'title', ''), NULLIF(r->>'name', ''),
                           COALESCE(r->>'id', r->>'github_id')) AS full_name,
                  (r->>'when_last_modified')::timestamptz     AS when_last_modified,
-                 r - 'classes' - 'full_name'                 AS custom_vals
+                 -- Physical columns and relation fields are not custom values.
+                 r - ARRAY['id', 'full_name', 'classes', 'parent_child', 'who_created', 'when_created',
+                           'who_last_modified', 'when_last_modified', 'modify_count', 'user_ids_can_read'] AS custom_vals
                FROM jsonb_array_elements($1::jsonb) AS r
                WHERE COALESCE(r->>'id', r->>'github_id') IS NOT NULL
                ORDER BY row_id

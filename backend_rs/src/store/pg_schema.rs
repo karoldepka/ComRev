@@ -646,5 +646,8 @@ pub const POSTGRES_SCHEMA: &[&str] = &[
       END LOOP;
     END $$;
     "#,
+    // Relation fields are physical columns; divergence repair once auto-created custom columns for them.
+    "DELETE FROM table_custom_columns WHERE column_id IN ('classes', 'parent_child');",
+    "DELETE FROM custom_columns WHERE id IN ('classes', 'parent_child');",
 ];
 // Builtin column seeding has moved to seed::upload_to_structable, which uses the DataStore trait.

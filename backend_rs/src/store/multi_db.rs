@@ -111,7 +111,8 @@ type Repairer = Arc<dyn Fn(Arc<dyn DataStore>) -> BoxFuture<'static, Result<()>>
 trait MergeKey {
     fn merge_key(&self) -> String;
     /// How to copy this item into a store that lacks it; None = report divergence only.
-    fn repairer(&self) -> Option<Repairer> {
+    /// `scope` is the list's owner (e.g. the table id of a column list), "" when global.
+    fn repairer(&self, _scope: &str) -> Option<Repairer> {
         None
     }
 }
@@ -125,7 +126,7 @@ impl MergeKey for crate::remark::Remark {
     fn merge_key(&self) -> String {
         self.id.clone()
     }
-    fn repairer(&self) -> Option<Repairer> {
+    fn repairer(&self, _scope: &str) -> Option<Repairer> {
         let remark = self.clone();
         Some(Arc::new(move |store: Arc<dyn DataStore>| {
             let remark = remark.clone();
@@ -155,7 +156,7 @@ impl MergeKey for crate::hidden_column::HiddenColumn {
     fn merge_key(&self) -> String {
         self.column_id.clone()
     }
-    fn repairer(&self) -> Option<Repairer> {
+    fn repairer(&self, _scope: &str) -> Option<Repairer> {
         let (id, column_id) = (self.id.clone(), self.column_id.clone());
         Some(Arc::new(move |store: Arc<dyn DataStore>| {
             let (id, column_id) = (id.clone(), column_id.clone());
@@ -167,6 +168,31 @@ impl MergeKey for crate::hidden_column::HiddenColumn {
 impl MergeKey for crate::custom_column::CustomColumn {
     fn merge_key(&self) -> String {
         self.id.clone()
+    }
+    fn repairer(&self, table_id: &str) -> Option<Repairer> {
+        if table_id.is_empty() {
+            return None;
+        }
+        let (table_id, column_id) = (table_id.to_string(), self.id.clone());
+        let input = crate::custom_column::CustomColumnInput {
+            title: self.title.clone(),
+            description: self.description.clone(),
+            expression: self.expression.clone(),
+            position_before: self.position_before.clone(),
+            position_after: self.position_after.clone(),
+            read_only: self.read_only,
+            is_group: self.is_group,
+            parent_ids: self.parent_ids.clone(),
+            source_path: self.source_path.clone(),
+            types: Some(self.types.clone()),
+            data_types: Some(self.data_types.clone()),
+            ref_table_id: self.ref_table_id.clone(),
+        };
+        Some(Arc::new(move |store: Arc<dyn DataStore>| {
+            let (table_id, column_id, input) = (table_id.clone(), column_id.clone(), input.clone());
+            Box::pin(async move { store.upsert_custom_column(&table_id, &column_id, &input).await.map(|_| ()) })
+                as BoxFuture<'static, Result<()>>
+        }))
     }
 }
 impl MergeKey for crate::table::Table {
@@ -297,6 +323,19 @@ impl MultiStore {
     where
         T: MergeKey + Send + 'static,
     {
+        self.fan_first_list_in(method, "", futs).await
+    }
+
+    /// `fan_first_list` for a list owned by `scope` (e.g. a table's columns), passed to repairers.
+    async fn fan_first_list_in<T>(
+        &self,
+        method: &'static str,
+        scope: &str,
+        futs: Vec<(usize, BoxFuture<'static, Result<Vec<T>>>)>,
+    ) -> Result<Vec<T>>
+    where
+        T: MergeKey + Send + 'static,
+    {
         let names = self.names.clone();
         let timeout = fan_read_timeout(None);
         let mut unordered: FuturesUnordered<_> = futs
@@ -345,9 +384,10 @@ impl MultiStore {
         let event_tx = self.event_tx.clone();
         let stores = self.stores.clone();
         let first_keys: HashSet<String> = first_data.iter().map(MergeKey::merge_key).collect();
+        let scope_owned = scope.to_string();
         let first_repairers: HashMap<String, Repairer> = first_data
             .iter()
-            .filter_map(|item| item.repairer().map(|repairer| (item.merge_key(), repairer)))
+            .filter_map(|item| item.repairer(scope).map(|repairer| (item.merge_key(), repairer)))
             .collect();
         tokio::spawn(async move {
             while let Some((other_idx, name, result)) = unordered.next().await {
@@ -377,7 +417,7 @@ impl MultiStore {
                             let repairers: Vec<Repairer> = items
                                 .iter()
                                 .filter(|item| missing.contains(&item.merge_key()))
-                                .filter_map(MergeKey::repairer)
+                                .filter_map(|item| item.repairer(&scope_owned))
                                 .collect();
                             repair_missing(method, &name, &first_name, stores.get(first_idx), repairers.into_iter()).await;
                         }
@@ -996,7 +1036,7 @@ impl DataStore for MultiStore {
                 (i, fut)
             })
             .collect();
-        self.fan_first_list("list_custom_columns", futs).await
+        self.fan_first_list_in("list_custom_columns", table_id, futs).await
     }
     async fn upsert_custom_column(
         &self,
