@@ -91,6 +91,10 @@ export class SyncClient {
      * Remove one item from a relation list; queued.
      */
     remove_relation_item(table_id: string, row_id: string, field_id: string, item_id: string): Promise<any>;
+    /**
+     * Undo a soft delete of a row; queued.
+     */
+    restore_row(table_id: string, row_id: string): Promise<any>;
     set_column_frozen(table_id: string, column_id: string, is_frozen: boolean): Promise<any>;
     set_column_source_path(table_id: string, column_id: string, path_json: string): Promise<any>;
     set_many_to_many(table_id: string, row_id: string, field_id: string, item_ids_json: string): Promise<any>;
@@ -150,6 +154,7 @@ export interface InitOutput {
     readonly syncclient_remove_hidden_column: (a: number, b: number, c: number) => any;
     readonly syncclient_remove_hidden_row: (a: number, b: number, c: number) => any;
     readonly syncclient_remove_relation_item: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => any;
+    readonly syncclient_restore_row: (a: number, b: number, c: number, d: number, e: number) => any;
     readonly syncclient_set_column_frozen: (a: number, b: number, c: number, d: number, e: number, f: number) => any;
     readonly syncclient_set_column_source_path: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => any;
     readonly syncclient_set_many_to_many: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => any;

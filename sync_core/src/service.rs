@@ -64,6 +64,8 @@ pub trait SyncBackend: Send + std::marker::Sync + 'static {
     /// Create a row (idempotent); returns the stored row as JSON.
     async fn create_row(&self, op: CreateRowOp) -> anyhow::Result<serde_json::Value>;
     async fn delete_row(&self, table_id: &str, row_id: &str) -> anyhow::Result<()>;
+    /// Undo a soft delete; returns the restored row as JSON.
+    async fn restore_row(&self, table_id: &str, row_id: &str) -> anyhow::Result<serde_json::Value>;
     async fn patch_cell(&self, op: PatchCellOp) -> anyhow::Result<()>;
     /// Place / remove one item of an ordered relation list; return the resulting list.
     async fn place_relation_item(&self, op: PlaceRelationItemOp) -> anyhow::Result<ManyToManyValue>;
@@ -314,6 +316,12 @@ impl<B: SyncBackend> SyncServiceImpl<B> {
                 let resp = serde_json::to_vec(&serde_json::json!({ "row_id": value.row_id, "item_ids": value.item_ids }))?;
                 Ok((many_to_many_event(EventKind::Upsert, value), resp))
             }
+            OpPayload::RestoreRow(p) => {
+                let table_id = require_table_id(p.table_id, "RestoreRow").map_err(|e| anyhow::anyhow!("{e}"))?;
+                let row = self.backend.restore_row(&table_id, &p.row_id).await?;
+                let resp = serde_json::to_vec(&row)?;
+                Ok((row_created_event(table_id, p.row_id, row.to_string()), resp))
+            }
             OpPayload::PatchCell(p) => {
                 require_table_id(p.table_id.clone(), "PatchCell").map_err(|e| anyhow::anyhow!("{e}"))?;
                 let event = cell_value_event(&p.table_id, &p.row_id, &p.col_id, &p.value_json);
@@ -428,6 +436,9 @@ mod tests {
             Ok(serde_json::json!({ "id": op.row_id }))
         }
         async fn delete_row(&self, _: &str, _: &str) -> anyhow::Result<()> { Ok(()) }
+        async fn restore_row(&self, _: &str, row_id: &str) -> anyhow::Result<serde_json::Value> {
+            Ok(serde_json::json!({ "id": row_id }))
+        }
         async fn patch_cell(&self, _: PatchCellOp) -> anyhow::Result<()> { Ok(()) }
         async fn place_relation_item(&self, op: PlaceRelationItemOp) -> anyhow::Result<ManyToManyValue> {
             Ok(ManyToManyValue { table_id: op.table_id, row_id: op.row_id, field_id: op.field_id, item_ids: vec![op.item_id] })

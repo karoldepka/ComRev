@@ -1249,6 +1249,14 @@ impl DataStore for MultiStore {
             delete_row(table_id, row_id)
         )
     }
+    async fn restore_row(&self, table_id: &str, row_id: &str) -> Result<()> {
+        fan_out!(
+            self,
+            "row.restore",
+            serde_json::json!({"table_id": table_id, "row_id": row_id}),
+            restore_row(table_id, row_id)
+        )
+    }
 
     async fn patch_row_value(
         &self,
@@ -1867,6 +1875,10 @@ mod tests {
         }
         async fn delete_row(&self, _table_id: &str, _row_id: &str) -> Result<()> {
             self.record("delete_row");
+            self.fail()
+        }
+        async fn restore_row(&self, _table_id: &str, _row_id: &str) -> Result<()> {
+            self.record("restore_row");
             self.fail()
         }
         async fn patch_row_value(

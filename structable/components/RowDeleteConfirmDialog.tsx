@@ -1,15 +1,20 @@
 'use client';
 
-import { useEffect } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 
 type Props = {
-  rowLabel: string;
+  heading: string;
+  /** What exactly will be deleted (and that it can be undone). */
+  children: ReactNode;
+  /** Still working out what will be deleted: Delete is disabled. */
+  busy?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
 };
 
-export default function RowDeleteConfirmDialog({ rowLabel, onConfirm, onCancel }: Props) {
+/** Confirms deleting nodes; says clearly what goes. Enter confirms, Escape cancels. */
+export default function RowDeleteConfirmDialog({ heading, children, busy = false, onConfirm, onCancel }: Props) {
   useEffect(() => {
     const handler = (e: KeyboardEvent) => { if (e.key === 'Escape') onCancel(); };
     document.addEventListener('keydown', handler);
@@ -24,18 +29,16 @@ export default function RowDeleteConfirmDialog({ rowLabel, onConfirm, onCancel }
         className="dialog"
         role="alertdialog"
         aria-modal="true"
-        aria-label="Delete row"
+        aria-label={heading}
         onMouseDown={(e) => e.stopPropagation()}
       >
-        <h2 className="dialog-title">Delete row?</h2>
-        <p className="dialog-body">
-          Delete row <strong>{rowLabel}</strong>? This cannot be undone.
-        </p>
+        <h2 className="dialog-title">{heading}</h2>
+        <div className="dialog-body">{children}</div>
         <div className="dialog-actions">
           <button type="button" className="dialog-btn-secondary" onClick={onCancel}>
             Cancel
           </button>
-          <button type="button" className="dialog-btn-danger" autoFocus onClick={onConfirm}>
+          <button type="button" className="dialog-btn-danger" autoFocus disabled={busy} onClick={onConfirm}>
             Delete
           </button>
         </div>

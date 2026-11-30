@@ -347,6 +347,9 @@ pub trait DataStore: Send + Sync {
     /// Soft-delete a row by setting when_deleted = NOW(). Idempotent.
     async fn delete_row(&self, table_id: &str, row_id: &str) -> Result<()>;
 
+    /// Undo a soft delete (the row comes back where it was: parents still list it). Idempotent.
+    async fn restore_row(&self, table_id: &str, row_id: &str) -> Result<()>;
+
     /// Updates a single column value for a row without touching other columns.
     /// Implementations must ensure concurrent edits to different columns do not overwrite each other.
     async fn patch_row_value(

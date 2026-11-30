@@ -31,6 +31,7 @@ export const syncclient_queue_length: (a: number) => number;
 export const syncclient_remove_hidden_column: (a: number, b: number, c: number) => any;
 export const syncclient_remove_hidden_row: (a: number, b: number, c: number) => any;
 export const syncclient_remove_relation_item: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => any;
+export const syncclient_restore_row: (a: number, b: number, c: number, d: number, e: number) => any;
 export const syncclient_set_column_frozen: (a: number, b: number, c: number, d: number, e: number, f: number) => any;
 export const syncclient_set_column_source_path: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => any;
 export const syncclient_set_many_to_many: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => any;

@@ -149,6 +149,12 @@ impl SyncBackend for AppState {
         Ok(self.store.delete_row(table_id, row_id).await?)
     }
 
+    async fn restore_row(&self, table_id: &str, row_id: &str) -> anyhow::Result<serde_json::Value> {
+        self.store.restore_row(table_id, row_id).await?;
+        // The restored row as stored (create is idempotent: it only reads the existing row back).
+        self.store.create_row_at(table_id, row_id, None, None, None).await
+    }
+
     async fn patch_cell(&self, op: PatchCellOp) -> anyhow::Result<()> {
         let value: serde_json::Value = serde_json::from_str(&op.value_json)
             .map_err(|e| anyhow::anyhow!("patch_cell: value is not JSON: {e}"))?;

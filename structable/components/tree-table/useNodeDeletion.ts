@@ -1,0 +1,124 @@
+'use client';
+
+import { useRef, useState, type Dispatch, type SetStateAction } from 'react';
+import { toast } from 'sonner';
+import { nodesToDelete } from '../../services/nodeDeletion';
+import { fetchAllRows } from '../../services/rowTree';
+import type { SyncClient } from '../../services/syncClient';
+import type { DataRow } from '../../types/table';
+import logger from '../../utils/logger';
+import { rowTitle } from './search';
+
+type Deps = {
+  api: SyncClient | null;
+  tableId: string;
+  rows: DataRow[];
+  setRows: Dispatch<SetStateAction<DataRow[]>>;
+  setTotal: Dispatch<SetStateAction<number>>;
+  /** Hardcoded rows (e.g. built-in classes) cannot be deleted from the UI. */
+  isLockedRow: (rowId: string) => boolean;
+  removeLocalRow: (rowId: string) => void;
+  /** Let a restored row be removed again later. */
+  forgetRemoved: (rowId: string) => void;
+  recordChange: (description: string) => void;
+};
+
+/** Nodes about to be deleted: `deleteIds` (roots + what is under them) is null while it is being worked out. */
+export type PendingDeletion = { rootIds: string[]; titles: string[]; deleteIds: string[] | null };
+
+type UndoEntry = { ids: string[]; rows: DataRow[]; label: string };
+
+const quote = (title: string) => `"${title}"`;
+
+/** "\"Plan\"", "3 nodes" */
+function nodesLabel(titles: string[]): string {
+  return titles.length === 1 ? quote(titles[0]) : `${titles.length} nodes`;
+}
+
+/**
+ * Delete nodes (Delete key / menu) after a confirmation that says exactly what goes; undo with the toast's
+ * Undo or Ctrl+Z. Deletion is soft, and parents keep listing the node, so undo puts it back where it was.
+ */
+export function useNodeDeletion(deps: Deps) {
+  const [pending, setPending] = useState<PendingDeletion | null>(null);
+  const undoStackRef = useRef<UndoEntry[]>([]);
+  const snapshotRef = useRef<Map<string, DataRow>>(new Map());
+
+  const requestDelete = (rowIds: string[]) => {
+    const { api, tableId, rows } = deps;
+    const unique = [...new Set(rowIds)].filter(Boolean);
+    const locked = unique.filter(deps.isLockedRow);
+    if (locked.length > 0) {
+      toast.info('Built-in classes are defined in code (structable/services/hardcodedClasses.ts) and cannot be deleted here.');
+    }
+    const rootIds = unique.filter((rowId) => !deps.isLockedRow(rowId));
+    if (!api || rootIds.length === 0) return;
+    const titleOf = (rowId: string) => {
+      const row = rows.find((candidate) => String(candidate['id'] ?? '') === rowId);
+      return row ? rowTitle(row) : rowId;
+    };
+    setPending({ rootIds, titles: rootIds.map(titleOf), deleteIds: null });
+    // Children may be on other pages: work it out on the whole table (cached when offline).
+    fetchAllRows(api, tableId)
+      .catch((err: unknown) => {
+        logger.warn({ err }, 'delete: could not load the whole table; using the loaded rows');
+        return rows;
+      })
+      .then((allRows) => {
+        snapshotRef.current = new Map(allRows.map((row) => [String(row['id'] ?? ''), row]));
+        const deleteIds = nodesToDelete(rootIds, allRows);
+        setPending((current) => (current && current.rootIds.join() === rootIds.join() ? { ...current, deleteIds } : current));
+      });
+  };
+
+  const restore = (entry: UndoEntry) => {
+    const { api, tableId } = deps;
+    if (!api) return;
+    for (const rowId of entry.ids) {
+      deps.forgetRemoved(rowId);
+      api.restoreRow(tableId, rowId).catch((err: unknown) => logger.error({ err, rowId }, 'restore row failed to queue'));
+    }
+    deps.setRows((prev) => {
+      const present = new Set(prev.map((row) => String(row['id'] ?? '')));
+      return [...prev, ...entry.rows.filter((row) => !present.has(String(row['id'] ?? '')))];
+    });
+    deps.setTotal((total) => total + entry.ids.length);
+    deps.recordChange(`Undo delete of ${entry.label}`);
+    toast.success(`Restored ${entry.label}`);
+  };
+
+  /** Undo the last deletion of this session (Ctrl+Z / the toast's Undo). False when there is none. */
+  const undoLastDeletion = (): boolean => {
+    const entry = undoStackRef.current.pop();
+    if (!entry) return false;
+    restore(entry);
+    return true;
+  };
+
+  const confirm = () => {
+    const { api, tableId } = deps;
+    if (!api || !pending?.deleteIds) return;
+    const ids = pending.deleteIds;
+    const label = nodesLabel(pending.titles);
+    setPending(null);
+    for (const rowId of ids) {
+      deps.removeLocalRow(rowId);
+      api.deleteRow(tableId, rowId).catch((err: unknown) => logger.error({ err, rowId }, 'delete row failed to queue'));
+    }
+    deps.recordChange(`Delete ${label}`);
+    const entry: UndoEntry = { ids, rows: ids.map((rowId) => snapshotRef.current.get(rowId)).filter((row): row is DataRow => !!row), label };
+    undoStackRef.current.push(entry);
+    toast(`Deleted ${label}${ids.length > pending.rootIds.length ? ` and ${ids.length - pending.rootIds.length} nodes under it` : ''}`, {
+      duration: 10_000,
+      action: {
+        label: 'Undo',
+        onClick: () => {
+          undoStackRef.current = undoStackRef.current.filter((candidate) => candidate !== entry);
+          restore(entry);
+        },
+      },
+    });
+  };
+
+  return { pending, requestDelete, confirm, cancel: () => setPending(null), undoLastDeletion, nodesLabel };
+}

@@ -62,6 +62,7 @@ message ClientOp {
     PatchCellOp          patch_cell          = 72;
     PlaceRelationItemOp  place_relation_item = 73;
     RemoveRelationItemOp remove_relation_item = 74;
+    RestoreRowOp         restore_row         = 75;
   }
 }
 
@@ -83,6 +84,8 @@ message SetManyToManyOp      { string table_id = 1; string row_id = 2; string fi
 // values_json: initial cells as a JSON object (full_name, when_created = when the user created it, …).
 message CreateRowOp          { string table_id = 1; string row_id = 2; string values_json = 3; }
 message DeleteRowOp          { string table_id = 1; string row_id = 2; }
+// Undo of a soft delete: the row comes back where it was.
+message RestoreRowOp         { string table_id = 1; string row_id = 2; }
 message PatchCellOp          { string table_id = 1; string row_id = 2; string col_id = 3; string value_json = 4; }
 // One item of an ordered relation list (e.g. a child in parent_child), never the whole list, so concurrent
 // edits of other items survive. Place: right after after_id; if it is gone, right before before_id; else

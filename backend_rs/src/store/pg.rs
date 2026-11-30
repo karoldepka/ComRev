@@ -2076,6 +2076,18 @@ impl DataStore for PgStore {
         Ok(())
     }
 
+    async fn restore_row(&self, table_id: &str, row_id: &str) -> Result<()> {
+        self.ensure_user_table(table_id).await?;
+        let tname = user_table_ident(table_id);
+        sqlx::query(&format!(
+            "UPDATE {tname} SET when_deleted = NULL WHERE id = $1 AND when_deleted IS NOT NULL"
+        ))
+        .bind(row_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
     async fn list_data_rows(&self, table_id: &str, params: &RowQuery) -> Result<PagedResponse> {
         let per_page = params.per_page.clamp(1, 200) as i64;
         let offset = (params.page.max(1) - 1) as i64 * per_page;

@@ -118,6 +118,7 @@ interface WasmSyncClient {
   nuke_db(): Promise<void>;
   create_row(tableId: string, rowId: string, valuesJson: string): Promise<void>;
   delete_row(tableId: string, rowId: string): Promise<void>;
+  restore_row(tableId: string, rowId: string): Promise<void>;
   upsert_cell_value(tableId: string, rowId: string, colId: string, valueJson: string): Promise<void>;
   set_column_frozen(tableId: string, columnId: string, isFrozen: boolean): Promise<string>;
   set_column_source_path(tableId: string, columnId: string, pathJson: string): Promise<string>;
@@ -304,6 +305,10 @@ export class SyncClient {
 
   async createRow(tableId: string, rowId: string, values: Record<string, unknown> = {}): Promise<void> {
     await this.inner.create_row(tableId, rowId, JSON.stringify(values));
+  }
+  /** Undo a soft delete (queued); the row comes back where it was. */
+  async restoreRow(tableId: string, rowId: string): Promise<void> {
+    await this.inner.restore_row(tableId, rowId);
   }
   async deleteRow(tableId: string, rowId: string): Promise<void> {
     await this.inner.delete_row(tableId, rowId);

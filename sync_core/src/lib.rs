@@ -75,6 +75,7 @@ fn describe_op(kind: &str, data: &serde_json::Value) -> String {
             if name.is_empty() { "Create row".to_string() } else { format!("Create row \"{name}\"") }
         }
         "delete_row" => format!("Delete row {}", s("row_id")),
+        "restore_row" => format!("Restore row {}", s("row_id")),
         "patch_cell" => format!("Edit cell [{}] of row {}", s("col_id"), s("row_id")),
         "place_relation_item" => format!("Place {} in [{}] of row {}", s("item_id"), s("field_id"), s("row_id")),
         "remove_relation_item" => format!("Remove {} from [{}] of row {}", s("item_id"), s("field_id"), s("row_id")),
@@ -257,6 +258,10 @@ impl QueuedOp {
                 row_id: self.data["row_id"].as_str().unwrap_or("").to_string(),
                 field_id: self.data["field_id"].as_str().unwrap_or("").to_string(),
                 item_id: self.data["item_id"].as_str().unwrap_or("").to_string(),
+            })),
+            "restore_row" => Some(OpPayload::RestoreRow(RestoreRowOp {
+                table_id: self.data["table_id"].as_str().unwrap_or("").to_string(),
+                row_id: self.data["row_id"].as_str().unwrap_or("").to_string(),
             })),
             "patch_cell" => Some(OpPayload::PatchCell(PatchCellOp {
                 table_id: self.data["table_id"].as_str().unwrap_or("").to_string(),
@@ -1313,6 +1318,15 @@ impl SyncClient {
                 serde_json::json!({ "table_id": table_id, "row_id": row_id, "field_id": field_id, "item_id": item_id }),
             )
             .await;
+            Ok(JsValue::UNDEFINED)
+        })
+    }
+
+    /// Undo a soft delete of a row; queued.
+    pub fn restore_row(&self, table_id: String, row_id: String) -> js_sys::Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            enqueue(inner, "restore_row", serde_json::json!({ "table_id": table_id, "row_id": row_id })).await;
             Ok(JsValue::UNDEFINED)
         })
     }

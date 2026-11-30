@@ -88,6 +88,7 @@ import NodeBreadcrumb from './tree-table/NodeBreadcrumb';
 import AddNodeButton from './tree-table/AddNodeButton';
 import RowBulletButton from './tree-table/RowBulletButton';
 import TimerChip from './tree-table/TimerChip';
+import { useNodeDeletion, type PendingDeletion } from './tree-table/useNodeDeletion';
 import { doneFilterPredicate, isDone, useNodeCompletion, type DoneFilter } from './tree-table/useNodeCompletion';
 import NodePropertiesDialog, { type NodeProperties } from './tree-table/NodePropertiesDialog';
 import { useTimeTracking } from './tree-table/useTimeTracking';
@@ -404,7 +405,6 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
   type PendingDelete = { colId: string; label: string; notes: number; comments: number; flags: number };
   const [pendingDeleteCol, setPendingDeleteCol] = useState<PendingDelete | null>(null);
   const [deletingCols, setDeletingCols] = useState<Set<string>>(new Set());
-  const [pendingDeleteRow, setPendingDeleteRow] = useState<{ rowId: string; label: string } | null>(null);
   const [deletingRows, setDeletingRows] = useState<Set<string>>(new Set());
   const [propertiesCol, setPropertiesCol] = useState<ApiCustomColumn | null>(null);
   const [showAiFill, setShowAiFill] = useState(false);
@@ -1337,6 +1337,20 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
     if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) return;
     e.preventDefault();
 
+    // Delete (Cmd+Backspace on a Mac keyboard) deletes the selected nodes, after a confirmation.
+    if ((e.key === 'Delete' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) || (e.key === 'Backspace' && e.metaKey)) {
+      e.preventDefault();
+      deletion.requestDelete(selectedTreeRowIds());
+      return;
+    }
+
+    // Ctrl/Cmd+Z: undo (deleting nodes is what can be undone so far).
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.code === 'KeyZ') {
+      e.preventDefault();
+      if (!deletion.undoLastDeletion()) toast.info('Nothing to undo (so far, deleting nodes can be undone).');
+      return;
+    }
+
     // Alt+X marks the selected nodes complete (or not complete again).
     if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.code === 'KeyX') {
       e.preventDefault();
@@ -2064,26 +2078,17 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
     }, 380);
   }, [api, customColByColumnId, pendingDeleteCol, recordChange]);
 
-  const deleteRow = useCallback((rowId: string) => {
-    setRowMenu(null);
-    const rowData = rows.find((r) => String(r['id'] ?? '') === rowId);
-    const label = rowTitle(rowData ?? {});
-    if (isLockedRow(rowId)) {
-      toast.info(`"${label}" is a hardcoded class: change it in structable/services/hardcodedClasses.ts.`);
-      return;
-    }
-    setPendingDeleteRow({ rowId, label });
-  }, [rows, isLockedRow]);
-
-  const confirmDeleteRow = useCallback(() => {
-    if (!pendingDeleteRow || !api) return;
-    const { rowId } = pendingDeleteRow;
-    setPendingDeleteRow(null);
-    recordChange(`Delete row`);
-    api.deleteRow(tableId, rowId)
-      .catch((err: unknown) => toast.error(`Failed to delete row: ${errMsg(err)}`));
-    removeLocalRow(rowId);
-  }, [api, pendingDeleteRow, recordChange, tableId, removeLocalRow]);
+  const deletion = useNodeDeletion({
+    api,
+    tableId,
+    rows,
+    setRows,
+    setTotal,
+    isLockedRow,
+    removeLocalRow,
+    forgetRemoved: (rowId) => { removedRowIdsRef.current.delete(rowId); },
+    recordChange,
+  });
 
   const openAddChildDialog = useCallback((parentId: string) => {
     setAddRowRelation({ parentIds: [parentId] });
@@ -3046,9 +3051,10 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
           </button>
           <button
             type="button"
-            onClick={() => deleteRow(rowMenu.rowId)}
+            title="Delete (with everything under it; can be undone)"
+            onClick={() => { setRowMenu(null); deletion.requestDelete(rowWithSelection(rowMenu.rowId)); }}
           >
-            Delete row
+            Delete node
           </button>
           <div className="menu-divider" />
           <button type="button" onClick={() => { setRowMenu(null); setPropertiesRowId(rowMenu.rowId); }}>
@@ -3075,12 +3081,15 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
           onCancel={() => setPendingDeleteCol(null)}
         />
       )}
-      {pendingDeleteRow && (
+      {deletion.pending && (
         <RowDeleteConfirmDialog
-          rowLabel={pendingDeleteRow.label}
-          onConfirm={confirmDeleteRow}
-          onCancel={() => setPendingDeleteRow(null)}
-        />
+          heading={deletion.pending.rootIds.length === 1 ? 'Delete node?' : `Delete ${deletion.pending.rootIds.length} nodes?`}
+          busy={!deletion.pending.deleteIds}
+          onConfirm={() => { deletion.confirm(); focusTableCell(); }}
+          onCancel={() => { deletion.cancel(); focusTableCell(); }}
+        >
+          <DeletionSummary pending={deletion.pending} label={deletion.nodesLabel(deletion.pending.titles)} />
+        </RowDeleteConfirmDialog>
       )}
       {showAddRowDialog && (
         <AddRowDialog
@@ -3189,6 +3198,27 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
           />
         );
       })()}
+    </>
+  );
+}
+
+/** What a node deletion removes, in words, and that it can be undone. */
+function DeletionSummary({ pending, label }: { pending: PendingDeletion; label: string }) {
+  const under = pending.deleteIds ? pending.deleteIds.length - pending.rootIds.length : null;
+  const it = pending.rootIds.length === 1 ? 'it' : 'them';
+  return (
+    <>
+      <p>
+        {under === null
+          ? <>Counting the nodes under {label}…</>
+          : <><strong>{label}</strong>{under > 0 ? ` and the ${under} node${under === 1 ? '' : 's'} under ${it}` : ''} will be deleted.</>}
+      </p>
+      {pending.titles.length > 1 && (
+        <p className="dialog-context">
+          {pending.titles.slice(0, 5).map((title) => `"${title}"`).join(', ')}{pending.titles.length > 5 ? ', …' : ''}
+        </p>
+      )}
+      <p className="dialog-context">You can undo this: Undo in the message that follows, or Ctrl+Z.</p>
     </>
   );
 }

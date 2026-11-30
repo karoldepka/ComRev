@@ -349,6 +349,12 @@ async fn replay_op(store: &Arc<dyn DataStore>, op: &PendingOp) -> anyhow::Result
                 )
                 .await?;
         }
+        "row.delete" => {
+            store.delete_row(str(p, "table_id")?, str(p, "row_id")?).await?;
+        }
+        "row.restore" => {
+            store.restore_row(str(p, "table_id")?, str(p, "row_id")?).await?;
+        }
         "row.patch" => {
             store
                 .patch_row_value(
