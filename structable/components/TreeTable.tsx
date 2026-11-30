@@ -47,6 +47,8 @@ import {
   ADD_COL_HEADER_KEY,
   ADD_COL_VIRTUAL_COLUMN,
   ROW_NUM_COL_ID,
+  ROW_NUM_COLUMN,
+  ROW_NUM_HEADER_KEY,
   ROW_NUM_COL_MIN_WIDTH,
   CLASSES_COL_ID,
   FULL_NAME_COL_ID,
@@ -398,6 +400,8 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
   // ── Add-column / add-row dialogs ──────────────────────────────────────────
   const [addColAfter, setAddColAfter] = useState<string | null>(null);
   const [showAddRowDialog, setShowAddRowDialog] = useState(false);
+  /** Right-click menu of the '#' header. */
+  const [rowNumberHeaderMenu, setRowNumberHeaderMenu] = useState<MenuAnchor | null>(null);
   /** Node whose Properties dialog is open. */
   const [propertiesRowId, setPropertiesRowId] = useState<string | null>(null);
   /** The Add-row dialog lets the user pick the parent (view root or an ancestor) instead of a fixed relation. */
@@ -678,6 +682,14 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
     () => allLeafColumns.filter((c) => !hiddenSet.has(c.id)),
     [allLeafColumns, hiddenSet],
   );
+  /**
+   * Columns the cursor and selection move through: '#' (row numbers, when shown) first, then the data columns.
+   * '#' behaves like any column (click, Shift/Ctrl-click, arrows, menus); selecting its cell means the whole row.
+   */
+  const selectableColumns = useMemo(
+    () => (showRowNumbers ? [ROW_NUM_COLUMN, ...visibleLeafColumns] : visibleLeafColumns),
+    [showRowNumbers, visibleLeafColumns],
+  );
   const treeChildIdsByParent = useMemo(() => {
     const visibleRows = rows.filter((row) => {
       const rowId = String(row['id'] ?? '');
@@ -817,7 +829,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
   useEffect(() => {
     const colId = pendingFocusColRef.current;
     if (!colId) return;
-    const colIdx = visibleLeafColumns.findIndex((c) => c.id === colId);
+    const colIdx = selectableColumns.findIndex((c) => c.id === colId);
     if (colIdx < 0) return;
     pendingFocusColRef.current = null;
     const rowIndex = cursorPos && cursorPos.row >= 0 ? cursorPos.row : 0;
@@ -905,13 +917,13 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
     return map;
   }, [headerRows]);
 
-  // Include the virtual add-column column after all rendered leaf columns.
+  // Include the virtual add-column column after all rendered leaf columns ('#' first: see selectableColumns).
   const allColumnsForSelection = useMemo(
-    () => [...visibleLeafColumns, ADD_COL_VIRTUAL_COLUMN],
-    [visibleLeafColumns],
+    () => [...selectableColumns, ADD_COL_VIRTUAL_COLUMN],
+    [selectableColumns],
   );
   const leafHeaderKeyWithVirtual = useMemo(
-    () => new Map([...leafHeaderKey, [ADD_COL_VIRTUAL_ID, ADD_COL_HEADER_KEY]]),
+    () => new Map([...leafHeaderKey, [ADD_COL_VIRTUAL_ID, ADD_COL_HEADER_KEY], [ROW_NUM_COL_ID, ROW_NUM_HEADER_KEY]]),
     [leafHeaderKey],
   );
 
@@ -1120,7 +1132,26 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
     return { rowId, colId };
   };
 
+  /** The cursor is on a '#' cell (it stands for the whole row). */
+  const cursorOnRowNumber = () =>
+    Boolean(cursorPos && cursorPos.row >= 0 && cursorPos.row < treeRows.length && selectableColumns[cursorPos.col]?.id === ROW_NUM_COL_ID);
+
+  /** The node's menu (same as its bullet's), anchored at an element. */
+  const openRowMenuAt = (rowId: string, rect: DOMRect | { bottom: number; left: number; top: number }) => {
+    setRowMenu({
+      rowId,
+      anchor: { top: rect.bottom + window.scrollY + 2, left: rect.left + window.scrollX, flipBottom: rect.top + window.scrollY - 2 },
+    });
+  };
+
   const openSelectedCellMenu = () => {
+    // On '#' the target is the whole row: its node menu.
+    if (cursorOnRowNumber() && cursorPos) {
+      const key = cursorToKeyFn(cursorPos);
+      const rect = key ? wrapperRef.current?.querySelector(`[data-key="${CSS.escape(key)}"]`)?.getBoundingClientRect() : undefined;
+      openRowMenuAt(treeRows[cursorPos.row].rowId, rect ?? { bottom: 0, left: 0, top: 0 });
+      return;
+    }
     const cursorKey = cursorPos ? cursorToKeyFn(cursorPos) : null;
     const selectedCellKeys = selectedKeys.filter((key) => cellTargetFromKey(key));
     const cursorTarget = cursorKey ? cellTargetFromKey(cursorKey) : null;
@@ -1268,10 +1299,41 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
       return;
     }
 
-    if (e.key === 'ContextMenu' || e.key === 'Apps') {
+    const plainEnter = e.key === 'Enter' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey;
+    // The menu key, or plain Enter on a '#' cell (the row has nothing to edit there): the cell's / node's menu.
+    if (e.key === 'ContextMenu' || e.key === 'Apps' || (plainEnter && cursorOnRowNumber())) {
       e.preventDefault();
       e.stopPropagation();
       openSelectedCellMenu();
+      return;
+    }
+
+    // Delete (Cmd+Backspace on a Mac keyboard) deletes the selected nodes, after a confirmation.
+    if ((e.key === 'Delete' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) || (e.key === 'Backspace' && e.metaKey)) {
+      e.preventDefault();
+      deletion.requestDelete(selectedTreeRowIds());
+      return;
+    }
+
+    // Ctrl/Cmd+Z: undo (deleting nodes is what can be undone so far).
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.code === 'KeyZ') {
+      e.preventDefault();
+      if (!deletion.undoLastDeletion()) toast.info('Nothing to undo (so far, deleting nodes can be undone).');
+      return;
+    }
+
+    // Alt+X marks the selected nodes complete (or not complete again).
+    if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.code === 'KeyX') {
+      e.preventDefault();
+      completion.toggleDone(selectedTreeRowIds());
+      return;
+    }
+
+    // Alt+T starts / stops time tracking on the row under the cursor.
+    if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.code === 'KeyT') {
+      e.preventDefault();
+      const rowId = cursorPos ? treeRows[cursorPos.row]?.rowId : undefined;
+      if (rowId) timeTracking.toggle(rowId);
       return;
     }
 
@@ -1316,7 +1378,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
         return;
       }
       if (cursorPos && cursorPos.row >= 0) {
-        const col = visibleLeafColumns[cursorPos.col];
+        const col = selectableColumns[cursorPos.col];
         const row = treeRows[cursorPos.row]?.row;
         if (col && row && isCellEditable(col.id, String(row['id'] ?? '')) && isReferenceColumn(col)) {
           e.preventDefault();
@@ -1336,35 +1398,6 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
 
     if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) return;
     e.preventDefault();
-
-    // Delete (Cmd+Backspace on a Mac keyboard) deletes the selected nodes, after a confirmation.
-    if ((e.key === 'Delete' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) || (e.key === 'Backspace' && e.metaKey)) {
-      e.preventDefault();
-      deletion.requestDelete(selectedTreeRowIds());
-      return;
-    }
-
-    // Ctrl/Cmd+Z: undo (deleting nodes is what can be undone so far).
-    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.code === 'KeyZ') {
-      e.preventDefault();
-      if (!deletion.undoLastDeletion()) toast.info('Nothing to undo (so far, deleting nodes can be undone).');
-      return;
-    }
-
-    // Alt+X marks the selected nodes complete (or not complete again).
-    if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.code === 'KeyX') {
-      e.preventDefault();
-      completion.toggleDone(selectedTreeRowIds());
-      return;
-    }
-
-    // Alt+T starts / stops time tracking on the row under the cursor.
-    if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.code === 'KeyT') {
-      e.preventDefault();
-      const rowId = cursorPos ? treeRows[cursorPos.row]?.rowId : undefined;
-      if (rowId) timeTracking.toggle(rowId);
-      return;
-    }
 
     // Alt+→ zooms into the row under the cursor, Alt+← steps out to the parent (like browser Forward / Back).
     if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
@@ -1410,7 +1443,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
 
     // Sheet-style Ctrl/Cmd+← / →: jump to the first / last column; Ctrl+← already in the first column goes to the parent.
     if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && cursorPos) {
-      const targetCol = e.key === 'ArrowLeft' ? 0 : visibleLeafColumns.length - 1;
+      const targetCol = e.key === 'ArrowLeft' ? 0 : selectableColumns.length - 1;
       if (cursorPos.col !== targetCol) {
         const key = cursorToKeyFn({ row: cursorPos.row, col: targetCol });
         if (key) selectKey(key, false);
@@ -1472,9 +1505,9 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
   const restoreEditCursor = useCallback((rowIndex: number, colId: string) => {
     const key = `cell:${rowIndex}:${colId}`;
     setSelectedKeys([key]);
-    const colIdx = visibleLeafColumns.findIndex((c) => c.id === colId);
+    const colIdx = selectableColumns.findIndex((c) => c.id === colId);
     if (colIdx >= 0) setCursorPos({ row: rowIndex, col: colIdx });
-  }, [setSelectedKeys, setCursorPos, visibleLeafColumns]);
+  }, [setSelectedKeys, setCursorPos, selectableColumns]);
 
   const handleCellWriteError = useCallback((rowId: string, err: unknown) => {
     if (isRowDeletedError(err)) {
@@ -2183,7 +2216,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
       rowIds.forEach((rowId) => next.delete(rowId));
       return next;
     }),
-    visibleLeafColumns,
+    visibleLeafColumns: selectableColumns,
     cursorPos,
     setCursorPos,
     setSelectedKeys,
@@ -2379,11 +2412,16 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
                   {showRowNumbers && rowIndex === 0 && (
                     <th
                       key={ROW_NUM_COL_ID}
+                      data-key={ROW_NUM_HEADER_KEY}
                       rowSpan={headerRows.length > 1 ? headerRows.length : undefined}
-                      className="sticky-col row-num-th"
+                      className={['sticky-col row-num-th', selectedSet.has(ROW_NUM_HEADER_KEY) ? 'header-selected' : ''].filter(Boolean).join(' ')}
                       style={{ top: headerRowTops[0] ?? 0, left: 0, width: rowNumColWidth, minWidth: rowNumColWidth }}
-                      title="Row number — click to hide"
-                      onClick={() => setShowRowNumbers(false)}
+                      title="Row numbers (right-click to hide)"
+                      onClick={(e) => selectKey(ROW_NUM_HEADER_KEY, e.metaKey || e.ctrlKey, e.shiftKey)}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        setRowNumberHeaderMenu({ top: e.clientY + window.scrollY, left: e.clientX + window.scrollX });
+                      }}
                     >
                       #
                     </th>
@@ -2651,16 +2689,19 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
                     {showRowNumbers && (
                       <td
                         key={ROW_NUM_COL_ID}
+                        data-key={`cell:${rowIndex}:${ROW_NUM_COL_ID}`}
                         className={[
                           'sticky-col row-num-td',
                           selectedRows.has(String(rowIndex)) || cursorPos?.row === rowIndex ? 'row-highlight' : '',
+                          selectedSet.has(`cell:${rowIndex}:${ROW_NUM_COL_ID}`) ? 'cell-selected' : '',
                         ].filter(Boolean).join(' ')}
                         style={{ left: 0 }}
-                        title="Click to select row"
-                        onClick={() => {
-                          const rowKeys = visibleLeafColumns.map((col) => `cell:${rowIndex}:${col.id}`);
-                          setSelectedKeys(rowKeys);
-                          wrapperRef.current?.focus({ preventScroll: true });
+                        title="Select the whole row (right-click: node menu)"
+                        onClick={(e) => selectKey(`cell:${rowIndex}:${ROW_NUM_COL_ID}`, e.metaKey || e.ctrlKey, e.shiftKey)}
+                        onContextMenu={(e) => {
+                          e.preventDefault();
+                          selectKey(`cell:${rowIndex}:${ROW_NUM_COL_ID}`, false);
+                          openRowMenuAt(rowId, { bottom: e.clientY, left: e.clientX, top: e.clientY });
                         }}
                       >
                         {rowIndex + 1}
@@ -2882,7 +2923,12 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
                 onDoubleClick={openAddNodeDialog}
               >
                 {showRowNumbers && (
-                  <td className="add-row-td sticky-col row-num-td" style={{ left: 0 }} aria-hidden="true" />
+                  <td
+                    className="add-row-td sticky-col row-num-td"
+                    data-key={`add-row:${ROW_NUM_COL_ID}`}
+                    style={{ left: 0 }}
+                    onClick={(e) => selectKey(`add-row:${ROW_NUM_COL_ID}`, e.metaKey || e.ctrlKey)}
+                  />
                 )}
                 {visibleLeafColumns.map((col, colIdx) => {
                   const addRowKey = `add-row:${col.id}`;
@@ -2996,6 +3042,13 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
           onShowProperties={() => { menuActionTakesFocusRef.current = true; setPropertiesRowId(cellMenu.targets[0].rowId); }}
           onClose={closeCellMenu}
         />
+      )}
+      {rowNumberHeaderMenu && (
+        <AnchoredMenu anchor={rowNumberHeaderMenu} className="row-object-menu">
+          <button type="button" onClick={() => { setRowNumberHeaderMenu(null); setShowRowNumbers(false); }}>
+            Hide row numbers
+          </button>
+        </AnchoredMenu>
       )}
       {rowMenu && (
         <AnchoredMenu anchor={rowMenu.anchor} className="row-object-menu">

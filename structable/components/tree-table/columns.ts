@@ -21,6 +21,9 @@ export const ADD_COL_HEADER_KEY = `header:${ADD_COL_VIRTUAL_ID}:0`;
 export const ADD_COL_VIRTUAL_COLUMN = { id: ADD_COL_VIRTUAL_ID, label: '+' };
 
 export const ROW_NUM_COL_ID = '__row_num__';
+/** '#' as a column for selection/navigation; its cell stands for the whole row. */
+export const ROW_NUM_COLUMN: Column = { id: ROW_NUM_COL_ID, label: '#', readOnly: true };
+export const ROW_NUM_HEADER_KEY = `header:${ROW_NUM_COL_ID}:0`;
 export const ROW_NUM_COL_MIN_WIDTH = 40;
 
 export const CLASSES_COL_ID = 'classes';
