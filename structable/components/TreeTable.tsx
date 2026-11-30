@@ -1185,6 +1185,41 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
     ];
   };
 
+  /** Last Ctrl+A: which node's children it selected, so pressing it again widens to that node's whole subtree. */
+  const lastSelectAllRef = useRef<{ scopePath: string; level: 'children' | 'subtree'; signature: string } | null>(null);
+
+  /** Select whole rows (every visible cell) of the displayed rows whose path is accepted. */
+  const selectTreeRows = (accept: (treeRow: TreeRow) => boolean): string => {
+    const keys = treeRowsRef.current.flatMap((treeRow, rowIndex) =>
+      (accept(treeRow) ? visibleLeafColumns.map((col) => `cell:${rowIndex}:${col.id}`) : []));
+    setSelectedKeys(keys);
+    return keys.join('|');
+  };
+
+  /**
+   * Ctrl+A: the children of the node under the cursor (expanding it), or of its parent when it has none;
+   * pressing it again widens to that node's whole subtree. The scope '' is the view root.
+   */
+  const selectAllChildren = () => {
+    const treeRow = cursorPos && cursorPos.row >= 0 ? treeRows[cursorPos.row] : undefined;
+    const parentPathOf = (pathKey: string) => pathKey.slice(0, Math.max(0, pathKey.lastIndexOf('/')));
+    const scopePath = treeRow?.hasChildren ? treeRow.pathKey : treeRow ? parentPathOf(treeRow.pathKey) : '';
+    const inScope = (pathKey: string) => scopePath === '' || pathKey.startsWith(`${scopePath}/`);
+    const last = lastSelectAllRef.current;
+    const widen = last?.scopePath === scopePath && last.level === 'children' && last.signature === selectedKeys.join('|');
+    const depth = scopePath === '' ? 0 : scopePath.split('/').length;
+    const select = () => {
+      const signature = selectTreeRows((row) => inScope(row.pathKey) && (widen || row.depth === depth));
+      lastSelectAllRef.current = { scopePath, level: widen ? 'subtree' : 'children', signature };
+    };
+    if (treeRow?.hasChildren && !treeRow.isExpanded) {
+      setCollapsedRowIds((prev) => { const next = new Set(prev); next.delete(treeRow.rowId); return next; });
+      setTimeout(select, 0); // after the children are displayed
+      return;
+    }
+    select();
+  };
+
   /** Move the cursor (same column) to the displayed parent of its row; false at the top of the view. */
   const moveCursorToParent = (): boolean => {
     if (!cursorPos || cursorPos.row < 0 || cursorPos.row >= treeRows.length) return false;
@@ -1201,6 +1236,12 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
 
   const handleTableKeyDown = (e: React.KeyboardEvent) => {
     if (editingCell) return; // let the input handle keys
+
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.code === 'KeyA') {
+      e.preventDefault(); // not the browser's select-all-text
+      selectAllChildren();
+      return;
+    }
 
     if (e.key === 'ContextMenu' || e.key === 'Apps') {
       e.preventDefault();
