@@ -2092,10 +2092,6 @@ impl DataStore for PgStore {
         if rows.is_empty() {
             return Ok(0);
         }
-        if table_id == "tables" {
-            // The tables registry is read from `tables`, not a `t_tables` row table (see list_data_rows).
-            return self.reconcile_tables_registry(rows).await;
-        }
         self.ensure_user_table(table_id).await?;
         let tname = user_table_ident(table_id);
 
@@ -2171,6 +2167,10 @@ impl DataStore for PgStore {
     async fn reconcile_rows_batch(&self, table_id: &str, rows: &[serde_json::Value]) -> Result<usize> {
         if rows.is_empty() {
             return Ok(0);
+        }
+        if table_id == "tables" {
+            // The tables registry is read from `tables`, not a `t_tables` row table (see list_data_rows).
+            return self.reconcile_tables_registry(rows).await;
         }
         self.ensure_user_table(table_id).await?;
         let tname = user_table_ident(table_id);
