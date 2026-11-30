@@ -892,7 +892,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
 
   const selectKey = useCallback((key: string, multi: boolean, shift?: boolean) => {
     selectKeyHook(key, multi, shift);
-    wrapperRef.current?.focus();
+    wrapperRef.current?.focus({ preventScroll: true });
   }, [selectKeyHook]);
 
   const compiledExprs = useMemo(() => {
@@ -1138,9 +1138,9 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
       const cell = focusKey
         ? wrapperRef.current?.querySelector<HTMLElement>(`[data-key="${CSS.escape(focusKey)}"]`)
         : null;
-      cell?.focus();
+      cell?.focus({ preventScroll: true });
       // Not every cell is focusable (e.g. the add-row line): keep the keyboard in the grid anyway.
-      if (!cell || document.activeElement !== cell) wrapperRef.current?.focus();
+      if (!cell || document.activeElement !== cell) wrapperRef.current?.focus({ preventScroll: true });
     }, 0);
   };
 
@@ -1457,22 +1457,28 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
     }
   }, [editingCell, restoreEditCursor]);
 
+  /** Cell the view last scrolled to: re-selecting the same cell (e.g. after an edit) must not move the scroll. */
+  const lastScrolledKeyRef = useRef<string | null>(null);
+
   useEffect(() => {
     if (!cursorPos) return;
     const key = cursorToKeyFn(cursorPos);
     if (!key) return;
     const el = wrapperRef.current?.querySelector(`[data-key="${CSS.escape(key)}"]`);
-    el?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    const cursorMoved = key !== lastScrolledKeyRef.current;
+    lastScrolledKeyRef.current = key;
+    if (cursorMoved) el?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     // Compensate for sticky headers/columns that scrollIntoView doesn't know about.
     const wrap = wrapperRef.current;
-    if (el && wrap) {
+    if (el && wrap && cursorMoved) {
       const elRect = el.getBoundingClientRect();
 
       // Vertical: header rows are sticky with measured row offsets, so take the
       // max bottom across all th cells after layout.
       const allThs = Array.from(wrap.querySelectorAll('thead th'));
       const headerBottom = allThs.reduce((max, th) => Math.max(max, th.getBoundingClientRect().bottom), 0);
-      if (elRect.top < headerBottom) {
+      // A header cell is itself sticky: it never hides under the header.
+      if (!el.closest('thead') && elRect.top < headerBottom) {
         wrap.scrollTop -= headerBottom - elRect.top;
       }
 
@@ -1480,7 +1486,8 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
       // right edge in any row (use the first tbody row's sticky cells for a stable measurement).
       const frozenCells = Array.from(wrap.querySelectorAll('tbody tr:first-child td.sticky-col'));
       const frozenRight = frozenCells.reduce((max, td) => Math.max(max, td.getBoundingClientRect().right), 0);
-      if (frozenRight > 0 && elRect.left < frozenRight) {
+      // A cell in a frozen column is itself sticky: it never hides behind the frozen columns.
+      if (!el.closest('.sticky-col') && frozenRight > 0 && elRect.left < frozenRight) {
         wrap.scrollLeft -= frozenRight - elRect.left;
       }
     }
@@ -1582,7 +1589,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
 
   const closeGlobalSearch = useCallback(() => {
     setIsGlobalSearchOpen(false);
-    wrapperRef.current?.focus();
+    wrapperRef.current?.focus({ preventScroll: true });
   }, []);
 
   const selectSearchCell = useCallback((rowIndex: number, columnId: string | null) => {
@@ -1828,7 +1835,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
       if (e.key !== 'Escape') return;
       e.stopPropagation();
       setRowMenu(null);
-      wrapperRef.current?.focus();
+      wrapperRef.current?.focus({ preventScroll: true });
     };
     window.addEventListener('pointerdown', onDown);
     window.addEventListener('keydown', onKeyDown, true);
@@ -2054,7 +2061,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
     setAddRowRelation(null);
     setAddRowChoosesParent(false);
     setShowAddRowDialog(false);
-    wrapperRef.current?.focus();
+    wrapperRef.current?.focus({ preventScroll: true });
   }, [addRowRelation, insertRow, rows, zoomRowId]);
 
   const outliner = useOutliner({
@@ -2077,7 +2084,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
     setEditingCell,
     readEditorText: () => cellEditorRef.current?.textContent ?? null,
     commitEdit,
-    focusGrid: () => wrapperRef.current?.focus(),
+    focusGrid: () => wrapperRef.current?.focus({ preventScroll: true }),
     isCellEditable,
     selectedTreeRowIds,
     insertRow,
@@ -2527,7 +2534,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
                         onClick={() => {
                           const rowKeys = visibleLeafColumns.map((col) => `cell:${rowIndex}:${col.id}`);
                           setSelectedKeys(rowKeys);
-                          wrapperRef.current?.focus();
+                          wrapperRef.current?.focus({ preventScroll: true });
                         }}
                       >
                         {rowIndex + 1}
@@ -2691,8 +2698,8 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
                                 onBlur={commitEdit}
                                 onKeyDown={(e) => {
                                   if (outliner.handleEditorKey(e)) return;
-                                  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); commitEdit(); wrapperRef.current?.focus(); }
-                                  if (e.key === 'Escape') { e.preventDefault(); cancelEdit(); wrapperRef.current?.focus(); }
+                                  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); commitEdit(); wrapperRef.current?.focus({ preventScroll: true }); }
+                                  if (e.key === 'Escape') { e.preventDefault(); cancelEdit(); wrapperRef.current?.focus({ preventScroll: true }); }
                                 }}
                               />
                             ) : isFileColumn(col) ? (
@@ -3010,7 +3017,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
       {moveRowState && (() => {
         const { rowId, allRows } = moveRowState;
         const excluded = allRows ? new Set([rowId, ...descendantIds(allRows, rowId)]) : new Set<string>();
-        const close = () => { setMoveRowState(null); wrapperRef.current?.focus(); };
+        const close = () => { setMoveRowState(null); wrapperRef.current?.focus({ preventScroll: true }); };
         return (
           <ItemPicker
             single
@@ -3031,7 +3038,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
         if (!col || !isReferenceColumn(col)) return null;
         const row = rows.find((candidate) => String(candidate['id'] ?? '') === referenceEditor.rowId);
         const multiple = isMultiReferenceColumn(col);
-        const close = () => { setReferenceEditor(null); wrapperRef.current?.focus(); };
+        const close = () => { setReferenceEditor(null); wrapperRef.current?.focus({ preventScroll: true }); };
         return (
           <ItemPicker
             single={!multiple}
