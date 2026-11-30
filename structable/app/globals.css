@@ -2052,6 +2052,12 @@ tr.row-drop-after > td.tree-control-td::before {
   color: var(--app-fg);
 }
 
+/* The grid container holds keyboard focus and the cursor is drawn by the selection styling: a cell that got
+   focus (e.g. from a click) must not keep its own focus outline once the cursor moves on. */
+.tree-table-wrap td[tabindex]:focus {
+  outline: none;
+}
+
 /* Completed nodes: muted, and the node's title crossed out. */
 tr.row-done > td {
   color: var(--text-subtle);

@@ -1221,16 +1221,17 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
     setDraftText('');
   };
 
+  /**
+   * Give the keyboard back to the table, with the cursor on `key` (default: where it is). Focus goes to the grid
+   * container, never to a cell: the cursor is shown by the selection styling, so no cell keeps a stale focus
+   * outline when the cursor moves on.
+   */
   const focusTableCell = (key?: string | null) => {
     window.setTimeout(() => {
-      const fallbackKey = cursorPos ? cursorToKeyFn(cursorPos) : null;
-      const focusKey = key ?? fallbackKey;
-      const cell = focusKey
-        ? wrapperRef.current?.querySelector<HTMLElement>(`[data-key="${CSS.escape(focusKey)}"]`)
-        : null;
-      cell?.focus({ preventScroll: true });
-      // Not every cell is focusable (e.g. the add-row line): keep the keyboard in the grid anyway.
-      if (!cell || document.activeElement !== cell) wrapperRef.current?.focus({ preventScroll: true });
+      const cursorKey = cursorPos ? cursorToKeyFn(cursorPos) : null;
+      const exists = key && wrapperRef.current?.querySelector(`[data-key="${CSS.escape(key)}"]`);
+      if (key && key !== cursorKey && exists) selectKey(key, false);
+      else wrapperRef.current?.focus({ preventScroll: true });
     }, 0);
   };
 
