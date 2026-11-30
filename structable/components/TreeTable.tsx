@@ -5,7 +5,7 @@ import { toast } from 'sonner';
 import { nanoid } from 'nanoid';
 import { ChevronDown, ChevronRight, CircleDot } from 'lucide-react';
 import { getSyncClient, isRowDeletedError, SyncClient } from '../services/syncClient';
-import { MANUAL_ORDER_SORT, planChildMove, planSiblingMove, POSITION_FIELD, sortByPosition, type MoveDelta } from '../services/rowOrder';
+import { MANUAL_ORDER_SORT, planChildPlace, planSiblingPlace, POSITION_FIELD, sortByPosition, type MoveDelta } from '../services/rowOrder';
 import { useColumnPrefs } from '../hooks/useColumnPrefs';
 import { localStore } from '../services/localStore';
 import { useTableSelection } from '../hooks/useTableSelection';
@@ -80,11 +80,14 @@ import {
   isNumericColumn,
   isNumericCell,
 } from './tree-table/columns';
-import { childRelation, ROOT_RELATION, SHORTCUT_HINTS, type RowRelation } from './tree-table/outliner';
+import { childRelation, ROOT_RELATION, SHORTCUT_HINTS, siblingTreeRows, type RowRelation } from './tree-table/outliner';
 import { useOutliner } from './tree-table/useOutliner';
 import { useNodeZoom } from './tree-table/useNodeZoom';
 import NodeBreadcrumb from './tree-table/NodeBreadcrumb';
 import AddNodeButton from './tree-table/AddNodeButton';
+import RowBulletButton from './tree-table/RowBulletButton';
+import { useRowReorderDrag } from './tree-table/useRowReorderDrag';
+import { DndContext, DragOverlay } from '@dnd-kit/core';
 import OutlinerToolbar from './tree-table/OutlinerToolbar';
 import FileCell from './FileCell';
 import { actionsForClass, type ObjectAction } from '../services/objectActions';
@@ -1619,12 +1622,16 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
     onRowClick?.(target.rowId);
   }, [onRowClick, tableId]);
 
-  /** Move a row one step up/down among its siblings (manual order). */
-  const moveRowBy = useCallback((rowId: string, delta: MoveDelta) => {
+  /**
+   * Place the displayed row `pathKey` at index `to` among its siblings (manual order; `to` counts the final order).
+   * Shared by Alt+↑/↓, the row menu, the touch toolbar and drag-and-drop.
+   */
+  const moveRowTo = useCallback((pathKey: string, to: number) => {
     if (!api) return;
-    const treeRow = treeRows.find((candidate) => candidate.rowId === rowId);
+    const treeRow = treeRows.find((candidate) => candidate.pathKey === pathKey);
     if (!treeRow) return;
-    const siblings = treeRows.filter((candidate) => candidate.parentId === treeRow.parentId && candidate.depth === treeRow.depth);
+    const { rowId } = treeRow;
+    const siblings = siblingTreeRows(treeRows, treeRow);
     const keepCursorOn = (id: string) => setTimeout(() => {
       const index = treeRowsRef.current.findIndex((candidate) => candidate.rowId === id);
       const colId = cursorPos ? allColumnsForSelection[cursorPos.col]?.id : undefined;
@@ -1635,7 +1642,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
       // The parent may be the zoomed node, which is loaded but not displayed.
       const parentId = treeRow.parentId;
       const parentRow = rows.find((candidate) => String(candidate['id'] ?? '') === parentId);
-      const childIds = planChildMove(relationshipIds(parentRow, PARENT_CHILD_FIELD_ID), siblings.map((s) => s.rowId), rowId, delta);
+      const childIds = planChildPlace(relationshipIds(parentRow, PARENT_CHILD_FIELD_ID), siblings.map((s) => s.rowId), rowId, to);
       if (!parentRow || !childIds) return;
       setRows((prev) => prev.map((row) => String(row['id'] ?? '') === parentId ? { ...row, [PARENT_CHILD_FIELD_ID]: childIds } : row));
       recordChange('Reorder row');
@@ -1646,7 +1653,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
     }
 
     // Top level: what is displayed becomes the manual order (also when another sort was active).
-    const changes = planSiblingMove(siblings.map((s) => s.row), rowId, delta, !isManualOrder);
+    const changes = planSiblingPlace(siblings.map((s) => s.row), rowId, to, !isManualOrder);
     if (changes.size === 0) return;
     setRows((prev) => sortByPosition(prev.map((row) => {
       const key = changes.get(String(row['id'] ?? ''));
@@ -1664,6 +1671,17 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
     }
     keepCursorOn(rowId);
   }, [api, rows, treeRows, isManualOrder, tableId, recordChange, cursorPos, allColumnsForSelection, selectKey, handleCellWriteError]);
+
+  const rowDrag = useRowReorderDrag(treeRows, moveRowTo);
+
+  /** Move a row one step up/down among its siblings (the occurrence under the cursor when the row shows twice). */
+  const moveRowBy = useCallback((rowId: string, delta: MoveDelta) => {
+    const cursorRow = cursorPos ? treeRows[cursorPos.row] : undefined;
+    const treeRow = cursorRow?.rowId === rowId ? cursorRow : treeRows.find((candidate) => candidate.rowId === rowId);
+    if (!treeRow) return;
+    const index = siblingTreeRows(treeRows, treeRow).indexOf(treeRow);
+    moveRowTo(treeRow.pathKey, index + delta);
+  }, [cursorPos, moveRowTo, treeRows]);
 
   const openMoveRow = useCallback((rowId: string, anchor: { top: number; left: number }) => {
     if (!api) return;
@@ -2124,6 +2142,13 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
             : <div className="table-empty-state">No rows yet. Use the column menu to add a column.</div>
       ) : (
       <>
+      <DndContext
+        sensors={rowDrag.sensors}
+        autoScroll={{ threshold: { x: 0, y: 0.15 } }}
+        onDragStart={rowDrag.onDragStart}
+        onDragEnd={rowDrag.onDragEnd}
+        onDragCancel={rowDrag.onDragCancel}
+      >
       <div className="tree-table-container" style={cellMaxHeightStyle(maxCellLines)}>
         {loading && (
           <div className="table-loading-overlay">
@@ -2421,8 +2446,11 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
                     className={[
                       treeRow.depth > 0 ? 'tree-child-row' : '',
                       deletingRows.has(rowId) ? 'row-deleting' : '',
+                      rowDrag.activeRow?.pathKey === treeRow.pathKey ? 'row-dragging' : '',
+                      rowDrag.dropIndicator?.pathKey === treeRow.pathKey ? `row-drop-${rowDrag.dropIndicator.edge}` : '',
                     ].filter(Boolean).join(' ') || undefined}
                     data-tree-depth={treeRow.depth}
+                    data-path-key={treeRow.pathKey}
                     style={onRowClick ? { cursor: 'pointer' } : undefined}
                   >
                     {showRowNumbers && (
@@ -2536,11 +2564,9 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
                               ) : anyRowHasChildren && (
                                 <span className="tree-expand-spacer" />
                               )}
-                              <button
-                                type="button"
-                                className="row-object-button"
-                                aria-label={`Row actions for ${rowTitle(row)}`}
-                                title="Row actions"
+                              <RowBulletButton
+                                pathKey={treeRow.pathKey}
+                                label={`Row actions for ${rowTitle(row)}`}
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   const rect = e.currentTarget.getBoundingClientRect();
@@ -2555,7 +2581,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
                                 }}
                               >
                                 <CircleDot size={13} />
-                              </button>
+                              </RowBulletButton>
                             </span>
                           )}
                           <span className={isTreeControlCell ? 'tree-cell-content' : undefined}>
@@ -2706,6 +2732,10 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
           </table>
         </div>
       </div>
+      <DragOverlay dropAnimation={null}>
+        {rowDrag.activeRow && <div className="row-drag-chip">{rowTitle(rowDrag.activeRow.row)}</div>}
+      </DragOverlay>
+      </DndContext>
       <TableFooter
         total={total}
         page={page}

@@ -32,15 +32,14 @@ export function positionBetween(before: string | null, after: string | null): st
 const compareKeys = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
 /**
- * New positions after moving `id` one step among `siblings` (in display order).
+ * New positions after placing `id` at index `to` among `siblings` (in display order; `to` counts the final order).
  * Only the moved row changes when its neighbours are already ordered; otherwise (first manual move,
  * or `adoptDisplayOrder`) every sibling gets a key so the displayed order becomes the manual order.
  * Empty map = nothing to move.
  */
-export function planSiblingMove(siblings: DataRow[], id: string, delta: MoveDelta, adoptDisplayOrder = false): Map<string, string> {
+export function planSiblingPlace(siblings: DataRow[], id: string, to: number, adoptDisplayOrder = false): Map<string, string> {
   const from = siblings.findIndex((row) => rowId(row) === id);
-  const to = from + delta;
-  if (from < 0 || to < 0 || to >= siblings.length) return new Map();
+  if (from < 0 || to < 0 || to >= siblings.length || to === from) return new Map();
   const reordered = [...siblings];
   const [moved] = reordered.splice(from, 1);
   reordered.splice(to, 0, moved);
@@ -60,14 +59,30 @@ export function planSiblingMove(siblings: DataRow[], id: string, delta: MoveDelt
   return changes;
 }
 
-/** `childIds` with `id` moved past its neighbour among `visibleSiblingIds` (hidden ids keep their slots). */
-export function planChildMove(childIds: string[], visibleSiblingIds: string[], id: string, delta: MoveDelta): string[] | null {
-  const neighbourId = visibleSiblingIds[visibleSiblingIds.indexOf(id) + delta];
-  if (!neighbourId || !childIds.includes(id)) return null;
+/** `planSiblingPlace` one step up (-1) or down (+1). */
+export function planSiblingMove(siblings: DataRow[], id: string, delta: MoveDelta, adoptDisplayOrder = false): Map<string, string> {
+  const from = siblings.findIndex((row) => rowId(row) === id);
+  return from < 0 ? new Map() : planSiblingPlace(siblings, id, from + delta, adoptDisplayOrder);
+}
+
+/**
+ * `childIds` with `id` placed at index `to` of the visible siblings' final order (hidden ids keep their slots).
+ * Null = nothing to move.
+ */
+export function planChildPlace(childIds: string[], visibleSiblingIds: string[], id: string, to: number): string[] | null {
+  const from = visibleSiblingIds.indexOf(id);
+  const others = visibleSiblingIds.filter((siblingId) => siblingId !== id);
+  if (from < 0 || to === from || to < 0 || to > others.length || !childIds.includes(id) || others.length === 0) return null;
   const next = childIds.filter((childId) => childId !== id);
-  const neighbourIndex = next.indexOf(neighbourId);
-  next.splice(delta < 0 ? neighbourIndex : neighbourIndex + 1, 0, id);
+  const insertAt = to < others.length ? next.indexOf(others[to]) : next.indexOf(others[others.length - 1]) + 1;
+  next.splice(insertAt, 0, id);
   return next;
+}
+
+/** `planChildPlace` one step up (-1) or down (+1). */
+export function planChildMove(childIds: string[], visibleSiblingIds: string[], id: string, delta: MoveDelta): string[] | null {
+  const from = visibleSiblingIds.indexOf(id);
+  return from < 0 ? null : planChildPlace(childIds, visibleSiblingIds, id, from + delta);
 }
 
 /** Rows in manual order: positioned rows by key, then the rest in their current (creation) order. */

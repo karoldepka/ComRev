@@ -1861,6 +1861,48 @@ body:has(.chat-panel) .copilotKitButton {
   }
 }
 
+/* Drag a row's bullet to reorder it among its siblings. */
+.row-object-button {
+  -webkit-touch-callout: none; /* long-press starts a drag, not the iOS callout */
+  user-select: none;
+  touch-action: manipulation;
+}
+
+.row-object-button:not(:disabled) {
+  cursor: grab;
+}
+
+.row-object-button.is-dragging {
+  cursor: grabbing;
+}
+
+tr.row-dragging > td {
+  opacity: 0.45;
+}
+
+tr.row-drop-before > td {
+  box-shadow: inset 0 2px 0 var(--color-primary);
+}
+
+tr.row-drop-after > td {
+  box-shadow: inset 0 -2px 0 var(--color-primary);
+}
+
+.row-drag-chip {
+  display: inline-block;
+  max-width: 20em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 4px 10px;
+  border-radius: 5px;
+  background: var(--surface-raised);
+  border: 1px solid var(--color-primary);
+  box-shadow: var(--shadow-popover);
+  color: var(--app-fg);
+  cursor: grabbing;
+}
+
 /* Zoomed view: virtual root (Home = whole table) › ancestors › current node. Scrolls sideways on narrow screens. */
 .node-breadcrumb {
   display: flex;

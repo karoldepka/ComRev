@@ -94,6 +94,17 @@ function previousSiblingIndex(treeRows: TreeRow[], index: number): number {
   return -1;
 }
 
+const parentPathOf = (pathKey: string): string => {
+  const slash = pathKey.lastIndexOf('/');
+  return slash < 0 ? '' : pathKey.slice(0, slash);
+};
+
+/** `treeRow` and its displayed siblings (same parent occurrence: a node can show under several parents), in display order. */
+export function siblingTreeRows(treeRows: TreeRow[], treeRow: TreeRow): TreeRow[] {
+  const parentPath = parentPathOf(treeRow.pathKey);
+  return treeRows.filter((candidate) => candidate.depth === treeRow.depth && parentPathOf(candidate.pathKey) === parentPath);
+}
+
 /** Index of the row's next sibling in display order, or -1. */
 function nextSiblingIndex(treeRows: TreeRow[], index: number): number {
   const { depth, parentId } = treeRows[index];
