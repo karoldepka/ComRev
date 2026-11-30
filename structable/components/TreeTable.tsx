@@ -1477,8 +1477,13 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
     const { rowIndex, rowId, colId, value } = editingCell;
     const committed = cellEditorRef.current?.textContent ?? value;
     setEditingCell(null);
+    // Nothing typed: leave the cell as it was (no local change, nothing queued or sent).
+    if (committed === value) {
+      restoreEditCursor(rowIndex, colId);
+      return;
+    }
     saveCellValue(rowIndex, rowId, colId, committed);
-  }, [editingCell, saveCellValue]);
+  }, [editingCell, saveCellValue, restoreEditCursor]);
 
   const cancelEdit = useCallback(() => {
     if (!editingCell) return;
