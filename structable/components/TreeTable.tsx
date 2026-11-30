@@ -494,6 +494,8 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
     setLoading(true);
     setFetchError(null);
     if (zoomRowId) {
+      // Breadcrumb and already-loaded children show at once; the full subtree (every page) replaces them.
+      setZoomPath(subtreeView(rows, zoomRowId)?.path ?? []);
       loadZoomedSubtree(zoomRowId, aborter.signal);
       return () => aborter.abort();
     }
@@ -2144,7 +2146,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
           onClose={closeGlobalSearch}
         />
       )}
-      {zoomRowId && zoomPath.length > 0 && (
+      {zoomRowId && (
         <NodeBreadcrumb path={zoomPath} onNavigate={(rowId) => (rowId === null || rowId !== zoomRowId) && zoomTo(rowId)} />
       )}
       {rows.length === 0 && columns.length === 0 ? (

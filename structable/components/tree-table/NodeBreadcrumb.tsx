@@ -11,7 +11,10 @@ type Props = {
   onNavigate: (rowId: string | null) => void;
 };
 
-/** Where the zoomed view sits: virtual root (whole table) › ancestors › current node. Every crumb but the last zooms out to it. */
+/**
+ * Where the zoomed view sits: virtual root (whole table) › ancestors › current node. Every crumb but the last
+ * zooms out to it. An empty path means the zoomed node is still loading.
+ */
 export default function NodeBreadcrumb({ path, onNavigate }: Props) {
   const current = path[path.length - 1];
   return (
@@ -25,6 +28,12 @@ export default function NodeBreadcrumb({ path, onNavigate }: Props) {
       >
         <Home size={16} />
       </button>
+      {path.length === 0 && (
+        <span className="node-breadcrumb-step">
+          <ChevronRight size={14} aria-hidden className="node-breadcrumb-separator" />
+          <span className="node-breadcrumb-current node-breadcrumb-loading" aria-current="page">Loading…</span>
+        </span>
+      )}
       {path.map((row) => {
         const id = String(row['id'] ?? '');
         const isCurrent = row === current;

@@ -1941,7 +1941,7 @@ tr.row-drop-after > td {
   align-items: center;
   gap: 2px;
   overflow-x: auto;
-  padding: 4px 8px;
+  padding: 6px 8px;
   border-bottom: 1px solid var(--border);
   background: var(--surface-soft);
   white-space: nowrap;
@@ -1977,10 +1977,20 @@ tr.row-drop-after > td {
   color: var(--color-secondary);
 }
 
+/* The zoomed node reads as the page title. */
 .node-breadcrumb-current {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 28em;
   padding: 2px 6px;
+  font-size: 1rem;
   font-weight: 600;
   color: var(--app-fg);
+}
+
+.node-breadcrumb-loading {
+  font-weight: 400;
+  color: var(--text-subtle);
 }
 
 /* Always-visible "add node" button (bottom-right; lifted above the outliner toolbar on touch screens). */
