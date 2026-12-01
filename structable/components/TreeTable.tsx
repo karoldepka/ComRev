@@ -2035,12 +2035,13 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, onOpe
   const openMoveRows = useCallback((rowIds: string[], anchor: { top: number; left: number }) => {
     if (!api || rowIds.length === 0) return;
     setMoveRowState({ rowIds, anchor, allRows: null });
+    // Targets may be on other pages: the whole table (cached when offline), else the rows loaded here.
     fetchAllRows(api, tableId)
-      .then((allRows) => setMoveRowState((prev) => (prev?.rowIds === rowIds ? { ...prev, allRows } : prev)))
       .catch((err: unknown) => {
-        toast.error(`Failed to load rows for move: ${errMsg(err)}`);
-        setMoveRowState(null);
-      });
+        logger.warn({ err }, 'move into: could not load the whole table; offering the loaded rows');
+        return rowsRef.current;
+      })
+      .then((allRows) => setMoveRowState((prev) => (prev?.rowIds === rowIds ? { ...prev, allRows } : prev)));
   }, [api, tableId]);
 
   /** Make each of `rowIds` (in order) a child of `newParentId` (null = top level) and of nothing else. */

@@ -13,6 +13,7 @@ import { share, takeUntil } from 'rxjs/operators';
 import logger from '../utils/logger';
 import { HAS_BACKEND, REST_BASE } from './apiBase';
 import { readThrough } from './offlineReads';
+import { overlayColumns, overlayFlags, overlayHiddenColumns, overlayHiddenRows, overlayRemarks, overlayRows } from './queuedOverlay';
 
 // ── Proto-aligned event types (mirrors structable.proto ServerEvent) ──────────
 
@@ -264,22 +265,33 @@ export class SyncClient {
 
   // Keyed by the matching REST path, so these share offline copies with tableApi.
 
-  async fetchFlags():         Promise<import('../types/table').ApiFlag[]>         { return readThrough('/flags', async () => JSON.parse(await this.inner.fetch_flags())); }
-  async fetchRemarks():       Promise<import('../types/table').ApiRemark[]>       { return readThrough('/remarks', async () => JSON.parse(await this.inner.fetch_remarks())); }
-  async fetchHiddenRows():    Promise<import('../types/table').ApiHiddenRow[]>    { return readThrough('/hidden-rows', async () => JSON.parse(await this.inner.fetch_hidden_rows())); }
-  async fetchHiddenColumns(): Promise<import('../types/table').ApiHiddenColumn[]> { return readThrough('/hidden-columns', async () => JSON.parse(await this.inner.fetch_hidden_columns())); }
+  // Every read shows this device's queued changes on top (see queuedOverlay.ts): nothing seems lost after a reload.
+  async fetchFlags(): Promise<import('../types/table').ApiFlag[]> {
+    return overlayFlags(await readThrough('/flags', async () => JSON.parse(await this.inner.fetch_flags())), this.getQueueSummary());
+  }
+  async fetchRemarks(): Promise<import('../types/table').ApiRemark[]> {
+    return overlayRemarks(await readThrough('/remarks', async () => JSON.parse(await this.inner.fetch_remarks())), this.getQueueSummary());
+  }
+  async fetchHiddenRows(): Promise<import('../types/table').ApiHiddenRow[]> {
+    return overlayHiddenRows(await readThrough('/hidden-rows', async () => JSON.parse(await this.inner.fetch_hidden_rows())), this.getQueueSummary());
+  }
+  async fetchHiddenColumns(): Promise<import('../types/table').ApiHiddenColumn[]> {
+    return overlayHiddenColumns(await readThrough('/hidden-columns', async () => JSON.parse(await this.inner.fetch_hidden_columns())), this.getQueueSummary());
+  }
   async fetchCustomColumns(tableId = 'gh_repos'): Promise<import('../types/table').ApiCustomColumn[]> {
-    return readThrough(`/tables/${encodeURIComponent(tableId)}/custom-columns`, async () => JSON.parse(await this.inner.fetch_custom_columns(tableId)));
+    const columns = await readThrough(`/tables/${encodeURIComponent(tableId)}/custom-columns`, async () => JSON.parse(await this.inner.fetch_custom_columns(tableId)));
+    return overlayColumns(columns, tableId, this.getQueueSummary());
   }
 
   async fetchDataRows(tableId: string, params: URLSearchParams, _signal?: AbortSignal): Promise<import('../types/table').PagedResponse> {
     const NUM_PARAMS = new Set(['page', 'per_page']);
     const obj: Record<string, string | number> = {};
     params.forEach((v, k) => { obj[k] = NUM_PARAMS.has(k) ? Number(v) : v; });
-    return readThrough(
+    const page = await readThrough(
       `/tables/${encodeURIComponent(tableId)}/data-rows?${params}`,
       async () => JSON.parse(await this.inner.fetch_data_rows(tableId, JSON.stringify(obj))),
     );
+    return overlayRows(page, tableId, params, this.getQueueSummary());
   }
 
   // ── Table CRUD ────────────────────────────────────────────────────────────────

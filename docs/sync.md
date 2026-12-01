@@ -121,7 +121,7 @@ server refusals. Each must end converged, with nothing lost and an honest status
 
 ---
 
-## 6. Where we are (2026-11-30)
+## 6. Where we are (2026-12-01)
 
 | Area | Status |
 |---|---|
@@ -135,7 +135,8 @@ server refusals. Each must end converged, with nothing lost and an honest status
 | Ops log + crash replay + divergence repair on the server | done |
 | HLC timestamps and `tx_id` on ops | **todo** |
 | Batched apply (`ApplyOps`) | **todo** (one request per op today) |
-| Read path = cache + pending ops replayed | **todo** (after an offline reload, unsynced nodes are queued but not shown) |
+| Read path = cache + pending ops replayed | done (`services/queuedOverlay.ts`: every read — rows, columns, hidden rows/columns, remarks, flags — shows the queued changes on top; position-only moves (`place_row`) and restores show after sync) |
+| App opens with no network | done (`public/sw.js` service worker, production builds: pages network-first with a 4 s fallback, hashed assets cache-first) |
 | Children as per-child positioned ops (not whole-list `set_many_to_many`) | done (`place_relation_item` / `remove_relation_item`; integration test with two concurrent adds) |
 | Change feed with cursor; catch-up after reconnect; echo suppression | **todo** |
 | One flusher per browser (Web Locks + BroadcastChannel) | **todo** |

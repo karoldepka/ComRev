@@ -1,0 +1,70 @@
+/*
+ * App-shell service worker: the app opens with no network (pages, scripts, styles, the sync WASM).
+ * Data is not handled here: backend calls go to another origin and have their own offline copies
+ * (services/offlineReads.ts) plus this device's queued changes (services/queuedOverlay.ts).
+ *
+ * - Pages and Next data requests: network first (a slow or flaky network falls back after
+ *   NETWORK_TIMEOUT_MS), else the copy from the last visit.
+ * - /_next/static (content-hashed, immutable): cache first.
+ * - /wasm and other files: network first, cached copy (ignoring ?v=) when offline.
+ */
+const CACHE = 'structable-shell-v1';
+const NETWORK_TIMEOUT_MS = 4000;
+
+self.addEventListener('install', () => self.skipWaiting());
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil((async () => {
+    const names = await caches.keys();
+    await Promise.all(names.filter((name) => name.startsWith('structable-shell-') && name !== CACHE).map((name) => caches.delete(name)));
+    await self.clients.claim();
+  })());
+});
+
+async function put(request, response) {
+  if (!response || !response.ok || response.type === 'opaque') return;
+  const cache = await caches.open(CACHE);
+  await cache.put(request, response);
+}
+
+function withTimeout(promise, ms) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`no answer within ${ms} ms`)), ms);
+    promise.then((value) => { clearTimeout(timer); resolve(value); }, (error) => { clearTimeout(timer); reject(error); });
+  });
+}
+
+async function networkFirst(request, { ignoreSearch = false } = {}) {
+  const network = fetch(request);
+  // Whatever arrives (even after the timeout) refreshes the cache for next time.
+  network.then((response) => put(request, response.clone())).catch(() => {});
+  try {
+    return await withTimeout(network, NETWORK_TIMEOUT_MS);
+  } catch (error) {
+    const cached = await caches.match(request, { ignoreSearch });
+    if (cached) return cached;
+    return network; // nothing cached: let the network (or its error) decide
+  }
+}
+
+async function cacheFirst(request) {
+  const cached = await caches.match(request);
+  if (cached) return cached;
+  const response = await fetch(request);
+  await put(request, response.clone());
+  return response;
+}
+
+self.addEventListener('fetch', (event) => {
+  const { request } = event;
+  if (request.method !== 'GET') return;
+  const url = new URL(request.url);
+  if (url.origin !== self.location.origin) return;
+  if (url.pathname.startsWith('/_next/static/')) {
+    event.respondWith(cacheFirst(request));
+  } else if (url.pathname.startsWith('/_next/webpack-hmr') || url.pathname === '/sw.js') {
+    // never cached
+  } else {
+    event.respondWith(networkFirst(request, { ignoreSearch: url.pathname.startsWith('/wasm/') }));
+  }
+});

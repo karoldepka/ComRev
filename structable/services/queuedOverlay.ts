@@ -1,0 +1,167 @@
+import type { ApiCustomColumn, ApiFlag, ApiHiddenColumn, ApiHiddenRow, ApiRemark, DataRow, PagedResponse } from '../types/table';
+import type { QueuedChange } from './syncClient';
+
+/**
+ * Reads + the device's queued (not yet synced) changes. A queued change is newer than anything the server
+ * or the offline copy knows, so every read shows it: after a reload (online or offline) nothing the user did
+ * seems to have vanished while it waits to sync. Applying a change the server already has is harmless
+ * (each one sets a value or places an item, so applying it twice gives the same result).
+ */
+
+const text = (value: unknown): string => (typeof value === 'string' ? value : '');
+const idOf = (row: DataRow) => String(row['id'] ?? '');
+const listOf = (value: unknown): string[] => (Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []);
+
+/** Paging params: any other one (search, filters, the bin) narrows the rows, so new rows are not added to it. */
+const PLAIN_PAGE_PARAMS = new Set(['page', 'per_page', 'sort']);
+
+function placeItem(list: string[], itemId: string, afterId: string, beforeId: string): string[] {
+  const rest = list.filter((id) => id !== itemId);
+  const after = afterId ? rest.indexOf(afterId) : -1;
+  if (after >= 0) return [...rest.slice(0, after + 1), itemId, ...rest.slice(after + 1)];
+  const before = beforeId ? rest.indexOf(beforeId) : -1;
+  if (before >= 0) return [...rest.slice(0, before), itemId, ...rest.slice(before)];
+  return afterId || !beforeId ? [...rest, itemId] : [itemId, ...rest];
+}
+
+/** One queued change applied to one row (the row is returned unchanged when the change is about another row). */
+function applyToRow(row: DataRow, change: QueuedChange): DataRow {
+  const data = change.data ?? {};
+  if (text(data['row_id']) !== idOf(row)) return row;
+  switch (change.kind) {
+    case 'patch_cell':
+      return { ...row, [text(data['col_id'])]: data['value'] };
+    case 'set_matrix_cell': {
+      const columnId = text(data['col_id']);
+      const previous = row[columnId];
+      const values = { ...(previous && typeof previous === 'object' && !Array.isArray(previous) ? previous as Record<string, unknown> : {}) };
+      if (data['value'] == null) delete values[text(data['instance_id'])];
+      else values[text(data['instance_id'])] = data['value'];
+      return { ...row, [columnId]: values };
+    }
+    case 'set_many_to_many':
+      return { ...row, [text(data['field_id'])]: listOf(data['item_ids']) };
+    case 'place_relation_item': {
+      const field = text(data['field_id']);
+      return { ...row, [field]: placeItem(listOf(row[field]), text(data['item_id']), text(data['after_id']), text(data['before_id'])) };
+    }
+    case 'remove_relation_item': {
+      const field = text(data['field_id']);
+      return { ...row, [field]: listOf(row[field]).filter((id) => id !== text(data['item_id'])) };
+    }
+    default:
+      return row;
+  }
+}
+
+/** A row created on this device and not yet synced, as a read would return it. */
+function createdRow(change: QueuedChange): DataRow {
+  const values = (change.data['values'] ?? {}) as Record<string, unknown>;
+  return { classes: [], parent_child: [], ...values, id: text(change.data['id']), when_created: values['when_created'] ?? new Date(change.enqueued_at).toISOString() };
+}
+
+/** A page of a table's rows with this device's queued row changes applied, in queue order. */
+export function overlayRows(page: PagedResponse, tableId: string, params: URLSearchParams, queue: QueuedChange[]): PagedResponse {
+  const changes = queue.filter((change) => text(change.data?.['table_id']) === tableId);
+  if (changes.length === 0) return page;
+  const deletedOnly = params.get('deleted') === 'only';
+  let rows = page.data;
+  let total = page.total;
+  const plainPage = [...params.keys()].every((key) => PLAIN_PAGE_PARAMS.has(key));
+  const isLastPage = page.page * page.per_page >= page.total;
+  for (const change of changes) {
+    if (change.kind === 'create_row') {
+      const rowId = text(change.data['id']);
+      if (deletedOnly || !plainPage || rows.some((row) => idOf(row) === rowId)) continue;
+      total += 1;
+      if (isLastPage) rows = [...rows, createdRow(change)];
+    } else if (change.kind === 'delete_row') {
+      const rowId = text(change.data['row_id']);
+      if (deletedOnly || !rows.some((row) => idOf(row) === rowId)) continue;
+      rows = rows.filter((row) => idOf(row) !== rowId);
+      total -= 1;
+    } else {
+      rows = rows.map((row) => applyToRow(row, change));
+    }
+  }
+  return { ...page, data: rows, total: Math.max(total, rows.length) };
+}
+
+/** A table's columns with queued column creations / deletions applied. */
+export function overlayColumns(columns: ApiCustomColumn[], tableId: string, queue: QueuedChange[]): ApiCustomColumn[] {
+  let result = columns;
+  for (const change of queue) {
+    const data = change.data ?? {};
+    if (change.kind === 'create_custom_col' && text(data['table_id']) === tableId && !result.some((column) => column.id === data['id'])) {
+      result = [...result, { ...(data as unknown as ApiCustomColumn), id: text(data['id']), title: text(data['title']) || null }];
+    } else if (change.kind === 'delete_custom_col') {
+      result = result.filter((column) => column.id !== data['id']);
+    }
+  }
+  return result;
+}
+
+export function overlayHiddenColumns(hidden: ApiHiddenColumn[], queue: QueuedChange[]): ApiHiddenColumn[] {
+  let result = hidden;
+  for (const change of queue) {
+    const columnId = text(change.data?.['column_id']);
+    if (change.kind === 'add_hidden_col' && !result.some((entry) => entry.column_id === columnId)) {
+      result = [...result, { id: text(change.data['id']), column_id: columnId }];
+    } else if (change.kind === 'remove_hidden_col') {
+      result = result.filter((entry) => entry.column_id !== columnId);
+    }
+  }
+  return result;
+}
+
+export function overlayHiddenRows(hidden: ApiHiddenRow[], queue: QueuedChange[]): ApiHiddenRow[] {
+  let result = hidden;
+  for (const change of queue) {
+    const rowId = text(change.data?.['row_id']);
+    if (change.kind === 'add_hidden_row' && !result.some((entry) => entry.row_id === rowId)) {
+      result = [...result, { id: text(change.data['id']), row_id: rowId }];
+    } else if (change.kind === 'remove_hidden_row') {
+      result = result.filter((entry) => entry.row_id !== rowId);
+    }
+  }
+  return result;
+}
+
+export function overlayRemarks(remarks: ApiRemark[], queue: QueuedChange[]): ApiRemark[] {
+  let result = remarks;
+  for (const change of queue) {
+    const data = change.data ?? {};
+    const id = text(data['id']);
+    if (change.kind === 'upsert_remark') {
+      const previous = result.find((remark) => remark.id === id);
+      const remark: ApiRemark = {
+        body: '',
+        kind: 'note',
+        resolved_at: null,
+        is_private: false,
+        user_ids_can_read: [],
+        targets: [],
+        ...previous,
+        ...(data as Partial<ApiRemark>),
+        id,
+      };
+      result = previous ? result.map((candidate) => (candidate.id === id ? remark : candidate)) : [...result, remark];
+    } else if (change.kind === 'delete_remark') {
+      result = result.filter((remark) => remark.id !== id);
+    }
+  }
+  return result;
+}
+
+export function overlayFlags(flags: ApiFlag[], queue: QueuedChange[]): ApiFlag[] {
+  let result = flags;
+  for (const change of queue) {
+    const key = text(change.data?.['key']);
+    if (change.kind === 'upsert_flag') {
+      result = [...result.filter((flag) => flag.key !== key), { id: text(change.data['id']), key, color: text(change.data['color']) }];
+    } else if (change.kind === 'delete_flag') {
+      result = result.filter((flag) => flag.key !== key);
+    }
+  }
+  return result;
+}
