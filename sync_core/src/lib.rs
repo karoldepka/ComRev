@@ -403,8 +403,38 @@ async fn idb_load_all(db: &Rexie) -> Vec<QueuedOp> {
 
 // ── gRPC client factory ────────────────────────────────────────────────────────
 
-fn grpc_client(base_url: &str) -> GrpcSyncClient<WasmTransport> {
-    GrpcSyncClient::new(WasmTransport::new(base_url.to_string()))
+thread_local! {
+    /// Access token of the signed-in user (set by the app on sign-in / refresh, cleared on sign-out).
+    static AUTH_TOKEN: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+/// `Bearer <token>` while someone is signed in.
+fn auth_header() -> Option<String> {
+    AUTH_TOKEN.with(|token| token.borrow().as_ref().map(|token| format!("Bearer {token}")))
+}
+
+type AddAuth = fn(tonic::Request<()>) -> Result<tonic::Request<()>, tonic::Status>;
+
+/// Every gRPC call carries the current token (read when the call is made, so a refreshed token is used).
+fn add_auth(mut request: tonic::Request<()>) -> Result<tonic::Request<()>, tonic::Status> {
+    if let Some(value) = auth_header().and_then(|header| header.parse().ok()) {
+        request.metadata_mut().insert("authorization", value);
+    }
+    Ok(request)
+}
+
+fn grpc_client(
+    base_url: &str,
+) -> GrpcSyncClient<tonic::service::interceptor::InterceptedService<WasmTransport, AddAuth>> {
+    GrpcSyncClient::with_interceptor(WasmTransport::new(base_url.to_string()), add_auth as AddAuth)
+}
+
+/// REST requests carry the current token too.
+fn with_auth(builder: gloo_net::http::RequestBuilder) -> gloo_net::http::RequestBuilder {
+    match auth_header() {
+        Some(header) => builder.header("Authorization", &header),
+        None => builder,
+    }
 }
 
 // ── REST HTTP helpers (browser fetch via gloo-net) ────────────────────────────
@@ -416,7 +446,7 @@ fn rest_base(grpc_base: &str) -> String {
 }
 
 async fn http_get_text(url: &str) -> Result<JsValue, JsValue> {
-    let resp = gloo_net::http::Request::get(url)
+    let resp = with_auth(gloo_net::http::Request::get(url))
         .send()
         .await
         .map_err(|e| JsValue::from_str(&e.to_string()))?;
@@ -433,7 +463,7 @@ async fn http_get_text(url: &str) -> Result<JsValue, JsValue> {
 }
 
 async fn http_post_json(url: &str, body: &str) -> Result<JsValue, JsValue> {
-    let resp = gloo_net::http::Request::post(url)
+    let resp = with_auth(gloo_net::http::Request::post(url))
         .header("Content-Type", "application/json")
         .body(body)
         .map_err(|e| JsValue::from_str(&e.to_string()))?
@@ -453,7 +483,7 @@ async fn http_post_json(url: &str, body: &str) -> Result<JsValue, JsValue> {
 }
 
 async fn http_patch_json(url: &str, body: &str) -> Result<JsValue, JsValue> {
-    let resp = gloo_net::http::Request::patch(url)
+    let resp = with_auth(gloo_net::http::Request::patch(url))
         .header("Content-Type", "application/json")
         .body(body)
         .map_err(|e| JsValue::from_str(&e.to_string()))?
@@ -472,7 +502,7 @@ async fn http_patch_json(url: &str, body: &str) -> Result<JsValue, JsValue> {
 }
 
 async fn http_delete(url: &str) -> Result<JsValue, JsValue> {
-    let resp = gloo_net::http::Request::delete(url)
+    let resp = with_auth(gloo_net::http::Request::delete(url))
         .send()
         .await
         .map_err(|e| JsValue::from_str(&e.to_string()))?;
@@ -932,6 +962,12 @@ impl SyncClient {
     }
 
     /// Kick off a flush without awaiting it — safe to call from JS event handlers.
+    /// The signed-in user's access token (None when signed out); later requests carry it. Does not flush
+    /// (it may be called before init); the app triggers a flush when the token changes afterwards.
+    pub fn set_auth_token(&self, token: Option<String>) {
+        AUTH_TOKEN.with(|current| *current.borrow_mut() = token);
+    }
+
     pub fn trigger_flush(&self) {
         logger::debug("sync_core", "manual flush triggered");
         let inner = Rc::clone(&self.inner);

@@ -377,6 +377,9 @@ pub trait DataStore: Send + Sync {
         value: serde_json::Value,
     ) -> Result<()>;
 
+    /// Records a signed-in user (id from the auth token) and when they were last seen.
+    async fn upsert_user(&self, id: &str, email: Option<&str>) -> Result<()>;
+
     // ── Ops log ──────────────────────────────────────────────────────────────
     // Both methods are fire-and-forget; errors are logged internally.
     // `id` is a nanoid shared across all stores for a single logical operation.

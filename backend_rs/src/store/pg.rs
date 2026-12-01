@@ -62,6 +62,11 @@ fn non_blank_text(value: &str) -> Option<&str> {
 /// Returns the double-quoted PG identifier for a user table, e.g. `"t_gh_repos"`.
 /// The table_id is already validated to `[a-zA-Z0-9_-]+` at the API boundary,
 /// but we strip any double-quotes defensively.
+/// Id of the signed-in user the current request runs for (None when signed out).
+fn actor_id() -> Option<String> {
+    crate::auth::current_actor().map(|actor| actor.user_id)
+}
+
 fn user_table_ident(table_id: &str) -> String {
     format!("\"t_{}\"", table_id.replace('"', ""))
 }
@@ -1967,11 +1972,13 @@ impl DataStore for PgStore {
             let tname = user_table_ident(table_id);
             let result = sqlx::query(&format!(
                 "UPDATE {tname}
-                 SET {ROW_POSITION_COL} = $2, when_last_modified = NOW(), modify_count = modify_count + 1
+                 SET {ROW_POSITION_COL} = $2, when_last_modified = NOW(), modify_count = modify_count + 1,
+                     who_last_modified = COALESCE($3, who_last_modified)
                  WHERE id = $1 AND when_deleted IS NULL"
             ))
             .bind(row_id)
             .bind(value.as_str())
+            .bind(actor_id())
             .execute(&self.pool)
             .await?;
             return ensure_row_written(result, table_id, row_id);
@@ -1980,16 +1987,18 @@ impl DataStore for PgStore {
             self.ensure_user_table(table_id).await?;
             let tname = user_table_ident(table_id);
             let result = sqlx::query(&format!(
-                "INSERT INTO {tname} (id, full_name)
-                 VALUES ($1, $2)
+                "INSERT INTO {tname} (id, full_name, who_created, who_last_modified)
+                 VALUES ($1, $2, $3, $3)
                  ON CONFLICT (id) DO UPDATE
                    SET full_name = EXCLUDED.full_name,
                        when_last_modified = NOW(),
+                       who_last_modified = COALESCE(EXCLUDED.who_last_modified, {tname}.who_last_modified),
                        modify_count = {tname}.modify_count + 1
                  WHERE {tname}.when_deleted IS NULL",
             ))
             .bind(row_id)
             .bind(value.as_str().unwrap_or(""))
+            .bind(actor_id())
             .execute(&self.pool)
             .await?;
             return ensure_row_written(result, table_id, row_id);
@@ -1997,20 +2006,34 @@ impl DataStore for PgStore {
         self.ensure_user_table(table_id).await?;
         let tname = user_table_ident(table_id);
         let result = sqlx::query(&format!(
-            "INSERT INTO {tname} (id, custom_vals)
-             VALUES ($1, jsonb_build_object($2::text, $3::jsonb))
+            "INSERT INTO {tname} (id, custom_vals, who_created, who_last_modified)
+             VALUES ($1, jsonb_build_object($2::text, $3::jsonb), $4, $4)
              ON CONFLICT (id) DO UPDATE
                SET custom_vals = {tname}.custom_vals || jsonb_build_object($2::text, $3::jsonb),
                    when_last_modified = NOW(),
+                   who_last_modified = COALESCE(EXCLUDED.who_last_modified, {tname}.who_last_modified),
                    modify_count = {tname}.modify_count + 1
              WHERE {tname}.when_deleted IS NULL",
         ))
         .bind(row_id)
         .bind(col_id)
         .bind(value)
+        .bind(actor_id())
         .execute(&self.pool)
         .await?;
         ensure_row_written(result, table_id, row_id)
+    }
+
+    async fn upsert_user(&self, id: &str, email: Option<&str>) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO users (id, email) VALUES ($1, $2)
+             ON CONFLICT (id) DO UPDATE SET email = COALESCE(EXCLUDED.email, users.email), when_last_seen = NOW()",
+        )
+        .bind(id)
+        .bind(email)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
     }
 
     async fn set_matrix_cell(
@@ -2031,17 +2054,19 @@ impl DataStore for PgStore {
             return Ok(());
         }
         sqlx::query(
-            "INSERT INTO matrix_cells (column_id, row_id, instance_id, value)
-             VALUES ($1, $2, $3, $4)
+            "INSERT INTO matrix_cells (column_id, row_id, instance_id, value, who_created, who_last_modified)
+             VALUES ($1, $2, $3, $4, $5, $5)
              ON CONFLICT (column_id, row_id, instance_id) DO UPDATE
                SET value = EXCLUDED.value,
                    when_last_modified = NOW(),
+                   who_last_modified = EXCLUDED.who_last_modified,
                    modify_count = matrix_cells.modify_count + 1",
         )
         .bind(column_id)
         .bind(row_id)
         .bind(instance_id)
         .bind(value)
+        .bind(actor_id())
         .execute(&self.pool)
         .await?;
         Ok(())
@@ -2087,7 +2112,7 @@ impl DataStore for PgStore {
         ))
         .bind(row_id)
         .bind(full_name)
-        .bind(who_created)
+        .bind(who_created.map(str::to_owned).or_else(actor_id))
         .bind(when_created)
         .fetch_optional(&self.pool)
         .await?;

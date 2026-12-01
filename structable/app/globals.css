@@ -321,6 +321,27 @@
     pointer-events: none;
   }
 
+  /* Sign-in screen (shown instead of the app when signed out). */
+  .sign-in-screen {
+    @apply flex min-h-screen items-center justify-center bg-app-bg p-4;
+  }
+
+  .sign-in-card {
+    @apply flex w-full max-w-sm flex-col gap-3 rounded-lg bg-app-raised p-6 text-app-fg shadow-panel;
+  }
+
+  .sign-in-title {
+    @apply m-0 text-lg font-semibold;
+  }
+
+  .sign-in-text {
+    @apply m-0 text-sm leading-6;
+  }
+
+  .sign-in-form {
+    @apply flex flex-col gap-3;
+  }
+
   /* Triangular estimate: small triangle (peak = most likely) + "min – mode – max". */
   .triangular-cell {
     @apply inline-flex items-center gap-1.5 whitespace-nowrap tabular-nums;
@@ -388,6 +409,9 @@
   .tree-table td.sticky-col {
     @apply sticky left-0;
     box-shadow: var(--shadow-sticky);
+    /* A swipe that starts on a frozen column only scrolls up/down: sideways it would slide the other
+       columns under it, which looks like the frozen column moved. */
+    touch-action: pan-y pinch-zoom;
   }
 
   .tree-table th.sticky-col {

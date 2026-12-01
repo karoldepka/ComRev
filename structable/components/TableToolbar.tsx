@@ -6,6 +6,8 @@ import { usePathname } from 'next/navigation';
 import { Search } from 'lucide-react';
 import type { ApiTable } from '../types/table';
 import NukeDbDialog from './NukeDbDialog';
+import { signOut, useSession } from '../services/auth';
+import { toast } from 'sonner';
 
 type Props = {
   tableId?: string;
@@ -38,6 +40,7 @@ export default function TableToolbar({
   const hasTableActions = !!(onAddTable || onAddColumn || onShowAllTables || tables.length > 0);
 
   const [menuOpen, setMenuOpen]         = useState(false);
+  const session = useSession();
   const [nukeUserDataOpen, setNukeUserDataOpen] = useState(false);
   const [nukeOpen, setNukeOpen]         = useState(false);
   const [editing, setEditing]       = useState(false);
@@ -91,6 +94,21 @@ export default function TableToolbar({
 
       {menuOpen && (
         <div ref={menuRef} className="table-dropdown" style={dropdownStyle}>
+          {session && (
+            <>
+              <div className="menu-section-label" title={session.user.id}>Signed in as {session.user.email ?? 'you'}</div>
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false);
+                  signOut().catch((error: unknown) => toast.error(`Sign out failed: ${String(error)}`));
+                }}
+              >
+                Sign out
+              </button>
+              <div className="menu-divider" />
+            </>
+          )}
           <div className="table-dropdown-section-label">Table renderer</div>
           {TABLE_IMPLS.map(({ href, label }) => (
             <Link

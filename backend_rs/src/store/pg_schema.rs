@@ -694,6 +694,16 @@ pub const POSTGRES_SCHEMA: &[&str] = &[
     "CREATE INDEX IF NOT EXISTS idx_matrix_cells_instance ON matrix_cells (column_id, instance_id);",
     // Listing a page reads each row's cells by row id.
     "CREATE INDEX IF NOT EXISTS idx_matrix_cells_row ON matrix_cells (row_id);",
+    // Signed-in users (Supabase Auth ids), recorded when first seen.
+    r#"
+    CREATE TABLE IF NOT EXISTS users (
+      id             TEXT        PRIMARY KEY,
+      email          TEXT,
+      when_created   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      when_last_seen TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    "#,
+    "CREATE INDEX IF NOT EXISTS idx_users_email ON users (lower(email));",
     // Must stay after v4 (statements run in order on a fresh DB).
     "-- types check v5: allow triangular
      ALTER TABLE custom_columns DROP CONSTRAINT IF EXISTS custom_columns_types_check;",

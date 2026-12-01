@@ -2296,3 +2296,29 @@ async fn integration_matrix_cells_are_independent_and_read_per_row() {
     let x2 = fetch_row(&**store, table_id, "x2").await.expect("x2");
     assert!(x2.get("scores").is_none(), "deleted cell leaves no value: {x2}");
 }
+
+#[tokio::test]
+async fn integration_writes_record_the_signed_in_user() {
+    use crate::auth::{with_actor, Actor};
+    let store = setup!();
+    let table_id = "who_did_it";
+    store.create_table(table_id, "Who", None, None, None).await.unwrap();
+    let ana = Some(Actor { user_id: "user-ana".into(), email: Some("ana@example.com".into()) });
+    let bob = Some(Actor { user_id: "user-bob".into(), email: None });
+
+    with_actor(ana, store.create_row(table_id, "r1", Some("Plan"), None)).await.unwrap();
+    let row = fetch_row(&**store, table_id, "r1").await.expect("r1");
+    assert_eq!(row["who_created"], "user-ana");
+
+    with_actor(bob.clone(), store.patch_row_value(table_id, "r1", "notes", serde_json::json!("hi"))).await.unwrap();
+    let row = fetch_row(&**store, table_id, "r1").await.expect("r1");
+    assert_eq!(row["who_created"], "user-ana", "creator stays");
+    assert_eq!(row["who_last_modified"], "user-bob");
+
+    // Signed out: the last modifier is kept, not erased.
+    store.patch_row_value(table_id, "r1", "full_name", serde_json::json!("Plan 2")).await.unwrap();
+    let row = fetch_row(&**store, table_id, "r1").await.expect("r1");
+    assert_eq!(row["who_last_modified"], "user-bob");
+
+    with_actor(bob, store.upsert_user("user-bob", Some("bob@example.com"))).await.unwrap();
+}

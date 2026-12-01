@@ -366,6 +366,9 @@ async fn replay_op(store: &Arc<dyn DataStore>, op: &PendingOp) -> anyhow::Result
         "row.restore" => {
             store.restore_row(str(p, "table_id")?, str(p, "row_id")?).await?;
         }
+        "user.upsert" => {
+            store.upsert_user(str(p, "id")?, p["email"].as_str()).await?;
+        }
         "matrix_cell.set" => {
             store
                 .set_matrix_cell(

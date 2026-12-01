@@ -99,6 +99,12 @@ export class SyncClient {
      * Undo a soft delete of a row; queued.
      */
     restore_row(table_id: string, row_id: string): Promise<any>;
+    /**
+     * Kick off a flush without awaiting it — safe to call from JS event handlers.
+     * The signed-in user's access token (None when signed out); later requests carry it. Does not flush
+     * (it may be called before init); the app triggers a flush when the token changes afterwards.
+     */
+    set_auth_token(token?: string | null): void;
     set_column_frozen(table_id: string, column_id: string, is_frozen: boolean): Promise<any>;
     set_column_source_path(table_id: string, column_id: string, path_json: string): Promise<any>;
     set_many_to_many(table_id: string, row_id: string, field_id: string, item_ids_json: string): Promise<any>;
@@ -113,9 +119,6 @@ export class SyncClient {
      * Returns a `() => void` unsubscribe function.
      */
     subscribe(on_event: Function): Function;
-    /**
-     * Kick off a flush without awaiting it — safe to call from JS event handlers.
-     */
     trigger_flush(): void;
     /**
      * Write one cell; queued (repeated edits of the same cell collapse to the latest value).
@@ -164,6 +167,7 @@ export interface InitOutput {
     readonly syncclient_remove_hidden_row: (a: number, b: number, c: number) => any;
     readonly syncclient_remove_relation_item: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => any;
     readonly syncclient_restore_row: (a: number, b: number, c: number, d: number, e: number) => any;
+    readonly syncclient_set_auth_token: (a: number, b: number, c: number) => void;
     readonly syncclient_set_column_frozen: (a: number, b: number, c: number, d: number, e: number, f: number) => any;
     readonly syncclient_set_column_source_path: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => any;
     readonly syncclient_set_many_to_many: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => any;

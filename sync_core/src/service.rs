@@ -156,12 +156,14 @@ impl<B: SyncBackend> SyncGrpc for SyncServiceImpl<B> {
     // ── Mutation ──────────────────────────────────────────────────────────────
 
     async fn apply_op(&self, request: Request<ClientOp>) -> Result<Response<OpResult>, Status> {
+        // Who sent it (set by the server's auth check); the store records them as creator / last modifier.
+        let actor = request.extensions().get::<Actor>().cloned();
         let op = request.into_inner();
         let op_id = op.op_id.clone();
         let payload = op.payload.ok_or_else(|| {
             Status::invalid_argument("missing payload")
         })?;
-        match self.dispatch(op_id.clone(), payload).await {
+        match with_actor(actor, self.dispatch(op_id.clone(), payload)).await {
             Ok((event, response)) => {
                 let _ = self.backend.event_tx().send(event);
                 Ok(Response::new(OpResult { op_id, ok: true, error: String::new(), response }))
@@ -193,6 +195,29 @@ impl<B: SyncBackend> SyncGrpc for SyncServiceImpl<B> {
         });
         Ok(Response::new(Box::pin(stream)))
     }
+}
+
+// ── Who is acting ─────────────────────────────────────────────────────────────
+
+/// The signed-in user behind a request (verified by the server before it reaches the service).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Actor {
+    pub user_id: String,
+    pub email: Option<String>,
+}
+
+tokio::task_local! {
+    static CURRENT_ACTOR: Option<Actor>;
+}
+
+/// The user the current request runs for (None when signed out, or outside a request).
+pub fn current_actor() -> Option<Actor> {
+    CURRENT_ACTOR.try_with(Clone::clone).ok().flatten()
+}
+
+/// Runs `work` as `actor` (see current_actor).
+pub async fn with_actor<F: std::future::Future>(actor: Option<Actor>, work: F) -> F::Output {
+    CURRENT_ACTOR.scope(actor, work).await
 }
 
 // ── Dispatch ──────────────────────────────────────────────────────────────────
@@ -590,5 +615,19 @@ mod tests {
             ..Default::default()
         });
         assert!(svc.dispatch("op:c1".into(), op).await.is_err());
+    }
+}
+
+#[cfg(test)]
+mod actor_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn current_actor_is_scoped_to_the_work() {
+        assert_eq!(current_actor(), None);
+        let ana = Actor { user_id: "u1".into(), email: Some("ana@example.com".into()) };
+        let seen = with_actor(Some(ana.clone()), async { current_actor() }).await;
+        assert_eq!(seen, Some(ana));
+        assert_eq!(current_actor(), None, "outside the scope nobody is acting");
     }
 }

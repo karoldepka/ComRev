@@ -30,6 +30,7 @@
     "@radix-ui/react-popover": "^1.1.15",
     "@react-aria/focus": "^3.22.1",
     "@react-aria/interactions": "^3.28.1",
+    "@supabase/supabase-js": "^2.106.1",
     "@tanstack/react-table": "^8.21.3",
     "ai": "^6.0.199",
     "clsx": "^2.1.1",

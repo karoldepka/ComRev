@@ -1296,6 +1296,9 @@ impl DataStore for MultiStore {
             set_matrix_cell(table_id, row_id, column_id, instance_id, value.clone())
         )
     }
+    async fn upsert_user(&self, id: &str, email: Option<&str>) -> Result<()> {
+        fan_out!(self, "user.upsert", serde_json::json!({"id": id, "email": email}), upsert_user(id, email))
+    }
     async fn restore_row(&self, table_id: &str, row_id: &str) -> Result<()> {
         fan_out!(
             self,
@@ -1935,6 +1938,10 @@ mod tests {
             self.record("place_row");
             self.fail()?;
             Ok("80".to_string())
+        }
+        async fn upsert_user(&self, _id: &str, _email: Option<&str>) -> Result<()> {
+            self.record("upsert_user");
+            self.fail()
         }
         async fn set_matrix_cell(
             &self,

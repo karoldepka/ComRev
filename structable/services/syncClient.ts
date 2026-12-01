@@ -13,6 +13,7 @@ import { share, takeUntil } from 'rxjs/operators';
 import logger from '../utils/logger';
 import { HAS_BACKEND, REST_BASE } from './apiBase';
 import { readThrough } from './offlineReads';
+import { supabase } from './auth';
 import { overlayColumns, overlayFlags, overlayHiddenColumns, overlayHiddenRows, overlayRemarks, overlayRows } from './queuedOverlay';
 
 // ── Proto-aligned event types (mirrors structable.proto ServerEvent) ──────────
@@ -87,6 +88,7 @@ interface WasmSyncClient {
   subscribe(onEvent: (json: string) => void): () => void;
   queue_length(): number;
   get_queue_summary(): string;
+  set_auth_token(token: string | null | undefined): void;
   trigger_flush(): void;
 
   upsert_flag(key: string, color: string): Promise<void>;
@@ -202,6 +204,13 @@ export class SyncClient {
     const events$ = HAS_BACKEND ? rawEvents$.pipe(share()) : NEVER;
 
     client = new SyncClient(inner, events$, queueLength$);
+    // Queued changes go out as the signed-in user: the token is in place before the first flush (init).
+    const { data: { session } } = await supabase.auth.getSession();
+    inner.set_auth_token(session?.access_token ?? null);
+    supabase.auth.onAuthStateChange((_event, next) => {
+      inner.set_auth_token(next?.access_token ?? null);
+      if (next) client?.triggerFlush();
+    });
     await inner.init();
     logger.info({ queueLength: inner.queue_length() }, 'sync client initialized');
 

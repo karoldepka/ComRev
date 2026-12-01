@@ -1,3 +1,4 @@
+mod auth;
 mod ai_fill;
 mod ai_fill_classes;
 mod ai_fill_classes_stream;
@@ -126,6 +127,10 @@ async fn main() -> anyhow::Result<()> {
     ops_log::recover_pending(&data_store).await;
     structable_logger::info("backend_rs", "crash recovery complete");
 
+    // Sign-in: tokens are verified against the Supabase project's public signing keys.
+    let auth = auth::Auth::from_env(data_store.clone());
+    auth.spawn_refresh();
+
     let state = AppState {
         store: data_store,
         event_tx: event_tx.clone(),
@@ -230,6 +235,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/NUKE__DB", delete(nuke_db))
         .with_state(state.clone())
         .layer(axum::middleware::from_fn(write_error_middleware))
+        .layer(axum::middleware::from_fn_with_state(auth.clone(), auth::rest_middleware))
         .layer(TraceLayer::new_for_http())
         .layer(CorsLayer::permissive());
 
@@ -248,6 +254,7 @@ async fn main() -> anyhow::Result<()> {
         .accept_http1(true)
         .layer(tower_http::cors::CorsLayer::permissive())
         .layer(GrpcWebLayer::new())
+        .layer(tonic::service::interceptor(auth::grpc_interceptor(auth)))
         .add_service(sync_service::make_server(state))
         .serve(grpc_addr);
 
