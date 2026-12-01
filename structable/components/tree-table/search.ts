@@ -37,7 +37,7 @@ export type SearchScope = 'all' | 'columns' | 'row-names';
 
 export const SEARCH_SCOPES: { scope: SearchScope; label: string; placeholder: string }[] = [
   { scope: 'all', label: 'All', placeholder: 'Search columns and rows' },
-  { scope: 'columns', label: 'Columns', placeholder: 'Search column names' },
+  { scope: 'columns', label: 'Column names', placeholder: 'Search column names' },
   { scope: 'row-names', label: 'Row names', placeholder: 'Search row Full Names' },
 ];
 

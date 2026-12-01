@@ -43,7 +43,7 @@ export function treePickerItems(
   rows: DataRow[],
   excludeIds: Set<string>,
   label: (row: DataRow) => string,
-): { id: string; label: string; depth: number; parentId: string | null }[] {
+): { id: string; label: string; depth: number; parentId: string | null; path: string }[] {
   const parentById = new Map<string, string>();
   for (const row of rows) for (const childId of childIdsOf(row)) if (!parentById.has(childId)) parentById.set(childId, rowId(row));
   const depthOf = (id: string, seen = new Set<string>()): number => {
@@ -52,9 +52,23 @@ export function treePickerItems(
     seen.add(id);
     return 1 + depthOf(parentId, seen);
   };
+  const rowById = new Map(rows.map((row) => [rowId(row), row]));
+  /** "Plan › Q1": the ancestors' labels, top down (cycle-safe; first parent of a multi-parent node). */
+  const pathOf = (id: string): string => {
+    const labels: string[] = [];
+    const seen = new Set([id]);
+    for (let parentId = parentById.get(id); parentId && !seen.has(parentId); parentId = parentById.get(parentId)) {
+      seen.add(parentId);
+      const parent = rowById.get(parentId);
+      if (parent) labels.unshift(label(parent));
+    }
+    return labels.join(' › ');
+  };
   return rows
     .filter((row) => rowId(row) && !excludeIds.has(rowId(row)))
-    .map((row) => ({ id: rowId(row), label: label(row), depth: depthOf(rowId(row)), parentId: parentById.get(rowId(row)) ?? null }));
+    .map((row) => ({
+      id: rowId(row), label: label(row), depth: depthOf(rowId(row)), parentId: parentById.get(rowId(row)) ?? null, path: pathOf(rowId(row)),
+    }));
 }
 
 /**

@@ -402,7 +402,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, onOpe
   /** Node menu: `rowIds` = every node it acts on (several when opened on a multi-row selection). */
   const [rowMenu, setRowMenu] = useState<{ rowId: string; rowIds?: string[]; anchor: MenuAnchor } | null>(null);
   /** "Move under…" picker; allRows = every row of the table (null while loading). */
-  const [moveRowState, setMoveRowState] = useState<{ rowId: string; anchor: { top: number; left: number }; allRows: DataRow[] | null } | null>(null);
+  const [moveRowState, setMoveRowState] = useState<{ rowIds: string[]; anchor: { top: number; left: number }; allRows: DataRow[] | null } | null>(null);
   const [addRowRelation, setAddRowRelation] = useState<RowRelation | null>(null);
 
   // ── Column menu state ──────────────────────────────────────────────────────
@@ -1282,7 +1282,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, onOpe
   };
 
   /** Outliner entries of a row's Alt+Enter menu. */
-  const outlinerMenuActions = (rowId: string) => {
+  const outlinerMenuActions = (rowId: string, anchor: { top: number; left: number }) => {
     const rowIndex = cursorPos && treeRows[cursorPos.row]?.rowId === rowId
       ? cursorPos.row
       : treeRows.findIndex((treeRow) => treeRow.rowId === rowId);
@@ -1296,6 +1296,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, onOpe
       { id: 'outliner-zoom-in', label: 'Zoom in (show only this node)', run: takeFocus(() => zoomIntoRow(rowId)) },
       { id: 'time-tracking-toggle', label: timeTracking.menuLabel(rowId), run: () => timeTracking.toggle(rowId) },
       { id: 'node-done-toggle', label: completion.doneLabel(rowWithSelection(rowId)), run: () => completion.toggleDone(rowWithSelection(rowId)) },
+      { id: 'node-move-into', label: 'Move into…', run: takeFocus(() => openMoveRows(rowWithSelection(rowId), anchor)) },
     ];
   };
 
@@ -1395,6 +1396,15 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, onOpe
     if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.code === 'KeyX') {
       e.preventDefault();
       completion.toggleDone(selectedTreeRowIds());
+      return;
+    }
+
+    // Ctrl/Cmd+Shift+M: move the selected nodes into another node (searchable list of new parents).
+    if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.code === 'KeyM') {
+      e.preventDefault();
+      const key = cursorPos ? cellKey(cursorPos.row, selectableColumns[cursorPos.col]?.id ?? '') : null;
+      const rect = key ? wrapperRef.current?.querySelector(`[data-key="${CSS.escape(key)}"]`)?.getBoundingClientRect() : undefined;
+      openMoveRows(selectedTreeRowIds(), { top: rect?.bottom ?? 120, left: rect?.left ?? 120 });
       return;
     }
 
@@ -1973,37 +1983,52 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, onOpe
     moveRowTo(treeRow.pathKey, index + delta);
   }, [cursorPos, moveRowTo, treeRows]);
 
-  const openMoveRow = useCallback((rowId: string, anchor: { top: number; left: number }) => {
-    if (!api) return;
-    setMoveRowState({ rowId, anchor, allRows: null });
+  /** "Move into…": pick a new parent (searchable, whole table) for one or several nodes. */
+  const openMoveRows = useCallback((rowIds: string[], anchor: { top: number; left: number }) => {
+    if (!api || rowIds.length === 0) return;
+    setMoveRowState({ rowIds, anchor, allRows: null });
     fetchAllRows(api, tableId)
-      .then((allRows) => setMoveRowState((prev) => (prev?.rowId === rowId ? { ...prev, allRows } : prev)))
+      .then((allRows) => setMoveRowState((prev) => (prev?.rowIds === rowIds ? { ...prev, allRows } : prev)))
       .catch((err: unknown) => {
         toast.error(`Failed to load rows for move: ${errMsg(err)}`);
         setMoveRowState(null);
       });
   }, [api, tableId]);
 
-  const moveRowUnder = useCallback((rowId: string, newParentId: string | null, allRows: DataRow[]) => {
+  /** Make each of `rowIds` (in order) a child of `newParentId` (null = top level) and of nothing else. */
+  const moveRowsInto = useCallback((rowIds: string[], newParentId: string | null, allRows: DataRow[]) => {
     if (!api) return;
-    let changes: Map<string, string[]>;
-    try {
-      changes = planMove(allRows, rowId, newParentId);
-    } catch (err) {
-      toast.error(errMsg(err));
-      return;
+    const idOf = (row: DataRow) => String(row['id'] ?? '');
+    let working = allRows;
+    const allChanges = new Map<string, string[]>();
+    const moves: { rowId: string; changes: Map<string, string[]>; before: DataRow[] }[] = [];
+    for (const rowId of rowIds) {
+      let changes: Map<string, string[]>;
+      try {
+        changes = planMove(working, rowId, newParentId);
+      } catch (err) {
+        toast.error(errMsg(err));
+        return;
+      }
+      if (changes.size === 0) continue;
+      moves.push({ rowId, changes, before: working });
+      changes.forEach((childIds, parentId) => allChanges.set(parentId, childIds));
+      working = working.map((row) => (changes.has(idOf(row)) ? { ...row, [PARENT_CHILD_FIELD_ID]: changes.get(idOf(row)) } : row));
     }
-    if (changes.size === 0) return;
-    const moved = allRows.find((row) => String(row['id'] ?? '') === rowId);
-    const target = newParentId ? allRows.find((row) => String(row['id'] ?? '') === newParentId) : undefined;
-    recordChange(`Move "${moved ? rowTitle(moved) : rowId}" under ${target ? `"${rowTitle(target)}"` : 'top level'}`);
-    setRows((prev) => prev.map((row) => {
-      const id = String(row['id'] ?? '');
-      return changes.has(id) ? { ...row, [PARENT_CHILD_FIELD_ID]: changes.get(id) } : row;
-    }));
+    if (moves.length === 0) return;
+    const titleOf = (id: string) => {
+      const row = allRows.find((candidate) => idOf(candidate) === id);
+      return row ? `"${rowTitle(row)}"` : id;
+    };
+    const what = moves.length === 1 ? titleOf(moves[0].rowId) : `${moves.length} nodes`;
+    recordChange(`Move ${what} into ${newParentId ? titleOf(newParentId) : 'top level'}`);
+    setRows((prev) => prev.map((row) => (allChanges.has(idOf(row)) ? { ...row, [PARENT_CHILD_FIELD_ID]: allChanges.get(idOf(row)) } : row)));
     if (newParentId) setCollapsedRowIds((prev) => { const next = new Set(prev); next.delete(newParentId); return next; });
-    applyMove(api, tableId, rowId, changes, allRows)
-      .catch((err: unknown) => toast.error(`Failed to move row: ${errMsg(err)}`));
+    // One move after another, each against the lists as they were just before it (keeps the order).
+    moves.reduce(
+      (previous, move) => previous.then(() => applyMove(api, tableId, move.rowId, move.changes, move.before)),
+      Promise.resolve(),
+    ).catch((err: unknown) => toast.error(`Failed to move: ${errMsg(err)}`));
   }, [api, recordChange, tableId]);
 
   // This table's class (table id = class id) decides which object actions its rows offer.
@@ -3149,7 +3174,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, onOpe
             ? () => openRowAsTable(cellMenu.targets[0].rowId)
             : undefined}
           rowActions={[
-            ...outlinerMenuActions(cellMenu.targets[0].rowId),
+            ...outlinerMenuActions(cellMenu.targets[0].rowId, cellMenu.anchor),
             ...objectActions.map((action) => ({
               id: action.id,
               label: action.label,
@@ -3186,6 +3211,13 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, onOpe
                 onClick={() => { setRowMenu(null); deletion.requestDelete(rowMenu.rowIds ?? [rowMenu.rowId]); }}
               >
                 Delete {rowMenu.rowIds?.length} nodes
+              </button>
+              <button
+                type="button"
+                title={SHORTCUT_HINTS.moveInto}
+                onClick={() => { setRowMenu(null); openMoveRows(rowMenu.rowIds ?? [rowMenu.rowId], rowMenu.anchor); }}
+              >
+                Move {rowMenu.rowIds?.length} nodes into…
               </button>
             </>
           ) : (
@@ -3251,9 +3283,10 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, onOpe
           </button>
           <button
             type="button"
-            onClick={() => { setRowMenu(null); openMoveRow(rowMenu.rowId, rowMenu.anchor); }}
+            title={SHORTCUT_HINTS.moveInto}
+            onClick={() => { setRowMenu(null); openMoveRows(rowWithSelection(rowMenu.rowId), rowMenu.anchor); }}
           >
-            Move under…
+            Move into…
           </button>
           <button
             type="button"
@@ -3377,18 +3410,18 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, onOpe
         />
       )}
       {moveRowState && (() => {
-        const { rowId, allRows } = moveRowState;
-        const excluded = allRows ? new Set([rowId, ...descendantIds(allRows, rowId)]) : new Set<string>();
+        const { rowIds, allRows } = moveRowState;
+        const excluded = new Set(allRows ? rowIds.flatMap((rowId) => [rowId, ...descendantIds(allRows, rowId)]) : []);
         const close = () => { setMoveRowState(null); wrapperRef.current?.focus({ preventScroll: true }); };
         return (
           <ItemPicker
             single
-            title="Move under…"
+            title={rowIds.length === 1 ? 'Move into…' : `Move ${rowIds.length} nodes into…`}
             items={allRows ? [{ id: MOVE_TO_TOP_LEVEL, label: '⤒ Top level' }, ...treePickerItemsFor(allRows, excluded, rowTitle)] : []}
             selectedIds={[]}
             anchor={moveRowState.anchor}
             onConfirm={([targetId]) => {
-              if (targetId && allRows) moveRowUnder(rowId, targetId === MOVE_TO_TOP_LEVEL ? null : targetId, allRows);
+              if (targetId && allRows) moveRowsInto(rowIds, targetId === MOVE_TO_TOP_LEVEL ? null : targetId, allRows);
               close();
             }}
             onClose={close}

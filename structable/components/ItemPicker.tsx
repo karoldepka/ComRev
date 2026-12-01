@@ -9,6 +9,8 @@ export type PickerItem = {
   color?: string | null;
   depth?: number;
   parentId?: string | null;
+  /** Where the item sits ("Plan › Q1"): searched too, and shown next to search results. */
+  path?: string;
 };
 
 type Props = {
@@ -104,7 +106,7 @@ export default function ItemPicker({
   // When searching show all label-matching items flat; otherwise traverse the tree respecting collapse.
   const visibleItems = useMemo<PickerItem[]>(() => {
     if (needle) {
-      return localItems.filter((item) => item.label.toLowerCase().includes(needle));
+      return localItems.filter((item) => `${item.path ?? ''} ${item.label}`.toLowerCase().includes(needle));
     }
     const result: PickerItem[] = [];
     const visit = (parentId: string | null) => {
@@ -215,6 +217,7 @@ export default function ItemPicker({
                   ) : (
                     <span className="item-picker-label">{item.label}</span>
                   )}
+                  {needle && item.path && <span className="item-picker-path">{item.path}</span>}
                 </label>
               </div>
             );

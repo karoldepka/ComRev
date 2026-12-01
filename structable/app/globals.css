@@ -1200,6 +1200,11 @@
     @apply text-sm text-app-fg;
   }
 
+  /* Where a search result sits ("Plan › Q1"). */
+  .item-picker-path {
+    @apply ml-2 truncate text-xs text-app-muted;
+  }
+
   .item-picker-label-wrap {
     @apply flex min-w-0 flex-1 cursor-pointer items-center;
   }
