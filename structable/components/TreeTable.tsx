@@ -39,6 +39,8 @@ import ItemPicker, { type PickerItem } from './ItemPicker';
 import { useReferenceRows } from '../hooks/useReferenceRows';
 import { instancesFor } from './tree-table/classInstances';
 import { expandMatrixColumns, isMatrixTypes, withMatrixValue, type MatrixCell } from './tree-table/matrix';
+import { isTriangularTypes, parseTriangular, triangularEditText } from './tree-table/triangular';
+import TriangularCell from './TriangularCell';
 import { applyChildEdits, applyMove, childEditsForItem, descendantIds, fetchAllRows, planMove, subtreeView, treePickerItems as treePickerItemsFor } from '../services/rowTree';
 import { colFilterParam } from '../utils/columnFilters';
 import logger from '../utils/logger';
@@ -1488,7 +1490,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, onOpe
           e.preventDefault();
           const rowId = String(row['id'] ?? '');
           const rawVal = rowVal(row, col.id, col.sourcePath);
-          const strVal = rawVal == null ? '' : String(rawVal);
+          const strVal = isTriangularTypes(col.types) ? triangularEditText(rawVal) : rawVal == null ? '' : String(rawVal);
           setEditingCell({ rowIndex: cursorPos.row, rowId, colId: col.id, value: strVal });
         }
       }
@@ -1659,6 +1661,17 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, onOpe
       return true;
     }
     const col = allLeafColumns.find((candidate) => candidate.id === colId);
+    if (col && isTriangularTypes(col.types)) {
+      const parsed = parseTriangular(committed);
+      if (!parsed.ok) {
+        // Keep what was typed on screen: the user fixes it (or presses Escape to cancel).
+        toast.error(parsed.error, { id: 'triangular-cell-invalid' });
+        return false;
+      }
+      setEditingCell(null);
+      saveCellValue(rowIndex, rowId, colId, parsed.value);
+      return true;
+    }
     if (col && isNumberColumn(col)) {
       const parsed = parseNumberInput(committed);
       if (!parsed.ok) {
@@ -2918,7 +2931,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, onOpe
                               return;
                             }
                             const rawVal = rowVal(row, col.id, col.sourcePath);
-                            const strVal = rawVal == null ? '' : String(rawVal);
+                            const strVal = isTriangularTypes(col.types) ? triangularEditText(rawVal) : rawVal == null ? '' : String(rawVal);
                             setEditingCell({ rowIndex, rowId, colId: col.id, value: strVal });
                           }}
                           onContextMenu={(e) => {
@@ -3063,6 +3076,8 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, onOpe
                                   onChange={(e) => saveCellValue(rowIndex, rowId, col.id, e.target.checked ? true : null)}
                                 />
                               </span>
+                            ) : isTriangularTypes(col.types) ? (
+                              <TriangularCell value={rowVal(row, col.id, col.sourcePath)} />
                             ) : isRatingColumn(col) && isCellEditable(col.id, rowId) ? (
                               <RatingStars
                                 value={rowVal(row, col.id, col.sourcePath)}

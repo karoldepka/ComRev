@@ -8,7 +8,7 @@ import FlagSubmenu from './FlagSubmenu';
 import type { ApiRemark, CellTarget, RemarkTarget, RowClass } from '../types/table';
 import { colType, colFilterParam, colFilterPlaceholder, type ColType } from '../utils/columnFilters';
 
-type Column = { id: string; label: string; readOnly?: boolean; isFrozen?: boolean; filterType?: ColType | null; subColumns?: Column[]; matrix?: unknown };
+type Column = { id: string; label: string; readOnly?: boolean; isFrozen?: boolean; filterType?: ColType | null; subColumns?: Column[]; matrix?: unknown; types?: string[] };
 
 // ── Discriminated props ────────────────────────────────────────────────────────
 
@@ -147,7 +147,7 @@ export default function ContextMenu(props: ContextMenuProps) {
       </div>
     ) : (
       <>
-        {isLeaf && !column.matrix && (
+        {isLeaf && !column.matrix && !column.types?.includes('triangular') && (
           <>
             <div className="menu-section-label">Sort</div>
             <button

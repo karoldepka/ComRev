@@ -694,5 +694,12 @@ pub const POSTGRES_SCHEMA: &[&str] = &[
     "CREATE INDEX IF NOT EXISTS idx_matrix_cells_instance ON matrix_cells (column_id, instance_id);",
     // Listing a page reads each row's cells by row id.
     "CREATE INDEX IF NOT EXISTS idx_matrix_cells_row ON matrix_cells (row_id);",
+    // Must stay after v4 (statements run in order on a fresh DB).
+    "-- types check v5: allow triangular
+     ALTER TABLE custom_columns DROP CONSTRAINT IF EXISTS custom_columns_types_check;",
+    r#"-- types check v5: allow triangular
+    ALTER TABLE custom_columns ADD CONSTRAINT custom_columns_types_check
+      CHECK (types <@ ARRAY['text','integer','bigint','numeric','boolean','url','array','jsonb','timestamptz','rating','reference','file','matrix','triangular']::TEXT[] AND array_length(types, 1) > 0);
+    "#,
 ];
 // Builtin column seeding has moved to seed::upload_to_structable, which uses the DataStore trait.

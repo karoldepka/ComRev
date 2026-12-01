@@ -321,6 +321,22 @@
     pointer-events: none;
   }
 
+  /* Triangular estimate: small triangle (peak = most likely) + "min – mode – max". */
+  .triangular-cell {
+    @apply inline-flex items-center gap-1.5 whitespace-nowrap tabular-nums;
+  }
+
+  .triangular-glyph {
+    @apply flex-shrink-0;
+  }
+
+  .triangular-glyph polygon {
+    fill: color-mix(in srgb, var(--color-primary) 25%, transparent);
+    stroke: var(--color-primary);
+    stroke-width: 1;
+    stroke-linejoin: round;
+  }
+
   /* A checkbox you can click (e.g. a yes/no matrix cell). */
   .table-checkbox-editable input[type='checkbox'] {
     @apply cursor-pointer;

@@ -1,6 +1,7 @@
 import type { ColumnGroup } from '../../hooks/useColumnPrefs';
 import type { ColumnDataType } from '../AddColumnDialog';
 import { matrixColumnTypes, type MatrixCell, type MatrixValueType } from './matrix';
+import { TRIANGULAR_TYPE } from './triangular';
 import { isRatingColumnType } from '../RatingStars';
 import type { ColType } from '../../utils/columnFilters';
 import logger from '../../utils/logger';
@@ -150,6 +151,8 @@ export function columnTypesForDataType(columnType: ColumnDataType, matrixValueTy
   if (columnType === 'matrix') return matrixColumnTypes(matrixValueType);
   if (columnType === 'rating') return { types: ['rating'], data_types: ['numeric'] };
   if (columnType === 'number') return { types: [NUMBER_TYPE], data_types: ['numeric'] };
+  // Cell value: {min, max} plus mode when given (see triangular.ts).
+  if (columnType === 'triangular') return { types: [TRIANGULAR_TYPE], data_types: ['text'] };
   // Reference cell value is the referenced row's id (text); many-to-many holds a list of ids.
   if (columnType === 'reference') return { types: [REFERENCE_TYPE], data_types: ['text'] };
   if (columnType === 'reference_multi') return { types: [REFERENCE_TYPE, ARRAY_TYPE], data_types: ['text'] };
