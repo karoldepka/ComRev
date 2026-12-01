@@ -99,6 +99,7 @@ export default function TablePage({ tableId }: Props) {
             searchOpenRequest={searchOpenRequest}
             onRowClick={tableId === 'tables' ? (id) => router.push(`/t/${id}`) : undefined}
             onOpenRowAsTable={tableId === 'classes' ? openClassAsTable : undefined}
+            onOpenClass={openClassAsTable}
           />
         </div>
         {chatOpen && (

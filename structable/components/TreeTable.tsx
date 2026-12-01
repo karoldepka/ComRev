@@ -99,7 +99,7 @@ import { doneFilterPredicate, isDone, useNodeCompletion, type DoneFilter } from 
 import NodePropertiesDialog, { type NodeProperties } from './tree-table/NodePropertiesDialog';
 import { useTimeTracking } from './tree-table/useTimeTracking';
 import { formatDuration } from '../services/timeTracking';
-import { buildClassBadges, type ClassBadge } from './tree-table/classBadges';
+import { buildClassBadges, DEFAULT_CLASS_COLOR, type ClassBadge } from './tree-table/classBadges';
 import { useRowReorderDrag } from './tree-table/useRowReorderDrag';
 import { DndContext, DragOverlay } from '@dnd-kit/core';
 import OutlinerToolbar from './tree-table/OutlinerToolbar';
@@ -126,10 +126,12 @@ type Props = {
   onRowClick?: (rowId: string) => void;
   /** When set (e.g. on the Classes table), rows offer "Open as table". */
   onOpenRowAsTable?: (rowId: string, title: string) => void;
+  /** Open a class's own table (its instances), from a node's classes. */
+  onOpenClass?: (classId: string, className: string) => void;
   searchOpenRequest?: number;
 };
 
-export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searchOpenRequest = 0 }: Props) {
+export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, onOpenClass, searchOpenRequest = 0 }: Props) {
   const [api, setApi] = useState<SyncClient | null>(null);
   const [syncPending, setSyncPending] = useState(0);
   const [cellPending, setCellPending] = useState(0);
@@ -2932,12 +2934,22 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
                                 {rowClassIds(row).map((classId) => {
                                   const cls = rowClasses.find((candidate) => candidate.id === classId);
                                   if (!cls) return null;
-                                  return (
-                                    <span
+                                  const chipStyle = { background: cls.color ?? DEFAULT_CLASS_COLOR };
+                                  return onOpenClass ? (
+                                    <button
                                       key={classId}
-                                      className="row-class-chip"
-                                      style={{ background: cls.color ?? '#6366f1' }}
+                                      type="button"
+                                      className="row-class-chip row-class-chip-link"
+                                      style={chipStyle}
+                                      title={`Open the table of ${cls.name} nodes`}
+                                      onMouseDown={(e) => e.stopPropagation()}
+                                      onDoubleClick={(e) => e.stopPropagation()}
+                                      onClick={(e) => { e.stopPropagation(); onOpenClass(cls.id, cls.name); }}
                                     >
+                                      {cls.name}
+                                    </button>
+                                  ) : (
+                                    <span key={classId} className="row-class-chip" style={chipStyle}>
                                       {cls.name}
                                     </span>
                                   );
@@ -3188,6 +3200,16 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
               Open as table
             </button>
           )}
+          {onOpenClass && rowClassBadges(rows.find((candidate) => String(candidate['id'] ?? '') === rowMenu.rowId) ?? {}).map((badge) => (
+            <button
+              key={`open-class:${badge.id}`}
+              type="button"
+              title={`Open the table of ${badge.name} nodes`}
+              onClick={() => { setRowMenu(null); onOpenClass(badge.id, badge.name); }}
+            >
+              Open class {badge.icon ? `${badge.icon} ` : ''}“{badge.name}”
+            </button>
+          ))}
           {objectActions.map((action) => (
             <button key={action.id} type="button" onClick={() => { setRowMenu(null); runObjectAction(action, rowMenu.rowId); }}>
               {action.label}
@@ -3306,6 +3328,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
           {...nodeProperties}
           onClose={() => { setPropertiesRowId(null); focusTableCell(); }}
           onOpenNode={(rowId) => setPropertiesRowId(rowId)}
+          onOpenClass={onOpenClass && ((badge) => { setPropertiesRowId(null); onOpenClass(badge.id, badge.name); })}
         />
       )}
       {timeTracking.running && <TimerChip timer={timeTracking.running} onStop={timeTracking.stop} />}

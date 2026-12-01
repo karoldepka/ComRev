@@ -1236,6 +1236,17 @@
     letter-spacing: 0;
   }
 
+  /* A class chip that opens the class's table. */
+  .row-class-chip-link {
+    @apply cursor-pointer border-none hover:underline;
+    font-family: inherit;
+    transition: filter 150ms ease;
+  }
+
+  .row-class-chip-link:hover {
+    filter: brightness(1.1);
+  }
+
   .classes-cell-chips {
     @apply flex-wrap gap-1;
   }

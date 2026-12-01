@@ -22,7 +22,12 @@ export type NodeProperties = {
   url: string;
 };
 
-type Props = NodeProperties & { onClose: () => void; onOpenNode: (rowId: string) => void };
+type Props = NodeProperties & {
+  onClose: () => void;
+  onOpenNode: (rowId: string) => void;
+  /** Open a class's own table; class chips are plain labels without it. */
+  onOpenClass?: (badge: ClassBadge) => void;
+};
 
 const text = (value: unknown): string | null => (typeof value === 'string' && value ? value : null);
 
@@ -56,7 +61,7 @@ function CopyButton({ value, what }: { value: string; what: string }) {
 
 /** A node's properties (like Windows' "Properties"): what it is, where it sits, who/when, time tracked. */
 export default function NodePropertiesDialog(props: Props) {
-  const { row, tableId, badges, parents, childCount, descendantCount, tracked, timerRunning, url, onClose, onOpenNode } = props;
+  const { row, tableId, badges, parents, childCount, descendantCount, tracked, timerRunning, url, onClose, onOpenNode, onOpenClass } = props;
   const [showAdvanced, setShowAdvanced] = useState(false);
   const id = String(row['id'] ?? '');
   const title = rowTitle(row);
@@ -80,11 +85,23 @@ export default function NodePropertiesDialog(props: Props) {
           <Field label="Classes">
             {badges.length === 0 ? '—' : (
               <span className="properties-classes">
-                {badges.map((badge) => (
-                  <span key={badge.id} className="row-class-chip" style={{ background: badge.color }}>
-                    {badge.icon ? `${badge.icon} ` : ''}{badge.name}
-                  </span>
-                ))}
+                {badges.map((badge) => {
+                  const label = `${badge.icon ? `${badge.icon} ` : ''}${badge.name}`;
+                  return onOpenClass ? (
+                    <button
+                      key={badge.id}
+                      type="button"
+                      className="row-class-chip row-class-chip-link"
+                      style={{ background: badge.color }}
+                      title={`Open the table of ${badge.name} nodes`}
+                      onClick={() => onOpenClass(badge)}
+                    >
+                      {label}
+                    </button>
+                  ) : (
+                    <span key={badge.id} className="row-class-chip" style={{ background: badge.color }}>{label}</span>
+                  );
+                })}
               </span>
             )}
           </Field>
