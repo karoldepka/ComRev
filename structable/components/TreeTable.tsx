@@ -37,7 +37,8 @@ import TableFooter from './tree-table/TableFooter';
 import RowClassEditor from './RowClassEditor';
 import ItemPicker, { type PickerItem } from './ItemPicker';
 import { useReferenceRows } from '../hooks/useReferenceRows';
-import { classesWithSubclasses, isInstanceOfAny } from './tree-table/classInstances';
+import { instancesFor } from './tree-table/classInstances';
+import { expandMatrixColumns, isMatrixTypes, withMatrixValue, type MatrixCell } from './tree-table/matrix';
 import { applyChildEdits, applyMove, childEditsForItem, descendantIds, fetchAllRows, planMove, subtreeView, treePickerItems as treePickerItemsFor } from '../services/rowTree';
 import { colFilterParam } from '../utils/columnFilters';
 import logger from '../utils/logger';
@@ -78,6 +79,7 @@ import {
   applyColumnGroups,
   sortParam,
   isReferenceColumn,
+  REFERENCE_TYPE,
   isMultiReferenceColumn,
   isNumberColumn,
   parseNumberInput,
@@ -285,6 +287,16 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, onOpe
             : row,
         ));
         flashCell(assignment.row_id, PARENT_CHILD_FIELD_ID);
+      }
+      if ('matrix_cell' in ev && ev.matrix_cell.table_id === tableId) {
+        const { row_id, col_id, instance_id, value } = ev.matrix_cell;
+        const current = rowsRef.current.find((candidate) => String(candidate['id'] ?? '') === row_id)?.[col_id];
+        const shown = current && typeof current === 'object' ? (current as Record<string, unknown>)[instance_id] : undefined;
+        if (JSON.stringify(shown ?? null) === JSON.stringify(value ?? null)) return;
+        const cell: MatrixCell = { columnId: col_id, instanceId: instance_id, valueType: 'text' };
+        setRows((prev) => prev.map((row) => (String(row['id'] ?? '') === row_id ? withMatrixValue(row, cell, value) : row)));
+        flashCell(row_id, `${col_id}__${instance_id}`);
+        return;
       }
       if ('cell_value' in ev && ev.cell_value.table_id === tableId) {
         const { row_id, col_id, value } = ev.cell_value;
@@ -642,11 +654,23 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, onOpe
   // ── Reset column menu modes when it closes ─────────────────────────────────
   useEffect(() => { setHeaderMenuMode('menu'); }, [openMenuColumn]);
 
+  // ── Reference & matrix columns: rows of the tables they choose nodes from ──
+  const referenceRows = useReferenceRows(
+    api,
+    useMemo(() => customColumns
+      .filter((cc) => cc.ref_table_id && (cc.types?.includes(REFERENCE_TYPE) || isMatrixTypes(cc.types)))
+      .map((cc) => cc.ref_table_id!), [customColumns]),
+  );
+
   // ── Column geometry ────────────────────────────────────────────────────────
   const columns = useMemo<Column[]>(() => {
-    const dataColumns = customColumns.length > 0
-      ? columnsFromMetadata(customColumns, rows[0])
-      : (rows[0] ? deriveColumns(rows[0]) : []);
+    const dataColumns = expandMatrixColumns(
+      customColumns.length > 0
+        ? columnsFromMetadata(customColumns, rows[0])
+        : (rows[0] ? deriveColumns(rows[0]) : []),
+      (column) => instancesFor(column, referenceRows, classDataRows),
+      rowTitle,
+    );
     const userDataColumns = dataColumns.filter((col) => col.id !== PARENT_CHILD_FIELD_ID);
     const result = tableId === TABLES_TABLE_ID
       ? userDataColumns.filter((col) => col.id !== CLASSES_COL_ID)
@@ -665,7 +689,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, onOpe
     }
     flat = [...flat.filter((col) => col.isFrozen), ...flat.filter((col) => !col.isFrozen)];
     return applyColumnGroups(flat, columnGroups);
-  }, [rows, customColumns, columnOrder, columnGroups, tableId]);
+  }, [rows, customColumns, columnOrder, columnGroups, tableId, referenceRows, classDataRows]);
 
   useEffect(() => {
     if (columns.length === 0) return;
@@ -1004,11 +1028,6 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, onOpe
   const isGlobalSearchSettling = globalSearchQuery.trim() !== globalSearchTerm;
 
   // ── Reference columns ──────────────────────────────────────────────────────
-  const referenceRows = useReferenceRows(
-    api,
-    useMemo(() => allLeafColumns.filter(isReferenceColumn).map((col) => col.refTableId), [allLeafColumns]),
-  );
-
   /** Display label for a reference cell: the referenced row's name, or its raw id until rows load. */
   const referenceLabel = useCallback((row: DataRow, col: Column & { refTableId: string }): string | null => {
     const ids = referenceIds(rowVal(row, col.id, col.sourcePath));
@@ -1023,10 +1042,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, onOpe
   }, [referenceRows]);
 
   /** Rows a reference cell can point to: the target table's rows, limited to the column's classes (subclasses included). */
-  const referenceChoices = (col: Column & { refTableId: string }): DataRow[] => {
-    const classIds = classesWithSubclasses(col.refClassIds ?? [], classDataRows);
-    return (referenceRows.get(col.refTableId) ?? []).filter((target) => isInstanceOfAny(target, classIds));
-  };
+  const referenceChoices = (col: Column & { refTableId: string }): DataRow[] => instancesFor(col, referenceRows, classDataRows);
 
   const openReferenceEditor = useCallback((rowIndex: number, rowId: string, colId: string, anchor: { top: number; left: number }) => {
     setReferenceEditor({ rowIndex, rowId, colId, anchor });
@@ -1464,6 +1480,10 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, onOpe
           const key = cellKey(cursorPos.row, col.id);
           const rect = wrapperRef.current?.querySelector(`[data-key="${CSS.escape(key)}"]`)?.getBoundingClientRect();
           openReferenceEditor(cursorPos.row, String(row['id'] ?? ''), col.id, { top: rect?.bottom ?? 0, left: rect?.left ?? 0 });
+        } else if (col?.matrix?.valueType === 'boolean' && row && isCellEditable(col.id, String(row['id'] ?? ''))) {
+          // Enter on a yes/no cell toggles it.
+          e.preventDefault();
+          saveCellValue(cursorPos.row, String(row['id'] ?? ''), col.id, rowVal(row, col.id, col.sourcePath) === true ? null : true);
         } else if (col && row && isCellEditable(col.id, String(row['id'] ?? '')) && !isRatingColumn(col) && !isFileColumn(col)) {
           e.preventDefault();
           const rowId = String(row['id'] ?? '');
@@ -1598,13 +1618,28 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, onOpe
   }, [removeLocalRow]);
 
   /** Write a cell through the sync queue (local first, counted in the sync indicator). */
+  /** One matrix cell (row × instance): its own queued op, so other cells of the row never conflict. */
+  const persistMatrixValue = useCallback((rowId: string, colId: string, cell: MatrixCell, value: unknown) => {
+    if (!api) return;
+    setRows((prev) => prev.map((row) => (String(row['id'] ?? '') === rowId ? withMatrixValue(row, cell, value) : row)));
+    flashCell(rowId, colId);
+    recordChange(`Edit cell [${colId}]`);
+    api.setMatrixCell(tableId, rowId, cell.columnId, cell.instanceId, value)
+      .catch((err: unknown) => handleCellWriteError(rowId, err));
+  }, [api, tableId, flashCell, recordChange, handleCellWriteError]);
+
   const persistCellValue = useCallback((rowId: string, colId: string, value: unknown) => {
     if (!api) return;
+    const matrixCell = allLeafColumns.find((candidate) => candidate.id === colId)?.matrix;
+    if (matrixCell) {
+      persistMatrixValue(rowId, colId, matrixCell, value);
+      return;
+    }
     setRows((prev) => prev.map((row) => String(row['id'] ?? '') === rowId ? { ...row, [colId]: value } : row));
     flashCell(rowId, colId);
     recordChange(`Edit cell [${colId}]`);
     api.upsertCellValue(rowId, colId, value, tableId).catch((err: unknown) => handleCellWriteError(rowId, err));
-  }, [recordChange, api, tableId, flashCell, handleCellWriteError]);
+  }, [recordChange, api, tableId, flashCell, handleCellWriteError, allLeafColumns, persistMatrixValue]);
 
   /** User edit: also keeps the cursor on the edited cell. */
   const saveCellValue = useCallback((rowIndex: number, rowId: string, colId: string, value: unknown) => {
@@ -2140,7 +2175,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, onOpe
     setMenuAnchor(null);
     const id = payload.customId ?? nanoid();
     const positionAfter = afterColId || null;
-    const typeMetadata = columnTypesForDataType(payload.columnType);
+    const typeMetadata = columnTypesForDataType(payload.columnType, payload.matrixValueType);
     const col: ApiCustomColumn = {
       id,
       title: payload.title.trim(),
@@ -2875,7 +2910,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, onOpe
                               setClassEditorState({ rowId, anchor: { top: e.clientY, left: e.clientX } });
                               return;
                             }
-                            if (isRatingColumn(col) || isFileColumn(col)) return;
+                            if (isRatingColumn(col) || isFileColumn(col) || col.matrix?.valueType === 'boolean') return;
                             if (!isCellEditable(col.id, rowId)) return;
                             e.stopPropagation();
                             if (isReferenceColumn(col)) {
@@ -3017,6 +3052,17 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, onOpe
                                 editable={isCellEditable(col.id, rowId)}
                                 onChange={(files) => saveCellValue(rowIndex, rowId, col.id, files)}
                               />
+                            ) : col.matrix?.valueType === 'boolean' ? (
+                              <span className="table-checkbox-cell table-checkbox-editable">
+                                <input
+                                  type="checkbox"
+                                  checked={rowVal(row, col.id, col.sourcePath) === true}
+                                  disabled={!isCellEditable(col.id, rowId)}
+                                  aria-label={`${col.label}: ${rowVal(row, col.id, col.sourcePath) === true ? 'yes' : 'no'}`}
+                                  onClick={(e) => e.stopPropagation()}
+                                  onChange={(e) => saveCellValue(rowIndex, rowId, col.id, e.target.checked ? true : null)}
+                                />
+                              </span>
                             ) : isRatingColumn(col) && isCellEditable(col.id, rowId) ? (
                               <RatingStars
                                 value={rowVal(row, col.id, col.sourcePath)}

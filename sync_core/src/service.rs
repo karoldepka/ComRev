@@ -69,6 +69,7 @@ pub trait SyncBackend: Send + std::marker::Sync + 'static {
     /// Undo a soft delete; returns the restored row as JSON.
     async fn restore_row(&self, table_id: &str, row_id: &str) -> anyhow::Result<serde_json::Value>;
     async fn patch_cell(&self, op: PatchCellOp) -> anyhow::Result<()>;
+    async fn set_matrix_cell(&self, op: SetMatrixCellOp) -> anyhow::Result<()>;
     /// Place / remove one item of an ordered relation list; return the resulting list.
     async fn place_relation_item(&self, op: PlaceRelationItemOp) -> anyhow::Result<ManyToManyValue>;
     async fn remove_relation_item(&self, op: RemoveRelationItemOp) -> anyhow::Result<ManyToManyValue>;
@@ -331,6 +332,12 @@ impl<B: SyncBackend> SyncServiceImpl<B> {
                 let resp = serde_json::to_vec(&row)?;
                 Ok((row_created_event(table_id, p.row_id, row.to_string()), resp))
             }
+            OpPayload::SetMatrixCell(p) => {
+                require_table_id(p.table_id.clone(), "SetMatrixCell").map_err(|e| anyhow::anyhow!("{e}"))?;
+                let event = matrix_cell_event(&p);
+                self.backend.set_matrix_cell(p).await?;
+                Ok((event, vec![]))
+            }
             OpPayload::PatchCell(p) => {
                 require_table_id(p.table_id.clone(), "PatchCell").map_err(|e| anyhow::anyhow!("{e}"))?;
                 let event = cell_value_event(&p.table_id, &p.row_id, &p.col_id, &p.value_json);
@@ -376,6 +383,15 @@ pub fn row_deleted_event(table_id: impl Into<String>, row_id: impl Into<String>)
     ServerEvent { payload: Some(server_event::Payload::RowDeleted(RowDeletedEvent {
         table_id: table_id.into(),
         row_id: row_id.into(),
+    }))}
+}
+pub fn matrix_cell_event(op: &SetMatrixCellOp) -> ServerEvent {
+    ServerEvent { payload: Some(server_event::Payload::MatrixCell(MatrixCellEvent {
+        table_id: op.table_id.clone(),
+        row_id: op.row_id.clone(),
+        col_id: op.col_id.clone(),
+        instance_id: op.instance_id.clone(),
+        value_json: op.value_json.clone(),
     }))}
 }
 pub fn row_created_event(table_id: impl Into<String>, row_id: impl Into<String>, row_json: impl Into<String>) -> ServerEvent {
@@ -450,6 +466,7 @@ mod tests {
             Ok(serde_json::json!({ "id": row_id }))
         }
         async fn patch_cell(&self, _: PatchCellOp) -> anyhow::Result<()> { Ok(()) }
+        async fn set_matrix_cell(&self, _: SetMatrixCellOp) -> anyhow::Result<()> { Ok(()) }
         async fn place_relation_item(&self, op: PlaceRelationItemOp) -> anyhow::Result<ManyToManyValue> {
             Ok(ManyToManyValue { table_id: op.table_id, row_id: op.row_id, field_id: op.field_id, item_ids: vec![op.item_id] })
         }

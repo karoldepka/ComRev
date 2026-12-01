@@ -366,6 +366,17 @@ async fn replay_op(store: &Arc<dyn DataStore>, op: &PendingOp) -> anyhow::Result
         "row.restore" => {
             store.restore_row(str(p, "table_id")?, str(p, "row_id")?).await?;
         }
+        "matrix_cell.set" => {
+            store
+                .set_matrix_cell(
+                    str(p, "table_id")?,
+                    str(p, "row_id")?,
+                    str(p, "col_id")?,
+                    str(p, "instance_id")?,
+                    p["value"].clone(),
+                )
+                .await?;
+        }
         "row.patch" => {
             store
                 .patch_row_value(

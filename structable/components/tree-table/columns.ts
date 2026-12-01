@@ -1,5 +1,6 @@
 import type { ColumnGroup } from '../../hooks/useColumnPrefs';
 import type { ColumnDataType } from '../AddColumnDialog';
+import { matrixColumnTypes, type MatrixCell, type MatrixValueType } from './matrix';
 import { isRatingColumnType } from '../RatingStars';
 import type { ColType } from '../../utils/columnFilters';
 import logger from '../../utils/logger';
@@ -50,6 +51,8 @@ export type Column = {
   refTableId?: string | null;
   /** Reference columns: only rows of these classes (or their subclasses) can be picked; empty = any row. */
   refClassIds?: string[];
+  /** A matrix sub-column: whose value at which instance. */
+  matrix?: MatrixCell;
   subColumns?: Column[];
 };
 
@@ -143,7 +146,8 @@ export function isColumnReadOnly(cc: ApiCustomColumn): boolean {
   return cc.readOnly ?? cc.read_only ?? !(cc.is_editable ?? true);
 }
 
-export function columnTypesForDataType(columnType: ColumnDataType): { types: string[]; data_types: string[] } {
+export function columnTypesForDataType(columnType: ColumnDataType, matrixValueType: MatrixValueType = 'text'): { types: string[]; data_types: string[] } {
+  if (columnType === 'matrix') return matrixColumnTypes(matrixValueType);
   if (columnType === 'rating') return { types: ['rating'], data_types: ['numeric'] };
   if (columnType === 'number') return { types: [NUMBER_TYPE], data_types: ['numeric'] };
   // Reference cell value is the referenced row's id (text); many-to-many holds a list of ids.

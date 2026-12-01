@@ -78,6 +78,7 @@ fn describe_op(kind: &str, data: &serde_json::Value) -> String {
         "restore_row" => format!("Restore row {}", s("row_id")),
         "place_row" => format!("Reorder row {}", s("row_id")),
         "patch_cell" => format!("Edit cell [{}] of row {}", s("col_id"), s("row_id")),
+        "set_matrix_cell" => format!("Edit [{}] of row {} at {}", s("col_id"), s("row_id"), s("instance_id")),
         "place_relation_item" => format!("Place {} in [{}] of row {}", s("item_id"), s("field_id"), s("row_id")),
         "remove_relation_item" => format!("Remove {} from [{}] of row {}", s("item_id"), s("field_id"), s("row_id")),
         "add_hidden_col" => {
@@ -270,6 +271,13 @@ impl QueuedOp {
             "restore_row" => Some(OpPayload::RestoreRow(RestoreRowOp {
                 table_id: self.data["table_id"].as_str().unwrap_or("").to_string(),
                 row_id: self.data["row_id"].as_str().unwrap_or("").to_string(),
+            })),
+            "set_matrix_cell" => Some(OpPayload::SetMatrixCell(SetMatrixCellOp {
+                table_id: self.data["table_id"].as_str().unwrap_or("").to_string(),
+                row_id: self.data["row_id"].as_str().unwrap_or("").to_string(),
+                col_id: self.data["col_id"].as_str().unwrap_or("").to_string(),
+                instance_id: self.data["instance_id"].as_str().unwrap_or("").to_string(),
+                value_json: self.data["value"].to_string(),
             })),
             "patch_cell" => Some(OpPayload::PatchCell(PatchCellOp {
                 table_id: self.data["table_id"].as_str().unwrap_or("").to_string(),
@@ -653,6 +661,15 @@ fn dedup_val(data: &serde_json::Value, fallback: &str) -> String {
         data.get("item_id").and_then(|v| v.as_str()),
     ) {
         return format!("{table_id}:{row_id}:{field_id}:{item_id}");
+    }
+    // A matrix cell (row × instance): repeated edits of it while queued collapse to the latest value.
+    if let (Some(table_id), Some(row_id), Some(col_id), Some(instance_id)) = (
+        data.get("table_id").and_then(|v| v.as_str()),
+        data.get("row_id").and_then(|v| v.as_str()),
+        data.get("col_id").and_then(|v| v.as_str()),
+        data.get("instance_id").and_then(|v| v.as_str()),
+    ) {
+        return format!("{table_id}:{row_id}:{col_id}:{instance_id}");
     }
     // A cell: repeated edits of it while queued collapse to the latest value.
     if let (Some(table_id), Some(row_id), Some(col_id)) = (
@@ -1353,6 +1370,28 @@ impl SyncClient {
         })
     }
 
+    /// Write one matrix cell (row × instance); queued. A null value deletes it.
+    pub fn set_matrix_cell(
+        &self,
+        table_id: String,
+        row_id: String,
+        col_id: String,
+        instance_id: String,
+        value_json: String,
+    ) -> js_sys::Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let value = serde_json::from_str::<serde_json::Value>(&value_json).unwrap_or_default();
+            enqueue(
+                inner,
+                "set_matrix_cell",
+                serde_json::json!({ "table_id": table_id, "row_id": row_id, "col_id": col_id, "instance_id": instance_id, "value": value }),
+            )
+            .await;
+            Ok(JsValue::UNDEFINED)
+        })
+    }
+
     /// Write one cell; queued (repeated edits of the same cell collapse to the latest value).
     pub fn upsert_cell_value(
         &self,
@@ -1638,6 +1677,19 @@ impl serde::Serialize for ServerEvent {
                             "field_id": d.field_id,
                             "item_ids": d.item_ids,
                         })),
+                    }),
+                )?;
+            }
+            Some(server_event::Payload::MatrixCell(v)) => {
+                map.serialize_entry(
+                    "matrix_cell",
+                    &serde_json::json!({
+                        "table_id":    v.table_id,
+                        "row_id":      v.row_id,
+                        "col_id":      v.col_id,
+                        "instance_id": v.instance_id,
+                        "value":       serde_json::from_str::<serde_json::Value>(&v.value_json)
+                                           .unwrap_or(serde_json::Value::Null),
                     }),
                 )?;
             }

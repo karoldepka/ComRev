@@ -71,6 +71,7 @@ export type ServerEvent =
   | { row_class:   { kind: EventKind; data: RowClassData } }
   | { many_to_many:{ kind: EventKind; data: ManyToManyData } }
   | { cell_value:  CellValueData }
+  | { matrix_cell: CellValueData & { instance_id: string } }
   | { row_deleted: RowDeletedData }
   | { row_created: RowCreatedData }
   | { store_error: StoreErrorData };
@@ -121,6 +122,7 @@ interface WasmSyncClient {
   restore_row(tableId: string, rowId: string): Promise<void>;
   place_row(tableId: string, rowId: string, afterId: string, beforeId: string): Promise<void>;
   upsert_cell_value(tableId: string, rowId: string, colId: string, valueJson: string): Promise<void>;
+  set_matrix_cell(tableId: string, rowId: string, colId: string, instanceId: string, valueJson: string): Promise<void>;
   set_column_frozen(tableId: string, columnId: string, isFrozen: boolean): Promise<string>;
   set_column_source_path(tableId: string, columnId: string, pathJson: string): Promise<string>;
 }
@@ -320,6 +322,10 @@ export class SyncClient {
   }
   async upsertCellValue(rowId: string, colId: string, value: unknown, tableId: string): Promise<void> {
     await this.inner.upsert_cell_value(tableId, rowId, colId, JSON.stringify(value));
+  }
+  /** One matrix cell (row × instance); queued. Null deletes it. */
+  async setMatrixCell(tableId: string, rowId: string, colId: string, instanceId: string, value: unknown): Promise<void> {
+    await this.inner.set_matrix_cell(tableId, rowId, colId, instanceId, JSON.stringify(value ?? null));
   }
   async setColumnFrozen(tableId: string, columnId: string, isFrozen: boolean): Promise<import('../types/table').ApiCustomColumn> {
     return JSON.parse(await this.inner.set_column_frozen(tableId, columnId, isFrozen));

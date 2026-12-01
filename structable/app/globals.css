@@ -321,6 +321,12 @@
     pointer-events: none;
   }
 
+  /* A checkbox you can click (e.g. a yes/no matrix cell). */
+  .table-checkbox-editable input[type='checkbox'] {
+    @apply cursor-pointer;
+    pointer-events: auto;
+  }
+
   .row-num-th {
     @apply cursor-pointer select-none text-center text-xs font-normal;
     color: var(--text-muted);

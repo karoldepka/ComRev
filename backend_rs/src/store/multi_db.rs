@@ -1279,6 +1279,23 @@ impl DataStore for MultiStore {
             place_row(table_id, row_id, after_id, before_id)
         )
     }
+    async fn set_matrix_cell(
+        &self,
+        table_id: &str,
+        row_id: &str,
+        column_id: &str,
+        instance_id: &str,
+        value: serde_json::Value,
+    ) -> Result<()> {
+        // Borrowed once: each store's write clones it (the macro runs one future per store).
+        let value = &value;
+        fan_out!(
+            self,
+            "matrix_cell.set",
+            serde_json::json!({"table_id": table_id, "row_id": row_id, "col_id": column_id, "instance_id": instance_id, "value": value}),
+            set_matrix_cell(table_id, row_id, column_id, instance_id, value.clone())
+        )
+    }
     async fn restore_row(&self, table_id: &str, row_id: &str) -> Result<()> {
         fan_out!(
             self,
@@ -1918,6 +1935,17 @@ mod tests {
             self.record("place_row");
             self.fail()?;
             Ok("80".to_string())
+        }
+        async fn set_matrix_cell(
+            &self,
+            _table_id: &str,
+            _row_id: &str,
+            _column_id: &str,
+            _instance_id: &str,
+            _value: serde_json::Value,
+        ) -> Result<()> {
+            self.record("set_matrix_cell");
+            self.fail()
         }
         async fn patch_row_value(
             &self,

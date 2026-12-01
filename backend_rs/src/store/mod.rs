@@ -366,6 +366,17 @@ pub trait DataStore: Send + Sync {
         value: serde_json::Value,
     ) -> Result<()>;
 
+    /// Sets one matrix cell (value of `row_id` at `instance_id` in matrix column `column_id`);
+    /// a JSON null deletes it. Different cells never overwrite each other.
+    async fn set_matrix_cell(
+        &self,
+        table_id: &str,
+        row_id: &str,
+        column_id: &str,
+        instance_id: &str,
+        value: serde_json::Value,
+    ) -> Result<()>;
+
     // ── Ops log ──────────────────────────────────────────────────────────────
     // Both methods are fire-and-forget; errors are logged internally.
     // `id` is a nanoid shared across all stores for a single logical operation.

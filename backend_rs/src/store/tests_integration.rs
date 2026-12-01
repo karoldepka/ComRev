@@ -2260,3 +2260,39 @@ async fn integration_recycle_bin_lists_deleted_rows_and_restore_brings_them_back
     live.sort();
     assert_eq!(live, vec!["gone", "keep"]);
 }
+
+#[tokio::test]
+async fn integration_matrix_cells_are_independent_and_read_per_row() {
+    let store = setup!();
+    let table_id = "matrix_rows";
+    store.create_table(table_id, "Matrix rows", None, None, None).await.unwrap();
+    store.create_row(table_id, "x1", Some("X1"), None).await.unwrap();
+    store.create_row(table_id, "x2", Some("X2"), None).await.unwrap();
+    let column = crate::custom_column::CustomColumnInput {
+        title: Some("Scores".to_owned()),
+        types: Some(vec!["matrix".to_owned(), "numeric".to_owned()]),
+        data_types: Some(vec!["numeric".to_owned()]),
+        ..Default::default()
+    };
+    store.upsert_custom_column(table_id, "scores", &column).await.unwrap();
+
+    // Two devices edit different cells of the same row at once: both land.
+    let (first, second) = tokio::join!(
+        store.set_matrix_cell(table_id, "x1", "scores", "y1", serde_json::json!(3)),
+        store.set_matrix_cell(table_id, "x1", "scores", "y2", serde_json::json!(5)),
+    );
+    first.unwrap();
+    second.unwrap();
+    store.set_matrix_cell(table_id, "x2", "scores", "y1", serde_json::json!(7)).await.unwrap();
+    store.set_matrix_cell(table_id, "x2", "scores", "y1", serde_json::json!(8)).await.unwrap(); // later edit wins
+
+    let x1 = fetch_row(&**store, table_id, "x1").await.expect("x1");
+    assert_eq!(x1["scores"], serde_json::json!({"y1": 3, "y2": 5}));
+    let x2 = fetch_row(&**store, table_id, "x2").await.expect("x2");
+    assert_eq!(x2["scores"], serde_json::json!({"y1": 8}));
+
+    // A null value deletes the cell; the row then has no value for the column at all.
+    store.set_matrix_cell(table_id, "x2", "scores", "y1", serde_json::Value::Null).await.unwrap();
+    let x2 = fetch_row(&**store, table_id, "x2").await.expect("x2");
+    assert!(x2.get("scores").is_none(), "deleted cell leaves no value: {x2}");
+}

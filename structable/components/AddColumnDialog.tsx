@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import ItemPicker, { type PickerItem } from './ItemPicker';
+import { MATRIX_VALUE_TYPES, type MatrixValueType } from './tree-table/matrix';
 
 // Column ids that are reserved by the built-in table schema.
 const BUILTIN_IDS = new Set([
@@ -21,10 +22,12 @@ export type AddColumnPayload = {
   refTableId: string | null;
   /** Reference columns: only rows of these classes (or their subclasses); empty = any row. */
   refClassIds: string[];
+  /** Matrix columns: what each X-at-y cell holds. */
+  matrixValueType: MatrixValueType;
 };
 
 /** 'reference': one row (many-to-one); 'reference_multi': several rows (many-to-many). */
-export type ColumnDataType = 'text' | 'number' | 'rating' | 'reference' | 'reference_multi' | 'file';
+export type ColumnDataType = 'text' | 'number' | 'rating' | 'reference' | 'reference_multi' | 'matrix' | 'file';
 
 
 type Props = {
@@ -46,6 +49,7 @@ export default function AddColumnDialog({ afterColId, existingNames, tables, cur
   const [columnType, setColumnType] = useState<ColumnDataType>('text');
   const [refTableId, setRefTableId] = useState(currentTableId);
   const [refClassIds, setRefClassIds] = useState<string[]>([]);
+  const [matrixValueType, setMatrixValueType] = useState<MatrixValueType>('text');
   const [classPickerAnchor, setClassPickerAnchor] = useState<{ top: number; left: number } | null>(null);
   const [description, setDescription] = useState('');
   const [expression, setExpression] = useState('');
@@ -63,7 +67,9 @@ export default function AddColumnDialog({ afterColId, existingNames, tables, cur
     return null;
   })();
 
-  const isReference = columnType === 'reference' || columnType === 'reference_multi';
+  const isMatrix = columnType === 'matrix';
+  /** Reference and matrix columns both choose nodes: from a table, limited to classes. */
+  const isReference = columnType === 'reference' || columnType === 'reference_multi' || isMatrix;
   const canSubmit = label.trim().length > 0 && candidateId.length > 0 && !idError && (!isReference || !!refTableId);
 
   const handleSubmit = () => {
@@ -76,6 +82,7 @@ export default function AddColumnDialog({ afterColId, existingNames, tables, cur
       expression: expression.trim() || null,
       refTableId: isReference ? refTableId : null,
       refClassIds: isReference ? refClassIds : [],
+      matrixValueType,
     });
   };
 
@@ -121,13 +128,26 @@ export default function AddColumnDialog({ afterColId, existingNames, tables, cur
             <option value="rating">0..5 star rating</option>
             <option value="reference">Reference to one node (many-to-one)</option>
             <option value="reference_multi">References to several nodes (many-to-many)</option>
+            <option value="matrix">Matrix: a sub-column per node of chosen classes</option>
             <option value="file">Files (upload; audio gets a player)</option>
           </select>
         </label>
 
+        {isMatrix && (
+          <label className="dialog-field">
+            <span className="dialog-label">
+              Each cell holds
+              <span className="dialog-hint"> — the value of the row at that node</span>
+            </span>
+            <select value={matrixValueType} onChange={(e) => setMatrixValueType(e.target.value as MatrixValueType)}>
+              {MATRIX_VALUE_TYPES.map(({ type, label }) => <option key={type} value={type}>{label}</option>)}
+            </select>
+          </label>
+        )}
+
         {isReference && (
           <label className="dialog-field">
-            <span className="dialog-label">Choices from table</span>
+            <span className="dialog-label">{isMatrix ? 'Sub-columns from table' : 'Choices from table'}</span>
             <select value={refTableId} onChange={(e) => setRefTableId(e.target.value)}>
               <option value="" disabled>Pick a table…</option>
               {!tables.some((table) => table.id === currentTableId) && <option value={currentTableId}>This table</option>}

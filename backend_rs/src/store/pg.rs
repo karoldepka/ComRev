@@ -1710,6 +1710,10 @@ impl DataStore for PgStore {
         .fetch_one(&self.pool)
         .await?;
 
+        // Matrix values live in matrix_cells (indexed there), not in the row.
+        if types.iter().any(|t| t == "matrix") {
+            return Ok(col);
+        }
         // Per-column index on the physical user table.
         // Uses source_path when available (nested/read-only data), otherwise the stable column id.
         let mut index_input = input.clone();
@@ -2009,6 +2013,40 @@ impl DataStore for PgStore {
         ensure_row_written(result, table_id, row_id)
     }
 
+    async fn set_matrix_cell(
+        &self,
+        _table_id: &str,
+        row_id: &str,
+        column_id: &str,
+        instance_id: &str,
+        value: serde_json::Value,
+    ) -> Result<()> {
+        if value.is_null() {
+            sqlx::query("DELETE FROM matrix_cells WHERE column_id = $1 AND row_id = $2 AND instance_id = $3")
+                .bind(column_id)
+                .bind(row_id)
+                .bind(instance_id)
+                .execute(&self.pool)
+                .await?;
+            return Ok(());
+        }
+        sqlx::query(
+            "INSERT INTO matrix_cells (column_id, row_id, instance_id, value)
+             VALUES ($1, $2, $3, $4)
+             ON CONFLICT (column_id, row_id, instance_id) DO UPDATE
+               SET value = EXCLUDED.value,
+                   when_last_modified = NOW(),
+                   modify_count = matrix_cells.modify_count + 1",
+        )
+        .bind(column_id)
+        .bind(row_id)
+        .bind(instance_id)
+        .bind(value)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
     async fn create_row_at(
         &self,
         table_id: &str,
@@ -2228,7 +2266,16 @@ impl DataStore for PgStore {
             // The total rides along as a window count, saving a separate COUNT round trip.
             let page_rows = {
                 let mut qb = QueryBuilder::new(format!(
-                    "SELECT COUNT(*) OVER () AS total, (jsonb_build_object(\
+                    // The page is selected first; each of its rows then gets its matrix cells
+                    // ({column_id: {instance_id: value}}, via idx_matrix_cells_row), so the lookup runs
+                    // for the page only. The outer select keeps the inner ORDER BY.
+                    "SELECT total, row || COALESCE((\
+                       SELECT jsonb_object_agg(cells.column_id, cells.values_by_instance) FROM (\
+                         SELECT column_id, jsonb_object_agg(instance_id, value) AS values_by_instance \
+                         FROM matrix_cells WHERE row_id = page.id GROUP BY column_id\
+                       ) cells\
+                     ), '{{}}'::jsonb) AS row FROM (\
+                     SELECT COUNT(*) OVER () AS total, id, (jsonb_build_object(\
                        'id', id, \
                        'full_name', full_name, \
                        'when_created', when_created, \
@@ -2249,6 +2296,7 @@ impl DataStore for PgStore {
                 qb.push(format!(" ORDER BY {order}, when_created ASC, id COLLATE \"C\""));
                 qb.push(" LIMIT ").push_bind(per_page);
                 qb.push(" OFFSET ").push_bind(offset);
+                qb.push(") page");
                 qb.build().fetch_all(&self.pool).await?
             };
             let total: i64 = match page_rows.first() {

@@ -159,6 +159,15 @@ impl SyncBackend for AppState {
         self.store.create_row_at(table_id, row_id, None, None, None).await
     }
 
+    async fn set_matrix_cell(&self, op: SetMatrixCellOp) -> anyhow::Result<()> {
+        let value: serde_json::Value = serde_json::from_str(&op.value_json)
+            .map_err(|e| anyhow::anyhow!("set_matrix_cell: value is not JSON: {e}"))?;
+        Ok(self
+            .store
+            .set_matrix_cell(&op.table_id, &op.row_id, &op.col_id, &op.instance_id, value)
+            .await?)
+    }
+
     async fn patch_cell(&self, op: PatchCellOp) -> anyhow::Result<()> {
         let value: serde_json::Value = serde_json::from_str(&op.value_json)
             .map_err(|e| anyhow::anyhow!("patch_cell: value is not JSON: {e}"))?;

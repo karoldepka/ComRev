@@ -668,5 +668,31 @@ pub const POSTGRES_SCHEMA: &[&str] = &[
     // Relation fields are physical columns; divergence repair once auto-created custom columns for them.
     "DELETE FROM table_custom_columns WHERE column_id IN ('classes', 'parent_child');",
     "DELETE FROM custom_columns WHERE id IN ('classes', 'parent_child');",
+    // Must stay after v3 (statements run in order on a fresh DB).
+    "-- types check v4: allow matrix
+     ALTER TABLE custom_columns DROP CONSTRAINT IF EXISTS custom_columns_types_check;",
+    r#"-- types check v4: allow matrix
+    ALTER TABLE custom_columns ADD CONSTRAINT custom_columns_types_check
+      CHECK (types <@ ARRAY['text','integer','bigint','numeric','boolean','url','array','jsonb','timestamptz','rating','reference','file','matrix']::TEXT[] AND array_length(types, 1) > 0);
+    "#,
+    // Matrix columns: one row per X-at-y cell, so edits of different cells never conflict and both
+    // sides (rows, instances) read the same values.
+    r#"
+    CREATE TABLE IF NOT EXISTS matrix_cells (
+      column_id          TEXT        NOT NULL,
+      row_id             TEXT        NOT NULL,
+      instance_id        TEXT        NOT NULL,
+      value              JSONB       NOT NULL,
+      who_created        TEXT,
+      when_created       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      who_last_modified  TEXT,
+      when_last_modified TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      modify_count       INTEGER     NOT NULL DEFAULT 0,
+      PRIMARY KEY (column_id, row_id, instance_id)
+    );
+    "#,
+    "CREATE INDEX IF NOT EXISTS idx_matrix_cells_instance ON matrix_cells (column_id, instance_id);",
+    // Listing a page reads each row's cells by row id.
+    "CREATE INDEX IF NOT EXISTS idx_matrix_cells_row ON matrix_cells (row_id);",
 ];
 // Builtin column seeding has moved to seed::upload_to_structable, which uses the DataStore trait.

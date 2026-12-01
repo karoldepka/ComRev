@@ -32,3 +32,17 @@ export function classesWithSubclasses(classIds: string[], classRows: DataRow[]):
 export function isInstanceOfAny(row: DataRow, classIds: Set<string>): boolean {
   return classIds.size === 0 || rowClassIds(row).some((classId) => classIds.has(classId));
 }
+
+/**
+ * The rows a reference or matrix column can point to: its target table's rows, limited to its classes
+ * (subclasses included); an unloaded table gives none yet.
+ */
+export function instancesFor(
+  column: { refTableId?: string | null; refClassIds?: string[] },
+  rowsByTable: Map<string, DataRow[]>,
+  classRows: DataRow[],
+): DataRow[] {
+  if (!column.refTableId) return [];
+  const classIds = classesWithSubclasses(column.refClassIds ?? [], classRows);
+  return (rowsByTable.get(column.refTableId) ?? []).filter((row) => isInstanceOfAny(row, classIds));
+}
