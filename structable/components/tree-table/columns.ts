@@ -145,6 +145,7 @@ export function isColumnReadOnly(cc: ApiCustomColumn): boolean {
 
 export function columnTypesForDataType(columnType: ColumnDataType): { types: string[]; data_types: string[] } {
   if (columnType === 'rating') return { types: ['rating'], data_types: ['numeric'] };
+  if (columnType === 'number') return { types: [NUMBER_TYPE], data_types: ['numeric'] };
   // Reference cell value is the referenced row's id (text); many-to-many holds a list of ids.
   if (columnType === 'reference') return { types: [REFERENCE_TYPE], data_types: ['text'] };
   if (columnType === 'reference_multi') return { types: [REFERENCE_TYPE, ARRAY_TYPE], data_types: ['text'] };
@@ -157,8 +158,27 @@ export function isRatingColumn(column: Column): boolean {
   return isRatingColumnType(column.types);
 }
 
+export const NUMBER_TYPE = 'numeric';
+
 export function isNumericColumn(column: Column): boolean {
-  return column.filterType === 'numeric' || Boolean(column.types?.includes('numeric'));
+  return column.filterType === 'numeric' || Boolean(column.types?.includes(NUMBER_TYPE));
+}
+
+/** A user-entered number column (not a rating, which is numeric too but edited as stars). */
+export function isNumberColumn(column: Column): boolean {
+  return Boolean(column.types?.includes(NUMBER_TYPE));
+}
+
+/**
+ * Text typed into a number cell: blank → null; digit-group spaces and a decimal comma are accepted
+ * ("1 234,5" → 1234.5). Anything else is not a number.
+ */
+export function parseNumberInput(text: string): { ok: true; value: number | null } | { ok: false } {
+  const compact = text.replace(/\s/g, ''); // \s includes the non-breaking space
+  if (compact === '') return { ok: true, value: null };
+  const normalized = compact.includes('.') ? compact : compact.replace(',', '.');
+  const value = /^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(normalized) ? Number(normalized) : NaN;
+  return Number.isFinite(value) ? { ok: true, value } : { ok: false };
 }
 
 /** A cell showing a number (right-aligned): a JSON number, or a numeric string in a numeric column. Ratings render as stars. */

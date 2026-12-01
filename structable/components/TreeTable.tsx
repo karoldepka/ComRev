@@ -79,6 +79,8 @@ import {
   sortParam,
   isReferenceColumn,
   isMultiReferenceColumn,
+  isNumberColumn,
+  parseNumberInput,
   referenceIds,
   isFileColumn,
   isNumericColumn,
@@ -1598,18 +1600,33 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
     persistCellValue(rowId, colId, value);
   }, [restoreEditCursor, persistCellValue]);
 
-  const commitEdit = useCallback(() => {
-    if (!editingCell) return;
+  /** Saves the open editor's text; false when it cannot be saved (not a number in a number column) and stays open. */
+  const commitEdit = useCallback((): boolean => {
+    if (!editingCell) return true;
     const { rowIndex, rowId, colId, value } = editingCell;
     const committed = cellEditorRef.current?.textContent ?? value;
-    setEditingCell(null);
     // Nothing typed: leave the cell as it was (no local change, nothing queued or sent).
     if (committed === value) {
+      setEditingCell(null);
       restoreEditCursor(rowIndex, colId);
-      return;
+      return true;
     }
+    const col = allLeafColumns.find((candidate) => candidate.id === colId);
+    if (col && isNumberColumn(col)) {
+      const parsed = parseNumberInput(committed);
+      if (!parsed.ok) {
+        // Keep what was typed on screen: the user fixes it (or presses Escape to cancel).
+        toast.error(`"${committed.trim()}" is not a number`, { id: 'number-cell-invalid' });
+        return false;
+      }
+      setEditingCell(null);
+      saveCellValue(rowIndex, rowId, colId, parsed.value);
+      return true;
+    }
+    setEditingCell(null);
     saveCellValue(rowIndex, rowId, colId, committed);
-  }, [editingCell, saveCellValue, restoreEditCursor]);
+    return true;
+  }, [editingCell, saveCellValue, restoreEditCursor, allLeafColumns]);
 
   const cancelEdit = useCallback(() => {
     if (!editingCell) return;
@@ -2953,7 +2970,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
                                 onBlur={commitEdit}
                                 onKeyDown={(e) => {
                                   if (outliner.handleEditorKey(e)) return;
-                                  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); commitEdit(); wrapperRef.current?.focus({ preventScroll: true }); }
+                                  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (commitEdit()) wrapperRef.current?.focus({ preventScroll: true }); }
                                   if (e.key === 'Escape') { e.preventDefault(); cancelEdit(); wrapperRef.current?.focus({ preventScroll: true }); }
                                 }}
                               />

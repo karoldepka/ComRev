@@ -44,7 +44,7 @@ type Deps = {
   setEditingCell: (cell: EditingCell | null) => void;
   /** Text currently typed in the open cell editor. */
   readEditorText: () => string | null;
-  commitEdit: () => void;
+  commitEdit: () => boolean;
   focusGrid: () => void;
   isCellEditable: (colId: string, rowId?: string) => boolean;
   selectedTreeRowIds: () => string[];

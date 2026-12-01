@@ -24,7 +24,7 @@ export type AddColumnPayload = {
 };
 
 /** 'reference': one row (many-to-one); 'reference_multi': several rows (many-to-many). */
-export type ColumnDataType = 'text' | 'rating' | 'reference' | 'reference_multi' | 'file';
+export type ColumnDataType = 'text' | 'number' | 'rating' | 'reference' | 'reference_multi' | 'file';
 
 
 type Props = {
@@ -117,6 +117,7 @@ export default function AddColumnDialog({ afterColId, existingNames, tables, cur
             onChange={(e) => setColumnType(e.target.value as ColumnDataType)}
           >
             <option value="text">Text</option>
+            <option value="number">Number</option>
             <option value="rating">0..5 star rating</option>
             <option value="reference">Reference to one node (many-to-one)</option>
             <option value="reference_multi">References to several nodes (many-to-many)</option>
