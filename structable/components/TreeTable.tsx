@@ -124,6 +124,8 @@ import {
 const GLOBAL_SEARCH_DEBOUNCE_MS = 250;
 /** Picker choice for "Move under…" meaning no parent. */
 const MOVE_TO_TOP_LEVEL = '__top_level__';
+/** Full Name holds whole sentences: wide enough that most fit on one or two lines. */
+const FULL_NAME_DEFAULT_WIDTH = 300;
 
 type Props = {
   tableId: string;
@@ -673,7 +675,8 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, onOpe
       (column) => instancesFor(column, referenceRows, classDataRows),
       rowTitle,
     );
-    const userDataColumns = dataColumns.filter((col) => col.id !== PARENT_CHILD_FIELD_ID);
+    // Relations and the manual-order key are structure, not columns to edit.
+    const userDataColumns = dataColumns.filter((col) => col.id !== PARENT_CHILD_FIELD_ID && col.id !== POSITION_FIELD);
     const result = tableId === TABLES_TABLE_ID
       ? userDataColumns.filter((col) => col.id !== CLASSES_COL_ID)
       : [...userDataColumns.filter((col) => col.id !== CLASSES_COL_ID), CLASSES_COLUMN];
@@ -699,7 +702,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, onOpe
       const next = { ...prev };
       let changed = false;
       for (const col of columns) {
-        if (!(col.id in next)) { next[col.id] = col.width ?? 120; changed = true; }
+        if (!(col.id in next)) { next[col.id] = col.id === FULL_NAME_COL_ID ? FULL_NAME_DEFAULT_WIDTH : col.width ?? 120; changed = true; }
       }
       return changed ? next : prev;
     });
@@ -3265,7 +3268,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, onOpe
                 title={SHORTCUT_HINTS.toggleDone}
                 onClick={() => { setRowMenu(null); completion.toggleDone(rowMenu.rowIds ?? [rowMenu.rowId]); }}
               >
-                {completion.doneLabel(rowMenu.rowIds ?? [rowMenu.rowId])}
+                {completion.doneLabel(rowMenu.rowIds ?? [rowMenu.rowId])}<MenuShortcut keys={SHORTCUT_HINTS.toggleDone} />
               </button>
               <button
                 type="button"
@@ -3279,7 +3282,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, onOpe
                 title={SHORTCUT_HINTS.moveInto}
                 onClick={() => { setRowMenu(null); openMoveRows(rowMenu.rowIds ?? [rowMenu.rowId], rowMenu.anchor); }}
               >
-                Move {rowMenu.rowIds?.length} nodes into…
+                Move {rowMenu.rowIds?.length} nodes into…<MenuShortcut keys={SHORTCUT_HINTS.moveInto} />
               </button>
             </>
           ) : (
@@ -3314,41 +3317,41 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, onOpe
             title={SHORTCUT_HINTS.zoomIn}
             onClick={() => { setRowMenu(null); zoomIntoRow(rowMenu.rowId); }}
           >
-            Zoom in (show only this node)
+            Zoom in (show only this node)<MenuShortcut keys={SHORTCUT_HINTS.zoomIn} />
           </button>
           <button
             type="button"
             title={SHORTCUT_HINTS.toggleTimer}
             onClick={() => { setRowMenu(null); timeTracking.toggle(rowMenu.rowId); }}
           >
-            {timeTracking.menuLabel(rowMenu.rowId)}
+            {timeTracking.menuLabel(rowMenu.rowId)}<MenuShortcut keys={SHORTCUT_HINTS.toggleTimer} />
           </button>
           <button
             type="button"
             title={SHORTCUT_HINTS.toggleDone}
             onClick={() => { setRowMenu(null); completion.toggleDone(rowWithSelection(rowMenu.rowId)); }}
           >
-            {completion.doneLabel(rowWithSelection(rowMenu.rowId))}
+            {completion.doneLabel(rowWithSelection(rowMenu.rowId))}<MenuShortcut keys={SHORTCUT_HINTS.toggleDone} />
           </button>
           <button
             type="button"
             title={SHORTCUT_HINTS.addChild}
             onClick={() => openAddChildDialog(rowMenu.rowId)}
           >
-            Add child
+            Add child<MenuShortcut keys={SHORTCUT_HINTS.addChild} />
           </button>
           <button type="button" title={SHORTCUT_HINTS.moveUp} onClick={() => { setRowMenu(null); moveRowBy(rowMenu.rowId, -1); }}>
-            Move up
+            Move up<MenuShortcut keys={SHORTCUT_HINTS.moveUp} />
           </button>
           <button type="button" title={SHORTCUT_HINTS.moveDown} onClick={() => { setRowMenu(null); moveRowBy(rowMenu.rowId, 1); }}>
-            Move down
+            Move down<MenuShortcut keys={SHORTCUT_HINTS.moveDown} />
           </button>
           <button
             type="button"
             title={SHORTCUT_HINTS.moveInto}
             onClick={() => { setRowMenu(null); openMoveRows(rowWithSelection(rowMenu.rowId), rowMenu.anchor); }}
           >
-            Move into…
+            Move into…<MenuShortcut keys={SHORTCUT_HINTS.moveInto} />
           </button>
           <button
             type="button"
@@ -3517,6 +3520,11 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, onOpe
 }
 
 /** What a node deletion removes, in words, and that it can be undone. */
+/** A command's shortcut, shown at the right edge of a menu item. */
+function MenuShortcut({ keys }: { keys: string }) {
+  return <span className="menu-shortcut">{keys}</span>;
+}
+
 function DeletionSummary({ pending, label }: { pending: PendingDeletion; label: string }) {
   const under = pending.deleteIds ? pending.deleteIds.length - pending.rootIds.length : null;
   const it = pending.rootIds.length === 1 ? 'it' : 'them';

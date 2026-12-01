@@ -43,7 +43,7 @@ export default function CellContent({ row, colId, sourcePath, types, formatNumer
   let content: React.ReactNode;
 
   if (referenceLabel !== undefined) {
-    content = referenceLabel === null ? '-' : <span className="reference-chip">{referenceLabel}</span>;
+    content = referenceLabel === null ? '' : <span className="reference-chip">{referenceLabel}</span>;
   } else if (isRatingColumnType(types)) {
     try {
       const value = compiledExpr ? compiledExpr(row) : rowVal(row, colId, sourcePath);

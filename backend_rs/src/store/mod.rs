@@ -54,9 +54,10 @@ fn builtin_column(id: &str, title: &str, ty: &str) -> CustomColumn {
 
 pub fn table_registry_columns() -> Vec<CustomColumn> {
     let mut columns = vec![
-        builtin_column("id", "ID", "text"),
         builtin_column("full_name", "Full Name", "text"),
         builtin_column("description", "Description", "text"),
+        // Ids are for links and advanced use: after the names, not first.
+        builtin_column("id", "ID", "text"),
     ];
     columns.extend(audit_columns());
     columns.push(builtin_column("modify_count", "Modify count", "integer"));
@@ -77,7 +78,7 @@ pub fn table_view_columns() -> Vec<CustomColumn> {
             if c.id == "full_name" || c.id == "description" {
                 c.read_only = false;
             }
-            if c.id == "id" {
+            if c.id == "full_name" {
                 c.is_frozen = true;
             }
             c
@@ -396,6 +397,8 @@ pub trait DataStore: Send + Sync {
 
     /// Mark the log entry applied (applied_at = now()) after a successful write. Idempotent.
     async fn mark_op_applied(&self, id: &str);
+    /// The op can never apply (refused data, record gone): no longer pending, kept with the reason.
+    async fn mark_op_skipped(&self, id: &str, reason: &str);
 
     /// Return all ops log entries that have not yet been applied (applied_at IS NULL).
     /// Used at startup to replay any ops that were logged before a crash.

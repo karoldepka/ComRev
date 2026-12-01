@@ -704,6 +704,10 @@ pub const POSTGRES_SCHEMA: &[&str] = &[
     );
     "#,
     "CREATE INDEX IF NOT EXISTS idx_users_email ON users (lower(email));",
+    // An op that can never apply (refused data, record gone) is skipped, not applied: the log stays truthful.
+    "ALTER TABLE operations_log ADD COLUMN IF NOT EXISTS skipped_at TIMESTAMPTZ, ADD COLUMN IF NOT EXISTS skip_reason TEXT;",
+    // One-off (2026-12-01): two refused column creations were briefly marked applied instead of skipped.
+    "UPDATE operations_log SET applied_at = NULL, skipped_at = NOW(), skip_reason = 'violates a check constraint (custom_columns types / data_types)' WHERE id IN ('FjM8uaqkmsOgiPIjhYD1R', 'qp-Ix2O__eI5gmnQouHlR') AND skipped_at IS NULL;",
     // Must stay after v4 (statements run in order on a fresh DB).
     "-- types check v5: allow triangular
      ALTER TABLE custom_columns DROP CONSTRAINT IF EXISTS custom_columns_types_check;",

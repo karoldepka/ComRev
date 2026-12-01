@@ -35,7 +35,7 @@ export default function TableToolbar({
 }: Props) {
   const path = usePathname();
   const current = tableId ? tables.find((t) => t.id === tableId) : undefined;
-  const displayTitle = title ?? current?.title ?? tableId ?? 'Table';
+  const displayTitle = title ?? current?.title ?? (tableId === 'tables' ? 'Tables' : tableId) ?? 'Table';
   const canRename = !!tableId && !!onRenameTable;
   const hasTableActions = !!(onAddTable || onAddColumn || onShowAllTables || tables.length > 0);
 

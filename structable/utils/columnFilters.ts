@@ -15,7 +15,7 @@ export function colFilterParam(col: { id: string; filterType?: ColType | null })
 export function colFilterPlaceholder(col: { filterType?: ColType | null }): string {
   const t = col.filterType;
   if (t === 'numeric') return 'Min value…';
-  if (t === 'text') return 'Search name / description…';
+  if (t === 'text') return 'Contains…';
   if (t === 'categorical') return 'Exact value (comma = OR)…';
   return 'Value…';
 }

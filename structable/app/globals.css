@@ -294,7 +294,7 @@
   }
 
   .tree-table th {
-    @apply overflow-visible font-bold text-app-fg;
+    @apply overflow-visible text-left font-bold text-app-fg;
     background: var(--surface-header);
   }
 
@@ -519,7 +519,11 @@
   }
 
   .row-object-menu button {
-    @apply block w-full cursor-pointer border-0 bg-transparent px-3 py-1.5 text-left text-sm text-app-fg;
+    @apply flex w-full cursor-pointer items-center border-0 bg-transparent px-3 py-1.5 text-left text-sm text-app-fg;
+  }
+
+  .menu-shortcut {
+    @apply ml-auto whitespace-nowrap pl-6 text-xs text-app-muted;
   }
 
   .row-object-menu button:hover {
@@ -898,6 +902,14 @@
   .menu-add-col-actions button,
   .menu-clear-filter {
     @apply rounded-app px-2.5 py-1 text-sm;
+  }
+
+  .menu-filter button {
+    @apply w-auto flex-none border border-app-border-strong;
+  }
+
+  .menu-filter input {
+    min-width: 10rem;
   }
 
   .menu-clear-filter {
@@ -2473,4 +2485,10 @@ tr.row-done .row-object-button {
   html:has(.outliner-toolbar) {
     --menu-bottom-inset: calc(56px + env(safe-area-inset-bottom, 0px));
   }
+}
+
+/* Outside @layer: Tailwind drops layered rules for classes it never sees in our source (this one is
+   CopilotKit's). The toolbar's chat button opens the chat; CopilotKit's floating launcher sat under "+". */
+.copilotKitButton {
+  display: none !important;
 }

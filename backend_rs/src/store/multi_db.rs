@@ -1384,6 +1384,9 @@ impl DataStore for MultiStore {
         .await;
     }
 
+    async fn mark_op_skipped(&self, id: &str, reason: &str) {
+        join_all(self.stores.iter().map(|s| s.mark_op_skipped(id, reason))).await;
+    }
     async fn mark_op_applied(&self, id: &str) {
         join_all(self.stores.iter().map(|s| s.mark_op_applied(id))).await;
     }
@@ -1990,6 +1993,9 @@ mod tests {
             _tx_id: Option<&str>,
         ) {
             self.record("begin_ops_log");
+        }
+        async fn mark_op_skipped(&self, _id: &str, _reason: &str) {
+            self.record("mark_op_skipped");
         }
         async fn mark_op_applied(&self, _id: &str) {
             self.record("mark_op_applied");

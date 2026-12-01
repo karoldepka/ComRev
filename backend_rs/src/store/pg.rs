@@ -2519,6 +2519,10 @@ impl DataStore for PgStore {
         crate::ops_log::mark_applied(&self.pool, id).await;
     }
 
+    async fn mark_op_skipped(&self, id: &str, reason: &str) {
+        crate::ops_log::mark_skipped(&self.pool, id, reason).await;
+    }
+
     async fn pending_ops(&self) -> Result<Vec<crate::store::PendingOp>> {
         crate::ops_log::pending(&self.pool).await
     }

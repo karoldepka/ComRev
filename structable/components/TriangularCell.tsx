@@ -6,7 +6,7 @@ const HEIGHT = 12;
 /** "2 – 6 – 10" with a small triangle whose peak sits at the most likely value. */
 export default function TriangularCell({ value }: { value: unknown }) {
   const t = asTriangular(value);
-  if (!t) return <span>-</span>;
+  if (!t) return null;
   const span = t.max - t.min;
   const peakX = span > 0 ? ((modeOf(t) - t.min) / span) * WIDTH : WIDTH / 2;
   const mean = Math.round(meanOf(t) * 1000) / 1000;

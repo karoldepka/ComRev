@@ -39,7 +39,7 @@ export function formatTimestamp(value: string): string {
 }
 
 export function formatCell(value: unknown, options: FormatCellOptions = {}): string {
-  if (value === null || value === undefined) return '-';
+  if (value === null || value === undefined) return '';
   if (ISO_TIMESTAMP.test(String(value))) return formatTimestamp(String(value));
   if (typeof value === 'boolean') return value ? 'Yes' : 'No';
   if (typeof value === 'number') return formatNumberWithSpaces(value);

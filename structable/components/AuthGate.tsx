@@ -33,7 +33,7 @@ function SignInScreen() {
       await sendSignInLink(address);
       setSentTo(address);
     } catch (error) {
-      toast.error(`Could not send the sign-in link: ${error instanceof Error ? error.message : String(error)}`);
+      toast.error(signInLinkError(error), { duration: 10_000 });
     } finally {
       setSending(false);
     }
@@ -81,4 +81,16 @@ function SignInScreen() {
       </div>
     </main>
   );
+}
+
+/** Why a sign-in link was not sent, in words the user can act on. */
+function signInLinkError(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  if (/rate limit/i.test(message)) {
+    return 'Too many sign-in emails were sent in the last hour. Try again later, or sign in with Google if it is available.';
+  }
+  if (/sending (confirmation|magic link)? ?email|error sending/i.test(message)) {
+    return 'The sign-in email could not be sent (the project’s email settings refused it). Try again later, or sign in with Google if it is available.';
+  }
+  return `Could not send the sign-in link: ${message}`;
 }

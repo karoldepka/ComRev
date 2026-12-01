@@ -38,7 +38,7 @@ pub async fn pending(pool: &sqlx::PgPool) -> anyhow::Result<Vec<PendingOp>> {
         "SELECT seq, id, op, payload, \
          COALESCE(when_created, NOW()) AS when_created, \
          who_created, tx_id \
-         FROM operations_log WHERE applied_at IS NULL ORDER BY seq NULLS LAST, id",
+         FROM operations_log WHERE applied_at IS NULL AND skipped_at IS NULL ORDER BY seq NULLS LAST, id",
     )
     .fetch_all(pool)
     .await?;
@@ -73,9 +73,15 @@ fn is_fk_violation(e: &anyhow::Error) -> bool {
     msg.contains("foreign key constraint") || msg.contains("violates foreign key")
 }
 
-/// A replay that can never succeed: its target or a referenced record is gone.
+/// Whether a DB error is a CHECK-constraint violation: the op's data is not allowed, now or on any retry.
+fn is_check_violation(e: &anyhow::Error) -> bool {
+    e.to_string().contains("violates check constraint")
+}
+
+/// A replay that can never succeed: its target or a referenced record is gone, or its data is refused.
 fn is_stale(e: &anyhow::Error) -> bool {
     is_fk_violation(e)
+        || is_check_violation(e)
         || e.downcast_ref::<crate::store::MissingReference>().is_some()
         || e.downcast_ref::<crate::store::RowDeleted>().is_some()
 }
@@ -129,9 +135,9 @@ pub async fn recover_pending(store: &Arc<dyn DataStore>) {
                     Err(e) if is_stale(&e) => {
                         tracing::warn!(
                             op_id = %op.id, op_name = %op.op,
-                            "crash recovery: stale op (referenced record gone), marking applied: {e}"
+                            "crash recovery: op can never apply (record gone or data refused), skipping it: {e}"
                         );
-                        store.mark_op_applied(&op.id).await;
+                        store.mark_op_skipped(&op.id, &e.to_string()).await;
                     }
                     Err(e) => {
                         // Transient (e.g. DB unreachable): stays pending, retried next startup.
@@ -431,6 +437,21 @@ fn string_array(p: &Value, key: &str) -> anyhow::Result<Vec<String>> {
 }
 
 /// Mark an ops log entry as applied (applied_at = now()). Idempotent: no-op if already set.
+/// The op will never apply (e.g. its data is refused): kept in the log with the reason, no longer pending.
+pub async fn mark_skipped(pool: &sqlx::PgPool, id: &str, reason: &str) {
+    let result = sqlx::query(
+        "UPDATE operations_log SET skipped_at = NOW(), skip_reason = $2 WHERE id = $1 AND applied_at IS NULL",
+    )
+    .bind(id)
+    .bind(reason)
+    .execute(pool)
+    .await;
+
+    if let Err(e) = result {
+        tracing::warn!("ops_log mark_skipped failed for id={id}: {e}");
+    }
+}
+
 pub async fn mark_applied(pool: &sqlx::PgPool, id: &str) {
     let result = sqlx::query(
         "UPDATE operations_log SET applied_at = NOW() WHERE id = $1 AND applied_at IS NULL",
@@ -441,5 +462,20 @@ pub async fn mark_applied(pool: &sqlx::PgPool, id: &str) {
 
     if let Err(e) = result {
         tracing::warn!("ops_log mark_applied failed for id={id}: {e}");
+    }
+}
+
+#[cfg(test)]
+mod stale_tests {
+    use super::*;
+
+    #[test]
+    fn refused_data_and_missing_records_are_never_retried() {
+        let check = anyhow::anyhow!("error returned from database: new row for relation \"custom_columns\" violates check constraint \"custom_columns_types_check\"");
+        let fk = anyhow::anyhow!("insert violates foreign key constraint \"x\"");
+        let transient = anyhow::anyhow!("connection refused");
+        assert!(is_stale(&check));
+        assert!(is_stale(&fk));
+        assert!(!is_stale(&transient), "a network error is retried");
     }
 }
