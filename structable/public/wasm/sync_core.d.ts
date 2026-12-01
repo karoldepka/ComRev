@@ -102,6 +102,10 @@ export class SyncClient {
     set_column_frozen(table_id: string, column_id: string, is_frozen: boolean): Promise<any>;
     set_column_source_path(table_id: string, column_id: string, path_json: string): Promise<any>;
     set_many_to_many(table_id: string, row_id: string, field_id: string, item_ids_json: string): Promise<any>;
+    /**
+     * Write one matrix cell (row × instance); queued. A null value deletes it.
+     */
+    set_matrix_cell(table_id: string, row_id: string, col_id: string, instance_id: string, value_json: string): Promise<any>;
     set_on_error(cb: Function): void;
     set_on_queue_change(cb: Function): void;
     /**
@@ -163,6 +167,7 @@ export interface InitOutput {
     readonly syncclient_set_column_frozen: (a: number, b: number, c: number, d: number, e: number, f: number) => any;
     readonly syncclient_set_column_source_path: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => any;
     readonly syncclient_set_many_to_many: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => any;
+    readonly syncclient_set_matrix_cell: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => any;
     readonly syncclient_set_on_error: (a: number, b: any) => void;
     readonly syncclient_set_on_queue_change: (a: number, b: any) => void;
     readonly syncclient_subscribe: (a: number, b: any) => any;
