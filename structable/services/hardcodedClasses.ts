@@ -81,6 +81,10 @@ export const HARDCODED_CLASSES: readonly HardcodedClass[] = [
   },
   { id: 'project', name: 'Project', color: '#0ea5e9', icon: '📁', superclassIds: ['described'], attributeIds: ['roles', 'technologies', 'show_icons'] },
   { id: 'technology', name: 'Technology', color: '#22c55e', icon: '🛠️', superclassIds: ['skill'], attributeIds: ['experience_group'] },
+
+  // ── Work tracking ─────────────────────────────────────────────────────────
+  /** Where a task stands (its nodes, e.g. "Blocked", "Ready to test", live in the `task_status` table). */
+  { id: 'task_status', name: 'Task status', color: '#8b5cf6', icon: '🚦', superclassIds: ['described'], attributeIds: [] },
 ];
 
 const ATTRIBUTES_BY_ID = new Map(HARDCODED_ATTRIBUTES.map((attribute) => [attribute.id, attribute]));
