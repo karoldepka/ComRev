@@ -56,6 +56,8 @@ export type ApiCustomColumn = {
   parent_ids?: string[];
   /** Reference columns (`types: ['reference']`): table whose row ids the cells hold. */
   ref_table_id?: string | null;
+  /** Reference columns: only rows of these classes (or their subclasses) can be picked; empty = any row. */
+  ref_class_ids?: string[] | null;
   /** Backward compatibility for older API responses. Prefer read_only. */
   is_editable?: boolean;
 };

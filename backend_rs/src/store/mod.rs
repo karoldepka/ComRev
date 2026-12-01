@@ -48,6 +48,7 @@ fn builtin_column(id: &str, title: &str, ty: &str) -> CustomColumn {
         parent_ids: vec![],
         is_frozen: id == "full_name",
         ref_table_id: None,
+        ref_class_ids: vec![],
     }
 }
 

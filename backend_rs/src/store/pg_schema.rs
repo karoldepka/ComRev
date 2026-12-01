@@ -592,6 +592,8 @@ pub const POSTGRES_SCHEMA: &[&str] = &[
     "#,
     // Reference columns: cell value is a row id of this table.
     "ALTER TABLE custom_columns ADD COLUMN IF NOT EXISTS ref_table_id TEXT;",
+    // Reference columns: only rows of these classes (or their subclasses) can be picked.
+    "ALTER TABLE custom_columns ADD COLUMN IF NOT EXISTS ref_class_ids TEXT[];",
     // Statements are applied once by their text, so widening the types CHECK needs a new
     // DROP+ADD pair (the leading comment gives them distinct migration ids).
     "-- types check v2: allow reference

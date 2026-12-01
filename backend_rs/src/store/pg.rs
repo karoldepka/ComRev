@@ -97,7 +97,8 @@ fn custom_column_projection(c: &str, link: Option<&str>) -> String {
          COALESCE({c}.data_types, ARRAY[]::TEXT[]) AS data_types,
          COALESCE({c}.is_group, false) AS is_group,
          COALESCE({c}.parent_ids, ARRAY[]::TEXT[]) AS parent_ids,
-         {}, {c}.ref_table_id",
+         {}, {c}.ref_table_id,
+         COALESCE({c}.ref_class_ids, ARRAY[]::TEXT[]) AS ref_class_ids",
         per_table("position_before", "NULL"),
         per_table("position_after", "NULL"),
         per_table("is_frozen", "false"),
@@ -1656,8 +1657,8 @@ impl DataStore for PgStore {
             "WITH upsert_col AS (
                INSERT INTO custom_columns
                  (id, title, description, expression, position_before, position_after,
-                  read_only, is_frozen, is_group, parent_ids, source_path, types, data_types, ref_table_id)
-               VALUES ($1, $2, $3, $4, $5, $6, $13, false, $8, $9, $10, $11, $12, $14)
+                  read_only, is_frozen, is_group, parent_ids, source_path, types, data_types, ref_table_id, ref_class_ids)
+               VALUES ($1, $2, $3, $4, $5, $6, $13, false, $8, $9, $10, $11, $12, $14, $15)
                ON CONFLICT (id) DO UPDATE
                  SET title = COALESCE(EXCLUDED.title, NULLIF(BTRIM(custom_columns.title), '')),
                      description = EXCLUDED.description,
@@ -1671,6 +1672,7 @@ impl DataStore for PgStore {
                      types = EXCLUDED.types,
                      data_types = EXCLUDED.data_types,
                      ref_table_id = EXCLUDED.ref_table_id,
+                     ref_class_ids = EXCLUDED.ref_class_ids,
                      when_last_modified = NOW(),
                      modify_count = custom_columns.modify_count + 1
                RETURNING *
@@ -1704,6 +1706,7 @@ impl DataStore for PgStore {
         .bind(&data_types)
         .bind(input.read_only)
         .bind(ref_table_id)
+        .bind(&input.ref_class_ids)
         .fetch_one(&self.pool)
         .await?;
 

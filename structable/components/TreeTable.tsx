@@ -37,6 +37,7 @@ import TableFooter from './tree-table/TableFooter';
 import RowClassEditor from './RowClassEditor';
 import ItemPicker, { type PickerItem } from './ItemPicker';
 import { useReferenceRows } from '../hooks/useReferenceRows';
+import { classesWithSubclasses, isInstanceOfAny } from './tree-table/classInstances';
 import { applyChildEdits, applyMove, childEditsForItem, descendantIds, fetchAllRows, planMove, subtreeView, treePickerItems as treePickerItemsFor } from '../services/rowTree';
 import { colFilterParam } from '../utils/columnFilters';
 import logger from '../utils/logger';
@@ -1016,6 +1017,12 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
       })
       .join(', ');
   }, [referenceRows]);
+
+  /** Rows a reference cell can point to: the target table's rows, limited to the column's classes (subclasses included). */
+  const referenceChoices = (col: Column & { refTableId: string }): DataRow[] => {
+    const classIds = classesWithSubclasses(col.refClassIds ?? [], classDataRows);
+    return (referenceRows.get(col.refTableId) ?? []).filter((target) => isInstanceOfAny(target, classIds));
+  };
 
   const openReferenceEditor = useCallback((rowIndex: number, rowId: string, colId: string, anchor: { top: number; left: number }) => {
     setReferenceEditor({ rowIndex, rowId, colId, anchor });
@@ -2103,6 +2110,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
       types: typeMetadata.types,
       data_types: typeMetadata.data_types,
       ref_table_id: payload.refTableId,
+      ref_class_ids: payload.refClassIds,
     };
     setCustomColumns((prev) => [...prev, col]);
     insertColumnAfter(id, positionAfter);
@@ -2117,6 +2125,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
       types: col.types,
       data_types: col.data_types,
       ref_table_id: col.ref_table_id,
+      ref_class_ids: col.ref_class_ids ?? [],
     }, id).catch((err: unknown) => {
       // Don't leave a column on screen that the server rejected.
       logger.error({ err, columnId: id }, 'create column failed');
@@ -3152,6 +3161,11 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
             </>
           ) : (
             <>
+          {tableId === TABLES_TABLE_ID && onRowClick && (
+            <button type="button" title="Open this table" onClick={() => { setRowMenu(null); onRowClick(rowMenu.rowId); }}>
+              Open
+            </button>
+          )}
           {onOpenRowAsTable && (
             <button type="button" onClick={() => { setRowMenu(null); openRowAsTable(rowMenu.rowId); }}>
               Open as table
@@ -3222,6 +3236,8 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
           afterColId={addColAfter}
           existingNames={existingColNames}
           tables={referenceTargetTables}
+          currentTableId={tableId}
+          classes={treePickerItems}
           onConfirm={handleDialogConfirm}
           onClose={() => setAddColAfter(null)}
         />
@@ -3349,7 +3365,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, searc
           <ItemPicker
             single={!multiple}
             title={col.label}
-            items={(referenceRows.get(col.refTableId) ?? []).map((target) => ({ id: String(target['id'] ?? ''), label: rowTitle(target) }))}
+            items={referenceChoices(col).map((target) => ({ id: String(target['id'] ?? ''), label: rowTitle(target) }))}
             selectedIds={row ? referenceIds(rowVal(row, col.id, col.sourcePath)) : []}
             anchor={referenceEditor.anchor}
             onConfirm={(pickedIds) => {

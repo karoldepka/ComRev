@@ -293,6 +293,7 @@ async fn replay_op(store: &Arc<dyn DataStore>, op: &PendingOp) -> anyhow::Result
                         types: to_str_vec(&p["types"]),
                         data_types: to_str_vec(&p["data_types"]),
                         ref_table_id: p["ref_table_id"].as_str().map(str::to_owned),
+                        ref_class_ids: to_str_vec(&p["ref_class_ids"]).unwrap_or_default(),
                     },
                 )
                 .await?;

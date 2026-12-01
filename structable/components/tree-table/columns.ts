@@ -48,6 +48,8 @@ export type Column = {
   filterType?: ColType | null;
   sourcePath?: string[] | null;
   refTableId?: string | null;
+  /** Reference columns: only rows of these classes (or their subclasses) can be picked; empty = any row. */
+  refClassIds?: string[];
   subColumns?: Column[];
 };
 
@@ -143,8 +145,9 @@ export function isColumnReadOnly(cc: ApiCustomColumn): boolean {
 
 export function columnTypesForDataType(columnType: ColumnDataType): { types: string[]; data_types: string[] } {
   if (columnType === 'rating') return { types: ['rating'], data_types: ['numeric'] };
-  // Reference cell value is the referenced row's id (text).
+  // Reference cell value is the referenced row's id (text); many-to-many holds a list of ids.
   if (columnType === 'reference') return { types: [REFERENCE_TYPE], data_types: ['text'] };
+  if (columnType === 'reference_multi') return { types: [REFERENCE_TYPE, ARRAY_TYPE], data_types: ['text'] };
   // File cell value is a list of file refs; bytes live in the backend's file store.
   if (columnType === 'file') return { types: [FILE_TYPE], data_types: ['text'] };
   return { types: ['text'], data_types: ['text'] };
@@ -229,6 +232,7 @@ export function columnsFromMetadata(customColumns: ApiCustomColumn[], _rowSample
       filterType: (cc.data_types?.[0] as ColType | undefined) ?? null,
       sourcePath: cc.source_path ?? null,
       refTableId: cc.ref_table_id ?? null,
+      refClassIds: cc.ref_class_ids ?? [],
     });
   }
 

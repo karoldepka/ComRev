@@ -209,6 +209,7 @@ impl QueuedOp {
                 types: json_string_array(&self.data, "types"),
                 data_types: json_string_array(&self.data, "data_types"),
                 ref_table_id: self.data["ref_table_id"].as_str().unwrap_or("").to_string(),
+                ref_class_ids: json_string_array(&self.data, "ref_class_ids"),
             })),
             "delete_custom_col" => Some(OpPayload::DeleteCustomCol(DeleteCustomColOp {
                 id: self.data["id"].as_str().unwrap_or("").to_string(),
@@ -1504,7 +1505,7 @@ impl serde::Serialize for HiddenCol {
 impl serde::Serialize for CustomCol {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
-        let mut st = s.serialize_struct("CustomCol", 15)?;
+        let mut st = s.serialize_struct("CustomCol", 16)?;
         st.serialize_field("id", &self.id)?;
         st.serialize_field("title", &self.title)?;
         st.serialize_field("expression", &self.expression)?;
@@ -1526,6 +1527,7 @@ impl serde::Serialize for CustomCol {
         st.serialize_field("is_group", &self.is_group)?;
         let ref_table_id = (!self.ref_table_id.is_empty()).then_some(&self.ref_table_id);
         st.serialize_field("ref_table_id", &ref_table_id)?;
+        st.serialize_field("ref_class_ids", &self.ref_class_ids)?;
         st.end()
     }
 }
@@ -1911,6 +1913,7 @@ mod tests {
             parent_ids: vec![],
             is_group: true,
             ref_table_id: String::new(),
+            ref_class_ids: vec![],
         };
         let json = serde_json::to_value(&col).unwrap();
         assert_eq!(json["title"], serde_json::Value::Null);

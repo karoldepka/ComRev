@@ -24,6 +24,8 @@ pub struct CustomColumn {
     pub is_frozen: bool,
     /// For `types: ["reference"]`: the table whose row ids this column's cells hold.
     pub ref_table_id: Option<String>,
+    /// For reference columns: only rows of these classes (or their subclasses) can be picked; empty = any row.
+    pub ref_class_ids: Vec<String>,
 }
 
 /// Full mutable spec for a custom column. Used both in the store trait and as the HTTP wire type.
@@ -50,6 +52,9 @@ pub struct CustomColumnInput {
     /// Target table for reference columns (cell value = a row id of that table).
     #[serde(default)]
     pub ref_table_id: Option<String>,
+    /// Reference columns: only rows of these classes (or their subclasses); empty = any row.
+    #[serde(default)]
+    pub ref_class_ids: Vec<String>,
 }
 
 impl Default for CustomColumnInput {
@@ -67,6 +72,7 @@ impl Default for CustomColumnInput {
             types: None,
             data_types: None,
             ref_table_id: None,
+            ref_class_ids: vec![],
         }
     }
 }

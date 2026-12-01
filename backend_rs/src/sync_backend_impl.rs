@@ -192,6 +192,7 @@ impl SyncBackend for AppState {
             types: (!op.types.is_empty()).then(|| op.types),
             data_types: (!op.data_types.is_empty()).then(|| op.data_types),
             ref_table_id: (!op.ref_table_id.is_empty()).then(|| op.ref_table_id),
+            ref_class_ids: op.ref_class_ids,
             ..Default::default()
         };
         let col = self
@@ -292,6 +293,7 @@ fn custom_col_to_proto(c: &crate::custom_column::CustomColumn) -> CustomCol {
         parent_ids: c.parent_ids.clone(),
         is_group: c.is_group,
         ref_table_id: c.ref_table_id.clone().unwrap_or_default(),
+        ref_class_ids: c.ref_class_ids.clone(),
     }
 }
 

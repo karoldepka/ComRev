@@ -954,6 +954,11 @@
     @apply mb-3 mt-1 text-sm leading-6;
   }
 
+  /* Paragraphs inside a dialog body (the negative margin of .dialog-context is for paragraphs directly in the .dialog gap). */
+  .dialog-body > p + p {
+    @apply mt-2;
+  }
+
   .dialog-field {
     @apply flex flex-col gap-1 text-sm;
   }
@@ -992,6 +997,18 @@
 
   .dialog-advanced-toggle {
     @apply cursor-pointer border-none bg-transparent p-0 text-left text-xs text-app-muted;
+  }
+
+  .dialog-class-chips {
+    @apply flex flex-wrap items-center gap-1.5;
+  }
+
+  .dialog-class-chip-remove {
+    @apply ml-1 cursor-pointer border-none bg-transparent p-0 leading-none text-inherit opacity-80 hover:opacity-100;
+  }
+
+  .dialog-class-choose {
+    @apply px-2 py-0.5 text-xs;
   }
 
   .dialog-actions,

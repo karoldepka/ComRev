@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
+import ItemPicker, { type PickerItem } from './ItemPicker';
 
 // Column ids that are reserved by the built-in table schema.
 const BUILTIN_IDS = new Set([
@@ -16,11 +17,15 @@ export type AddColumnPayload = {
   customId: string | null;
   description: string | null;
   expression: string | null;
-  /** Target table when columnType is 'reference'. */
+  /** Target table when the column is a reference. */
   refTableId: string | null;
+  /** Reference columns: only rows of these classes (or their subclasses); empty = any row. */
+  refClassIds: string[];
 };
 
-export type ColumnDataType = 'text' | 'rating' | 'reference' | 'file';
+/** 'reference': one row (many-to-one); 'reference_multi': several rows (many-to-many). */
+export type ColumnDataType = 'text' | 'rating' | 'reference' | 'reference_multi' | 'file';
+
 
 type Props = {
   afterColId: string;
@@ -28,14 +33,20 @@ type Props = {
   existingNames: Set<string>;
   /** Tables a reference column can point to. */
   tables: { id: string; title: string }[];
+  /** Default target table of a reference column (the table the column is added to). */
+  currentTableId: string;
+  /** Classes a reference column can be limited to (tree-ordered, as in the class picker). */
+  classes: PickerItem[];
   onConfirm: (afterColId: string, payload: AddColumnPayload) => void;
   onClose: () => void;
 };
 
-export default function AddColumnDialog({ afterColId, existingNames, tables, onConfirm, onClose }: Props) {
+export default function AddColumnDialog({ afterColId, existingNames, tables, currentTableId, classes, onConfirm, onClose }: Props) {
   const [label, setLabel]           = useState('');
   const [columnType, setColumnType] = useState<ColumnDataType>('text');
-  const [refTableId, setRefTableId] = useState('');
+  const [refTableId, setRefTableId] = useState(currentTableId);
+  const [refClassIds, setRefClassIds] = useState<string[]>([]);
+  const [classPickerAnchor, setClassPickerAnchor] = useState<{ top: number; left: number } | null>(null);
   const [description, setDescription] = useState('');
   const [expression, setExpression] = useState('');
   const [showAdvanced, setShowAdvanced] = useState(false);
@@ -52,7 +63,7 @@ export default function AddColumnDialog({ afterColId, existingNames, tables, onC
     return null;
   })();
 
-  const isReference = columnType === 'reference';
+  const isReference = columnType === 'reference' || columnType === 'reference_multi';
   const canSubmit = label.trim().length > 0 && candidateId.length > 0 && !idError && (!isReference || !!refTableId);
 
   const handleSubmit = () => {
@@ -64,14 +75,16 @@ export default function AddColumnDialog({ afterColId, existingNames, tables, onC
       description: description.trim() || null,
       expression: expression.trim() || null,
       refTableId: isReference ? refTableId : null,
+      refClassIds: isReference ? refClassIds : [],
     });
   };
 
   useEffect(() => {
-    const handler = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    // Escape with the class picker open closes only the picker.
+    const handler = (e: KeyboardEvent) => { if (e.key === 'Escape' && !classPickerAnchor) onClose(); };
     document.addEventListener('keydown', handler);
     return () => document.removeEventListener('keydown', handler);
-  }, [onClose]);
+  }, [onClose, classPickerAnchor]);
 
   if (typeof document === 'undefined') return null;
 
@@ -105,7 +118,8 @@ export default function AddColumnDialog({ afterColId, existingNames, tables, onC
           >
             <option value="text">Text</option>
             <option value="rating">0..5 star rating</option>
-            <option value="reference">Reference to a row of a table (single choice)</option>
+            <option value="reference">Reference to one node (many-to-one)</option>
+            <option value="reference_multi">References to several nodes (many-to-many)</option>
             <option value="file">Files (upload; audio gets a player)</option>
           </select>
         </label>
@@ -115,11 +129,58 @@ export default function AddColumnDialog({ afterColId, existingNames, tables, onC
             <span className="dialog-label">Choices from table</span>
             <select value={refTableId} onChange={(e) => setRefTableId(e.target.value)}>
               <option value="" disabled>Pick a table…</option>
+              {!tables.some((table) => table.id === currentTableId) && <option value={currentTableId}>This table</option>}
               {tables.map((table) => (
-                <option key={table.id} value={table.id}>{table.title || table.id}</option>
+                <option key={table.id} value={table.id}>{table.id === currentTableId ? `${table.title || table.id} (this table)` : table.title || table.id}</option>
               ))}
             </select>
           </label>
+        )}
+
+        {isReference && classes.length > 0 && (
+          <div className="dialog-field">
+            <span className="dialog-label">
+              Only nodes of classes
+              <span className="dialog-hint"> — subclasses included; none picked = any node</span>
+            </span>
+            <div className="dialog-class-chips">
+              {refClassIds.map((classId) => {
+                const cls = classes.find((candidate) => candidate.id === classId);
+                return (
+                  <span key={classId} className="row-class-chip" style={{ background: cls?.color ?? 'var(--color-primary)' }}>
+                    {cls?.label ?? classId}
+                    <button
+                      type="button"
+                      className="dialog-class-chip-remove"
+                      aria-label={`Remove ${cls?.label ?? classId}`}
+                      onClick={() => setRefClassIds((ids) => ids.filter((id) => id !== classId))}
+                    >×</button>
+                  </span>
+                );
+              })}
+              <button
+                type="button"
+                className="dialog-btn-secondary dialog-class-choose"
+                onClick={(e) => {
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  setClassPickerAnchor({ top: rect.bottom + 4, left: rect.left });
+                }}
+              >
+                {refClassIds.length > 0 ? 'Change…' : 'Choose classes…'}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {classPickerAnchor && (
+          <ItemPicker
+            title="Only nodes of classes"
+            items={classes}
+            selectedIds={refClassIds}
+            anchor={classPickerAnchor}
+            onConfirm={(ids) => { setRefClassIds(ids); setClassPickerAnchor(null); }}
+            onClose={() => setClassPickerAnchor(null)}
+          />
         )}
 
         <label className="dialog-field">

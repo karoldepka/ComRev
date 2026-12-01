@@ -187,6 +187,7 @@ impl MergeKey for crate::custom_column::CustomColumn {
             types: Some(self.types.clone()),
             data_types: Some(self.data_types.clone()),
             ref_table_id: self.ref_table_id.clone(),
+            ref_class_ids: self.ref_class_ids.clone(),
         };
         Some(Arc::new(move |store: Arc<dyn DataStore>| {
             let (table_id, column_id, input) = (table_id.clone(), column_id.clone(), input.clone());
@@ -1136,6 +1137,7 @@ impl DataStore for MultiStore {
                 "is_group": input.is_group, "parent_ids": input.parent_ids,
                 "source_path": input.source_path, "types": input.types, "data_types": input.data_types,
                 "read_only": input.read_only, "ref_table_id": input.ref_table_id,
+                "ref_class_ids": input.ref_class_ids,
             }),
             upsert_custom_column(table_id, id, input)
         )
@@ -1533,6 +1535,7 @@ mod tests {
                 parent_ids: vec![],
                 is_frozen: false,
                 ref_table_id: None,
+                ref_class_ids: vec![],
             })
         }
 
@@ -1780,6 +1783,7 @@ mod tests {
                 parent_ids: input.parent_ids.clone(),
                 is_frozen: false,
                 ref_table_id: None,
+                ref_class_ids: vec![],
             })
         }
         async fn delete_custom_column(&self, _id: &str) -> Result<()> {
@@ -1809,6 +1813,7 @@ mod tests {
                 parent_ids: vec![],
                 is_frozen,
                 ref_table_id: None,
+                ref_class_ids: vec![],
             })
         }
 
