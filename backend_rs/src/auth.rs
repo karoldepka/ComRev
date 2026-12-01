@@ -181,13 +181,26 @@ mod tests {
     use super::*;
     use jsonwebtoken::{encode, EncodingKey, Header};
 
+    use p256::pkcs8::{EncodePrivateKey, EncodePublicKey, LineEnding};
+    use std::sync::OnceLock;
+
     const ISSUER_BASE: &str = "https://example-project.supabase.co";
-    const PRIVATE_PEM: &[u8] = include_bytes!("auth_test_keys/es256-test-private.pem");
-    const PUBLIC_PEM: &[u8] = include_bytes!("auth_test_keys/es256-test-public.pem");
+
+    /// A throwaway ES256 keypair made for this test run (PEM private, PEM public).
+    fn test_keys() -> &'static (String, String) {
+        static KEYS: OnceLock<(String, String)> = OnceLock::new();
+        KEYS.get_or_init(|| {
+            let secret = p256::SecretKey::random(&mut rand_core::OsRng);
+            let private = secret.to_pkcs8_pem(LineEnding::LF).unwrap().to_string();
+            let public = secret.public_key().to_public_key_pem(LineEnding::LF).unwrap();
+            (private, public)
+        })
+    }
 
     fn auth() -> Auth {
         let auth = Auth::new(ISSUER_BASE, None);
-        auth.set_keys(HashMap::from([("k1".to_string(), DecodingKey::from_ec_pem(PUBLIC_PEM).unwrap())]));
+        let public = DecodingKey::from_ec_pem(test_keys().1.as_bytes()).unwrap();
+        auth.set_keys(HashMap::from([("k1".to_string(), public)]));
         auth
     }
 
@@ -198,7 +211,7 @@ mod tests {
             "sub": "user-1", "email": "ana@example.com", "iss": issuer, "aud": audience,
             "exp": chrono::Utc::now().timestamp() + expires_in, "role": "authenticated",
         });
-        encode(&header, &claims, &EncodingKey::from_ec_pem(PRIVATE_PEM).unwrap()).unwrap()
+        encode(&header, &claims, &EncodingKey::from_ec_pem(test_keys().0.as_bytes()).unwrap()).unwrap()
     }
 
     #[tokio::test]

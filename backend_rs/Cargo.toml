@@ -34,3 +34,7 @@ jsonwebtoken = "9"
 [build-dependencies]
 tonic-build          = "0.12"
 protoc-bin-vendored  = "3"
+
+[dev-dependencies]
+p256 = { version = "0.13", features = ["pkcs8", "pem"] }
+rand_core = { version = "0.6", features = ["getrandom"] }
