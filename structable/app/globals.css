@@ -342,6 +342,10 @@
     @apply flex flex-col gap-3;
   }
 
+  .sign-in-skip {
+    @apply mt-1 cursor-pointer self-center border-none bg-transparent p-1 text-sm text-app-muted underline-offset-2 hover:underline;
+  }
+
   /* Triangular estimate: small triangle (peak = most likely) + "min – mode – max". */
   .triangular-cell {
     @apply inline-flex items-center gap-1.5 whitespace-nowrap tabular-nums;

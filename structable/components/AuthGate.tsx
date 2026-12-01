@@ -2,14 +2,15 @@
 
 import { useEffect, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
-import { enabledProviders, sendSignInLink, signInWithGoogle, useSession } from '../services/auth';
+import { enabledProviders, sendSignInLink, setSignInSkipped, signInWithGoogle, useSession, useSignInSkipped } from '../services/auth';
 import logger from '../utils/logger';
 
 /** Shows the app to signed-in users and a sign-in screen to everyone else. */
 export default function AuthGate({ children }: { children: ReactNode }) {
   const session = useSession();
+  const skipped = useSignInSkipped();
   if (session === undefined) return null; // reading the stored session (instant, also offline)
-  if (!session) return <SignInScreen />;
+  if (!session && !skipped) return <SignInScreen />;
   return <>{children}</>;
 }
 
@@ -78,6 +79,9 @@ function SignInScreen() {
             )}
           </form>
         )}
+        <button type="button" className="sign-in-skip" onClick={() => setSignInSkipped(true)}>
+          Continue without signing in
+        </button>
       </div>
     </main>
   );

@@ -45,6 +45,39 @@ export async function signInWithGoogle(): Promise<void> {
   if (error) throw error;
 }
 
+// ── Skipping sign-in (for now) ─────────────────────────────────────────────────
+// Remembered per device; the backend still accepts signed-out requests until sharing exists.
+
+const SKIP_KEY = 'structable.skipSignIn';
+const SKIP_CHANGED = 'structable:skip-sign-in-changed';
+
+export function isSignInSkipped(): boolean {
+  try { return localStorage.getItem(SKIP_KEY) === '1'; } catch { return false; }
+}
+
+export function setSignInSkipped(skipped: boolean): void {
+  try {
+    if (skipped) localStorage.setItem(SKIP_KEY, '1');
+    else localStorage.removeItem(SKIP_KEY);
+  } catch (error) {
+    logger.warn({ error: String(error) }, 'auth: could not remember the sign-in choice on this device');
+  }
+  window.dispatchEvent(new Event(SKIP_CHANGED));
+}
+
+/** Whether this device chose to continue without signing in (follows changes from other components). */
+export function useSignInSkipped(): boolean {
+  // Read at once (no flash of the sign-in screen); on the server there is no choice yet.
+  const [skipped, setSkipped] = useState(() => typeof window !== 'undefined' && isSignInSkipped());
+  useEffect(() => {
+    const read = () => setSkipped(isSignInSkipped());
+    read();
+    window.addEventListener(SKIP_CHANGED, read);
+    return () => window.removeEventListener(SKIP_CHANGED, read);
+  }, []);
+  return skipped;
+}
+
 export async function signOut(): Promise<void> {
   const { error } = await supabase.auth.signOut();
   if (error) throw error;

@@ -6,7 +6,7 @@ import { usePathname } from 'next/navigation';
 import { Search } from 'lucide-react';
 import type { ApiTable } from '../types/table';
 import NukeDbDialog from './NukeDbDialog';
-import { signOut, useSession } from '../services/auth';
+import { setSignInSkipped, signOut, useSession } from '../services/auth';
 import { toast } from 'sonner';
 
 type Props = {
@@ -94,6 +94,15 @@ export default function TableToolbar({
 
       {menuOpen && (
         <div ref={menuRef} className="table-dropdown" style={dropdownStyle}>
+          {session === null && (
+            <>
+              <div className="menu-section-label">Not signed in</div>
+              <button type="button" onClick={() => { setMenuOpen(false); setSignInSkipped(false); }}>
+                Sign in
+              </button>
+              <div className="menu-divider" />
+            </>
+          )}
           {session && (
             <>
               <div className="menu-section-label" title={session.user.id}>Signed in as {session.user.email ?? 'you'}</div>
