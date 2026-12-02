@@ -3204,6 +3204,10 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, onOpe
                                 contentEditable
                                 suppressContentEditableWarning
                                 className="cell-editor"
+                                // A click in the editor places the caret; it is not a click on the cell (which
+                                // would select the cell and end the edit).
+                                onClick={(e) => e.stopPropagation()}
+                                onDoubleClick={(e) => e.stopPropagation()}
                                 onBlur={commitEdit}
                                 onKeyDown={(e) => {
                                   if (outliner.handleEditorKey(e)) return;
