@@ -854,6 +854,11 @@
     @apply w-full cursor-pointer border-none bg-transparent px-3.5 py-2 text-left text-sm text-app-fg no-underline;
   }
 
+  /* One action per line: as inline blocks they would line up when the menu sizes itself (full-width menu). */
+  .context-menu > button {
+    @apply block;
+  }
+
   .menu-divider {
     @apply my-1 border-t border-app-border;
   }
@@ -2802,6 +2807,44 @@ tr.row-done .row-object-button {
 
 @media (pointer: coarse) {
   .view-settings-class {
+    min-height: 44px;
+  }
+}
+
+/* Menu filter: stays on top while the actions scroll (also above a phone's keyboard). */
+.menu-search {
+  position: sticky;
+  top: 0;
+  /* Fills the menu's width without setting it (the actions do). */
+  contain: inline-size;
+  z-index: 1;
+  padding: 2px 8px 6px;
+  background: var(--surface-raised);
+}
+
+.menu-search input {
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 4px 8px;
+  background: var(--surface);
+  color: inherit;
+  font-size: 0.82rem;
+  outline: none;
+}
+
+.menu-search input:focus {
+  border-color: var(--color-primary);
+}
+
+.menu-search-empty {
+  padding: 6px 12px 8px;
+  color: var(--text-muted);
+  font-size: 0.8rem;
+}
+
+@media (pointer: coarse) {
+  .menu-search input {
     min-height: 44px;
   }
 }

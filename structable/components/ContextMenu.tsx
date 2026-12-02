@@ -1,9 +1,9 @@
 'use client';
 
-import { useEffect } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { useClampedMenuPosition } from '../hooks/useClampedMenuPosition';
-import { useMenuKeyboard } from '../hooks/useMenuKeyboard';
+import { ITEM_SELECTOR, useMenuKeyboard } from '../hooks/useMenuKeyboard';
 import FlagSubmenu from './FlagSubmenu';
 import type { ApiRemark, CellTarget, RemarkTarget, RowClass } from '../types/table';
 import { colType, colFilterParam, colFilterPlaceholder, type ColType } from '../utils/columnFilters';
@@ -73,6 +73,75 @@ export type CellMenuProps = BaseProps & {
 
 export type ContextMenuProps = HeaderMenuProps | CellMenuProps;
 
+// ── Filter ─────────────────────────────────────────────────────────────────────
+
+/**
+ * Shows only the menu's actions whose label contains `query` (section labels and dividers step aside while
+ * filtering); returns how many match. Works on the rendered items, so every menu built from buttons can use it.
+ */
+function useMenuFilter(menuRef: RefObject<HTMLElement | null>, query: string): number {
+  const [matches, setMatches] = useState(-1);
+  useLayoutEffect(() => {
+    const menu = menuRef.current;
+    if (!menu) return;
+    const needle = query.trim().toLocaleLowerCase();
+    let count = 0;
+    for (const element of Array.from(menu.children) as HTMLElement[]) {
+      if (element.classList.contains('menu-search') || element.classList.contains('menu-search-empty')) continue;
+      if (element.tagName === 'BUTTON') {
+        const match = !needle || (element.textContent ?? '').toLocaleLowerCase().includes(needle);
+        element.hidden = !match;
+        if (match) count++;
+      } else {
+        element.hidden = Boolean(needle);
+      }
+    }
+    setMatches(count);
+  });
+  return matches;
+}
+
+/** The filter box at the top of a menu: Enter runs the first match, ↓ moves into the list. */
+function MenuSearch({ value, onChange, inputRef, menuRef, onClose }: {
+  value: string;
+  onChange: (value: string) => void;
+  inputRef: RefObject<HTMLInputElement | null>;
+  menuRef: RefObject<HTMLElement | null>;
+  onClose: () => void;
+}) {
+  const firstMatch = () => menuRef.current?.querySelector<HTMLButtonElement>(`:scope > ${ITEM_SELECTOR}`);
+  const onKeyDown = (e: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      firstMatch()?.click();
+    } else if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      firstMatch()?.focus({ preventScroll: true });
+    } else if (e.key === 'Escape' && value) {
+      e.preventDefault();
+      e.stopPropagation();
+      onChange('');
+    } else if (e.key === 'Escape') {
+      onClose();
+    }
+  };
+  return (
+    <div className="menu-search" onClick={(e) => e.stopPropagation()}>
+      <input
+        ref={inputRef}
+        type="search"
+        enterKeyHint="go"
+        autoComplete="off"
+        placeholder="Search actions…"
+        aria-label="Search actions"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        onKeyDown={onKeyDown}
+      />
+    </div>
+  );
+}
+
 // ── Unified component ──────────────────────────────────────────────────────────
 
 export default function ContextMenu(props: ContextMenuProps) {
@@ -85,8 +154,23 @@ export default function ContextMenu(props: ContextMenuProps) {
     return () => document.removeEventListener('keydown', handler);
   }, [onClose]);
 
-  // Keyboard-first: the first item gets focus whenever the menu shows its list of actions.
-  const handleMenuKeyDown = useMenuKeyboard(menuRef, { focusOnOpen: props.mode === 'menu', focusKey: `${anchor.top}:${anchor.left}:${props.mode}` });
+  // Searchable: typing (or tapping the box) filters the actions. Touch screens don't focus the box on open, so
+  // the on-screen keyboard only comes up when asked for (the menu then fits above it).
+  const [query, setQuery] = useState('');
+  const searchRef = useRef<HTMLInputElement>(null);
+  const filtering = props.mode === 'menu';
+  const matches = useMenuFilter(menuRef, filtering ? query : '');
+  useEffect(() => { setQuery(''); }, [props.mode, anchor.top, anchor.left]);
+
+  // Keyboard-first: the first item gets focus whenever the menu shows its list of actions; typing filters.
+  const handleMenuKeyDown = useMenuKeyboard(menuRef, {
+    focusOnOpen: props.mode === 'menu',
+    focusKey: `${anchor.top}:${anchor.left}:${props.mode}`,
+    onTypeToFilter: filtering ? (character) => {
+      setQuery((previous) => previous + character);
+      searchRef.current?.focus({ preventScroll: true });
+    } : undefined,
+  });
 
   if (typeof document === 'undefined') return null;
 
@@ -475,7 +559,9 @@ export default function ContextMenu(props: ContextMenuProps) {
       tabIndex={-1}
       onKeyDown={handleMenuKeyDown}
     >
+      {filtering && <MenuSearch value={query} onChange={setQuery} inputRef={searchRef} menuRef={menuRef} onClose={onClose} />}
       {content}
+      {filtering && matches === 0 && <div className="menu-search-empty">No action matches “{query.trim()}”.</div>}
     </div>,
     document.body,
   );

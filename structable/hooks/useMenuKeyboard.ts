@@ -2,7 +2,8 @@
 
 import { useEffect, type KeyboardEvent, type RefObject } from 'react';
 
-const ITEM_SELECTOR = 'button:not(:disabled)';
+/** Items the keys move between: enabled and not filtered out. */
+export const ITEM_SELECTOR = 'button:not(:disabled):not([hidden])';
 const TEXT_INPUT_SELECTOR = 'input, textarea, select, [contenteditable], [role="textbox"]';
 
 type Options = {
@@ -12,6 +13,8 @@ type Options = {
   focusKey?: unknown;
   /** Escape closes the menu (the caller returns focus to where the user was). */
   onClose?: () => void;
+  /** A typed character filters the menu (instead of the first-letter jump). */
+  onTypeToFilter?: (character: string) => void;
 };
 
 /**
@@ -19,7 +22,7 @@ type Options = {
  * (repeat the letter to cycle, like Windows menus), Enter/Space activate (native buttons), Escape closes.
  * Keys typed into a text field inside the menu (filter, note) are left alone, except Escape.
  */
-export function useMenuKeyboard(ref: RefObject<HTMLElement | null>, { focusOnOpen = true, focusKey, onClose }: Options = {}) {
+export function useMenuKeyboard(ref: RefObject<HTMLElement | null>, { focusOnOpen = true, focusKey, onClose, onTypeToFilter }: Options = {}) {
   useEffect(() => {
     if (!focusOnOpen) return;
     const timer = window.setTimeout(() => ref.current?.querySelector<HTMLElement>(ITEM_SELECTOR)?.focus({ preventScroll: true }), 0);
@@ -48,8 +51,15 @@ export function useMenuKeyboard(ref: RefObject<HTMLElement | null>, { focusOnOpe
     if (backward) return focusAt(current < 0 ? items.length - 1 : current - 1);
     if (e.key === 'Home') return focusAt(0);
     if (e.key === 'End') return focusAt(items.length - 1);
+    const printable = e.key.length === 1 && /\p{L}|\p{N}/u.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey;
+    if (printable && onTypeToFilter) {
+      e.preventDefault();
+      e.stopPropagation();
+      onTypeToFilter(e.key);
+      return;
+    }
     // First-letter jump: the next item (after the focused one) whose label starts with the letter.
-    if (e.key.length === 1 && /\p{L}|\p{N}/u.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    if (printable) {
       const letter = e.key.toLocaleLowerCase();
       for (let step = 1; step <= items.length; step++) {
         const index = (Math.max(current, -1) + step) % items.length;

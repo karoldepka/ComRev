@@ -1568,7 +1568,9 @@ export default function TreeTable({
     if (e.key === 'Tab' && !onBodyRow) return;
     if (outliner.handleGridKey(e)) return;
 
-    if (e.key === 'Enter') {
+    // F2 edits the cell, as in Google Sheets / Excel (same as Enter; it has no modified variants).
+    const isF2 = e.key === 'F2' && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey;
+    if (e.key === 'Enter' || isF2) {
       // Alt+Enter (without Ctrl/Cmd) is the cell/node context menu.
       if (e.altKey) {
         e.preventDefault();
@@ -1784,6 +1786,8 @@ export default function TreeTable({
    * blur must not save what Escape threw away.
    */
   const cancelledEditRef = useRef<EditingCell | null>(null);
+  /** The edit whose editor has been filled and focused (once; later renders leave the typing alone). */
+  const preparedEditRef = useRef<EditingCell | null>(null);
 
   const commitEdit = useCallback((): boolean => {
     if (!editingCell || cancelledEditRef.current === editingCell) return true;
@@ -3199,7 +3203,10 @@ export default function TreeTable({
                                 key={`editor:${editingCell.rowId}:${editingCell.colId}`}
                                 ref={(el) => {
                                   cellEditorRef.current = el;
-                                  if (!el) return;
+                                  // Set up once per edit: this callback runs again on every re-render (sync events,
+                                  // queue count…), and refilling then would throw away what is being typed.
+                                  if (!el || preparedEditRef.current === editingCell) return;
+                                  preparedEditRef.current = editingCell;
                                   fillEditor(el, editingCell.value);
                                   // Over the cell, its text exactly where the cell's was (tree column: after the indent).
                                   const td = el.closest('td') as HTMLTableCellElement | null;
