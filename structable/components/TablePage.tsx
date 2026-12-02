@@ -121,6 +121,7 @@ export default function TablePage({ tableId }: Props) {
             onOpenRowAsTable={tableId === 'classes' ? openClassAsTable : undefined}
             onOpenClass={openClassAsTable}
             childClassIds={childClassIds}
+            viewTitle={view?.title || (tableId === 'tables' ? 'Tables' : tableId)}
             onChildClassIdsChange={handleChildClassIdsChange}
           />
         </div>

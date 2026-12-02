@@ -8,6 +8,7 @@ import { getSyncClient, isRowDeletedError, peekSyncClient, SyncClient, type Queu
 import { describeQueuedChange, type ChangeNames } from '../services/pendingChanges';
 import { MANUAL_ORDER_SORT, moveRowInList, planChildPlace, POSITION_FIELD, sortByPosition, type MoveDelta } from '../services/rowOrder';
 import { useColumnPrefs } from '../hooks/useColumnPrefs';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { localStore } from '../services/localStore';
 import { cellKeyRowId, useTableSelection } from '../hooks/useTableSelection';
 import { editorValue, fillEditor, hasFormatting, sanitizeFormatting } from '../utils/richText';
@@ -140,11 +141,13 @@ type Props = {
   searchOpenRequest?: number;
   /** Classes this view allows as children of its nodes; a new child gets the first one. */
   childClassIds?: string[];
+  /** The table's name, for the browser tab (with the zoomed node's in front). */
+  viewTitle?: string;
   onChildClassIdsChange?: (classIds: string[] | null) => void;
 };
 
 export default function TreeTable({
-  tableId, onRowClick, onOpenRowAsTable, onOpenClass, searchOpenRequest = 0, childClassIds = [], onChildClassIdsChange,
+  tableId, onRowClick, onOpenRowAsTable, onOpenClass, searchOpenRequest = 0, childClassIds = [], onChildClassIdsChange, viewTitle,
 }: Props) {
   // Ready at once when this tab has shown a table before (browser Back): the view paints from RAM copies.
   const [api, setApi] = useState<SyncClient | null>(() => peekSyncClient());
@@ -359,6 +362,8 @@ export default function TreeTable({
   const [rows, setRows] = useState<DataRow[]>([]);
   /** Node the view is zoomed into (null = the virtual root: the whole table) and the path down to it. */
   const { zoomRowId, zoomTo } = useNodeZoom(tableId);
+  const zoomedNode = zoomRowId ? rows.find((row) => String(row['id'] ?? '') === zoomRowId) : undefined;
+  useDocumentTitle(zoomedNode && rowTitle(zoomedNode), viewTitle);
   const [zoomPath, setZoomPath] = useState<DataRow[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
