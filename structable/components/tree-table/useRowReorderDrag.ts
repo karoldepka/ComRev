@@ -5,8 +5,27 @@ import { MouseSensor, TouchSensor, useSensor, useSensors, type DragEndEvent, typ
 import type { TreeRow } from './columns';
 import { siblingTreeRows } from './outliner';
 
-/** Where the dragged row would land: before/after a sibling row; `to` = its index in the siblings' final order. */
-export type DropIndicator = { pathKey: string; edge: 'before' | 'after'; to: number };
+/**
+ * Where the dragged row would land: before/after a sibling row (`to` = its index in the siblings' final order),
+ * or into another node (`edge` 'into': it becomes that node's last child).
+ */
+export type DropIndicator = { pathKey: string; edge: 'before' | 'after' | 'into'; to: number; intoRowId?: string };
+
+/** The middle of a row (this share of its height) means "into it"; its top and bottom edges mean before/after. */
+const INTO_BAND = 0.5;
+
+/** The displayed row the pointer is over, when the dragged node may go into it (never itself or below itself). */
+function intoTarget(treeRows: TreeRow[], active: TreeRow, y: number): DropIndicator | null {
+  for (const row of treeRows) {
+    const rect = rowElement(row.pathKey)?.getBoundingClientRect();
+    if (!rect || y < rect.top || y > rect.bottom) continue;
+    const margin = (rect.height * (1 - INTO_BAND)) / 2;
+    if (y < rect.top + margin || y > rect.bottom - margin) return null;
+    if (row.pathKey.split('/').includes(active.rowId)) return null;
+    return { pathKey: row.pathKey, edge: 'into', to: -1, intoRowId: row.rowId };
+  }
+  return null;
+}
 
 /** Displayed <tr> of a tree row (rows carry `data-path-key`). */
 const rowElement = (pathKey: string) =>
@@ -26,10 +45,15 @@ function dropTarget(others: TreeRow[], y: number): DropIndicator | null {
 }
 
 /**
- * Drag a row's bullet to reorder it among its siblings (never out of its parent; use indent/outdent or "Move under…").
- * Mouse: drag after 5px (a click still opens the row menu). Touch: press and hold, then drag (a tap still opens the menu).
+ * Drag a row's bullet to reorder it among its siblings, or drop it onto the middle of any other node to put it
+ * inside (as its last child). Mouse: drag after 5px (a click still opens the row menu). Touch: press and hold,
+ * then drag (a tap still opens the menu).
  */
-export function useRowReorderDrag(treeRows: TreeRow[], moveRowTo: (pathKey: string, to: number) => void) {
+export function useRowReorderDrag(
+  treeRows: TreeRow[],
+  moveRowTo: (pathKey: string, to: number) => void,
+  moveRowInto: (rowId: string, parentId: string) => void,
+) {
   const sensors = useSensors(
     useSensor(MouseSensor, { activationConstraint: { distance: 5 } }),
     useSensor(TouchSensor, { activationConstraint: { delay: 250, tolerance: 8 } }),
@@ -44,7 +68,7 @@ export function useRowReorderDrag(treeRows: TreeRow[], moveRowTo: (pathKey: stri
     const others = siblingTreeRows(treeRows, activeRow).filter((row) => row.pathKey !== activeRow.pathKey);
     const update = (y: number) => {
       pointerYRef.current = y;
-      setDropIndicator(dropTarget(others, y));
+      setDropIndicator(intoTarget(treeRows, activeRow, y) ?? dropTarget(others, y));
     };
     const onMouseMove = (e: MouseEvent) => update(e.clientY);
     const onTouchMove = (e: TouchEvent) => { if (e.touches[0]) update(e.touches[0].clientY); };
@@ -72,7 +96,8 @@ export function useRowReorderDrag(treeRows: TreeRow[], moveRowTo: (pathKey: stri
   };
 
   const onDragEnd = (_event: DragEndEvent) => {
-    if (activeRow && dropIndicator) moveRowTo(activeRow.pathKey, dropIndicator.to);
+    if (activeRow && dropIndicator?.edge === 'into' && dropIndicator.intoRowId) moveRowInto(activeRow.rowId, dropIndicator.intoRowId);
+    else if (activeRow && dropIndicator) moveRowTo(activeRow.pathKey, dropIndicator.to);
     finish();
   };
 

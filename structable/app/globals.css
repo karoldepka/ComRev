@@ -2848,3 +2848,12 @@ tr.row-done .row-object-button {
     min-height: 44px;
   }
 }
+
+/* Drag onto the middle of a node: it goes inside (as the last child). */
+tr.row-drop-into > td {
+  background: color-mix(in srgb, var(--color-primary) 16%, var(--surface));
+}
+
+tr.row-drop-into > td.tree-control-td {
+  box-shadow: inset 3px 0 0 var(--color-primary);
+}

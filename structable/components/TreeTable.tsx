@@ -2161,7 +2161,9 @@ export default function TreeTable({
     keepCursorOn(rowId);
   }, [api, rows, treeRows, isManualOrder, tableId, recordChange, putCursorOnRow, placeTopLevelRow]);
 
-  const rowDrag = useRowReorderDrag(treeRows, moveRowTo);
+  /** "Move into" for drag-into (the hook is set up before moveRowsInto is defined below). */
+  const moveRowsIntoRef = useRef<(rowIds: string[], newParentId: string | null, allRows: DataRow[]) => void>(() => {});
+  const rowDrag = useRowReorderDrag(treeRows, moveRowTo, (rowId, parentId) => moveRowsIntoRef.current([rowId], parentId, rowsRef.current));
 
   const completion = useNodeCompletion({
     api, tableId, rows, setRows, customColumns, setCustomColumns, recordChange, onWriteError: handleCellWriteError,
@@ -2243,6 +2245,7 @@ export default function TreeTable({
     ).catch((err: unknown) => toast.error(`Failed to move: ${errMsg(err)}`));
     putCursorOnRow(moves[0].rowId, newParentId ?? undefined);
   }, [api, recordChange, tableId, putCursorOnRow]);
+  moveRowsIntoRef.current = moveRowsInto;
 
   // This table's class (table id = class id) decides which object actions its rows offer.
   const objectActions = useMemo(
