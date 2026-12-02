@@ -46,7 +46,7 @@ import { instancesFor } from './tree-table/classInstances';
 import { expandMatrixColumns, isMatrixTypes, withMatrixValue, type MatrixCell } from './tree-table/matrix';
 import { isTriangularTypes, parseTriangular, triangularEditText } from './tree-table/triangular';
 import TriangularCell from './TriangularCell';
-import { applyChildEdits, applyMove, cachedAllRows, childEditsForItem, childIdsOf, copySubtrees, descendantIds, fetchAllRows, peekAllRows, planMove, subtreeRows, subtreeView, treePickerItems as treePickerItemsFor } from '../services/rowTree';
+import { ancestorIds, applyChildEdits, applyMove, cachedAllRows, childEditsForItem, childIdsOf, copySubtrees, descendantIds, fetchAllRows, peekAllRows, planMove, subtreeRows, subtreeView, treePickerItems as treePickerItemsFor } from '../services/rowTree';
 import { colFilterParam } from '../utils/columnFilters';
 import logger from '../utils/logger';
 
@@ -450,7 +450,13 @@ export default function TreeTable({
   /** "Move under…" picker; allRows = every row of the table (null while loading). */
   /** Nodes being shared (Share dialog). */
   const [shareRowIds, setShareRowIds] = useState<string[] | null>(null);
-  const [moveRowState, setMoveRowState] = useState<{ rowIds: string[]; anchor: { top: number; left: number }; allRows: DataRow[] | null } | null>(null);
+  /**
+   * The node picker (searchable, whole table): `move` the nodes `rowIds` into the picked node, or `add-child`:
+   * put the picked existing node under `rowIds[0]` too (it then shows in both places).
+   */
+  const [moveRowState, setMoveRowState] = useState<{
+    purpose: 'move' | 'add-child'; rowIds: string[]; anchor: { top: number; left: number }; allRows: DataRow[] | null;
+  } | null>(null);
   const [addRowRelation, setAddRowRelation] = useState<RowRelation | null>(null);
 
   // ── Column menu state ──────────────────────────────────────────────────────
@@ -1437,6 +1443,7 @@ export default function TreeTable({
       { id: 'time-tracking-toggle', label: timeTracking.menuLabel(rowId), run: () => timeTracking.toggle(rowId) },
       { id: 'node-done-toggle', label: completion.doneLabel(rowWithSelection(rowId)), run: () => completion.toggleDone(rowWithSelection(rowId)) },
       { id: 'node-move-into', label: 'Move into…', run: takeFocus(() => openMoveRows(rowWithSelection(rowId), anchor)) },
+      { id: 'node-add-existing-child', label: 'Add existing node as child…', run: takeFocus(() => openMoveRows([rowId], anchor, 'add-child')) },
       { id: 'node-share', label: 'Share…', run: takeFocus(() => setShareRowIds(rowWithSelection(rowId))) },
       { id: 'node-copy', label: 'Copy', run: () => void copyNodes(rowWithSelection(rowId), 'copy') },
       { id: 'node-cut', label: 'Cut', run: () => void copyNodes(rowWithSelection(rowId), 'cut') },
@@ -1553,12 +1560,26 @@ export default function TreeTable({
       return;
     }
 
+    /** Below the cursor's cell: where pickers opened from the keyboard appear. */
+    const cursorCellAnchor = () => {
+      const key = cursorPos ? cellKey(cursorPos.row, selectableColumns[cursorPos.col]?.id ?? '') : null;
+      const rect = key ? wrapperRef.current?.querySelector(`[data-key="${CSS.escape(key)}"]`)?.getBoundingClientRect() : undefined;
+      return { top: rect?.bottom ?? 120, left: rect?.left ?? 120 };
+    };
+
     // Ctrl/Cmd+Shift+M: move the selected nodes into another node (searchable list of new parents).
     if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.code === 'KeyM') {
       e.preventDefault();
-      const key = cursorPos ? cellKey(cursorPos.row, selectableColumns[cursorPos.col]?.id ?? '') : null;
-      const rect = key ? wrapperRef.current?.querySelector(`[data-key="${CSS.escape(key)}"]`)?.getBoundingClientRect() : undefined;
-      openMoveRows(selectedTreeRowIds(), { top: rect?.bottom ?? 120, left: rect?.left ?? 120 });
+      openMoveRows(selectedTreeRowIds(), cursorCellAnchor());
+      return;
+    }
+
+    // Alt+Shift+A: add an existing node (searchable) as a child of the node under the cursor.
+    if (e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && e.code === 'KeyA') {
+      const cursorRowId = cursorPos ? treeRows[cursorPos.row]?.rowId : undefined;
+      if (!cursorRowId) return;
+      e.preventDefault();
+      openMoveRows([cursorRowId], cursorCellAnchor(), 'add-child');
       return;
     }
 
@@ -2212,16 +2233,23 @@ export default function TreeTable({
   };
 
   /** "Move into…": pick a new parent (searchable, whole table) for one or several nodes. */
-  const openMoveRows = useCallback((rowIds: string[], anchor: { top: number; left: number }) => {
+  const openMoveRows = useCallback((rowIds: string[], anchor: { top: number; left: number }, purpose: 'move' | 'add-child' = 'move') => {
     if (!api || rowIds.length === 0) return;
-    setMoveRowState({ rowIds, anchor, allRows: null });
+    setMoveRowState({ purpose, rowIds, anchor, allRows: null });
     // Targets may be on other pages: the whole table (cached when offline), else the rows loaded here.
     fetchAllRows(api, tableId)
       .catch((err: unknown) => {
         logger.warn({ err }, 'move into: could not load the whole table; offering the loaded rows');
         return rowsRef.current;
       })
-      .then((allRows) => setMoveRowState((prev) => (prev?.rowIds === rowIds ? { ...prev, allRows } : prev)));
+      // The rows on screen are at least as new as the whole-table read (offline it may be an older copy).
+      .then((allRows) => {
+        const idOf = (row: DataRow) => String(row['id'] ?? '');
+        const shown = new Map(rowsRef.current.map((row) => [idOf(row), row]));
+        const read = new Set(allRows.map(idOf));
+        const merged = [...allRows.map((row) => shown.get(idOf(row)) ?? row), ...rowsRef.current.filter((row) => !read.has(idOf(row)))];
+        setMoveRowState((prev) => (prev?.rowIds === rowIds ? { ...prev, allRows: merged } : prev));
+      });
   }, [api, tableId]);
 
   /** Make each of `rowIds` (in order) a child of `newParentId` (null = top level) and of nothing else. */
@@ -2261,6 +2289,26 @@ export default function TreeTable({
     putCursorOnRow(moves[0].rowId, newParentId ?? undefined);
   }, [api, recordChange, tableId, putCursorOnRow]);
   moveRowsIntoRef.current = moveRowsInto;
+
+  /** Put the existing node `childId` under `parentId` as its last child too (one queued item; it stays where it was). */
+  const addExistingChild = useCallback((parentId: string, childId: string, allRows: DataRow[]) => {
+    if (!api) return;
+    const idOf = (row: DataRow) => String(row['id'] ?? '');
+    const parent = rowsRef.current.find((row) => idOf(row) === parentId) ?? allRows.find((row) => idOf(row) === parentId);
+    const child = allRows.find((row) => idOf(row) === childId);
+    if (!parent || !child) return;
+    const children = childIdsOf(parent);
+    if (children.includes(childId)) return;
+    setRows((prev) => {
+      const next = prev.map((row) => (idOf(row) === parentId ? { ...row, [PARENT_CHILD_FIELD_ID]: [...childIdsOf(row), childId] } : row));
+      return prev.some((row) => idOf(row) === childId) ? next : [...next, child];
+    });
+    api.placeRelationItem(tableId, parentId, PARENT_CHILD_FIELD_ID, childId, children[children.length - 1] ?? '', '')
+      .catch((error: unknown) => logger.error({ error: String(error), parentId, childId }, 'add existing child: could not queue it'));
+    setCollapsedRowIds((prev) => { const next = new Set(prev); next.delete(parentId); return next; });
+    recordChange(`Add "${rowTitle(child)}" under "${rowTitle(parent)}"`);
+    putCursorOnRow(childId, parentId);
+  }, [api, tableId, recordChange, putCursorOnRow]);
 
   // ── App clipboard: copy or cut nodes, paste them inside another node ──────
   const appClipboard = useAppClipboard();
@@ -2798,6 +2846,7 @@ export default function TreeTable({
           isSettling={isGlobalSearchSettling}
           onActivate={activateGlobalSearchResult}
           onClose={closeGlobalSearch}
+          restoreFocus={() => wrapperRef.current?.focus({ preventScroll: true })}
         />
       )}
       {zoomRowId && (
@@ -3541,7 +3590,7 @@ export default function TreeTable({
         </AnchoredMenu>
       )}
       {rowMenu && (
-        <AnchoredMenu anchor={rowMenu.anchor} className="row-object-menu" onClose={() => { setRowMenu(null); focusTableCell(); }}>
+        <AnchoredMenu anchor={rowMenu.anchor} className="row-object-menu" searchable onClose={() => { setRowMenu(null); focusTableCell(); }}>
           {(rowMenu.rowIds?.length ?? 1) > 1 ? (
             <>
               <div className="row-object-menu-heading">{rowMenu.rowIds?.length} nodes</div>
@@ -3641,6 +3690,13 @@ export default function TreeTable({
             onClick={() => { setRowMenu(null); openMoveRows(rowWithSelection(rowMenu.rowId), rowMenu.anchor); }}
           >
             Move into…<MenuShortcut keys={SHORTCUT_HINTS.moveInto} />
+          </button>
+          <button
+            type="button"
+            title={SHORTCUT_HINTS.addExistingChild}
+            onClick={() => { setRowMenu(null); openMoveRows([rowMenu.rowId], rowMenu.anchor, 'add-child'); }}
+          >
+            Add existing node as child…<MenuShortcut keys={SHORTCUT_HINTS.addExistingChild} />
           </button>
           <button
             type="button"
@@ -3803,9 +3859,33 @@ export default function TreeTable({
         />
       )}
       {moveRowState && (() => {
-        const { rowIds, allRows } = moveRowState;
-        const excluded = new Set(allRows ? rowIds.flatMap((rowId) => [rowId, ...descendantIds(allRows, rowId)]) : []);
+        const { purpose, rowIds, allRows } = moveRowState;
         const close = () => { setMoveRowState(null); wrapperRef.current?.focus({ preventScroll: true }); };
+        if (purpose === 'add-child') {
+          // Any node may go under this one, except this one and those above it (it would be inside itself).
+          const parentId = rowIds[0];
+          const parent = allRows?.find((row) => String(row['id'] ?? '') === parentId);
+          const disabled = new Map<string, string>(allRows ? [
+            ...[parentId, ...ancestorIds(allRows, parentId)].map((id): [string, string] => [id, 'It would be inside itself']),
+            ...(parent ? childIdsOf(parent) : []).map((id): [string, string] => [id, 'Already a child here']),
+          ] : []);
+          return (
+            <ItemPicker
+              single
+              title={parent ? `Add under "${truncateText(rowTitle(parent), 30)}"…` : 'Add existing node as child…'}
+              loading={!allRows}
+              items={allRows ? treePickerItemsFor(allRows, new Set(), rowTitle, disabled) : []}
+              selectedIds={[]}
+              anchor={moveRowState.anchor}
+              onConfirm={([childId]) => {
+                if (childId && allRows) addExistingChild(parentId, childId, allRows);
+                close();
+              }}
+              onClose={close}
+            />
+          );
+        }
+        const excluded = new Set(allRows ? rowIds.flatMap((rowId) => [rowId, ...descendantIds(allRows, rowId)]) : []);
         return (
           <ItemPicker
             single

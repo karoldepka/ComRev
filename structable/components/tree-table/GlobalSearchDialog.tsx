@@ -31,9 +31,11 @@ type Props = {
   isSettling: boolean;
   onActivate: (result: GlobalSearchResult) => void;
   onClose: () => void;
+  /** Focus where the user was (e.g. the table) once it has closed, instead of the button that opened it. */
+  restoreFocus: () => void;
 };
 
-export default function GlobalSearchDialog({ query, onQueryChange, scope, onScopeChange, results, allRowSearch, isSettling, onActivate, onClose }: Props) {
+export default function GlobalSearchDialog({ query, onQueryChange, scope, onScopeChange, results, allRowSearch, isSettling, onActivate, onClose, restoreFocus }: Props) {
   const hasTerm = query.trim().length > 0;
   const placeholder = SEARCH_SCOPES.find((option) => option.scope === scope)?.placeholder;
 
@@ -47,7 +49,11 @@ export default function GlobalSearchDialog({ query, onQueryChange, scope, onScop
   }, []);
 
   return (
-    <CommandDialog open onOpenChange={(open) => { if (!open) onClose(); }}>
+    <CommandDialog
+      open
+      onOpenChange={(open) => { if (!open) onClose(); }}
+      onCloseAutoFocus={(event) => { event.preventDefault(); restoreFocus(); }}
+    >
       <Command shouldFilter={false}>
         <div className="flex items-center border-b border-app-border">
           <CommandInput value={query} onValueChange={onQueryChange} placeholder={placeholder} />

@@ -893,7 +893,7 @@
   }
 
   .menu-filter input:focus,
-  .item-picker-search:focus,
+  .search-field:focus,
   .item-picker-new-input:focus,
   .menu-add-col textarea:focus,
   .dialog-field input:focus,
@@ -1043,7 +1043,7 @@
   .ai-fill-textarea,
   .ai-fill-select,
   .dialog-confirm-input,
-  .item-picker-search,
+  .search-field,
   .item-picker-new-input,
   .share-add input,
   .share-level {
@@ -1255,7 +1255,7 @@
     @apply flex-shrink-0 px-2.5 pb-1 pt-1.5;
   }
 
-  .item-picker-search,
+  .search-field,
   .item-picker-new-input {
     @apply w-full;
   }
@@ -2822,20 +2822,6 @@ tr.row-done .row-object-button {
   background: var(--surface-raised);
 }
 
-.menu-search input {
-  width: 100%;
-  border: 1px solid var(--border);
-  border-radius: 5px;
-  padding: 4px 8px;
-  background: var(--surface);
-  color: inherit;
-  font-size: 0.82rem;
-  outline: none;
-}
-
-.menu-search input:focus {
-  border-color: var(--color-primary);
-}
 
 .menu-search-empty {
   padding: 6px 12px 8px;
@@ -2844,7 +2830,7 @@ tr.row-done .row-object-button {
 }
 
 @media (pointer: coarse) {
-  .menu-search input {
+  .search-field {
     min-height: 44px;
   }
 }
@@ -2861,4 +2847,13 @@ tr.row-drop-into > td.tree-control-td {
 /* Cut (on the app clipboard, not yet pasted): faded until pasted somewhere. */
 tr.row-cut > td {
   opacity: 0.55;
+}
+
+/* Shown (for what is under it) but not pickable here; the tooltip says why. */
+.item-picker-item--disabled {
+  opacity: 0.5;
+}
+
+.item-picker-item--disabled .item-picker-label-wrap {
+  cursor: default;
 }

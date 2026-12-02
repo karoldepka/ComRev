@@ -45,6 +45,7 @@ export const SHORTCUT_HINTS = {
   toggleTimer: 'Alt+T',
   toggleDone: 'Alt+X',
   moveInto: 'Ctrl+Shift+M',
+  addExistingChild: 'Alt+Shift+A',
   share: 'Alt+S',
   copy: 'Ctrl+C',
   cut: 'Ctrl+X',

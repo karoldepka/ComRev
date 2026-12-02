@@ -117,7 +117,9 @@ export function treePickerItems(
   rows: DataRow[],
   excludeIds: Set<string>,
   label: (row: DataRow) => string,
-): { id: string; label: string; depth: number; parentId: string | null; path: string }[] {
+  /** Shown but not pickable, with the reason (e.g. "it would be inside itself"). */
+  disabled: ReadonlyMap<string, string> = new Map(),
+): { id: string; label: string; depth: number; parentId: string | null; path: string; disabled?: boolean; disabledReason?: string }[] {
   const parentById = new Map<string, string>();
   for (const row of rows) for (const childId of childIdsOf(row)) if (!parentById.has(childId)) parentById.set(childId, rowId(row));
   const depthOf = (id: string, seen = new Set<string>()): number => {
@@ -142,7 +144,23 @@ export function treePickerItems(
     .filter((row) => rowId(row) && !excludeIds.has(rowId(row)))
     .map((row) => ({
       id: rowId(row), label: label(row), depth: depthOf(rowId(row)), parentId: parentById.get(rowId(row)) ?? null, path: pathOf(rowId(row)),
+      ...(disabled.has(rowId(row)) ? { disabled: true, disabledReason: disabled.get(rowId(row)) } : {}),
     }));
+}
+
+/** Every node above `id` (through any of its parents), cycle-safe. */
+export function ancestorIds(rows: DataRow[], id: string): Set<string> {
+  const parentsOf = new Map<string, string[]>();
+  for (const row of rows) for (const childId of childIdsOf(row)) parentsOf.set(childId, [...(parentsOf.get(childId) ?? []), rowId(row)]);
+  const found = new Set<string>();
+  const stack = [...(parentsOf.get(id) ?? [])];
+  while (stack.length > 0) {
+    const next = stack.pop()!;
+    if (found.has(next)) continue;
+    found.add(next);
+    stack.push(...(parentsOf.get(next) ?? []));
+  }
+  return found;
 }
 
 /**

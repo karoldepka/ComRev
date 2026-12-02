@@ -3,6 +3,7 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { useVisibleViewport, type VisibleViewport } from '../hooks/useVisibleViewport';
+import SearchField from './SearchField';
 
 export type PickerItem = {
   id: string;
@@ -12,6 +13,9 @@ export type PickerItem = {
   parentId?: string | null;
   /** Where the item sits ("Plan › Q1"): searched too, and shown next to search results. */
   path?: string;
+  /** Shown (it may have pickable items under it) but not pickable; the reason is its tooltip. */
+  disabled?: boolean;
+  disabledReason?: string;
 };
 
 type Props = {
@@ -156,6 +160,7 @@ export default function ItemPicker({
   }, [needle, localItems, childrenByParent, collapsedIds]);
 
   function toggle(id: string) {
+    if (localItems.find((item) => item.id === id)?.disabled) return;
     if (single) {
       onConfirm([id], pendingNew);
       return;
@@ -165,6 +170,12 @@ export default function ItemPicker({
       if (next.has(id)) next.delete(id); else next.add(id);
       return next;
     });
+  }
+
+  /** Enter in the search: the first pickable match (single: picked at once; several: ticked). */
+  function pickFirstMatch() {
+    const first = visibleItems.find((item) => !item.disabled);
+    if (first) toggle(first.id);
   }
 
   function toggleCollapse(id: string) {
@@ -196,13 +207,15 @@ export default function ItemPicker({
         </div>
 
         <div className="item-picker-search-wrap">
-          <input
-            ref={searchRef}
-            type="text"
-            className="item-picker-search"
+          <SearchField
+            inputRef={searchRef}
             placeholder="Search…"
+            label={`Search ${title.replace(/…$/, '')}`}
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={setSearch}
+            onSubmit={pickFirstMatch}
+            onArrowDown={() => panelRef.current?.querySelector<HTMLInputElement>('.item-picker-list input:not(:disabled)')?.focus()}
+            onEscape={onClose}
           />
         </div>
 
@@ -219,8 +232,9 @@ export default function ItemPicker({
             return (
               <div
                 key={item.id}
-                className="item-picker-item"
+                className={item.disabled ? 'item-picker-item item-picker-item--disabled' : 'item-picker-item'}
                 style={{ paddingLeft: indent + 2 }}
+                title={item.disabled ? item.disabledReason : undefined}
               >
                 <button
                   type="button"
@@ -236,6 +250,7 @@ export default function ItemPicker({
                   name={single ? 'item-picker-choice' : undefined}
                   id={`pick-${item.id}`}
                   checked={selected.has(item.id)}
+                  disabled={item.disabled}
                   onChange={() => toggle(item.id)}
                 />
                 <label htmlFor={`pick-${item.id}`} className="item-picker-label-wrap">
