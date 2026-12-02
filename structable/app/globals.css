@@ -894,6 +894,8 @@
   .dialog-field input:focus,
   .dialog-field select:focus,
   .dialog-field textarea:focus,
+  .share-add input:focus,
+  .share-level:focus,
   .ai-fill-textarea:focus,
   .ai-fill-select:focus,
   .table-title-input:focus,
@@ -1032,7 +1034,9 @@
   .ai-fill-select,
   .dialog-confirm-input,
   .item-picker-search,
-  .item-picker-new-input {
+  .item-picker-new-input,
+  .share-add input,
+  .share-level {
     @apply rounded-app border border-app-border-strong bg-app-surface px-2.5 py-1.5 text-sm text-app-fg outline-none;
   }
 
@@ -2216,6 +2220,69 @@ tr.row-done .row-object-button {
 .recycle-bin-restore {
   flex: none;
   padding: 2px 10px;
+}
+
+/* Share dialog: add people, the people with access, general access, access through nodes above. */
+.share-dialog {
+  width: min(32rem, calc(100vw - 32px));
+}
+
+.share-add {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0;
+}
+
+.share-add input {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+
+.share-list {
+  max-height: min(40vh, 18rem);
+  overflow-y: auto;
+  margin: 4px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.share-item,
+.share-general {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.share-general {
+  margin-top: 8px;
+  border-bottom: none;
+}
+
+.share-who {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.share-meta {
+  color: var(--text-muted);
+  font-size: 0.75rem;
+}
+
+.share-inherited {
+  margin-top: 8px;
+  font-size: 0.875rem;
+}
+
+.share-inherited summary {
+  cursor: pointer;
+  color: var(--text-muted);
 }
 
 /* Node Properties dialog: label / value grid, grouped by section headings. */

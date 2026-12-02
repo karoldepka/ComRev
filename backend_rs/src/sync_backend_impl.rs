@@ -5,6 +5,7 @@
 
 use async_trait::async_trait;
 use sync_core::{
+    access::AccessLevel,
     proto::*,
     service::{EventTx, SyncBackend},
 };
@@ -69,7 +70,8 @@ impl SyncBackend for AppState {
             "per_page".to_string(),
             req.per_page.clamp(1, 200).to_string(),
         );
-        let params = crate::types::RowQuery::from_map(&raw_params);
+        let mut params = crate::types::RowQuery::from_map(&raw_params);
+        params.readable_by = Some(crate::sharing::request_principals());
         let paged = self.store.list_data_rows(&req.table_id, &params).await?;
         let rows_json = paged
             .data
@@ -157,6 +159,25 @@ impl SyncBackend for AppState {
         self.store.restore_row(table_id, row_id).await?;
         // The restored row as stored (create is idempotent: it only reads the existing row back).
         self.store.create_row_at(table_id, row_id, None, None, None).await
+    }
+
+    async fn access_level(&self, principals: &[String], table_id: &str, row_id: Option<&str>) -> anyhow::Result<AccessLevel> {
+        Ok(AccessLevel::from_rank(self.store.access_rank(principals, table_id, row_id).await?))
+    }
+
+    async fn direct_grant(&self, table_id: &str, row_id: &str, principal: &str) -> anyhow::Result<AccessLevel> {
+        // The node's own grants are among those up its tree (a table's are on its "tables" registry row).
+        let grants = self.store.grants_up_tree(table_id, Some(row_id)).await?;
+        Ok(grants
+            .iter()
+            .find(|grant| grant.table_id == table_id && grant.row_id == row_id && grant.principal == principal)
+            .and_then(|grant| AccessLevel::parse(&grant.level))
+            .unwrap_or(AccessLevel::None))
+    }
+
+    async fn set_node_grant(&self, op: SetNodeGrantOp) -> anyhow::Result<()> {
+        let level = Some(op.level.as_str()).filter(|level| !level.is_empty());
+        Ok(self.store.set_node_grant(&op.table_id, &op.row_id, &op.principal, level).await?)
     }
 
     async fn set_matrix_cell(&self, op: SetMatrixCellOp) -> anyhow::Result<()> {

@@ -10,6 +10,7 @@ import {
   type SortingState,
 } from '@tanstack/react-table';
 import type { DataRow } from '../types/table';
+import { backendFetch } from '../services/apiBase';
 import { formatCell } from '../utils/formatting';
 import TableToolbar from './TableToolbar';
 import { labelFor } from './tree-table/columns';
@@ -36,7 +37,7 @@ export default function TanStackTable() {
       per_page: String(perPage),
       sort: s ? `${s.id}:${s.desc ? 'desc' : 'asc'}` : 'when_created:desc',
     });
-    fetch(`${API_BASE}/data-rows?${params}`)
+    backendFetch(`${API_BASE}/data-rows?${params}`)
       .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); })
       .then((payload) => { setData(payload.data); setTotal(payload.total); setLoading(false); })
       .catch((err: Error) => { setError(err.message); setLoading(false); });

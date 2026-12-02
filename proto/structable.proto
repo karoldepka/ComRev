@@ -65,6 +65,7 @@ message ClientOp {
     RestoreRowOp         restore_row         = 75;
     PlaceRowOp           place_row           = 76;
     SetMatrixCellOp      set_matrix_cell     = 77;
+    SetNodeGrantOp       set_node_grant      = 80;
   }
 }
 
@@ -99,6 +100,10 @@ message SetMatrixCellOp      { string table_id = 1; string row_id = 2; string co
 // first when after_id is empty, last otherwise.
 message PlaceRelationItemOp  { string table_id = 1; string row_id = 2; string field_id = 3; string item_id = 4; string after_id = 5; string before_id = 6; }
 message RemoveRelationItemOp { string table_id = 1; string row_id = 2; string field_id = 3; string item_id = 4; }
+// Sharing: give `principal` ("public", "user:<id>", "email:<address>") `level` (view, comment, edit, admin,
+// owner) on a node and everything under it; an empty level removes the grant. A whole table is the node
+// (table_id "tables", row_id = the table's id).
+message SetNodeGrantOp       { string table_id = 1; string row_id = 2; string principal = 3; string level = 4; }
 
 // ── Server events (push) ───────────────────────────────────────────────────────
 
@@ -118,6 +123,7 @@ message ServerEvent {
     RowCreatedEvent  row_created = 19;
     StoreErrorEvent  store_error = 20;
     MatrixCellEvent  matrix_cell = 21;
+    NodeGrantEvent   node_grant  = 22;
   }
 }
 
@@ -143,6 +149,7 @@ message CellValueEvent  { string table_id = 1; string row_id = 2; string col_id 
 message RowDeletedEvent { string table_id = 1; string row_id = 2; }
 message MatrixCellEvent { string table_id = 1; string row_id = 2; string col_id = 3; string instance_id = 4; string value_json = 5; }
 message RowCreatedEvent { string table_id = 1; string row_id = 2; string row_json = 3; }
+message NodeGrantEvent  { string table_id = 1; string row_id = 2; string principal = 3; string level = 4; }
 
 // ── Entity types ───────────────────────────────────────────────────────────────
 

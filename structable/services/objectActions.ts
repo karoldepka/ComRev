@@ -1,5 +1,5 @@
 import type { DataRow } from '../types/table';
-import { REST_BASE } from './apiBase';
+import { backendFetch, REST_BASE } from './apiBase';
 import { fileRefsOf, type FileRef } from './fileStore';
 
 /**
@@ -49,7 +49,7 @@ const renderAudiobookWithVoicebox: ObjectAction = {
     setCell(STATUS_COL, STATUS_GENERATING_AUDIO);
     let result: VoiceboxRenderResponse;
     try {
-      const res = await fetch(`${REST_BASE}/voicebox/render`, {
+      const res = await backendFetch(`${REST_BASE}/voicebox/render`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ text, voice: row[VOICE_COL] ?? null, name: rowTitle }),

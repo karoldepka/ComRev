@@ -375,6 +375,11 @@ async fn replay_op(store: &Arc<dyn DataStore>, op: &PendingOp) -> anyhow::Result
         "user.upsert" => {
             store.upsert_user(str(p, "id")?, p["email"].as_str()).await?;
         }
+        "node_grant.set" => {
+            store
+                .set_node_grant(str(p, "table_id")?, str(p, "row_id")?, str(p, "principal")?, p["level"].as_str())
+                .await?;
+        }
         "matrix_cell.set" => {
             store
                 .set_matrix_cell(

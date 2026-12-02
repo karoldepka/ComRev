@@ -5,6 +5,7 @@
 // implementation; `backend_rs` provides the implementation for `AppState`.
 
 use std::pin::Pin;
+use std::sync::Arc;
 
 use async_trait::async_trait;
 use futures_core::Stream;
@@ -12,6 +13,7 @@ use tokio::sync::broadcast;
 use tokio_stream::{wrappers::BroadcastStream, StreamExt};
 use tonic::{Request, Response, Status};
 
+use crate::access::{grant_change_refusal, is_valid_principal, principals_of, user_principal, AccessLevel, PUBLIC_PRINCIPAL};
 use crate::proto::{
     client_op::Payload as OpPayload,
     sync_server::{Sync as SyncGrpc, SyncServer},
@@ -74,17 +76,27 @@ pub trait SyncBackend: Send + std::marker::Sync + 'static {
     async fn place_relation_item(&self, op: PlaceRelationItemOp) -> anyhow::Result<ManyToManyValue>;
     async fn remove_relation_item(&self, op: RemoveRelationItemOp) -> anyhow::Result<ManyToManyValue>;
 
+    // ── Sharing ───────────────────────────────────────────────────────────────
+    /// Highest level any of `principals` has on the node, granted on it or on an ancestor
+    /// (a row's ancestors are its parents up the tree, then its table; a table is row `table_id` of "tables").
+    /// `row_id` None = the whole table.
+    async fn access_level(&self, principals: &[String], table_id: &str, row_id: Option<&str>) -> anyhow::Result<AccessLevel>;
+    /// The level granted to `principal` on exactly this node (not inherited); None when there is no grant.
+    async fn direct_grant(&self, table_id: &str, row_id: &str, principal: &str) -> anyhow::Result<AccessLevel>;
+    /// Set (or, with an empty level, remove) one grant.
+    async fn set_node_grant(&self, op: SetNodeGrantOp) -> anyhow::Result<()>;
+
     fn event_tx(&self) -> &EventTx;
 }
 
 // ── Service struct ────────────────────────────────────────────────────────────
 
 pub struct SyncServiceImpl<B: SyncBackend> {
-    backend: B,
+    backend: Arc<B>,
 }
 
 pub fn make_server<B: SyncBackend>(backend: B) -> SyncServer<SyncServiceImpl<B>> {
-    SyncServer::new(SyncServiceImpl { backend })
+    SyncServer::new(SyncServiceImpl { backend: Arc::new(backend) })
 }
 
 // ── Stream type alias ─────────────────────────────────────────────────────────
@@ -146,9 +158,11 @@ impl<B: SyncBackend> SyncGrpc for SyncServiceImpl<B> {
         &self,
         request: Request<ListReposRequest>,
     ) -> Result<Response<PagedRepos>, Status> {
+        // Rows are filtered to what the caller may see.
+        let actor = request.extensions().get::<Actor>().cloned();
         let req = request.into_inner();
         require_table_id(req.table_id.clone(), "list_repos")?;
-        let paged = self.backend.list_repos(req).await
+        let paged = with_actor(actor, self.backend.list_repos(req)).await
             .map_err(|e| Status::internal(format!("list_repos: {e}")))?;
         Ok(Response::new(paged))
     }
@@ -163,7 +177,15 @@ impl<B: SyncBackend> SyncGrpc for SyncServiceImpl<B> {
         let payload = op.payload.ok_or_else(|| {
             Status::invalid_argument("missing payload")
         })?;
-        match with_actor(actor, self.dispatch(op_id.clone(), payload)).await {
+        let work = async {
+            let creator_grants = authorize(&*self.backend, &payload).await?;
+            let applied = self.dispatch(op_id.clone(), payload).await?;
+            for grant in creator_grants {
+                self.backend.set_node_grant(grant).await?;
+            }
+            Ok::<_, anyhow::Error>(applied)
+        };
+        match with_actor(actor, work).await {
             Ok((event, response)) => {
                 let _ = self.backend.event_tx().send(event);
                 Ok(Response::new(OpResult { op_id, ok: true, error: String::new(), response }))
@@ -183,17 +205,32 @@ impl<B: SyncBackend> SyncGrpc for SyncServiceImpl<B> {
         &self,
         request: Request<SubscribeRequest>,
     ) -> Result<Response<SubscribeStream>, Status> {
+        let actor = request.extensions().get::<Actor>().cloned();
         let client_id = request.into_inner().client_id;
-        tracing::info!("subscribe: client {client_id}");
-        let rx = self.backend.event_tx().subscribe();
-        let stream = BroadcastStream::new(rx).filter_map(move |r| match r {
-            Ok(ev) => Some(Ok(ev)),
-            Err(e) => {
-                tracing::warn!("subscribe({client_id}): broadcast lagged: {e}");
-                None
+        tracing::info!("subscribe: client {client_id} ({})", actor.as_ref().map_or("signed out", |actor| actor.user_id.as_str()));
+        let principals = actor_principals(actor.as_ref());
+        let mut events = BroadcastStream::new(self.backend.event_tx().subscribe());
+        let (sender, receiver) = tokio::sync::mpsc::channel(EVENT_CHANNEL_SIZE);
+        let backend = Arc::clone(&self.backend);
+        // Each subscriber only hears about nodes it may see.
+        tokio::spawn(async move {
+            while let Some(next) = events.next().await {
+                let event = match next {
+                    Ok(event) => event,
+                    Err(e) => {
+                        tracing::warn!("subscribe({client_id}): broadcast lagged: {e}");
+                        continue;
+                    }
+                };
+                if !may_read_event(&*backend, &principals, &event).await {
+                    continue;
+                }
+                if sender.send(Ok(event)).await.is_err() {
+                    break; // the client went away
+                }
             }
         });
-        Ok(Response::new(Box::pin(stream)))
+        Ok(Response::new(Box::pin(tokio_stream::wrappers::ReceiverStream::new(receiver))))
     }
 }
 
@@ -369,6 +406,160 @@ impl<B: SyncBackend> SyncServiceImpl<B> {
                 self.backend.patch_cell(p).await?;
                 Ok((event, vec![]))
             }
+            OpPayload::SetNodeGrant(p) => {
+                let event = node_grant_event(&p);
+                self.backend.set_node_grant(p).await?;
+                Ok((event, vec![]))
+            }
+        }
+    }
+}
+
+// ── Sharing: who may apply an op ──────────────────────────────────────────────
+
+/// Table id of the registry whose rows are the tables themselves.
+pub const TABLES_REGISTRY: &str = "tables";
+
+/// Every principal `actor` acts as (signed out: only the public).
+pub fn actor_principals(actor: Option<&Actor>) -> Vec<String> {
+    principals_of(actor.map(|actor| actor.user_id.as_str()), actor.and_then(|actor| actor.email.as_deref()))
+}
+
+/// One access check: `level` on a node (`row_id` None = the whole table).
+#[derive(Debug, PartialEq, Eq)]
+pub struct AccessNeed {
+    pub table_id: String,
+    pub row_id: Option<String>,
+    pub level: AccessLevel,
+}
+
+fn need(table_id: &str, row_id: Option<&str>, level: AccessLevel) -> AccessNeed {
+    AccessNeed { table_id: table_id.to_string(), row_id: row_id.map(str::to_string), level }
+}
+
+/// What applying `payload` needs. Creating rows and changing grants have their own rules (see authorize);
+/// ops that carry no table (flags, remarks, per-device hidden rows/columns, column deletion) need nothing yet.
+pub fn access_needs(payload: &OpPayload) -> Vec<AccessNeed> {
+    use AccessLevel::Edit;
+    match payload {
+        OpPayload::CreateCustomCol(p) => vec![need(&p.table_id, None, Edit)],
+        OpPayload::CreateRowClass(p) => vec![need(&p.table_id, None, Edit)],
+        OpPayload::DeleteRowClass(p) => vec![need(&p.table_id, None, Edit)],
+        OpPayload::SetManyToMany(p) => vec![need(&p.table_id, Some(&p.row_id), Edit)],
+        OpPayload::DeleteRow(p) => vec![need(&p.table_id, Some(&p.row_id), Edit)],
+        OpPayload::RestoreRow(p) => vec![need(&p.table_id, Some(&p.row_id), Edit)],
+        OpPayload::PlaceRow(p) => vec![need(&p.table_id, Some(&p.row_id), Edit)],
+        OpPayload::PatchCell(p) => vec![need(&p.table_id, Some(&p.row_id), Edit)],
+        OpPayload::SetMatrixCell(p) => vec![need(&p.table_id, Some(&p.row_id), Edit)],
+        OpPayload::PlaceRelationItem(p) if p.field_id == "parent_child" => {
+            // Moving a node under another changes who sees it, so both must be editable.
+            vec![need(&p.table_id, Some(&p.row_id), Edit), need(&p.table_id, Some(&p.item_id), Edit)]
+        }
+        OpPayload::PlaceRelationItem(p) => vec![need(&p.table_id, Some(&p.row_id), Edit)],
+        OpPayload::RemoveRelationItem(p) => vec![need(&p.table_id, Some(&p.row_id), Edit)],
+        _ => vec![],
+    }
+}
+
+/// Refuses an op the current user may not apply; returns grants to add once it is applied
+/// (a new node gets its creator as owner when nothing above it already lets them edit it).
+pub async fn authorize<B: SyncBackend + ?Sized>(backend: &B, payload: &OpPayload) -> anyhow::Result<Vec<SetNodeGrantOp>> {
+    let actor = current_actor();
+    let principals = actor_principals(actor.as_ref());
+    for need in access_needs(payload) {
+        let has = backend.access_level(&principals, &need.table_id, need.row_id.as_deref()).await?;
+        if has < need.level {
+            anyhow::bail!("not allowed: needs {} access to {} (you have {has})", need.level, describe_node(&need.table_id, need.row_id.as_deref()));
+        }
+    }
+    match payload {
+        OpPayload::CreateRow(p) => creator_grants(backend, &principals, actor.as_ref(), &p.table_id, &p.row_id).await,
+        OpPayload::SetNodeGrant(p) => {
+            check_grant_change(backend, &principals, p).await?;
+            Ok(vec![])
+        }
+        _ => Ok(vec![]),
+    }
+}
+
+/// A new table belongs to its creator (signed out: to everyone, as before sharing). A new row in a table
+/// the creator can edit needs nothing; elsewhere a signed-in creator owns it (e.g. a child they add under
+/// a node shared with them).
+pub async fn creator_grants<B: SyncBackend + ?Sized>(
+    backend: &B,
+    principals: &[String],
+    actor: Option<&Actor>,
+    table_id: &str,
+    row_id: &str,
+) -> anyhow::Result<Vec<SetNodeGrantOp>> {
+    let grant = |principal: String, level: AccessLevel| SetNodeGrantOp {
+        table_id: table_id.to_string(),
+        row_id: row_id.to_string(),
+        principal,
+        level: level.as_str().to_string(),
+    };
+    if table_id == TABLES_REGISTRY {
+        return Ok(vec![match actor {
+            Some(actor) => grant(user_principal(&actor.user_id), AccessLevel::Owner),
+            None => grant(PUBLIC_PRINCIPAL.to_string(), AccessLevel::Edit),
+        }]);
+    }
+    if backend.access_level(principals, table_id, None).await? >= AccessLevel::Edit {
+        return Ok(vec![]);
+    }
+    match actor {
+        Some(actor) => Ok(vec![grant(user_principal(&actor.user_id), AccessLevel::Owner)]),
+        None => anyhow::bail!("not allowed: adding to {} needs edit access (sign in, or ask for access)", describe_node(table_id, None)),
+    }
+}
+
+async fn check_grant_change<B: SyncBackend + ?Sized>(backend: &B, principals: &[String], op: &SetNodeGrantOp) -> anyhow::Result<()> {
+    anyhow::ensure!(!op.table_id.is_empty() && !op.row_id.is_empty(), "sharing: table_id and row_id are required");
+    anyhow::ensure!(is_valid_principal(&op.principal), "sharing: '{}' is not a person or 'public'", op.principal);
+    let wanted = if op.level.is_empty() {
+        AccessLevel::None
+    } else {
+        AccessLevel::parse(&op.level)
+            .filter(|level| *level != AccessLevel::None)
+            .ok_or_else(|| anyhow::anyhow!("sharing: unknown level '{}'", op.level))?
+    };
+    let has = backend.access_level(principals, &op.table_id, Some(&op.row_id)).await?;
+    let current = backend.direct_grant(&op.table_id, &op.row_id, &op.principal).await?;
+    if let Some(reason) = grant_change_refusal(has, current, wanted) {
+        anyhow::bail!("not allowed: {reason}");
+    }
+    Ok(())
+}
+
+pub fn describe_node(table_id: &str, row_id: Option<&str>) -> String {
+    match row_id {
+        Some(row_id) if table_id == TABLES_REGISTRY => format!("table {row_id}"),
+        Some(row_id) => format!("row {row_id} of table {table_id}"),
+        None => format!("table {table_id}"),
+    }
+}
+
+/// The node an event is about, if it is about one (others are not secret: flags, columns, …).
+fn event_node(event: &ServerEvent) -> Option<(&str, &str)> {
+    match event.payload.as_ref()? {
+        server_event::Payload::CellValue(e) => Some((&e.table_id, &e.row_id)),
+        server_event::Payload::RowDeleted(e) => Some((&e.table_id, &e.row_id)),
+        server_event::Payload::RowCreated(e) => Some((&e.table_id, &e.row_id)),
+        server_event::Payload::MatrixCell(e) => Some((&e.table_id, &e.row_id)),
+        server_event::Payload::NodeGrant(e) => Some((&e.table_id, &e.row_id)),
+        server_event::Payload::ManyToMany(e) => e.data.as_ref().map(|data| (data.table_id.as_str(), data.row_id.as_str())),
+        _ => None,
+    }
+}
+
+async fn may_read_event<B: SyncBackend + ?Sized>(backend: &B, principals: &[String], event: &ServerEvent) -> bool {
+    let Some((table_id, row_id)) = event_node(event) else { return true };
+    match backend.access_level(principals, table_id, Some(row_id)).await {
+        Ok(level) => level >= AccessLevel::View,
+        Err(e) => {
+            // Withheld rather than leaked; the client catches up on its next read.
+            tracing::warn!("subscribe: could not check access to {}: {e}", describe_node(table_id, Some(row_id)));
+            false
         }
     }
 }
@@ -424,6 +615,14 @@ pub fn row_created_event(table_id: impl Into<String>, row_id: impl Into<String>,
         table_id: table_id.into(),
         row_id: row_id.into(),
         row_json: row_json.into(),
+    }))}
+}
+pub fn node_grant_event(op: &SetNodeGrantOp) -> ServerEvent {
+    ServerEvent { payload: Some(server_event::Payload::NodeGrant(NodeGrantEvent {
+        table_id: op.table_id.clone(),
+        row_id: op.row_id.clone(),
+        principal: op.principal.clone(),
+        level: op.level.clone(),
     }))}
 }
 pub fn store_error_event(method: impl Into<String>, message: impl Into<String>) -> ServerEvent {
@@ -498,10 +697,83 @@ mod tests {
         async fn remove_relation_item(&self, op: RemoveRelationItemOp) -> anyhow::Result<ManyToManyValue> {
             Ok(ManyToManyValue { table_id: op.table_id, row_id: op.row_id, field_id: op.field_id, item_ids: vec![] })
         }
+        /// Tables named "private…" are closed to everyone but user "owner"; others are open for editing;
+        /// row "mine" of a private table is shared with user "ana" (edit).
+        async fn access_level(&self, principals: &[String], table_id: &str, row_id: Option<&str>) -> anyhow::Result<AccessLevel> {
+            let is = |principal: &str| principals.iter().any(|p| p == principal);
+            if !table_id.starts_with("private") || is("user:owner") {
+                return Ok(if is("user:owner") { AccessLevel::Owner } else { AccessLevel::Edit });
+            }
+            Ok(if row_id == Some("mine") && is("user:ana") { AccessLevel::Edit } else { AccessLevel::None })
+        }
+        async fn direct_grant(&self, _: &str, _: &str, principal: &str) -> anyhow::Result<AccessLevel> {
+            Ok(if principal == "user:owner" { AccessLevel::Owner } else { AccessLevel::None })
+        }
+        async fn set_node_grant(&self, _: SetNodeGrantOp) -> anyhow::Result<()> { Ok(()) }
         fn event_tx(&self) -> &EventTx { unimplemented!() }
     }
 
     type S = SyncServiceImpl<DummyBackend>;
+
+    // ── authorize ─────────────────────────────────────────────────────────────
+
+    fn person(user_id: &str) -> Option<Actor> {
+        Some(Actor { user_id: user_id.into(), email: None })
+    }
+
+    fn patch(table_id: &str, row_id: &str) -> OpPayload {
+        OpPayload::PatchCell(PatchCellOp { table_id: table_id.into(), row_id: row_id.into(), col_id: "c".into(), value_json: "1".into() })
+    }
+
+    fn create_row(table_id: &str) -> OpPayload {
+        OpPayload::CreateRow(CreateRowOp { table_id: table_id.into(), row_id: "new".into(), values_json: "{}".into() })
+    }
+
+    async fn authorize_as(actor: Option<Actor>, payload: OpPayload) -> anyhow::Result<Vec<SetNodeGrantOp>> {
+        with_actor(actor, authorize(&DummyBackend, &payload)).await
+    }
+
+    #[tokio::test]
+    async fn edits_need_edit_access_on_the_node() {
+        assert!(authorize_as(None, patch("open", "r1")).await.is_ok());
+        let refused = authorize_as(person("bob"), patch("private_t", "r1")).await.unwrap_err();
+        assert!(refused.to_string().contains("needs edit access to row r1"), "{refused}");
+        assert!(authorize_as(person("ana"), patch("private_t", "mine")).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn moving_a_node_needs_edit_on_both_parent_and_child() {
+        let place = |item_id: &str| OpPayload::PlaceRelationItem(PlaceRelationItemOp {
+            table_id: "private_t".into(), row_id: "mine".into(), field_id: "parent_child".into(),
+            item_id: item_id.into(), after_id: String::new(), before_id: String::new(),
+        });
+        assert!(authorize_as(person("ana"), place("other")).await.is_err());
+        assert!(authorize_as(person("owner"), place("other")).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn new_nodes_get_their_creator_as_owner_where_needed() {
+        let table = authorize_as(person("bob"), create_row(TABLES_REGISTRY)).await.unwrap();
+        assert_eq!((table[0].principal.as_str(), table[0].level.as_str()), ("user:bob", "owner"));
+        let guest_table = authorize_as(None, create_row(TABLES_REGISTRY)).await.unwrap();
+        assert_eq!((guest_table[0].principal.as_str(), guest_table[0].level.as_str()), ("public", "edit"));
+        assert!(authorize_as(person("bob"), create_row("open")).await.unwrap().is_empty(), "the table already lets bob edit");
+        let child = authorize_as(person("ana"), create_row("private_t")).await.unwrap();
+        assert_eq!(child[0].principal, "user:ana");
+        assert!(authorize_as(None, create_row("private_t")).await.is_err(), "signed out cannot add to a closed table");
+    }
+
+    #[tokio::test]
+    async fn grant_changes_need_admin_and_owners_need_owner() {
+        let share = |principal: &str, level: &str| OpPayload::SetNodeGrant(SetNodeGrantOp {
+            table_id: "private_t".into(), row_id: "mine".into(), principal: principal.into(), level: level.into(),
+        });
+        assert!(authorize_as(person("ana"), share("user:bob", "view")).await.is_err(), "edit is not admin");
+        assert!(authorize_as(person("owner"), share("email:bob@example.com", "edit")).await.is_ok());
+        assert!(authorize_as(person("owner"), share("email:Bob@example.com", "edit")).await.is_err(), "emails are stored lowercased");
+        assert!(authorize_as(person("owner"), share("user:bob", "root")).await.is_err());
+        assert!(authorize_as(person("owner"), share("user:owner", "")).await.is_ok(), "an owner can step down");
+    }
 
     #[test]
     fn record_id_uses_provided_id() {
@@ -541,7 +813,7 @@ mod tests {
 
     #[tokio::test]
     async fn dispatch_upsert_flag_broadcasts_flag_event() {
-        let svc = SyncServiceImpl { backend: DummyBackend };
+        let svc = SyncServiceImpl { backend: Arc::new(DummyBackend) };
         let op = OpPayload::UpsertFlag(UpsertFlagOp {
             id: "f1".into(), key: "header:name".into(), color: "blue".into(),
         });
@@ -552,7 +824,7 @@ mod tests {
 
     #[tokio::test]
     async fn dispatch_delete_flag_returns_empty_response() {
-        let svc = SyncServiceImpl { backend: DummyBackend };
+        let svc = SyncServiceImpl { backend: Arc::new(DummyBackend) };
         let op = OpPayload::DeleteFlag(DeleteFlagOp { key: "header:name".into() });
         let (_, resp) = svc.dispatch("op:del".into(), op).await.unwrap();
         assert!(resp.is_empty());
@@ -560,7 +832,7 @@ mod tests {
 
     #[tokio::test]
     async fn dispatch_create_row_broadcasts_row_created() {
-        let svc = SyncServiceImpl { backend: DummyBackend };
+        let svc = SyncServiceImpl { backend: Arc::new(DummyBackend) };
         let op = OpPayload::CreateRow(CreateRowOp {
             table_id: "t1".into(), row_id: "r1".into(), values_json: r#"{"full_name":"A"}"#.into(),
         });
@@ -576,7 +848,7 @@ mod tests {
 
     #[tokio::test]
     async fn dispatch_patch_cell_broadcasts_cell_value() {
-        let svc = SyncServiceImpl { backend: DummyBackend };
+        let svc = SyncServiceImpl { backend: Arc::new(DummyBackend) };
         let op = OpPayload::PatchCell(PatchCellOp {
             table_id: "t1".into(), row_id: "r1".into(), col_id: "when_done".into(), value_json: "null".into(),
         });
@@ -586,7 +858,7 @@ mod tests {
 
     #[tokio::test]
     async fn dispatch_place_relation_item_broadcasts_resulting_list() {
-        let svc = SyncServiceImpl { backend: DummyBackend };
+        let svc = SyncServiceImpl { backend: Arc::new(DummyBackend) };
         let op = OpPayload::PlaceRelationItem(PlaceRelationItemOp {
             table_id: "t1".into(), row_id: "parent".into(), field_id: "parent_child".into(),
             item_id: "child".into(), after_id: "older".into(), before_id: String::new(),
@@ -602,14 +874,14 @@ mod tests {
 
     #[tokio::test]
     async fn dispatch_row_ops_require_table_id() {
-        let svc = SyncServiceImpl { backend: DummyBackend };
+        let svc = SyncServiceImpl { backend: Arc::new(DummyBackend) };
         let op = OpPayload::DeleteRow(DeleteRowOp { table_id: String::new(), row_id: "r1".into() });
         assert!(svc.dispatch("delete_row:r1".into(), op).await.is_err());
     }
 
     #[tokio::test]
     async fn dispatch_create_custom_col_requires_table_id() {
-        let svc = SyncServiceImpl { backend: DummyBackend };
+        let svc = SyncServiceImpl { backend: Arc::new(DummyBackend) };
         let op = OpPayload::CreateCustomCol(CreateCustomColOp {
             id: "c1".into(), title: "Stars".into(), table_id: String::new(),
             ..Default::default()

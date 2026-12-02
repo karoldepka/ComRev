@@ -12,6 +12,8 @@ services:
     environment:
       # Full text of databases.secrets.toml, passed through from the deploying shell.
       - DATABASES_SECRETS_TOML_CONTENT
+      # Sharing: this person owns every table that has no owner (so someone can restrict access).
+      - OWNER_EMAIL
     logging:
       driver: json-file
       options: { max-size: 10m, max-file: "5" }

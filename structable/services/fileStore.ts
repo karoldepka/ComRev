@@ -1,6 +1,6 @@
 import { openDB, type IDBPDatabase } from 'idb';
 import { nanoid } from 'nanoid';
-import { REST_BASE } from './apiBase';
+import { backendFetch, REST_BASE } from './apiBase';
 import logger from '../utils/logger';
 
 /** What a file cell stores per file (the bytes live on the server under `id`). */
@@ -52,7 +52,7 @@ async function upload(id: string): Promise<void> {
       const pending = (await (await db()).get(STORE, id)) as PendingFile | undefined;
       if (!pending) return;
       try {
-        const res = await fetch(`${REST_BASE}/files/${encodeURIComponent(id)}`, {
+        const res = await backendFetch(`${REST_BASE}/files/${encodeURIComponent(id)}`, {
           method: 'PUT',
           headers: { 'Content-Type': pending.ref.mime_type, 'X-File-Name': encodeURIComponent(pending.ref.name) },
           body: pending.blob,

@@ -1,0 +1,140 @@
+//! Sharing: who may do what with a node. Shared by the server (enforcement) and the browser (which
+//! controls to offer). A grant gives a principal a level on a node and everything under it.
+
+/// Ordered access levels: each includes everything below it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum AccessLevel {
+    None,
+    View,
+    Comment,
+    Edit,
+    /// Can change who has access (except owners).
+    Admin,
+    Owner,
+}
+
+impl AccessLevel {
+    pub const GRANTABLE: [AccessLevel; 5] =
+        [AccessLevel::View, AccessLevel::Comment, AccessLevel::Edit, AccessLevel::Admin, AccessLevel::Owner];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            AccessLevel::None => "none",
+            AccessLevel::View => "view",
+            AccessLevel::Comment => "comment",
+            AccessLevel::Edit => "edit",
+            AccessLevel::Admin => "admin",
+            AccessLevel::Owner => "owner",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<AccessLevel> {
+        Self::GRANTABLE.into_iter().chain([AccessLevel::None]).find(|level| level.as_str() == text)
+    }
+
+    /// Same numbering as the SQL function `access_rank` (none = 0 … owner = 5).
+    pub fn rank(self) -> i32 {
+        self as i32
+    }
+
+    pub fn from_rank(rank: i32) -> AccessLevel {
+        Self::GRANTABLE.into_iter().find(|level| level.rank() == rank).unwrap_or(AccessLevel::None)
+    }
+}
+
+impl serde::Serialize for AccessLevel {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl std::fmt::Display for AccessLevel {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
+/// Anyone, signed in or not.
+pub const PUBLIC_PRINCIPAL: &str = "public";
+
+pub fn user_principal(user_id: &str) -> String {
+    format!("user:{user_id}")
+}
+
+/// A person known only by email (invited, or not signed in yet); matched case-insensitively.
+pub fn email_principal(email: &str) -> String {
+    format!("email:{}", email.trim().to_lowercase())
+}
+
+/// Every principal a request acts as: the user, their email, and the public.
+pub fn principals_of(user_id: Option<&str>, email: Option<&str>) -> Vec<String> {
+    let mut principals = vec![PUBLIC_PRINCIPAL.to_string()];
+    if let Some(user_id) = user_id {
+        principals.push(user_principal(user_id));
+    }
+    if let Some(email) = email.filter(|email| !email.trim().is_empty()) {
+        principals.push(email_principal(email));
+    }
+    principals
+}
+
+/// Whether `principal` is one this system can store ("public", "user:<id>", "email:<address>").
+pub fn is_valid_principal(principal: &str) -> bool {
+    if principal == PUBLIC_PRINCIPAL {
+        return true;
+    }
+    match principal.split_once(':') {
+        Some(("user", id)) => !id.is_empty(),
+        Some(("email", address)) => address.contains('@') && address == address.trim().to_lowercase(),
+        _ => false,
+    }
+}
+
+/// Why `actor_level` may not set `principal`'s grant from `current` to `wanted` (None = allowed).
+/// Admins manage grants below owner; only owners add or remove owners.
+pub fn grant_change_refusal(actor_level: AccessLevel, current: AccessLevel, wanted: AccessLevel) -> Option<String> {
+    if actor_level < AccessLevel::Admin {
+        return Some(format!("changing who has access needs admin access (you have {actor_level})"));
+    }
+    if (current == AccessLevel::Owner || wanted == AccessLevel::Owner) && actor_level < AccessLevel::Owner {
+        return Some("only an owner can add or remove owners".to_string());
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn levels_round_trip_and_order() {
+        for level in AccessLevel::GRANTABLE {
+            assert_eq!(AccessLevel::parse(level.as_str()), Some(level));
+            assert_eq!(AccessLevel::from_rank(level.rank()), level);
+        }
+        assert!(AccessLevel::View < AccessLevel::Comment && AccessLevel::Admin < AccessLevel::Owner);
+        assert_eq!(AccessLevel::parse("root"), None);
+    }
+
+    #[test]
+    fn principals_include_public_user_and_lowercased_email() {
+        assert_eq!(principals_of(None, None), vec!["public"]);
+        assert_eq!(
+            principals_of(Some("u1"), Some(" Ana@Example.com ")),
+            vec!["public", "user:u1", "email:ana@example.com"]
+        );
+        assert!(is_valid_principal("email:ana@example.com"));
+        assert!(!is_valid_principal("email:Ana@example.com"));
+        assert!(!is_valid_principal("group:x"));
+    }
+
+    #[test]
+    fn only_owners_touch_owner_grants() {
+        use AccessLevel::*;
+        assert!(grant_change_refusal(Edit, None, View).is_some());
+        assert!(grant_change_refusal(Admin, None, Edit).is_none());
+        assert!(grant_change_refusal(Admin, None, Owner).is_some());
+        assert!(grant_change_refusal(Admin, Owner, None).is_some());
+        assert!(grant_change_refusal(Owner, Owner, None).is_none());
+    }
+}

@@ -45,6 +45,7 @@ export const SHORTCUT_HINTS = {
   toggleTimer: 'Alt+T',
   toggleDone: 'Alt+X',
   moveInto: 'Ctrl+Shift+M',
+  share: 'Alt+S',
   zoomOut: 'Alt+← or browser Back',
 } as const;
 

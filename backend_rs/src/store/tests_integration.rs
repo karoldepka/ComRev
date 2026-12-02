@@ -2322,3 +2322,134 @@ async fn integration_writes_record_the_signed_in_user() {
 
     with_actor(bob, store.upsert_user("user-bob", Some("bob@example.com"))).await.unwrap();
 }
+
+// ── Sharing ───────────────────────────────────────────────────────────────────
+
+/// Ids of the rows `principals` may see in `table_id`, sorted.
+async fn readable_ids(store: &dyn DataStore, table_id: &str, principals: &[&str]) -> Vec<String> {
+    let query = RowQuery {
+        page: 1,
+        per_page: 200,
+        readable_by: Some(principals.iter().map(|p| p.to_string()).collect()),
+        ..Default::default()
+    };
+    let page = store.list_data_rows(table_id, &query).await.expect("list rows");
+    let mut ids: Vec<String> = page.data.iter().map(|row| row["id"].as_str().unwrap_or_default().to_string()).collect();
+    ids.sort();
+    assert_eq!(page.total as usize, ids.len(), "total counts only readable rows");
+    ids
+}
+
+fn principals(list: &[&str]) -> Vec<String> {
+    list.iter().map(|p| p.to_string()).collect()
+}
+
+#[tokio::test]
+async fn integration_sharing_a_node_shares_everything_under_it() {
+    let store = setup!();
+    let table_id = "shared_plan";
+    store.create_table(table_id, "Plan", None, None, None).await.unwrap();
+    for (id, name) in [("root", "Root"), ("child", "Child"), ("grandchild", "Grandchild"), ("sibling", "Sibling")] {
+        store.create_row(table_id, id, Some(name), None).await.unwrap();
+    }
+    store.place_many_to_many_item(table_id, "root", "parent_child", "child", "", "").await.unwrap();
+    store.place_many_to_many_item(table_id, "child", "parent_child", "grandchild", "", "").await.unwrap();
+    let ana = ["public", "user:ana", "email:ana@example.com"];
+    let bob = ["public", "user:bob"];
+
+    // A table nobody was given: closed to everyone.
+    assert!(readable_ids(&**store, table_id, &ana).await.is_empty());
+    assert!(!store.readable_table_ids(&principals(&ana)).await.unwrap().contains(&table_id.to_string()));
+
+    // Shared by email: the node and everything under it, not its sibling.
+    store.set_node_grant(table_id, "root", "email:ana@example.com", Some("view")).await.unwrap();
+    assert_eq!(readable_ids(&**store, table_id, &ana).await, vec!["child", "grandchild", "root"]);
+    assert_eq!(store.access_rank(&principals(&ana), table_id, Some("grandchild")).await.unwrap(), 1);
+    assert_eq!(store.access_rank(&principals(&ana), table_id, Some("sibling")).await.unwrap(), 0);
+    assert_eq!(store.access_rank(&principals(&ana), table_id, None).await.unwrap(), 0, "not the whole table");
+    assert!(store.readable_table_ids(&principals(&ana)).await.unwrap().contains(&table_id.to_string()));
+    assert!(readable_ids(&**store, table_id, &bob).await.is_empty());
+
+    // A child added later is shared too; a node moved out is not any more.
+    store.create_row(table_id, "later", Some("Later"), None).await.unwrap();
+    store.place_many_to_many_item(table_id, "child", "parent_child", "later", "", "").await.unwrap();
+    store.remove_many_to_many_item(table_id, "child", "parent_child", "grandchild").await.unwrap();
+    assert_eq!(readable_ids(&**store, table_id, &ana).await, vec!["child", "later", "root"]);
+
+    // The highest grant up the tree wins, and the dialog sees where each comes from.
+    store.set_node_grant(table_id, "child", "user:ana", Some("edit")).await.unwrap();
+    assert_eq!(store.access_rank(&principals(&ana), table_id, Some("later")).await.unwrap(), 3);
+    assert_eq!(store.access_rank(&principals(&ana), table_id, Some("root")).await.unwrap(), 1);
+    let grants = store.grants_up_tree(table_id, Some("later")).await.unwrap();
+    let mut found: Vec<(String, String, String)> =
+        grants.into_iter().map(|g| (g.row_id, g.principal, g.level)).collect();
+    found.sort();
+    assert_eq!(
+        found,
+        vec![
+            ("child".into(), "user:ana".into(), "edit".into()),
+            ("root".into(), "email:ana@example.com".into(), "view".into()),
+        ]
+    );
+
+    // Sharing the table (with the public) opens every row; removing it closes them again.
+    store.set_node_grant("tables", table_id, "public", Some("edit")).await.unwrap();
+    assert_eq!(readable_ids(&**store, table_id, &bob).await.len(), 5);
+    assert_eq!(store.access_rank(&principals(&bob), table_id, Some("sibling")).await.unwrap(), 3);
+    assert_eq!(store.access_rank(&principals(&bob), "tables", Some(table_id)).await.unwrap(), 3, "the table node itself");
+    store.set_node_grant("tables", table_id, "public", None).await.unwrap();
+    assert!(readable_ids(&**store, table_id, &bob).await.is_empty());
+}
+
+#[tokio::test]
+async fn integration_sharing_cycles_and_multi_parent_nodes_terminate() {
+    let store = setup!();
+    let table_id = "shared_cycle";
+    store.create_table(table_id, "Cycle", None, None, None).await.unwrap();
+    for id in ["a", "b", "c"] {
+        store.create_row(table_id, id, Some(id), None).await.unwrap();
+    }
+    // a → b → a (a cycle), and c → b (b has two parents).
+    store.place_many_to_many_item(table_id, "a", "parent_child", "b", "", "").await.unwrap();
+    store.place_many_to_many_item(table_id, "b", "parent_child", "a", "", "").await.unwrap();
+    store.place_many_to_many_item(table_id, "c", "parent_child", "b", "", "").await.unwrap();
+    store.set_node_grant(table_id, "c", "user:ana", Some("comment")).await.unwrap();
+    let ana = ["public", "user:ana"];
+    assert_eq!(readable_ids(&**store, table_id, &ana).await, vec!["a", "b", "c"]);
+    assert_eq!(store.access_rank(&principals(&ana), table_id, Some("a")).await.unwrap(), 2);
+}
+
+#[tokio::test]
+async fn integration_sharing_one_node_of_a_large_table_reads_fast() {
+    let store = setup!();
+    let table_id = "shared_large";
+    store.create_table(table_id, "Large", None, None, None).await.unwrap();
+    let started = std::time::Instant::now();
+    let row_count = 5_000;
+    let now = chrono::Utc::now().to_rfc3339();
+    // A chain of 100 nested nodes under "n0" and thousands of top-level rows nobody shared.
+    let rows: Vec<serde_json::Value> = (0..row_count)
+        .map(|i| {
+            let children = if i < 99 { serde_json::json!([format!("n{}", i + 1)]) } else { serde_json::json!([]) };
+            serde_json::json!({"id": format!("n{i}"), "full_name": format!("Node {i}"), "parent_child": children, "when_created": now, "when_last_modified": now})
+        })
+        .collect();
+    store.reconcile_rows_batch(table_id, &rows).await.unwrap();
+    eprintln!("sharing: inserted {row_count} rows in {}ms", started.elapsed().as_millis());
+    store.set_node_grant(table_id, "n0", "user:ana", Some("view")).await.unwrap();
+
+    let started = std::time::Instant::now();
+    let ids = readable_ids(&**store, table_id, &["public", "user:ana"]).await;
+    let list_ms = started.elapsed().as_millis();
+    assert_eq!(ids.len(), 100);
+    let started = std::time::Instant::now();
+    let deepest = store.access_rank(&principals(&["user:ana"]), table_id, Some("n99")).await.unwrap();
+    let rank_ms = started.elapsed().as_millis();
+    assert_eq!(deepest, 1);
+    let started = std::time::Instant::now();
+    store.access_rank(&principals(&["user:ana"]), table_id, Some("n0")).await.unwrap();
+    let top_ms = started.elapsed().as_millis();
+    eprintln!(
+        "sharing: listed the 100 shared of {row_count} rows in {list_ms}ms; access to the deepest node in {rank_ms}ms, to a top node in {top_ms}ms (≈ one round trip)"
+    );
+}

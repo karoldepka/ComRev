@@ -1,3 +1,4 @@
+import { principalLabel, TABLES_REGISTRY } from './sharing';
 import type { QueuedChange } from './syncClient';
 
 /** Names the UI knows, for describing queued changes in words instead of ids. */
@@ -66,6 +67,12 @@ export function describeQueuedChange(change: QueuedChange, names: ChangeNames): 
       return `Hide column ${columnName(names, text(data['column_id']))}`;
     case 'remove_hidden_col':
       return `Show column ${columnName(names, text(data['column_id']))} again`;
+    case 'set_node_grant': {
+      const who = principalLabel(text(data['principal']));
+      const level = text(data['level']);
+      const node = text(data['table_id']) === TABLES_REGISTRY ? 'the table' : nodeName(names, rowId);
+      return level ? `Share ${node} with ${who} (${level})` : `Stop sharing ${node} with ${who}`;
+    }
     default:
       return change.description;
   }

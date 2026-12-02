@@ -38,6 +38,7 @@ export const syncclient_set_column_frozen: (a: number, b: number, c: number, d: 
 export const syncclient_set_column_source_path: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => any;
 export const syncclient_set_many_to_many: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => any;
 export const syncclient_set_matrix_cell: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => any;
+export const syncclient_set_node_grant: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => any;
 export const syncclient_set_on_error: (a: number, b: any) => void;
 export const syncclient_set_on_queue_change: (a: number, b: any) => void;
 export const syncclient_subscribe: (a: number, b: any) => any;

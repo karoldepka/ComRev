@@ -51,7 +51,8 @@ pub async fn list_data_rows_for_table(
     Path(table_id): Path<String>,
     Query(raw): Query<HashMap<String, String>>,
 ) -> Result<Json<crate::types::PagedResponse>, ApiError> {
-    let params = crate::types::RowQuery::from_map(&raw);
+    let mut params = crate::types::RowQuery::from_map(&raw);
+    params.readable_by = Some(crate::sharing::request_principals());
     tracing::debug!(%table_id, ?raw, "list rows requested");
     let page = state.store.list_data_rows(&table_id, &params).await?;
     tracing::info!(

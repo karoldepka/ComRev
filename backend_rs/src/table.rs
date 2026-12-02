@@ -40,13 +40,15 @@ pub struct PatchTable {
     pub who_last_modified: Option<String>,
 }
 
+/// Tables the caller can see (the whole table, or at least one node shared with them).
 pub async fn list(State(state): State<AppState>) -> Result<Json<Vec<Table>>, (StatusCode, String)> {
-    state
+    let tables = state.store.list_tables().await.map_err(|e| db_err("table", e))?;
+    let readable = state
         .store
-        .list_tables()
+        .readable_table_ids(&crate::sharing::request_principals())
         .await
-        .map(Json)
-        .map_err(|e| db_err("table", e))
+        .map_err(|e| db_err("table", e))?;
+    Ok(Json(tables.into_iter().filter(|table| readable.contains(&table.id)).collect()))
 }
 
 pub async fn create(
@@ -64,6 +66,24 @@ pub async fn create(
         )
         .await
         .map_err(|e| db_err("table", e))?;
+    // Same rule as a table created through the queue: the creator owns it (signed out: everyone edits it).
+    let actor = sync_core::service::current_actor();
+    let grants = sync_core::service::creator_grants(
+        &state,
+        &crate::sharing::request_principals(),
+        actor.as_ref(),
+        sync_core::service::TABLES_REGISTRY,
+        &body.id,
+    )
+    .await
+    .map_err(|e| db_err("table", e))?;
+    for grant in grants {
+        state
+            .store
+            .set_node_grant(&grant.table_id, &grant.row_id, &grant.principal, Some(&grant.level))
+            .await
+            .map_err(|e| db_err("table", e))?;
+    }
     Ok((StatusCode::CREATED, Json(t)))
 }
 

@@ -6,6 +6,7 @@ import type {
 } from '../types/table';
 import logger from '../utils/logger';
 import { readThrough } from './offlineReads';
+import { backendFetch } from './apiBase';
 
 // ── Constants ──────────────────────────────────────────────────────────────────
 
@@ -209,7 +210,7 @@ export class TableApi {
     const url = `${this.base}/NUKE__DB`;
     let res: Response;
     try {
-      res = await fetch(url, { method: 'DELETE' });
+      res = await backendFetch(url, { method: 'DELETE' });
     } catch (cause) {
       throw new Error(`NUKE__DB: cannot reach server (${cause instanceof Error ? cause.message : String(cause)})`);
     }
@@ -475,7 +476,7 @@ export class TableApi {
         const op = this.queue[0];
         logger.debug({ id: op.id, method: op.method, path: op.path, retries: op.retries }, 'flushing table api operation');
         try {
-          const res = await fetch(`${this.base}${op.path}`, {
+          const res = await backendFetch(`${this.base}${op.path}`, {
             method: op.method,
             headers: op.body ? { 'Content-Type': 'application/json' } : undefined,
             body: op.body ? JSON.stringify(op.body) : undefined,
@@ -532,7 +533,7 @@ export class TableApi {
     let res: Response;
     try {
       logger.debug({ url }, 'table api get started');
-      res = await fetch(url, { signal });
+      res = await backendFetch(url, { signal });
     } catch (cause) {
       const reason = cause instanceof Error ? cause.message : String(cause);
       logger.error({ url, reason }, 'table api get failed');
@@ -550,7 +551,7 @@ export class TableApi {
 
   private async patch<T>(path: string, body: unknown): Promise<T> {
     const url = `${this.base}${path}`;
-    const res = await fetch(url, {
+    const res = await backendFetch(url, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),

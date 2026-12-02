@@ -55,6 +55,9 @@ pub struct RowQuery {
     /// Passed as `?read_timeout_secs=N` in the query string.
     /// Falls back to the `FAN_READ_TIMEOUT_SECS` env var, then 60 s.
     pub read_timeout_secs: Option<u64>,
+
+    /// Sharing: only rows these principals may see (None = no restriction, for internal reads).
+    pub readable_by: Option<Vec<String>>,
 }
 
 impl RowQuery {
@@ -170,6 +173,8 @@ impl RowQuery {
             value_filters: value_map.into_iter().collect(),
             like_filters: like_map.into_iter().collect(),
             read_timeout_secs: map.get("read_timeout_secs").and_then(|v| v.parse().ok()),
+            // Set by the server from who is asking, never from the URL.
+            readable_by: None,
         }
     }
 }

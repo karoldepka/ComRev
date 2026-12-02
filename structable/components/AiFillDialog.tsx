@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { backendFetch } from '../services/apiBase';
 import type { ApiCustomColumn } from '../types/table';
 
 const BACKEND_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
@@ -112,7 +113,7 @@ export default function AiFillDialog({ tableId, columns, onClose }: Props) {
 
     setLoading(true);
     try {
-      const res = await fetch(`${BACKEND_URL}/tables/${tableId}/ai-fill`, {
+      const res = await backendFetch(`${BACKEND_URL}/tables/${tableId}/ai-fill`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

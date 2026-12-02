@@ -66,6 +66,26 @@ pub struct MultiStore {
 }
 
 impl MultiStore {
+    /// A small read answered by the first store that can (in configured order); errors only if all fail.
+    async fn first_answer<T, F, Fut>(&self, method: &str, read: F) -> Result<T>
+    where
+        F: Fn(Arc<dyn DataStore>) -> Fut,
+        Fut: std::future::Future<Output = Result<T>>,
+    {
+        let mut last_error = None;
+        for (store_idx, store) in self.stores.iter().enumerate() {
+            match read(store.clone()).await {
+                Ok(value) => return Ok(value),
+                Err(e) => {
+                    let name = self.names.get(store_idx).cloned().unwrap_or_else(|| store_idx.to_string());
+                    tracing::warn!("store[{name}] {method} failed, trying the next store: {e}");
+                    last_error = Some(e);
+                }
+            }
+        }
+        Err(last_error.unwrap_or_else(|| anyhow::anyhow!("{method}: no stores configured")))
+    }
+
     pub fn new(
         stores: Vec<Arc<dyn DataStore>>,
         event_tx: Option<crate::sync_service::EventTx>,
@@ -1299,6 +1319,26 @@ impl DataStore for MultiStore {
     async fn upsert_user(&self, id: &str, email: Option<&str>) -> Result<()> {
         fan_out!(self, "user.upsert", serde_json::json!({"id": id, "email": email}), upsert_user(id, email))
     }
+    async fn user_emails(&self, user_ids: &[String]) -> Result<HashMap<String, String>> {
+        self.first_answer("user_emails", |store| async move { store.user_emails(user_ids).await }).await
+    }
+    async fn set_node_grant(&self, table_id: &str, row_id: &str, principal: &str, level: Option<&str>) -> Result<()> {
+        fan_out!(
+            self,
+            "node_grant.set",
+            serde_json::json!({"table_id": table_id, "row_id": row_id, "principal": principal, "level": level}),
+            set_node_grant(table_id, row_id, principal, level)
+        )
+    }
+    async fn grants_up_tree(&self, table_id: &str, row_id: Option<&str>) -> Result<Vec<crate::sharing::NodeGrant>> {
+        self.first_answer("grants_up_tree", |store| async move { store.grants_up_tree(table_id, row_id).await }).await
+    }
+    async fn access_rank(&self, principals: &[String], table_id: &str, row_id: Option<&str>) -> Result<i32> {
+        self.first_answer("access_rank", |store| async move { store.access_rank(principals, table_id, row_id).await }).await
+    }
+    async fn readable_table_ids(&self, principals: &[String]) -> Result<Vec<String>> {
+        self.first_answer("readable_table_ids", |store| async move { store.readable_table_ids(principals).await }).await
+    }
     async fn restore_row(&self, table_id: &str, row_id: &str) -> Result<()> {
         fan_out!(
             self,
@@ -1945,6 +1985,30 @@ mod tests {
         async fn upsert_user(&self, _id: &str, _email: Option<&str>) -> Result<()> {
             self.record("upsert_user");
             self.fail()
+        }
+        async fn user_emails(&self, _user_ids: &[String]) -> Result<HashMap<String, String>> {
+            self.record("user_emails");
+            self.fail()?;
+            Ok(HashMap::new())
+        }
+        async fn set_node_grant(&self, _table_id: &str, _row_id: &str, _principal: &str, _level: Option<&str>) -> Result<()> {
+            self.record("set_node_grant");
+            self.fail()
+        }
+        async fn grants_up_tree(&self, _table_id: &str, _row_id: Option<&str>) -> Result<Vec<crate::sharing::NodeGrant>> {
+            self.record("grants_up_tree");
+            self.fail()?;
+            Ok(vec![])
+        }
+        async fn access_rank(&self, _principals: &[String], _table_id: &str, _row_id: Option<&str>) -> Result<i32> {
+            self.record("access_rank");
+            self.fail()?;
+            Ok(3)
+        }
+        async fn readable_table_ids(&self, _principals: &[String]) -> Result<Vec<String>> {
+            self.record("readable_table_ids");
+            self.fail()?;
+            Ok(vec![])
         }
         async fn set_matrix_cell(
             &self,

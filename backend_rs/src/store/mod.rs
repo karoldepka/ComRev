@@ -380,6 +380,21 @@ pub trait DataStore: Send + Sync {
 
     /// Records a signed-in user (id from the auth token) and when they were last seen.
     async fn upsert_user(&self, id: &str, email: Option<&str>) -> Result<()>;
+    /// Emails of known users, by user id (users without one are left out).
+    async fn user_emails(&self, user_ids: &[String]) -> Result<std::collections::HashMap<String, String>>;
+
+    // ── Sharing ──────────────────────────────────────────────────────────────
+    // A node is (table_id, row_id); a whole table is row `<table id>` of the "tables" registry.
+
+    /// Gives `principal` `level` on the node (None removes the grant).
+    async fn set_node_grant(&self, table_id: &str, row_id: &str, principal: &str, level: Option<&str>) -> Result<()>;
+    /// Grants on the node and on every ancestor (parent rows up the tree, then its table and the
+    /// tables above it); `row_id` None = start at the table.
+    async fn grants_up_tree(&self, table_id: &str, row_id: Option<&str>) -> Result<Vec<crate::sharing::NodeGrant>>;
+    /// Highest `access_rank` (0 none … 5 owner) any of `principals` has on the node, inherited from ancestors.
+    async fn access_rank(&self, principals: &[String], table_id: &str, row_id: Option<&str>) -> Result<i32>;
+    /// Tables in which `principals` can see the whole table or at least one node.
+    async fn readable_table_ids(&self, principals: &[String]) -> Result<Vec<String>>;
 
     // ── Ops log ──────────────────────────────────────────────────────────────
     // Both methods are fire-and-forget; errors are logged internally.

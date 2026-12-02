@@ -2036,6 +2036,92 @@ impl DataStore for PgStore {
         Ok(())
     }
 
+    async fn user_emails(&self, user_ids: &[String]) -> Result<HashMap<String, String>> {
+        let rows: Vec<(String, String)> =
+            sqlx::query_as("SELECT id, email FROM users WHERE id = ANY($1) AND email IS NOT NULL")
+                .bind(user_ids)
+                .fetch_all(&self.pool)
+                .await?;
+        Ok(rows.into_iter().collect())
+    }
+
+    async fn set_node_grant(&self, table_id: &str, row_id: &str, principal: &str, level: Option<&str>) -> Result<()> {
+        let Some(level) = level else {
+            sqlx::query("DELETE FROM node_grants WHERE table_id = $1 AND row_id = $2 AND principal = $3")
+                .bind(table_id)
+                .bind(row_id)
+                .bind(principal)
+                .execute(&self.pool)
+                .await?;
+            return Ok(());
+        };
+        sqlx::query(
+            "INSERT INTO node_grants (table_id, row_id, principal, level, who_created, who_last_modified)
+             VALUES ($1, $2, $3, $4, $5, $5)
+             ON CONFLICT (table_id, row_id, principal) DO UPDATE
+               SET level = EXCLUDED.level,
+                   who_last_modified = EXCLUDED.who_last_modified,
+                   when_last_modified = NOW(),
+                   modify_count = node_grants.modify_count + 1",
+        )
+        .bind(table_id)
+        .bind(row_id)
+        .bind(principal)
+        .bind(level)
+        .bind(actor_id())
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    async fn grants_up_tree(&self, table_id: &str, row_id: Option<&str>) -> Result<Vec<crate::sharing::NodeGrant>> {
+        if table_id != TABLES_REGISTRY_ID && row_id.is_some() {
+            self.ensure_user_table(table_id).await?;
+        }
+        let mut qb = QueryBuilder::new("");
+        push_node_ancestors_cte(&mut qb, table_id, row_id);
+        qb.push(
+            "SELECT g.table_id, g.row_id, g.principal, g.level, g.who_created, g.when_created, g.when_last_modified \
+             FROM node_grants g JOIN up ON g.table_id = up.table_id AND g.row_id = up.row_id \
+             ORDER BY access_rank(g.level) DESC, g.principal",
+        );
+        Ok(qb.build_query_as().fetch_all(&self.pool).await?)
+    }
+
+    async fn access_rank(&self, principals: &[String], table_id: &str, row_id: Option<&str>) -> Result<i32> {
+        if table_id != TABLES_REGISTRY_ID && row_id.is_some() {
+            self.ensure_user_table(table_id).await?;
+        }
+        let mut qb = QueryBuilder::new("");
+        push_node_ancestors_cte(&mut qb, table_id, row_id);
+        qb.push(
+            "SELECT COALESCE(MAX(access_rank(g.level)), 0) \
+             FROM node_grants g JOIN up ON g.table_id = up.table_id AND g.row_id = up.row_id \
+             WHERE g.principal = ANY(",
+        )
+        .push_bind(principals.to_vec())
+        .push(")");
+        Ok(qb.build_query_scalar().fetch_one(&self.pool).await?)
+    }
+
+    async fn readable_table_ids(&self, principals: &[String]) -> Result<Vec<String>> {
+        // A table is readable through a grant on it or a table above it, or on any node inside it.
+        Ok(sqlx::query_scalar(
+            "WITH RECURSIVE up(table_id, ancestor_id) AS (
+               SELECT id, id FROM tables
+               UNION
+               SELECT up.table_id, t.id FROM up JOIN tables t ON t.parent_child @> jsonb_build_array(up.ancestor_id)
+             )
+             SELECT up.table_id FROM up JOIN node_grants g ON g.table_id = 'tables' AND g.row_id = up.ancestor_id
+             WHERE g.principal = ANY($1) AND access_rank(g.level) >= 1
+             UNION
+             SELECT table_id FROM node_grants WHERE table_id <> 'tables' AND principal = ANY($1) AND access_rank(level) >= 1",
+        )
+        .bind(principals)
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
     async fn set_matrix_cell(
         &self,
         _table_id: &str,
@@ -2220,14 +2306,21 @@ impl DataStore for PgStore {
         let offset = (params.page.max(1) - 1) as i64 * per_page;
 
         if table_id == "tables" {
-            let total: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM tables")
+            // Sharing: only tables the reader can see something in (None = all).
+            let readable: Option<Vec<String>> = match &params.readable_by {
+                Some(principals) => Some(self.readable_table_ids(principals).await?),
+                None => None,
+            };
+            let total: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM tables WHERE $1::text[] IS NULL OR id = ANY($1)")
+                .bind(&readable)
                 .fetch_one(&self.pool)
                 .await?;
             let rows = sqlx::query(&format!(
-                "SELECT {TABLES_ROW_JSON} FROM tables ORDER BY when_created LIMIT $1 OFFSET $2"
+                "SELECT {TABLES_ROW_JSON} FROM tables WHERE $3::text[] IS NULL OR id = ANY($3)                  ORDER BY when_created LIMIT $1 OFFSET $2"
             ))
             .bind(per_page)
             .bind(offset)
+            .bind(&readable)
             .fetch_all(&self.pool)
             .await?
             .iter()
@@ -2282,6 +2375,11 @@ impl DataStore for PgStore {
             } else {
                 validated_sort_with_paths(params.sort.as_deref(), &col_types, &col_paths)
             };
+            // Sharing: without access to the whole table, only the nodes shared with the reader (and below).
+            let shared_only: Option<&[String]> = match params.readable_by.as_deref() {
+                Some(principals) if self.access_rank(principals, table_id, None).await? < 1 => Some(principals),
+                _ => None,
+            };
             // Live rows, or (recycle bin) the deleted ones.
             let visibility = if params.deleted_only {
                 "when_deleted IS NOT NULL"
@@ -2315,6 +2413,9 @@ impl DataStore for PgStore {
                      ) || (custom_vals - 'classes' - 'parent_child' - 'full_name')) AS row FROM {tname} WHERE ",
                 ));
                 qb.push(visibility);
+                if let Some(principals) = shared_only {
+                    push_shared_rows_filter(&mut qb, table_id, principals);
+                }
                 push_table_row_filters(&mut qb, params, &col_types);
                 // Stable tiebreak: equal keys (e.g. not-yet-positioned rows) keep creation order across pages.
                 // id compares bytewise so equal keys page identically in every store.
@@ -2330,6 +2431,9 @@ impl DataStore for PgStore {
                 None if offset > 0 => {
                     let mut qb = QueryBuilder::new(format!("SELECT COUNT(*) FROM {tname} WHERE "));
                     qb.push(visibility);
+                    if let Some(principals) = shared_only {
+                        push_shared_rows_filter(&mut qb, table_id, principals);
+                    }
                     push_table_row_filters(&mut qb, params, &col_types);
                     qb.build_query_scalar().fetch_one(&self.pool).await?
                 }
@@ -2711,6 +2815,48 @@ fn build_index_expr(id: &str, input: &crate::custom_column::CustomColumnInput) -
 }
 
 /// Additional AND-conditions for `table_rows` (WHERE table_id=? AND hidden_rows already applied).
+/// Pushes `WITH RECURSIVE … up(table_id, row_id)`: the node and every ancestor — parent rows up the tree
+/// (any parent of a multi-parent node), then its table and the tables above it. Cycle-safe (UNION).
+fn push_node_ancestors_cte(qb: &mut QueryBuilder<'_, Postgres>, table_id: &str, row_id: Option<&str>) {
+    let (tables_start, rows) = match row_id {
+        Some(row_id) if table_id == TABLES_REGISTRY_ID => (row_id, None),
+        Some(row_id) => (table_id, Some(row_id)),
+        None => (table_id, None),
+    };
+    qb.push("WITH RECURSIVE tables_up(id) AS (SELECT ")
+        .push_bind(tables_start.to_string())
+        .push("::text UNION SELECT t.id FROM tables t JOIN tables_up ON t.parent_child @> jsonb_build_array(tables_up.id))");
+    match rows {
+        Some(row_id) => {
+            qb.push(", rows_up(id) AS (SELECT ")
+                .push_bind(row_id.to_string())
+                .push(format!(
+                    "::text UNION SELECT p.id FROM {} p JOIN rows_up ON p.parent_child @> jsonb_build_array(rows_up.id))",
+                    user_table_ident(table_id)
+                ))
+                .push(", up(table_id, row_id) AS (SELECT 'tables'::text, id FROM tables_up UNION ALL SELECT ")
+                .push_bind(table_id.to_string())
+                .push("::text, id FROM rows_up) ");
+        }
+        None => {
+            qb.push(", up(table_id, row_id) AS (SELECT 'tables'::text, id FROM tables_up) ");
+        }
+    }
+}
+
+/// Restricts a row listing to the nodes shared with `principals` and everything under them.
+fn push_shared_rows_filter(qb: &mut QueryBuilder<'_, Postgres>, table_id: &str, principals: &[String]) {
+    qb.push(" AND id IN (WITH RECURSIVE reach(id) AS (SELECT row_id FROM node_grants WHERE table_id = ")
+        .push_bind(table_id.to_string())
+        .push(" AND principal = ANY(")
+        .push_bind(principals.to_vec())
+        .push(format!(
+            ") AND access_rank(level) >= 1 UNION SELECT child.id FROM reach JOIN {} p ON p.id = reach.id \
+             CROSS JOIN LATERAL jsonb_array_elements_text(p.parent_child) AS child(id)) SELECT id FROM reach)",
+            user_table_ident(table_id)
+        ));
+}
+
 fn push_table_row_filters<'q>(
     qb: &mut QueryBuilder<'q, Postgres>,
     p: &'q RowQuery,

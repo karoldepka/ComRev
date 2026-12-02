@@ -715,5 +715,36 @@ pub const POSTGRES_SCHEMA: &[&str] = &[
     ALTER TABLE custom_columns ADD CONSTRAINT custom_columns_types_check
       CHECK (types <@ ARRAY['text','integer','bigint','numeric','boolean','url','array','jsonb','timestamptz','rating','reference','file','matrix','triangular']::TEXT[] AND array_length(types, 1) > 0);
     "#,
+    // Sharing: a principal ("public", "user:<id>", "email:<address>") has a level on a node and everything
+    // under it. A whole table is the node (table_id 'tables', row_id = the table's id).
+    r#"
+    CREATE TABLE IF NOT EXISTS node_grants (
+      table_id           TEXT        NOT NULL,
+      row_id             TEXT        NOT NULL,
+      principal          TEXT        NOT NULL,
+      level              TEXT        NOT NULL CHECK (level IN ('view', 'comment', 'edit', 'admin', 'owner')),
+      who_created        TEXT,
+      when_created       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      who_last_modified  TEXT,
+      when_last_modified TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      modify_count       INTEGER     NOT NULL DEFAULT 0,
+      PRIMARY KEY (table_id, row_id, principal)
+    );
+    "#,
+    // "What is shared with me": a principal's grants, per table.
+    "CREATE INDEX IF NOT EXISTS idx_node_grants_principal ON node_grants (principal, table_id);",
+    // Same numbering as sync_core::access::AccessLevel::rank.
+    r#"
+    CREATE OR REPLACE FUNCTION access_rank(level TEXT) RETURNS INTEGER LANGUAGE sql IMMUTABLE AS $$
+      SELECT CASE level WHEN 'view' THEN 1 WHEN 'comment' THEN 2 WHEN 'edit' THEN 3
+                        WHEN 'admin' THEN 4 WHEN 'owner' THEN 5 ELSE 0 END
+    $$;
+    "#,
+    // One-off when sharing arrived: every existing table stays editable by anyone (as before sign-in),
+    // and a table created by a signed-in user is theirs. Owners can then restrict.
+    "INSERT INTO node_grants (table_id, row_id, principal, level) SELECT 'tables', id, 'public', 'edit' FROM tables ON CONFLICT DO NOTHING;",
+    "INSERT INTO node_grants (table_id, row_id, principal, level)
+     SELECT 'tables', t.id, 'user:' || t.who_created, 'owner' FROM tables t JOIN users u ON u.id = t.who_created
+     ON CONFLICT DO NOTHING;",
 ];
 // Builtin column seeding has moved to seed::upload_to_structable, which uses the DataStore trait.

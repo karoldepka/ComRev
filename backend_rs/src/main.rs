@@ -13,6 +13,7 @@ mod hidden_row;
 mod ops_log;
 mod remark;
 mod row_class;
+mod sharing;
 mod store;
 mod sync_backend_impl;
 mod sync_service;
@@ -131,6 +132,16 @@ async fn main() -> anyhow::Result<()> {
     let auth = auth::Auth::from_env(data_store.clone());
     auth.spawn_refresh();
 
+    // Someone must be able to manage access: OWNER_EMAIL (server env) owns every table without an owner.
+    match std::env::var("OWNER_EMAIL") {
+        Ok(owner_email) if !owner_email.trim().is_empty() => {
+            if let Err(e) = sharing::claim_unowned_tables(&data_store, &owner_email).await {
+                tracing::error!("sharing: could not give unowned tables to the configured owner: {e}");
+            }
+        }
+        _ => tracing::warn!("sharing: OWNER_EMAIL is not set; tables created before sharing have no owner who can restrict them"),
+    }
+
     let state = AppState {
         store: data_store,
         event_tx: event_tx.clone(),
@@ -231,9 +242,11 @@ async fn main() -> anyhow::Result<()> {
             "/tables/:table_id/ai-fill-classes-stream",
             axum::routing::post(ai_fill_classes_stream::stream_handler),
         )
+        .route("/sharing", get(sharing::node_sharing))
         .route("/NUKE__USER_DATA", delete(nuke_user_data_handler))
         .route("/NUKE__DB", delete(nuke_db))
         .with_state(state.clone())
+        .layer(axum::middleware::from_fn_with_state(state.clone(), sharing::rest_middleware))
         .layer(axum::middleware::from_fn(write_error_middleware))
         .layer(axum::middleware::from_fn_with_state(auth.clone(), auth::rest_middleware))
         .layer(TraceLayer::new_for_http())

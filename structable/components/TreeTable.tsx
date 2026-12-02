@@ -107,6 +107,7 @@ import { buildClassBadges, DEFAULT_CLASS_COLOR, type ClassBadge } from './tree-t
 import { useRowReorderDrag } from './tree-table/useRowReorderDrag';
 import { DndContext, DragOverlay } from '@dnd-kit/core';
 import OutlinerToolbar from './tree-table/OutlinerToolbar';
+import ShareDialog from './ShareDialog';
 import FileCell from './FileCell';
 import { actionsForClass, type ObjectAction } from '../services/objectActions';
 import { fileRefsOf, resumePendingUploads, subscribePendingFiles } from '../services/fileStore';
@@ -418,6 +419,8 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, onOpe
   /** Node menu: `rowIds` = every node it acts on (several when opened on a multi-row selection). */
   const [rowMenu, setRowMenu] = useState<{ rowId: string; rowIds?: string[]; anchor: MenuAnchor } | null>(null);
   /** "Move under…" picker; allRows = every row of the table (null while loading). */
+  /** Nodes being shared (Share dialog). */
+  const [shareRowIds, setShareRowIds] = useState<string[] | null>(null);
   const [moveRowState, setMoveRowState] = useState<{ rowIds: string[]; anchor: { top: number; left: number }; allRows: DataRow[] | null } | null>(null);
   const [addRowRelation, setAddRowRelation] = useState<RowRelation | null>(null);
 
@@ -1318,6 +1321,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, onOpe
       { id: 'time-tracking-toggle', label: timeTracking.menuLabel(rowId), run: () => timeTracking.toggle(rowId) },
       { id: 'node-done-toggle', label: completion.doneLabel(rowWithSelection(rowId)), run: () => completion.toggleDone(rowWithSelection(rowId)) },
       { id: 'node-move-into', label: 'Move into…', run: takeFocus(() => openMoveRows(rowWithSelection(rowId), anchor)) },
+      { id: 'node-share', label: 'Share…', run: takeFocus(() => setShareRowIds(rowWithSelection(rowId))) },
     ];
   };
 
@@ -1426,6 +1430,14 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, onOpe
       const key = cursorPos ? cellKey(cursorPos.row, selectableColumns[cursorPos.col]?.id ?? '') : null;
       const rect = key ? wrapperRef.current?.querySelector(`[data-key="${CSS.escape(key)}"]`)?.getBoundingClientRect() : undefined;
       openMoveRows(selectedTreeRowIds(), { top: rect?.bottom ?? 120, left: rect?.left ?? 120 });
+      return;
+    }
+
+    // Alt+S: share the selected nodes.
+    if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.code === 'KeyS') {
+      e.preventDefault();
+      const selected = selectedTreeRowIds();
+      if (selected.length > 0) setShareRowIds(selected);
       return;
     }
 
@@ -2033,6 +2045,13 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, onOpe
     const index = siblingTreeRows(treeRows, treeRow).indexOf(treeRow);
     moveRowTo(treeRow.pathKey, index + delta);
   }, [cursorPos, moveRowTo, treeRows]);
+
+  /** What the Share dialog shares, in words: '"Plan"' or '3 nodes'. */
+  const shareSubject = (rowIds: string[]): string => {
+    if (rowIds.length !== 1) return `${rowIds.length} nodes`;
+    const row = rows.find((candidate) => String(candidate['id'] ?? '') === rowIds[0]);
+    return row ? `“${rowTitle(row) || 'Untitled'}”` : 'this node';
+  };
 
   /** "Move into…": pick a new parent (searchable, whole table) for one or several nodes. */
   const openMoveRows = useCallback((rowIds: string[], anchor: { top: number; left: number }) => {
@@ -3284,6 +3303,13 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, onOpe
               >
                 Move {rowMenu.rowIds?.length} nodes into…<MenuShortcut keys={SHORTCUT_HINTS.moveInto} />
               </button>
+              <button
+                type="button"
+                title={SHORTCUT_HINTS.share}
+                onClick={() => { setRowMenu(null); setShareRowIds(rowMenu.rowIds ?? [rowMenu.rowId]); }}
+              >
+                Share {rowMenu.rowIds?.length} nodes…<MenuShortcut keys={SHORTCUT_HINTS.share} />
+              </button>
             </>
           ) : (
             <>
@@ -3352,6 +3378,13 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, onOpe
             onClick={() => { setRowMenu(null); openMoveRows(rowWithSelection(rowMenu.rowId), rowMenu.anchor); }}
           >
             Move into…<MenuShortcut keys={SHORTCUT_HINTS.moveInto} />
+          </button>
+          <button
+            type="button"
+            title={SHORTCUT_HINTS.share}
+            onClick={() => { setRowMenu(null); setShareRowIds(rowWithSelection(rowMenu.rowId)); }}
+          >
+            Share…<MenuShortcut keys={SHORTCUT_HINTS.share} />
           </button>
           <button
             type="button"
@@ -3472,6 +3505,15 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, onOpe
             handleClassEditorConfirm(classEditorState.rowId, selectedIds, newClasses)
           }
           onClose={() => setClassEditorState(null)}
+        />
+      )}
+      {shareRowIds && api && (
+        <ShareDialog
+          api={api}
+          tableId={tableId}
+          rowIds={shareRowIds}
+          subject={shareSubject(shareRowIds)}
+          onClose={() => { setShareRowIds(null); wrapperRef.current?.focus({ preventScroll: true }); }}
         />
       )}
       {moveRowState && (() => {

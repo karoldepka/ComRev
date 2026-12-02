@@ -11,6 +11,9 @@
 #[cfg(feature = "server")]
 pub mod service;
 
+/// Sharing levels and principals (server enforcement and browser controls).
+pub mod access;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -79,6 +82,10 @@ fn describe_op(kind: &str, data: &serde_json::Value) -> String {
         "place_row" => format!("Reorder row {}", s("row_id")),
         "patch_cell" => format!("Edit cell [{}] of row {}", s("col_id"), s("row_id")),
         "set_matrix_cell" => format!("Edit [{}] of row {} at {}", s("col_id"), s("row_id"), s("instance_id")),
+        "set_node_grant" => match s("level").as_str() {
+            "" => format!("Stop sharing row {} with {}", s("row_id"), s("principal")),
+            level => format!("Share row {} with {} ({level})", s("row_id"), s("principal")),
+        },
         "place_relation_item" => format!("Place {} in [{}] of row {}", s("item_id"), s("field_id"), s("row_id")),
         "remove_relation_item" => format!("Remove {} from [{}] of row {}", s("item_id"), s("field_id"), s("row_id")),
         "add_hidden_col" => {
@@ -271,6 +278,12 @@ impl QueuedOp {
             "restore_row" => Some(OpPayload::RestoreRow(RestoreRowOp {
                 table_id: self.data["table_id"].as_str().unwrap_or("").to_string(),
                 row_id: self.data["row_id"].as_str().unwrap_or("").to_string(),
+            })),
+            "set_node_grant" => Some(OpPayload::SetNodeGrant(SetNodeGrantOp {
+                table_id: self.data["table_id"].as_str().unwrap_or("").to_string(),
+                row_id: self.data["row_id"].as_str().unwrap_or("").to_string(),
+                principal: self.data["principal"].as_str().unwrap_or("").to_string(),
+                level: self.data["level"].as_str().unwrap_or("").to_string(),
             })),
             "set_matrix_cell" => Some(OpPayload::SetMatrixCell(SetMatrixCellOp {
                 table_id: self.data["table_id"].as_str().unwrap_or("").to_string(),
@@ -691,6 +704,14 @@ fn dedup_val(data: &serde_json::Value, fallback: &str) -> String {
         data.get("item_id").and_then(|v| v.as_str()),
     ) {
         return format!("{table_id}:{row_id}:{field_id}:{item_id}");
+    }
+    // One person's access to a node: repeated changes while queued collapse to the latest level.
+    if let (Some(table_id), Some(row_id), Some(principal)) = (
+        data.get("table_id").and_then(|v| v.as_str()),
+        data.get("row_id").and_then(|v| v.as_str()),
+        data.get("principal").and_then(|v| v.as_str()),
+    ) {
+        return format!("{table_id}:{row_id}:{principal}");
     }
     // A matrix cell (row × instance): repeated edits of it while queued collapse to the latest value.
     if let (Some(table_id), Some(row_id), Some(col_id), Some(instance_id)) = (
@@ -1406,6 +1427,21 @@ impl SyncClient {
         })
     }
 
+    /// Share a node (table_id "tables" + row_id = a whole table) with a principal at a level; an empty
+    /// level stops sharing. Queued, so it works offline; the server refuses it without admin access.
+    pub fn set_node_grant(&self, table_id: String, row_id: String, principal: String, level: String) -> js_sys::Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            enqueue(
+                inner,
+                "set_node_grant",
+                serde_json::json!({ "table_id": table_id, "row_id": row_id, "principal": principal, "level": level }),
+            )
+            .await;
+            Ok(JsValue::UNDEFINED)
+        })
+    }
+
     /// Write one matrix cell (row × instance); queued. A null value deletes it.
     pub fn set_matrix_cell(
         &self,
@@ -1755,6 +1791,17 @@ impl serde::Serialize for ServerEvent {
                         "row_id":   v.row_id,
                         "row":      serde_json::from_str::<serde_json::Value>(&v.row_json)
                                         .unwrap_or(serde_json::Value::Null),
+                    }),
+                )?;
+            }
+            Some(server_event::Payload::NodeGrant(v)) => {
+                map.serialize_entry(
+                    "node_grant",
+                    &serde_json::json!({
+                        "table_id":  v.table_id,
+                        "row_id":    v.row_id,
+                        "principal": v.principal,
+                        "level":     v.level,
                     }),
                 )?;
             }
