@@ -1786,8 +1786,10 @@ export default function TreeTable({
    * blur must not save what Escape threw away.
    */
   const cancelledEditRef = useRef<EditingCell | null>(null);
-  /** The edit whose editor has been filled and focused (once; later renders leave the typing alone). */
-  const preparedEditRef = useRef<EditingCell | null>(null);
+  /** The editor element already filled and focused (once per element; later renders leave the typing alone). */
+  const preparedEditorRef = useRef<HTMLElement | null>(null);
+  /** What is typed in the open editor, so an editor re-created mid-edit (its row moved) gets it back. */
+  const editDraftRef = useRef<{ edit: EditingCell; text: string } | null>(null);
 
   const commitEdit = useCallback((): boolean => {
     if (!editingCell || cancelledEditRef.current === editingCell) return true;
@@ -2637,6 +2639,13 @@ export default function TreeTable({
   // ── Render ─────────────────────────────────────────────────────────────────
 
   const isDownloading = loading || bootstrapping;
+  /**
+   * The row showing the open editor: the edited node where it is now. Rows can move during an edit (a new
+   * node's row once the server's page arrives, a remote change), and the editor must move with its node.
+   */
+  const editingRowIndex = !editingCell ? -1
+    : treeRows[editingCell.rowIndex]?.rowId === editingCell.rowId ? editingCell.rowIndex
+      : treeRows.findIndex((treeRow) => treeRow.rowId === editingCell.rowId);
 
   // Always show the real queue contents so the list matches the badge count.
   // pendingChanges is an in-session activity log; it only fills gaps for items
@@ -3102,7 +3111,7 @@ export default function TreeTable({
                             setEditingCell({ rowIndex, rowId, colId: col.id, value: strVal });
                           }}
                           onContextMenu={(e) => {
-                            if (editingCell?.rowIndex === rowIndex && editingCell?.colId === col.id) return;
+                            if (rowIndex === editingRowIndex && editingCell?.colId === col.id) return;
                             e.preventDefault();
                             e.stopPropagation();
                             const isSelected = selectedSet.has(bodyKey);
@@ -3198,16 +3207,18 @@ export default function TreeTable({
                                   );
                                 })}
                               </div>
-                            ) : editingCell?.rowIndex === rowIndex && editingCell?.colId === col.id ? (
+                            ) : editingCell && rowIndex === editingRowIndex && editingCell.colId === col.id ? (
                               <div
                                 key={`editor:${editingCell.rowId}:${editingCell.colId}`}
                                 ref={(el) => {
                                   cellEditorRef.current = el;
-                                  // Set up once per edit: this callback runs again on every re-render (sync events,
-                                  // queue count…), and refilling then would throw away what is being typed.
-                                  if (!el || preparedEditRef.current === editingCell) return;
-                                  preparedEditRef.current = editingCell;
-                                  fillEditor(el, editingCell.value);
+                                  // Set up once per editor element: this callback runs again on every re-render
+                                  // (sync events, queue count…), and refilling then would throw away the typing.
+                                  // An editor re-created mid-edit gets back what was typed, not the original.
+                                  if (!el || preparedEditorRef.current === el) return;
+                                  preparedEditorRef.current = el;
+                                  const draft = editDraftRef.current?.edit === editingCell ? editDraftRef.current.text : null;
+                                  fillEditor(el, draft ?? editingCell.value);
                                   // Over the cell, its text exactly where the cell's was (tree column: after the indent).
                                   const td = el.closest('td') as HTMLTableCellElement | null;
                                   if (td) placeCellEditor(el, td);
@@ -3229,6 +3240,7 @@ export default function TreeTable({
                                 // would select the cell and end the edit).
                                 onClick={(e) => e.stopPropagation()}
                                 onDoubleClick={(e) => e.stopPropagation()}
+                                onInput={(e) => { editDraftRef.current = { edit: editingCell, text: editorValue(e.currentTarget) }; }}
                                 onBlur={commitEdit}
                                 onKeyDown={(e) => {
                                   if (outliner.handleEditorKey(e)) return;
