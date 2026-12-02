@@ -2098,7 +2098,7 @@ tr.row-drop-before > td.tree-control-td::after,
 tr.row-drop-after > td.tree-control-td::after {
   content: '';
   position: absolute;
-  left: calc(0.25rem + var(--drop-depth, 0) * 1ch);
+  left: calc(0.25rem + var(--drop-depth, 0) * var(--tree-indent));
   right: 0;
   z-index: 2;
   height: 2px;
@@ -2119,7 +2119,7 @@ tr.row-drop-before > td.tree-control-td::before,
 tr.row-drop-after > td.tree-control-td::before {
   content: '';
   position: absolute;
-  left: calc(0.25rem + var(--drop-depth, 0) * 1ch - 3px);
+  left: calc(0.25rem + var(--drop-depth, 0) * var(--tree-indent) - 3px);
   z-index: 2;
   width: 8px;
   height: 8px;
@@ -2718,5 +2718,59 @@ tr.row-done .row-object-button {
 
   .item-picker-cramped .item-picker-footer {
     display: none;
+  }
+}
+
+/* One tree level indents this much: about an expand arrow's width, so a level's guide line runs under the
+   parent's arrow. */
+.tree-table {
+  --tree-indent: 1.25rem;
+}
+
+/* Indent guides: one thin line per level a node is nested, the full row height, so the tree's levels read at a
+   glance (each in the middle of its indent step, left of the node's controls). */
+.tree-indent-guides {
+  --indent-guide: color-mix(in srgb, var(--color-secondary) 35%, transparent);
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0.25rem;
+  width: calc(var(--tree-depth) * var(--tree-indent));
+  pointer-events: none;
+  background-image: repeating-linear-gradient(
+    to right,
+    transparent 0 calc(var(--tree-indent) / 2 - 0.5px),
+    var(--indent-guide) calc(var(--tree-indent) / 2 - 0.5px) calc(var(--tree-indent) / 2 + 0.5px),
+    transparent calc(var(--tree-indent) / 2 + 0.5px) var(--tree-indent)
+  );
+}
+
+/* Touch screens: node handles (class icons) and expand toggles big enough to tap. */
+@media (pointer: coarse) {
+  .tree-expand-button,
+  .row-object-button,
+  .tree-expand-spacer {
+    min-width: 2rem;
+    height: 2.25rem;
+  }
+
+  .row-object-button svg {
+    width: 18px;
+    height: 18px;
+  }
+
+  .row-handle-icon {
+    height: 1.5rem;
+    font-size: 1.35rem;
+  }
+
+  .row-handle-initial {
+    width: 1.5rem;
+    height: 1.5rem;
+    font-size: 0.8rem;
+  }
+
+  .row-handle-more {
+    font-size: 0.75rem;
   }
 }

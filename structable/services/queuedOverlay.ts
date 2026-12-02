@@ -1,5 +1,6 @@
 import type { ApiCustomColumn, ApiFlag, ApiHiddenColumn, ApiHiddenRow, ApiRemark, DataRow, PagedResponse } from '../types/table';
 import { withDirectGrant, type AccessLevel, type NodeSharing } from './sharing';
+import { moveRowInList, POSITION_FIELD } from './rowOrder';
 import type { QueuedChange } from './syncClient';
 
 /**
@@ -70,7 +71,13 @@ export function overlayRows(page: PagedResponse, tableId: string, params: URLSea
   let total = page.total;
   const plainPage = [...params.keys()].every((key) => PLAIN_PAGE_PARAMS.has(key));
   const isLastPage = page.page * page.per_page >= page.total;
+  const manualOrder = (params.get('sort') ?? '').split(':')[0] === POSITION_FIELD;
   for (const change of changes) {
+    if (change.kind === 'place_row') {
+      // A top-level reorder: the server computes the row's key; in manual order the page shows the new place.
+      if (manualOrder) rows = moveRowInList(rows, text(change.data['row_id']), text(change.data['after_id']), text(change.data['before_id']));
+      continue;
+    }
     if (change.kind === 'create_row') {
       const rowId = text(change.data['id']);
       if (deletedOnly || !plainPage || rows.some((row) => idOf(row) === rowId)) continue;

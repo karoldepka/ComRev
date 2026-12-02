@@ -6,7 +6,7 @@ import { nanoid } from 'nanoid';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { getSyncClient, isRowDeletedError, peekSyncClient, SyncClient, type QueuedChange, type TableExtras } from '../services/syncClient';
 import { describeQueuedChange, type ChangeNames } from '../services/pendingChanges';
-import { MANUAL_ORDER_SORT, planChildPlace, POSITION_FIELD, sortByPosition, type MoveDelta } from '../services/rowOrder';
+import { MANUAL_ORDER_SORT, moveRowInList, planChildPlace, POSITION_FIELD, sortByPosition, type MoveDelta } from '../services/rowOrder';
 import { useColumnPrefs } from '../hooks/useColumnPrefs';
 import { localStore } from '../services/localStore';
 import { cellKeyRowId, useTableSelection } from '../hooks/useTableSelection';
@@ -361,6 +361,8 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, onOpe
   const [bootstrapping, setBootstrapping] = useState(true);
   const loadingRef = useRef(loading);
   loadingRef.current = loading;
+  /** The next row read replaces what is on screen without "Loading…" (it already shows the result). */
+  const quietRefreshRef = useRef(false);
   const bootstrappingRef = useRef(bootstrapping);
   bootstrappingRef.current = bootstrapping;
   /** The server's columns are on screen (an offline copy must not replace them). */
@@ -626,11 +628,14 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, onOpe
     setFetchError(null);
     const started = performance.now();
     const elapsedMs = () => Math.round(performance.now() - started);
-    const copy = peekViewRows(api);
+    const quiet = quietRefreshRef.current;
+    quietRefreshRef.current = false;
+    // Quiet: the rows on screen are newer than any copy (e.g. re-sorted here after a reorder).
+    const copy = quiet ? undefined : peekViewRows(api);
     if (copy) showViewRows(copy);
-    setShowingCopy(Boolean(copy));
+    setShowingCopy(Boolean(copy) || quiet);
     if (copy) logger.info({ tableId, rows: copy.rows.length }, 'view: shown from this tab’s copy (RAM)');
-    if (!copy) {
+    if (!copy && !quiet) {
       // Fresh page load: the copy on this device (IndexedDB) while the server answers — only whole (rows with
       // their columns and hidden columns), never rows laid out with the wrong columns that then jump.
       Promise.all([cachedViewRows(api), api.cachedCustomColumns(tableId), api.cachedTableExtras()])
@@ -651,7 +656,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, onOpe
       loadZoomedSubtree(zoomRowId, aborter.signal, elapsedMs);
       return () => aborter.abort();
     }
-    if (!copy) setZoomPath([]);
+    if (!copy && !quiet) setZoomPath([]);
     fetchTablePage((chunkParams) => api.fetchDataRows(tableId, chunkParams, aborter.signal), pageQuery(customColumnsRef.current), page, perPage)
       .then((payload: PagedResponse) => {
         if (aborter.signal.aborted) return;
@@ -2073,6 +2078,19 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, onOpe
   }, [api, tableId]);
 
   /**
+   * After a move, the cursor and focus follow the node to where it now shows (under `parentId` when given;
+   * the column stays, the tree column when there was no cursor). Selecting scrolls it into view.
+   */
+  const putCursorOnRow = useCallback((rowId: string, parentId?: string) => setTimeout(() => {
+    const shown = treeRowsRef.current;
+    const index = shown.findIndex((candidate) => candidate.rowId === rowId && (parentId === undefined || candidate.parentId === parentId));
+    const colId = allColumnsForSelection[cursorPos?.col ?? 0]?.id ?? allColumnsForSelection[0]?.id;
+    if (index < 0 || !colId) return;
+    selectKey(`cell:${shown[index].pathKey}:${colId}`, false);
+    wrapperRef.current?.focus({ preventScroll: true });
+  }, 0), [allColumnsForSelection, cursorPos, selectKey]);
+
+  /**
    * Place the displayed row `pathKey` at index `to` among its siblings (manual order; `to` counts the final order).
    * Shared by Alt+↑/↓, the row menu, the touch toolbar and drag-and-drop.
    */
@@ -2082,11 +2100,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, onOpe
     if (!treeRow) return;
     const { rowId } = treeRow;
     const siblings = siblingTreeRows(treeRows, treeRow);
-    const keepCursorOn = (id: string) => setTimeout(() => {
-      const index = treeRowsRef.current.findIndex((candidate) => candidate.rowId === id);
-      const colId = cursorPos ? allColumnsForSelection[cursorPos.col]?.id : undefined;
-      if (index >= 0 && colId) selectKey(`cell:${treeRowsRef.current[index].pathKey}:${colId}`, false);
-    }, 0);
+    const keepCursorOn = (id: string) => putCursorOnRow(id, treeRow.parentId ?? undefined);
 
     if (treeRow.parentId) {
       // The parent may be the zoomed node, which is loaded but not displayed.
@@ -2107,15 +2121,20 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, onOpe
     if (to < 0 || to > others.length || siblings.indexOf(treeRow) === to) return;
     const afterId = others[to - 1]?.rowId ?? '';
     const beforeId = others[to]?.rowId ?? '';
-    setRows((prev) => moveRowInList(prev, rowId, afterId, beforeId));
     recordChange('Reorder row');
     placeTopLevelRow(rowId, afterId, beforeId);
-    if (!isManualOrder) {
+    if (isManualOrder) {
+      setRows((prev) => moveRowInList(prev, rowId, afterId, beforeId));
+    } else {
+      // Switch to manual order in place: the rows re-sort here and the server's page replaces them quietly
+      // (no "Loading…", no reload look).
+      setRows((prev) => moveRowInList(sortByPosition(prev), rowId, afterId, beforeId));
+      quietRefreshRef.current = true;
       setSort({ ...MANUAL_ORDER_SORT });
       toast.info('Sorted by manual order');
     }
     keepCursorOn(rowId);
-  }, [api, rows, treeRows, isManualOrder, tableId, recordChange, cursorPos, allColumnsForSelection, selectKey, placeTopLevelRow]);
+  }, [api, rows, treeRows, isManualOrder, tableId, recordChange, putCursorOnRow, placeTopLevelRow]);
 
   const rowDrag = useRowReorderDrag(treeRows, moveRowTo);
 
@@ -2197,7 +2216,8 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, onOpe
       (previous, move) => previous.then(() => applyMove(api, tableId, move.rowId, move.changes, move.before)),
       Promise.resolve(),
     ).catch((err: unknown) => toast.error(`Failed to move: ${errMsg(err)}`));
-  }, [api, recordChange, tableId]);
+    putCursorOnRow(moves[0].rowId, newParentId ?? undefined);
+  }, [api, recordChange, tableId, putCursorOnRow]);
 
   // This table's class (table id = class id) decides which object actions its rows offer.
   const objectActions = useMemo(
@@ -3078,7 +3098,10 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, onOpe
                           {/* Row controls and text share one vertical center; other cells ignore the wrapper. */}
                           <div className={isTreeControlCell ? 'tree-cell-layout' : 'contents'}>
                           {isTreeControlCell && (
-                            <span className="tree-row-controls" style={{ paddingLeft: `${treeRow.depth}ch` }}>
+                            <span className="tree-row-controls" style={{ paddingLeft: `calc(${treeRow.depth} * var(--tree-indent))` }}>
+                              {treeRow.depth > 0 && (
+                                <span className="tree-indent-guides" style={{ '--tree-depth': treeRow.depth } as React.CSSProperties} aria-hidden />
+                              )}
                               {treeRow.hasChildren ? (
                                 <button
                                   type="button"
@@ -3157,6 +3180,13 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, onOpe
                                   // Size to match the TD so the editor occupies the whole cell.
                                   const td = el.closest('td') as HTMLTableCellElement | null;
                                   if (td) el.style.height = `${td.offsetHeight}px`;
+                                  // Tree column: the editor starts where the node's text does (after its indent and
+                                  // bullet), so a new child is visibly edited at its level.
+                                  const treeText = el.closest('.tree-cell-content');
+                                  if (td && treeText) {
+                                    el.style.left = `${treeText.getBoundingClientRect().left - td.getBoundingClientRect().left}px`;
+                                    el.style.paddingLeft = '0';
+                                  }
                                   el.textContent = editingCell.value;
                                   el.focus();
                                   // Move cursor to end.
@@ -3685,14 +3715,3 @@ function DeletionSummary({ pending, label }: { pending: PendingDeletion; label: 
   );
 }
 
-/** `rows` with `rowId` moved right after `afterId` (else right before `beforeId`, else first). */
-function moveRowInList(rows: DataRow[], rowId: string, afterId: string, beforeId: string): DataRow[] {
-  const idOf = (row: DataRow) => String(row['id'] ?? '');
-  const moving = rows.find((row) => idOf(row) === rowId);
-  if (!moving) return rows;
-  const rest = rows.filter((row) => row !== moving);
-  const after = afterId ? rest.findIndex((row) => idOf(row) === afterId) : -1;
-  const before = beforeId ? rest.findIndex((row) => idOf(row) === beforeId) : -1;
-  const at = after >= 0 ? after + 1 : before >= 0 ? before : 0;
-  return [...rest.slice(0, at), moving, ...rest.slice(at)];
-}

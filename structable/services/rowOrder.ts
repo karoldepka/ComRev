@@ -34,6 +34,18 @@ export function planChildPlace(childIds: string[], visibleSiblingIds: string[], 
 }
 
 /** Rows in manual order: positioned rows by key, then the rest in their current (creation) order. */
+/** `rows` with `rowId` moved right after `afterId` (else right before `beforeId`, else first). */
+export function moveRowInList(rows: DataRow[], rowId: string, afterId: string, beforeId: string): DataRow[] {
+  const idOf = (row: DataRow) => String(row['id'] ?? '');
+  const moving = rows.find((row) => idOf(row) === rowId);
+  if (!moving) return rows;
+  const rest = rows.filter((row) => row !== moving);
+  const after = afterId ? rest.findIndex((row) => idOf(row) === afterId) : -1;
+  const before = beforeId ? rest.findIndex((row) => idOf(row) === beforeId) : -1;
+  const at = after >= 0 ? after + 1 : before >= 0 ? before : 0;
+  return [...rest.slice(0, at), moving, ...rest.slice(at)];
+}
+
 export function sortByPosition(rows: DataRow[]): DataRow[] {
   return rows
     .map((row, index) => ({ row, index, key: positionOf(row) }))
