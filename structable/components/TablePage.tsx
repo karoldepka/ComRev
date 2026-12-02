@@ -10,6 +10,7 @@ import TreeTable from './TreeTable';
 import ChatPanel from './ChatPanel';
 import { getSyncClient, peekSyncClient } from '../services/syncClient';
 import type { ApiTable } from '../types/table';
+import logger from '../utils/logger';
 
 type Props = { tableId: string };
 
@@ -22,9 +23,15 @@ export default function TablePage({ tableId }: Props) {
   const [chatOpen, setChatOpen] = useState(false);
 
   useEffect(() => {
+    let liveShown = false;
+    // Fresh page load: this device's copy of the names while the server answers.
+    getSyncClient()
+      .then((c) => c.cachedTables())
+      .then((cached) => { if (cached && !liveShown) setTables(cached); })
+      .catch((err: unknown) => logger.warn({ error: String(err) }, 'could not read the offline copy of the tables'));
     getSyncClient()
       .then((c) => c.fetchTables())
-      .then(setTables)
+      .then((live) => { liveShown = true; setTables(live); })
       .catch((err: unknown) => toast.error(`Failed to load tables: ${err instanceof Error ? err.message : String(err)}`));
   }, []);
 

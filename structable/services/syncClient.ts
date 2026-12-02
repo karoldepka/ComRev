@@ -387,10 +387,24 @@ export class SyncClient {
     return { flags, hiddenColumns, hiddenRows, remarks };
   }
   peekCustomColumns(tableId: string): ApiCustomColumn[] | undefined { return this.peekRead(this.customColumnsRead(tableId)); }
+  private async cachedReadOf<T>(read: ReadSpec<T>): Promise<T | undefined> {
+    return this.withChanges(await cachedRead<T>(read.path), read.overlay);
+  }
+  /** Like peekTableExtras, from this device's copies (RAM, else IndexedDB): for a fresh page load. */
+  async cachedTableExtras(): Promise<TableExtras | undefined> {
+    const [flags, hiddenColumns, hiddenRows, remarks] = await Promise.all([
+      this.cachedReadOf(this.flagsRead()),
+      this.cachedReadOf(this.hiddenColumnsRead()),
+      this.cachedReadOf(this.hiddenRowsRead()),
+      this.cachedReadOf(this.remarksRead()),
+    ]);
+    if (!flags || !hiddenColumns || !hiddenRows || !remarks) return undefined;
+    return { flags, hiddenColumns, hiddenRows, remarks };
+  }
+  cachedCustomColumns(tableId: string): Promise<ApiCustomColumn[] | undefined> { return this.cachedReadOf(this.customColumnsRead(tableId)); }
   peekDataRows(tableId: string, params: URLSearchParams): PagedResponse | undefined { return this.peekRead(this.dataRowsRead(tableId, params)); }
-  async cachedDataRows(tableId: string, params: URLSearchParams): Promise<PagedResponse | undefined> {
-    const read = this.dataRowsRead(tableId, params);
-    return this.withChanges(await cachedRead<PagedResponse>(read.path), read.overlay);
+  cachedDataRows(tableId: string, params: URLSearchParams): Promise<PagedResponse | undefined> {
+    return this.cachedReadOf(this.dataRowsRead(tableId, params));
   }
 
   // ── Table CRUD ────────────────────────────────────────────────────────────────
@@ -400,6 +414,9 @@ export class SyncClient {
   }
   peekTables(): import('../types/table').ApiTable[] | undefined {
     return peekRead<import('../types/table').ApiTable[]>('/tables')?.value;
+  }
+  async cachedTables(): Promise<import('../types/table').ApiTable[] | undefined> {
+    return (await cachedRead<import('../types/table').ApiTable[]>('/tables'))?.value;
   }
   async createTable(payload: { id: string; title: string; tagline?: string | null; description?: string | null }): Promise<void> {
     await this.inner.create_table(JSON.stringify(payload));

@@ -199,6 +199,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, onOpe
   useLayoutEffect(() => {
     if (shownTableRef.current === tableId) return;
     shownTableRef.current = tableId;
+    liveColumnsShownRef.current = false;
     setRows([]);
     setCustomColumns([]);
     setRowClasses([]);
@@ -357,9 +358,13 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, onOpe
   const [loading, setLoading] = useState(true);
   /** The rows on screen are this device's copy, being refreshed (no "Loading…" over them). */
   const [showingCopy, setShowingCopy] = useState(false);
+  const [bootstrapping, setBootstrapping] = useState(true);
   const loadingRef = useRef(loading);
   loadingRef.current = loading;
-  const [bootstrapping, setBootstrapping] = useState(true);
+  const bootstrappingRef = useRef(bootstrapping);
+  bootstrappingRef.current = bootstrapping;
+  /** The server's columns are on screen (an offline copy must not replace them). */
+  const liveColumnsShownRef = useRef(false);
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [retryKey, setRetryKey] = useState(0);
   const [bootstrapRetryKey, setBootstrapRetryKey] = useState(0);
@@ -626,10 +631,14 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, onOpe
     setShowingCopy(Boolean(copy));
     if (copy) logger.info({ tableId, rows: copy.rows.length }, 'view: shown from this tab’s copy (RAM)');
     if (!copy) {
-      // Fresh page load: the copy on this device (IndexedDB) while the server answers.
-      cachedViewRows(api)
-        .then((cached) => {
-          if (!cached || aborter.signal.aborted || fetchAbortRef.current !== aborter || !loadingRef.current) return;
+      // Fresh page load: the copy on this device (IndexedDB) while the server answers — only whole (rows with
+      // their columns and hidden columns), never rows laid out with the wrong columns that then jump.
+      Promise.all([cachedViewRows(api), api.cachedCustomColumns(tableId), api.cachedTableExtras()])
+        .then(([cached, columns, extras]) => {
+          if (!cached || !columns || !extras) return;
+          if (aborter.signal.aborted || fetchAbortRef.current !== aborter || !loadingRef.current) return;
+          if (!liveColumnsShownRef.current) setCustomColumns(columns);
+          if (bootstrappingRef.current) showTableExtras(extras);
           showViewRows(cached);
           setShowingCopy(true);
           logger.info({ tableId, rows: cached.rows.length, ms: elapsedMs() }, 'view: shown from this device’s copy (IndexedDB)');
@@ -728,6 +737,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, onOpe
         if (!active) return;
         logger.debug({ count: cols.length, stars_diff: cols.filter((c) => c.id.startsWith('stars_diff')) }, 'custom columns loaded');
         logger.debug(cols.reduce<Record<string, unknown>>((acc, c) => { acc[c.id] = { title: c.title, source_path: c.source_path, parent_ids: c.parent_ids, types: c.types }; return acc; }, {}), 'column metadata');
+        liveColumnsShownRef.current = true;
         setCustomColumns(cols);
       })
       .catch((err: unknown) => {
