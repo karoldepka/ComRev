@@ -14,7 +14,7 @@ import logger from '../utils/logger';
 import { backendFetch, HAS_BACKEND, REST_BASE } from './apiBase';
 import { cachedRead, peekRead, readThrough, type ReadCopy } from './offlineReads';
 import { supabase } from './auth';
-import { overlayColumns, overlayFlags, overlayGrants, overlayHiddenColumns, overlayHiddenRows, overlayRemarks, overlayRows } from './queuedOverlay';
+import { overlayColumns, overlayFlags, overlayGrants, overlayHiddenColumns, overlayHiddenRows, overlayRemarks, overlayRows, overlayTables } from './queuedOverlay';
 import { fetchLiveNodeSharing, sharingPath, type NodeSharing } from './sharing';
 import type { ApiCustomColumn, ApiFlag, ApiHiddenColumn, ApiHiddenRow, ApiRemark, PagedResponse } from '../types/table';
 
@@ -409,14 +409,15 @@ export class SyncClient {
 
   // ── Table CRUD ────────────────────────────────────────────────────────────────
 
-  async fetchTables(): Promise<import('../types/table').ApiTable[]> {
-    return readThrough('/tables', async () => JSON.parse(await this.inner.fetch_tables()));
+  private tablesRead(): ReadSpec<import('../types/table').ApiTable[]> {
+    return { path: '/tables', live: async () => JSON.parse(await this.inner.fetch_tables()), overlay: overlayTables };
   }
-  peekTables(): import('../types/table').ApiTable[] | undefined {
-    return peekRead<import('../types/table').ApiTable[]>('/tables')?.value;
-  }
-  async cachedTables(): Promise<import('../types/table').ApiTable[] | undefined> {
-    return (await cachedRead<import('../types/table').ApiTable[]>('/tables'))?.value;
+  async fetchTables(): Promise<import('../types/table').ApiTable[]> { return this.readLive(this.tablesRead()); }
+  peekTables(): import('../types/table').ApiTable[] | undefined { return this.peekRead(this.tablesRead()); }
+  cachedTables(): Promise<import('../types/table').ApiTable[] | undefined> { return this.cachedReadOf(this.tablesRead()); }
+  /** Which classes may be children of this view's nodes (null: its own classes); one queued field. */
+  setViewChildClasses(viewId: string, classIds: string[] | null): Promise<void> {
+    return this.upsertCellValue(viewId, 'child_class_ids', classIds, 'tables');
   }
   async createTable(payload: { id: string; title: string; tagline?: string | null; description?: string | null }): Promise<void> {
     await this.inner.create_table(JSON.stringify(payload));

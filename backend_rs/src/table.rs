@@ -19,6 +19,12 @@ pub struct Table {
     pub who_last_modified: Option<String>,
     pub when_last_modified: DateTime<Utc>,
     pub modify_count: i32,
+    /// The classes whose nodes this table (a view) shows; by default the class with the table's id.
+    #[sqlx(default)]
+    pub class_ids: Option<Vec<String>>,
+    /// View options, e.g. `{"child_class_ids": [...]}` (which classes may be children of its nodes).
+    #[sqlx(default)]
+    pub view_options: Option<serde_json::Value>,
 }
 
 /// Only user-editable fields; id and audit timestamps are server-managed.

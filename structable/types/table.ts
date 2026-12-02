@@ -37,6 +37,10 @@ export type ApiTable = {
   title: string;
   tagline: string | null;
   description: string | null;
+  /** The classes whose nodes this table (a view) shows; by default the class with the table's id. */
+  class_ids?: string[] | null;
+  /** View options: `child_class_ids` = classes allowed as children of its nodes (unset: its own classes). */
+  view_options?: { child_class_ids?: string[] } | null;
 };
 
 export type ApiCustomColumn = {

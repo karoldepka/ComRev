@@ -1,4 +1,4 @@
-import type { ApiCustomColumn, ApiFlag, ApiHiddenColumn, ApiHiddenRow, ApiRemark, DataRow, PagedResponse } from '../types/table';
+import type { ApiCustomColumn, ApiFlag, ApiHiddenColumn, ApiHiddenRow, ApiRemark, ApiTable, DataRow, PagedResponse } from '../types/table';
 import { withDirectGrant, type AccessLevel, type NodeSharing } from './sharing';
 import { moveRowInList, POSITION_FIELD } from './rowOrder';
 import type { QueuedChange } from './syncClient';
@@ -157,6 +157,21 @@ export function overlayRemarks(remarks: ApiRemark[], queue: QueuedChange[]): Api
     } else if (change.kind === 'delete_remark') {
       result = result.filter((remark) => remark.id !== id);
     }
+  }
+  return result;
+}
+
+/** Tables (views) with this device's queued view-option changes applied (e.g. which classes may be children). */
+export function overlayTables(tables: ApiTable[], queue: QueuedChange[]): ApiTable[] {
+  let result = tables;
+  for (const change of queue) {
+    const data = change.data ?? {};
+    if (change.kind !== 'patch_cell' || text(data['table_id']) !== 'tables' || data['col_id'] !== 'child_class_ids') continue;
+    const viewId = text(data['row_id']);
+    const ids = Array.isArray(data['value']) ? listOf(data['value']) : undefined;
+    result = result.map((table) => (table.id === viewId
+      ? { ...table, view_options: { ...table.view_options, child_class_ids: ids } }
+      : table));
   }
   return result;
 }

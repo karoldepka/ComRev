@@ -300,7 +300,7 @@ async fn integration_create_row_stores_full_name_as_physical_column() {
     let (full_name, has_full_name_json, has_title_json): (String, bool, bool) =
         sqlx::query_as(&format!(
             r#"SELECT full_name, custom_vals ? 'full_name', custom_vals ? 'title'
-               FROM "t_{table_id}" WHERE id = $1"#
+               FROM nodes WHERE id = $1"#
         ))
         .bind(row_id)
         .fetch_one(&pool)
@@ -344,7 +344,7 @@ async fn integration_patch_full_name_updates_physical_column_and_search() {
     let pool = store.direct_pool().await.expect("direct pool");
     let (full_name, has_full_name_json): (String, bool) = sqlx::query_as(&format!(
         r#"SELECT full_name, custom_vals ? 'full_name'
-           FROM "t_{table_id}" WHERE id = $1"#
+           FROM nodes WHERE id = $1"#
     ))
     .bind(row_id)
     .fetch_one(&pool)
@@ -389,7 +389,7 @@ async fn integration_list_empty_dynamic_table_materializes_relation() {
             },
         )
         .await
-        .expect("list_data_rows should materialize missing user table");
+        .expect("list_data_rows of an empty view should work");
 
     assert_eq!(page.total, 0);
     assert!(page.data.is_empty());
@@ -401,13 +401,13 @@ async fn integration_list_empty_dynamic_table_materializes_relation() {
            WHERE table_schema = current_schema() AND table_name = $1
          )",
     )
-    .bind(format!("t_{table_id}"))
+    .bind("nodes")
     .fetch_one(&pool)
     .await
     .expect("relation existence query");
     assert!(
         exists,
-        "missing dynamic table relation should have been created"
+        "the node store should exist"
     );
 }
 
@@ -798,7 +798,7 @@ async fn integration_batch_upsert_full_name_is_builtin_not_custom_value() {
     let (full_name, has_full_name_json, has_name_json): (String, bool, bool) =
         sqlx::query_as(&format!(
             r#"SELECT full_name, custom_vals ? 'full_name', custom_vals ? 'name'
-               FROM "t_{table_id}" WHERE id = $1"#
+               FROM nodes WHERE id = $1"#
         ))
         .bind(row_id)
         .fetch_one(&pool)
@@ -1481,9 +1481,10 @@ async fn integration_builtin_classes_table_is_listed() {
         )
         .await
         .unwrap();
-    assert_eq!(
-        page.total, 0,
-        "builtin classes table should be empty by default"
+    // The Classes view lists class nodes only (every table is a view of a class, so there are some).
+    assert!(
+        page.data.iter().all(|row| row["classes"].as_array().is_some_and(|classes| classes.iter().any(|c| c == "classes"))),
+        "the Classes view should list only class nodes"
     );
 }
 
@@ -1797,7 +1798,7 @@ async fn integration_soft_deleted_global_class_is_rejected() {
         .await
         .unwrap();
 
-    sqlx::query(r#"UPDATE "t_classes" SET when_deleted = NOW() WHERE id = $1"#)
+    sqlx::query(r#"UPDATE nodes SET when_deleted = NOW() WHERE id = $1"#)
         .bind("global_del_cls")
         .execute(&pool)
         .await
@@ -2452,4 +2453,54 @@ async fn integration_sharing_one_node_of_a_large_table_reads_fast() {
     eprintln!(
         "sharing: listed the 100 shared of {row_count} rows in {list_ms}ms; access to the deepest node in {rank_ms}ms, to a top node in {top_ms}ms (≈ one round trip)"
     );
+}
+
+/// Tables are views of classes over one node store: a node's class decides which views show it, a view's
+/// child classes decide what shows below its nodes, and changing a node's classes moves it between views
+/// without moving any data.
+#[tokio::test]
+async fn integration_views_of_classes_with_child_classes() {
+    let store = setup!();
+    let started = std::time::Instant::now();
+    let (milestones, tasks) = ("view_test_milestone", "view_test_task");
+    store.create_table(milestones, "Milestones", None, None, None).await.unwrap();
+    store.create_table(tasks, "Tasks", None, None, None).await.unwrap();
+    store.patch_row_value("tables", milestones, "child_class_ids", serde_json::Value::Null).await.unwrap();
+    let (milestone, sub_milestone, task) = ("view_test_m1", "view_test_m2", "view_test_t1");
+    for (view, id) in [(milestones, milestone), (milestones, sub_milestone), (tasks, task)] {
+        store.create_row_at(view, id, Some(id), None, None).await.unwrap();
+    }
+    store
+        .patch_row_value(milestones, milestone, "parent_child", serde_json::json!([sub_milestone, task]))
+        .await
+        .unwrap();
+    let ids_in = |view: &'static str| {
+        let store = store.clone();
+        async move {
+            let page = store.list_data_rows(view, &RowQuery { page: 1, per_page: 200, ..Default::default() }).await.unwrap();
+            page.data.iter().filter_map(|row| row["id"].as_str().map(str::to_owned)).collect::<Vec<_>>()
+        }
+    };
+
+    // Default: a milestone's children may be milestones (its own class), not tasks.
+    let shown = ids_in(milestones).await;
+    assert!(shown.contains(&milestone.to_string()) && shown.contains(&sub_milestone.to_string()), "{shown:?}");
+    assert!(!shown.contains(&task.to_string()), "a task is not a milestone's child class by default: {shown:?}");
+    assert!(ids_in(tasks).await.contains(&task.to_string()));
+
+    // Allow tasks as children: the task now shows under its milestone too (still one node).
+    store
+        .patch_row_value("tables", milestones, "child_class_ids", serde_json::json!([milestones, tasks]))
+        .await
+        .unwrap();
+    assert!(ids_in(milestones).await.contains(&task.to_string()));
+    assert!(ids_in(tasks).await.contains(&task.to_string()));
+
+    // Change the task's class: it leaves the Tasks view, keeps its place under the milestone.
+    store.patch_row_value(tasks, task, "classes", serde_json::json!([milestones])).await.unwrap();
+    assert!(!ids_in(tasks).await.contains(&task.to_string()));
+    assert!(ids_in(milestones).await.contains(&task.to_string()));
+    let row = fetch_row(&**store, milestones, milestone).await.expect("milestone");
+    assert_eq!(row["parent_child"], serde_json::json!([sub_milestone, task]));
+    println!("views of classes test: {} ms", started.elapsed().as_millis());
 }

@@ -2774,3 +2774,34 @@ tr.row-done .row-object-button {
     font-size: 0.75rem;
   }
 }
+
+/* View settings: which classes may be children of the view's nodes. */
+.view-settings-classes {
+  display: flex;
+  max-height: 12rem;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.view-settings-class {
+  display: flex;
+  min-height: 28px;
+  align-items: center;
+  gap: 0.5rem;
+  cursor: pointer;
+}
+
+.view-settings-hint {
+  color: var(--text-muted);
+  font-size: 0.75rem;
+}
+
+@media (pointer: coarse) {
+  .view-settings-class {
+    min-height: 44px;
+  }
+}

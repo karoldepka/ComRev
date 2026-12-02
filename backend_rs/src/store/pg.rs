@@ -59,17 +59,41 @@ fn non_blank_text(value: &str) -> Option<&str> {
     }
 }
 
-/// Returns the double-quoted PG identifier for a user table, e.g. `"t_gh_repos"`.
-/// The table_id is already validated to `[a-zA-Z0-9_-]+` at the API boundary,
-/// but we strip any double-quotes defensively.
 /// Id of the signed-in user the current request runs for (None when signed out).
 fn actor_id() -> Option<String> {
     crate::auth::current_actor().map(|actor| actor.user_id)
 }
 
-fn user_table_ident(table_id: &str) -> String {
+/// Every node lives in this one physical table, whatever tables (views) show it: a node's classes can change
+/// at any time — a field edit, never a move between tables.
+const NODES_SCOPE: &str = "nodes";
+
+/// Class of the class nodes (the Classes view shows them).
+const CLASSES_CLASS: &str = "classes";
+
+/// Where a table's rows are stored: the registry for the tables meta-table, the one node store otherwise.
+/// Node ids are global, so row-level data (relations, grants) is keyed by this scope, not by the view.
+fn node_scope(table_id: &str) -> &str {
+    if table_id == TABLES_REGISTRY_ID { TABLES_REGISTRY_ID } else { NODES_SCOPE }
+}
+
+/// The physical table of a view's rows: always the node store (views filter it by class).
+fn user_table_ident(_table_id: &str) -> String {
+    format!("\"{NODES_SCOPE}\"")
+}
+
+/// A table from before the node store (`t_<id>`); only the one-time migration reads it.
+fn legacy_table_ident(table_id: &str) -> String {
     format!("\"t_{}\"", table_id.replace('"', ""))
 }
+
+/// Adds `class_id` to the nodes `$1` (text[]) — both the relation rows and the `classes` column — without
+/// touching anything else on them. `$2` is the class id.
+const ADD_CLASS_RELATION_SQL: &str = "INSERT INTO many_to_many_assignments (table_id, row_id, field_id, item_id, when_created)
+     SELECT 'nodes', node_id, 'classes', $2, NOW() FROM unnest($1::text[]) AS node_id
+     ON CONFLICT DO NOTHING";
+const ADD_CLASS_COLUMN_SQL: &str = "UPDATE nodes SET classes = COALESCE(classes, '[]'::jsonb) || jsonb_build_array($2::text)
+     WHERE id = ANY($1) AND NOT COALESCE(classes, '[]'::jsonb) ? $2";
 
 /// Id of the meta-table whose rows are the user-visible tables (backed by `tables`, not `t_tables`).
 const TABLES_REGISTRY_ID: &str = "tables";
@@ -122,7 +146,9 @@ const TABLES_ROW_JSON: &str = "jsonb_build_object(
    'when_last_modified', when_last_modified,
    'modify_count', modify_count,
    'user_ids_can_read', user_ids_can_read,
-   'parent_child', parent_child
+   'parent_child', parent_child,
+   'class_ids', COALESCE(class_ids, ARRAY[id]),
+   'child_class_ids', view_options->'child_class_ids'
  )";
 
 #[derive(Default)]
@@ -320,6 +346,9 @@ impl PgStore {
     /// Create a physical PG table for a user table if it doesn't yet exist.
     /// Also adds a GIN index on `custom_vals` for fast JSONB lookups.
     pub async fn ensure_user_table(&self, table_id: &str) -> Result<()> {
+        // Every view's rows are nodes: one physical table (names below are built from "nodes").
+        let _view_id = table_id;
+        let table_id = NODES_SCOPE;
         if self.ensured_tables.read().unwrap().contains(table_id) {
             return Ok(());
         }
@@ -524,6 +553,7 @@ impl PgStore {
         if field_id == "superclasses" && table_id != "classes" {
             return Ok(());
         }
+        let table_id = node_scope(table_id);
         let cache_key = format!("{table_id}\x00{field_id}");
         if self.ensured_m2m_fields.read().unwrap().contains(&cache_key) {
             return Ok(());
@@ -556,6 +586,172 @@ impl PgStore {
         Ok(())
     }
 
+    /// The node table exists and every table from before it has been moved into it.
+    async fn ensure_node_store(&self) -> Result<()> {
+        self.ensure_user_table(NODES_SCOPE).await?;
+        self.migrate_legacy_tables().await
+    }
+
+    /// Adds `class_id` to `node_ids` (one relation item each; nothing else on the nodes changes).
+    async fn add_class_to_nodes(&self, node_ids: &[String], class_id: &str) -> Result<()> {
+        if node_ids.is_empty() {
+            return Ok(());
+        }
+        let mut transaction = self.pool.begin().await?;
+        for sql in [ADD_CLASS_RELATION_SQL, ADD_CLASS_COLUMN_SQL] {
+            sqlx::query(sql).bind(node_ids).bind(class_id).execute(&mut *transaction).await?;
+        }
+        transaction.commit().await?;
+        Ok(())
+    }
+
+    /// The class a new node in this view gets: the view's first class (a table is the default view of the class
+    /// with its id until it says otherwise).
+    async fn view_first_class(&self, view_id: &str) -> Result<String> {
+        let first: Option<Option<String>> = sqlx::query_scalar("SELECT class_ids[1] FROM tables WHERE id = $1")
+            .bind(view_id)
+            .fetch_optional(&self.pool)
+            .await?;
+        Ok(first.flatten().unwrap_or_else(|| view_id.to_string()))
+    }
+
+    /// One-time move of every `t_<id>` table into the node store (each row gets class `<id>`, each table a class
+    /// node `<id>` and becomes the default view of that class). Per table, in one transaction: copy, verify the
+    /// count, rename the old table to `migrated_t_<id>` (kept until confirmed). A table whose ids collide with
+    /// existing nodes is left as it is, loudly.
+    async fn migrate_legacy_tables(&self) -> Result<()> {
+        let db_id = &self.db_id;
+        let mut legacy: Vec<String> = sqlx::query_scalar(
+            r"SELECT substr(tablename, 3) FROM pg_tables
+              WHERE schemaname = current_schema() AND tablename LIKE 't\_%' ORDER BY tablename",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        if legacy.is_empty() {
+            return Ok(());
+        }
+        // Class nodes first: later tables find their class node already there.
+        legacy.sort_by_key(|id| id != CLASSES_CLASS);
+        let started = std::time::Instant::now();
+        let mut migrated = 0usize;
+        for table_id in &legacy {
+            if table_id.starts_with("_test_") {
+                tracing::debug!(db_id, table_id, "migration: skipping a test table");
+                continue;
+            }
+            let table_started = std::time::Instant::now();
+            match self.migrate_legacy_table(table_id).await {
+                Ok(rows) => {
+                    migrated += 1;
+                    tracing::info!(db_id, table_id, rows, ms = table_started.elapsed().as_millis(), "migration: table moved into the node store");
+                }
+                Err(e) => tracing::error!(db_id, table_id, "migration: table NOT moved (left as it was): {e:#}"),
+            }
+        }
+        tracing::info!(db_id, migrated, total = legacy.len(), ms = started.elapsed().as_millis(), "migration: legacy tables done");
+        Ok(())
+    }
+
+    async fn migrate_legacy_table(&self, table_id: &str) -> Result<i64> {
+        let legacy = legacy_table_ident(table_id);
+        let mut transaction = self.pool.begin().await?;
+        let columns: Vec<(String, String)> = sqlx::query_as(
+            "SELECT a.attname::text, format_type(a.atttypid, a.atttypmod)
+             FROM pg_attribute a
+             WHERE a.attrelid = to_regclass(quote_ident($1)) AND a.attnum > 0 AND NOT a.attisdropped
+             ORDER BY a.attnum",
+        )
+        .bind(format!("t_{table_id}"))
+        .fetch_all(&mut *transaction)
+        .await?;
+        anyhow::ensure!(!columns.is_empty(), "no columns found");
+        let colliding: Vec<String> = sqlx::query_scalar(&format!(
+            "SELECT l.id FROM {legacy} l JOIN nodes n ON n.id = l.id LIMIT 20"
+        ))
+        .fetch_all(&mut *transaction)
+        .await?;
+        anyhow::ensure!(colliding.is_empty(), "ids already used by other nodes: {colliding:?}");
+        // Relation fields this table had (e.g. superclasses) become node columns too.
+        for (name, column_type) in &columns {
+            let ddl = if column_type == "jsonb" {
+                format!("ALTER TABLE nodes ADD COLUMN IF NOT EXISTS \"{name}\" JSONB NOT NULL DEFAULT '[]'::jsonb")
+            } else {
+                format!("ALTER TABLE nodes ADD COLUMN IF NOT EXISTS \"{name}\" {column_type}")
+            };
+            sqlx::query(&ddl).execute(&mut *transaction).await?;
+        }
+        let has = |name: &str| columns.iter().any(|(column, _)| column == name);
+        let mut targets: Vec<String> = Vec::new();
+        let mut sources: Vec<String> = Vec::new();
+        for (name, _) in &columns {
+            targets.push(format!("\"{name}\""));
+            sources.push(match name.as_str() {
+                "when_last_modified" if has("when_created") => "COALESCE(when_last_modified, when_created, NOW())".to_string(),
+                "when_last_modified" => "COALESCE(when_last_modified, NOW())".to_string(),
+                // Every row of the table becomes an instance of the table's class (set here: no update, so
+                // when_last_modified keeps its real value).
+                "classes" => "CASE WHEN COALESCE(classes, '[]'::jsonb) ? $1 THEN COALESCE(classes, '[]'::jsonb) \
+                              ELSE COALESCE(classes, '[]'::jsonb) || jsonb_build_array($1::text) END".to_string(),
+                _ => format!("\"{name}\""),
+            });
+        }
+        if !has("classes") {
+            targets.push("classes".to_string());
+            sources.push("jsonb_build_array($1::text)".to_string());
+        }
+        let source_count: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM {legacy}"))
+            .fetch_one(&mut *transaction)
+            .await?;
+        let copied = sqlx::query(&format!(
+            "INSERT INTO nodes ({}) SELECT {} FROM {legacy}",
+            targets.join(", "),
+            sources.join(", ")
+        ))
+        .bind(table_id)
+        .execute(&mut *transaction)
+        .await?
+        .rows_affected() as i64;
+        anyhow::ensure!(copied == source_count, "copied {copied} of {source_count} rows");
+        sqlx::query(&format!(
+            "INSERT INTO many_to_many_assignments (table_id, row_id, field_id, item_id, when_created)
+             SELECT 'nodes', id, 'classes', $1, NOW() FROM {legacy}
+             ON CONFLICT DO NOTHING"
+        ))
+        .bind(table_id)
+        .execute(&mut *transaction)
+        .await?;
+        // The table's class node (the Classes table's own rows already are class nodes).
+        sqlx::query(
+            "INSERT INTO nodes (id, full_name, classes)
+             VALUES ($1, COALESCE((SELECT NULLIF(title, '') FROM tables WHERE id = $1), $1), jsonb_build_array($2::text))
+             ON CONFLICT (id) DO NOTHING",
+        )
+        .bind(table_id)
+        .bind(CLASSES_CLASS)
+        .execute(&mut *transaction)
+        .await?;
+        sqlx::query(
+            "INSERT INTO many_to_many_assignments (table_id, row_id, field_id, item_id, when_created)
+             VALUES ('nodes', $1, 'classes', $2, NOW()) ON CONFLICT DO NOTHING",
+        )
+        .bind(table_id)
+        .bind(CLASSES_CLASS)
+        .execute(&mut *transaction)
+        .await?;
+        sqlx::query("UPDATE tables SET class_ids = ARRAY[id] WHERE id = $1 AND class_ids IS NULL")
+            .bind(table_id)
+            .execute(&mut *transaction)
+            .await?;
+        sqlx::query(&format!(
+            "ALTER TABLE {legacy} RENAME TO \"migrated_t_{}\"",
+            table_id.replace('"', "")
+        ))
+        .execute(&mut *transaction)
+        .await?;
+        transaction.commit().await?;
+        Ok(copied)
+    }
+
     async fn repair_nested_columns_from_existing_rows(&self, table_id: &str) -> Result<()> {
         {
             let checked = self.nested_row_repairs.read().unwrap();
@@ -574,9 +770,11 @@ impl PgStore {
             CROSS JOIN LATERAL jsonb_each(parent.value) AS child(key, value)
             WHERE jsonb_typeof(parent.value) = 'object'
               AND child.value <> 'null'::jsonb
+              AND classes ? $1
             ORDER BY parent.key, child.key
             "#
         ))
+        .bind(table_id)
         .fetch_all(&self.pool)
         .await
         .map_err(|e| {
@@ -900,7 +1098,7 @@ impl DataStore for PgStore {
                 applied = applied.len(),
                 "PgStore: schema is current, skipping DDL"
             );
-            return Ok(());
+            return self.ensure_node_store().await;
         }
 
         tracing::info!(
@@ -946,7 +1144,7 @@ impl DataStore for PgStore {
             ms = t0.elapsed().as_millis(),
             "PgStore: schema applied"
         );
-        Ok(())
+        self.ensure_node_store().await
     }
 
     async fn nuke_user_data(&self) -> Result<()> {
@@ -979,6 +1177,11 @@ impl DataStore for PgStore {
         .map_err(|e| {
             anyhow::anyhow!("NUKE__DATA({db_id}): restore builtin classes table failed: {e}")
         })?;
+
+        sqlx::query("DROP TABLE IF EXISTS nodes CASCADE")
+            .execute(&self.pool)
+            .await
+            .map_err(|e| anyhow::anyhow!("NUKE__DATA({db_id}): DROP nodes failed: {e}"))?;
 
         // Drop user-created physical row tables (named t_<table_id>) entirely so
         // that indexes are also removed and recreated fresh on the next upload.
@@ -1230,16 +1433,17 @@ impl DataStore for PgStore {
                 r#"SELECT id, 'classes'::text AS table_id,
                           COALESCE(full_name, id) AS name,
                           custom_vals->>'color' AS color
-                   FROM "t_classes"
-                   WHERE when_deleted IS NULL
+                   FROM nodes
+                   WHERE when_deleted IS NULL AND classes ? $1
                    ORDER BY full_name NULLS LAST"#,
             )
+            .bind(CLASSES_CLASS)
             .fetch_all(&self.pool)
             .await?;
             tracing::debug!(
                 elapsed_ms = t0.elapsed().as_millis(),
                 rows = result.len(),
-                "list_row_classes from t_classes"
+                "list_row_classes from class nodes"
             );
             return Ok(result);
         }
@@ -1267,19 +1471,20 @@ impl DataStore for PgStore {
                 None => serde_json::json!({}),
             };
             sqlx::query(
-                r#"INSERT INTO "t_classes" (id, full_name, custom_vals)
+                r#"INSERT INTO nodes (id, full_name, custom_vals)
                    VALUES ($1, $2, $3)
                    ON CONFLICT (id) DO UPDATE
                    SET full_name = EXCLUDED.full_name,
-                       custom_vals = COALESCE("t_classes".custom_vals, '{}') || EXCLUDED.custom_vals,
+                       custom_vals = COALESCE(nodes.custom_vals, '{}') || EXCLUDED.custom_vals,
                        when_last_modified = NOW()
-                   WHERE "t_classes".when_deleted IS NULL"#,
+                   WHERE nodes.when_deleted IS NULL"#,
             )
             .bind(id)
             .bind(name)
             .bind(&color_json)
             .execute(&self.pool)
             .await?;
+            self.add_class_to_nodes(&[id.to_string()], CLASSES_CLASS).await?;
             return Ok(crate::row_class::RowClass {
                 id: id.to_string(),
                 table_id: "classes".to_string(),
@@ -1309,6 +1514,8 @@ impl DataStore for PgStore {
 
     async fn delete_row_class(&self, table_id: &str, id: &str) -> Result<()> {
         self.ensure_user_table(table_id).await?;
+        let view_id = table_id;
+        let table_id = node_scope(table_id);
         let mut transaction = self.pool.begin().await?;
         let affected_rows: Vec<String> = sqlx::query_scalar(
             "SELECT DISTINCT row_id
@@ -1342,7 +1549,7 @@ impl DataStore for PgStore {
         .await?;
 
         sqlx::query("DELETE FROM row_classes WHERE table_id = $1 AND id = $2")
-            .bind(table_id)
+            .bind(view_id)
             .bind(id)
             .execute(&mut *transaction)
             .await?;
@@ -1368,10 +1575,11 @@ impl DataStore for PgStore {
              FROM row_classes rc
              JOIN many_to_many_assignments mma ON mma.item_id = rc.id
              WHERE mma.row_id = $1 AND mma.table_id = $2 AND mma.field_id = 'classes'
-               AND rc.table_id = mma.table_id
+               AND rc.table_id = $3
              ORDER BY mma.when_created, rc.id",
         )
         .bind(row_id)
+        .bind(node_scope(table_id))
         .bind(table_id)
         .fetch_all(&self.pool)
         .await?)
@@ -1382,25 +1590,26 @@ impl DataStore for PgStore {
         table_id: &str,
         class_id: &str,
     ) -> Result<Vec<crate::row_class::RowClass>> {
-        // Global classes are rows of t_classes (see list_row_classes); legacy ones live in row_classes.
+        // Global classes are class nodes (see list_row_classes); legacy ones live in row_classes.
         let sql = if table_id == "classes" {
             r#"SELECT c.id, 'classes'::text AS table_id, COALESCE(c.full_name, c.id) AS name,
                       c.custom_vals->>'color' AS color
-               FROM "t_classes" c
+               FROM nodes c
                JOIN many_to_many_assignments mma ON mma.item_id = c.id
                WHERE mma.row_id = $1 AND mma.table_id = $2 AND mma.field_id = 'superclasses'
-                 AND c.when_deleted IS NULL
+                 AND c.when_deleted IS NULL AND $3::text IS NOT NULL
                ORDER BY mma.when_created, c.id"#
         } else {
             "SELECT rc.id, rc.table_id, rc.name, rc.color
              FROM row_classes rc
              JOIN many_to_many_assignments mma ON mma.item_id = rc.id
              WHERE mma.row_id = $1 AND mma.table_id = $2 AND mma.field_id = 'superclasses'
-               AND rc.table_id = mma.table_id
+               AND rc.table_id = $3
              ORDER BY mma.when_created, rc.id"
         };
         Ok(sqlx::query_as::<_, crate::row_class::RowClass>(sql)
         .bind(class_id)
+        .bind(node_scope(table_id))
         .bind(table_id)
         .fetch_all(&self.pool)
         .await?)
@@ -1423,6 +1632,7 @@ impl DataStore for PgStore {
         field_id: &str,
         item_ids: &[String],
     ) -> Result<()> {
+        let table_id = node_scope(table_id);
         if item_ids.is_empty() {
             return Ok(());
         }
@@ -1456,6 +1666,7 @@ impl DataStore for PgStore {
         field_id: &str,
         item_ids: &[String],
     ) -> Result<()> {
+        let table_id = node_scope(table_id);
         if item_ids.is_empty() {
             return Ok(());
         }
@@ -1488,6 +1699,7 @@ impl DataStore for PgStore {
         after_id: &str,
         before_id: &str,
     ) -> Result<Vec<String>> {
+        let table_id = node_scope(table_id);
         validate_field_id(field_id)?;
         self.ensure_many_to_many_field(table_id, field_id).await?;
         let mut transaction = self.pool.begin().await?;
@@ -1532,6 +1744,7 @@ impl DataStore for PgStore {
         field_id: &str,
         item_id: &str,
     ) -> Result<Vec<String>> {
+        let table_id = node_scope(table_id);
         validate_field_id(field_id)?;
         self.ensure_many_to_many_field(table_id, field_id).await?;
         let mut transaction = self.pool.begin().await?;
@@ -1558,6 +1771,7 @@ impl DataStore for PgStore {
         field_id: &str,
         item_ids: &[String],
     ) -> Result<()> {
+        let table_id = node_scope(table_id);
         validate_field_id(field_id)?;
         self.ensure_many_to_many_field(table_id, field_id).await?;
         let mut transaction = self.pool.begin().await?;
@@ -1745,7 +1959,7 @@ impl DataStore for PgStore {
             if suffix == "_asc" && direction != " DESC NULLS LAST" {
                 break;
             }
-            let idx = format!("idx_cv_{}_{id}{suffix}", table_id.replace('-', "_"));
+            let idx = format!("idx_cv_{NODES_SCOPE}_{id}{suffix}");
             let dir = if suffix.is_empty() {
                 direction
             } else {
@@ -1767,7 +1981,7 @@ impl DataStore for PgStore {
             .execute(&self.pool)
             .await?;
 
-        for idx in [format!("idx_cv_{id}"), format!("idx_cv_{id}_asc")] {
+        for idx in [format!("idx_cv_{NODES_SCOPE}_{id}"), format!("idx_cv_{NODES_SCOPE}_{id}_asc")] {
             let sql = format!(r#"DROP INDEX IF EXISTS "{idx}""#);
             if let Err(e) = sqlx::query(&sql).execute(&self.pool).await {
                 tracing::warn!("could not drop index \"{idx}\": {e}");
@@ -1840,7 +2054,7 @@ impl DataStore for PgStore {
 
     async fn list_tables(&self) -> Result<Vec<Table>> {
         Ok(sqlx::query_as::<_, Table>(
-            "SELECT id, title, tagline, description, who_created, when_created, who_last_modified, when_last_modified, modify_count \
+            "SELECT id, title, tagline, description, who_created, when_created, who_last_modified, when_last_modified, modify_count, class_ids, view_options \
              FROM tables ORDER BY when_created",
         )
         .fetch_all(&self.pool)
@@ -1856,14 +2070,14 @@ impl DataStore for PgStore {
         who_created: Option<&str>,
     ) -> Result<Table> {
         const SEL: &str = "SELECT id, title, tagline, description, who_created, when_created, \
-                           who_last_modified, when_last_modified, modify_count \
+                           who_last_modified, when_last_modified, modify_count, class_ids, view_options \
                            FROM tables WHERE id = $1";
         let row = sqlx::query_as::<_, Table>(
             "INSERT INTO tables (id, title, tagline, description, who_created)
              VALUES ($1, $2, $3, $4, $5)
              ON CONFLICT (id) DO NOTHING
              RETURNING id, title, tagline, description, who_created, when_created,
-                       who_last_modified, when_last_modified, modify_count",
+                       who_last_modified, when_last_modified, modify_count, class_ids, view_options",
         )
         .bind(id)
         .bind(title)
@@ -1872,8 +2086,20 @@ impl DataStore for PgStore {
         .bind(who_created)
         .fetch_optional(&self.pool)
         .await?;
-        // Always ensure the physical data table exists (idempotent).
+        // A new table is the default view of a new class with its id: the class node exists from the start.
         self.ensure_user_table(id).await?;
+        if row.is_some() {
+            sqlx::query("UPDATE tables SET class_ids = ARRAY[id] WHERE id = $1 AND class_ids IS NULL")
+                .bind(id)
+                .execute(&self.pool)
+                .await?;
+            sqlx::query("INSERT INTO nodes (id, full_name) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING")
+                .bind(id)
+                .bind(if title.is_empty() { id } else { title })
+                .execute(&self.pool)
+                .await?;
+            self.add_class_to_nodes(&[id.to_string()], CLASSES_CLASS).await?;
+        }
         match row {
             Some(t) => Ok(t),
             None => Ok(sqlx::query_as::<_, Table>(SEL)
@@ -1900,7 +2126,7 @@ impl DataStore for PgStore {
                  when_last_modified = NOW(),
                  modify_count = modify_count + 1
              WHERE id = $1
-             RETURNING id, title, tagline, description, who_created, when_created, who_last_modified, when_last_modified, modify_count",
+             RETURNING id, title, tagline, description, who_created, when_created, who_last_modified, when_last_modified, modify_count, class_ids, view_options",
         )
         .bind(id).bind(title).bind(tagline).bind(description).bind(who_last_modified)
         .fetch_one(&self.pool)
@@ -1908,15 +2134,11 @@ impl DataStore for PgStore {
     }
 
     async fn delete_table(&self, id: &str) -> Result<()> {
-        let tname = user_table_ident(id);
+        // A table is a view: its nodes (and their class) stay; only the view goes.
         sqlx::query("DELETE FROM tables WHERE id = $1")
             .bind(id)
             .execute(&self.pool)
             .await?;
-        sqlx::query(&format!("DROP TABLE IF EXISTS {tname}"))
-            .execute(&self.pool)
-            .await
-            .map_err(|e| anyhow::anyhow!("delete_table: drop {id}: {e}"))?;
         Ok(())
     }
 
@@ -1942,6 +2164,26 @@ impl DataStore for PgStore {
                                     when_last_modified = NOW(), modify_count = modify_count + 1
                                   WHERE id = $1"
                 }
+                // Which classes may be children of the view's nodes (null: its own classes). One field only.
+                "child_class_ids" => {
+                    let ids = match &value {
+                        serde_json::Value::Null => serde_json::Value::Null,
+                        serde_json::Value::Array(items) if items.iter().all(|item| item.is_string()) => value.clone(),
+                        _ => anyhow::bail!("child_class_ids must be a list of class ids"),
+                    };
+                    sqlx::query(
+                        "UPDATE tables SET view_options = CASE WHEN $2::jsonb = 'null'::jsonb
+                                THEN view_options - 'child_class_ids'
+                                ELSE jsonb_set(view_options, '{child_class_ids}', $2::jsonb) END,
+                              when_last_modified = NOW(), modify_count = modify_count + 1
+                          WHERE id = $1",
+                    )
+                    .bind(row_id)
+                    .bind(ids)
+                    .execute(&self.pool)
+                    .await?;
+                    return Ok(());
+                }
                 _ => return Ok(()),
             };
             sqlx::query(sql)
@@ -1951,6 +2193,7 @@ impl DataStore for PgStore {
                 .await?;
             return Ok(());
         }
+        let table_id = node_scope(table_id);
         if RELATION_FIELDS.contains(&col_id) {
             let values = value.as_array().ok_or_else(|| {
                 anyhow::anyhow!("{col_id} cell value must be an array of row ids")
@@ -2046,6 +2289,7 @@ impl DataStore for PgStore {
     }
 
     async fn set_node_grant(&self, table_id: &str, row_id: &str, principal: &str, level: Option<&str>) -> Result<()> {
+        let table_id = node_scope(table_id);
         let Some(level) = level else {
             sqlx::query("DELETE FROM node_grants WHERE table_id = $1 AND row_id = $2 AND principal = $3")
                 .bind(table_id)
@@ -2105,6 +2349,7 @@ impl DataStore for PgStore {
     }
 
     async fn readable_table_ids(&self, principals: &[String]) -> Result<Vec<String>> {
+        self.ensure_user_table(NODES_SCOPE).await?;
         // A table is readable through a grant on it or a table above it, or on any node inside it.
         Ok(sqlx::query_scalar(
             "WITH RECURSIVE up(table_id, ancestor_id) AS (
@@ -2115,7 +2360,10 @@ impl DataStore for PgStore {
              SELECT up.table_id FROM up JOIN node_grants g ON g.table_id = 'tables' AND g.row_id = up.ancestor_id
              WHERE g.principal = ANY($1) AND access_rank(g.level) >= 1
              UNION
-             SELECT table_id FROM node_grants WHERE table_id <> 'tables' AND principal = ANY($1) AND access_rank(level) >= 1",
+             SELECT t.id FROM node_grants g
+             JOIN nodes n ON n.id = g.row_id
+             JOIN tables t ON n.classes ?| COALESCE(t.class_ids, ARRAY[t.id])
+             WHERE g.table_id = 'nodes' AND g.principal = ANY($1) AND access_rank(g.level) >= 1",
         )
         .bind(principals)
         .fetch_all(&self.pool)
@@ -2203,7 +2451,18 @@ impl DataStore for PgStore {
         .fetch_optional(&self.pool)
         .await?;
         let row = match inserted {
-            Some(v) => v,
+            Some(v) => {
+                // New in this view: it is an instance of the view's (first) class. Values may set other classes.
+                let class_id = self.view_first_class(table_id).await?;
+                self.add_class_to_nodes(&[row_id.to_string()], &class_id).await?;
+                let mut v = v;
+                if let Some(classes) = v.get_mut("classes").and_then(|c| c.as_array_mut()) {
+                    if !classes.iter().any(|c| c.as_str() == Some(class_id.as_str())) {
+                        classes.push(serde_json::Value::String(class_id));
+                    }
+                }
+                v
+            }
             None => {
                 sqlx::query_scalar(&format!(
                     "SELECT ({row_json_expr}) FROM {tname} WHERE id = $1"
@@ -2236,12 +2495,12 @@ impl DataStore for PgStore {
             .bind(format!("row-order:{table_id}"))
             .execute(&mut *transaction)
             .await?;
-        let mut rows: Vec<(String, Option<String>)> = sqlx::query_as(&format!(
-            "SELECT id, {ROW_POSITION_COL} FROM {tname} WHERE when_deleted IS NULL
-             ORDER BY {ROW_POSITION_COL} NULLS LAST, when_created, id COLLATE \"C\""
-        ))
-        .fetch_all(&mut *transaction)
-        .await?;
+        let mut rows: Vec<(String, Option<String>)> = {
+            let mut qb = QueryBuilder::new(format!("SELECT id, {ROW_POSITION_COL} FROM {tname} WHERE when_deleted IS NULL"));
+            push_view_filter(&mut qb, table_id);
+            qb.push(format!(" ORDER BY {ROW_POSITION_COL} NULLS LAST, when_created, id COLLATE \"C\""));
+            qb.build_query_as().fetch_all(&mut *transaction).await?
+        };
         // One-time: rows without a valid key (never ordered, or keyed by an older scheme) get keys in their
         // current manual order, in one statement.
         if rows.iter().any(|(_, key)| key.as_deref().and_then(|k| FractionalIndex::from_string(k).ok()).is_none()) {
@@ -2413,6 +2672,7 @@ impl DataStore for PgStore {
                      ) || (custom_vals - 'classes' - 'parent_child' - 'full_name')) AS row FROM {tname} WHERE ",
                 ));
                 qb.push(visibility);
+                push_view_filter(&mut qb, table_id);
                 if let Some(principals) = shared_only {
                     push_shared_rows_filter(&mut qb, table_id, principals);
                 }
@@ -2431,6 +2691,7 @@ impl DataStore for PgStore {
                 None if offset > 0 => {
                     let mut qb = QueryBuilder::new(format!("SELECT COUNT(*) FROM {tname} WHERE "));
                     qb.push(visibility);
+                    push_view_filter(&mut qb, table_id);
                     if let Some(principals) = shared_only {
                         push_shared_rows_filter(&mut qb, table_id, principals);
                     }
@@ -2523,6 +2784,13 @@ impl DataStore for PgStore {
             wall_ms = row_upsert_started.elapsed().as_millis(),
             "upsert rows batch measured"
         );
+        let ids: Vec<String> = rows
+            .iter()
+            .filter_map(|row| row.get("id").or_else(|| row.get("github_id")))
+            .map(|id| id.as_str().map(str::to_owned).unwrap_or_else(|| id.to_string()))
+            .collect();
+        let class_id = self.view_first_class(table_id).await?;
+        self.add_class_to_nodes(&ids, &class_id).await?;
 
         Ok(count as usize)
     }
@@ -2835,7 +3103,7 @@ fn push_node_ancestors_cte(qb: &mut QueryBuilder<'_, Postgres>, table_id: &str, 
                     user_table_ident(table_id)
                 ))
                 .push(", up(table_id, row_id) AS (SELECT 'tables'::text, id FROM tables_up UNION ALL SELECT ")
-                .push_bind(table_id.to_string())
+                .push_bind(node_scope(table_id).to_string())
                 .push("::text, id FROM rows_up) ");
         }
         None => {
@@ -2847,7 +3115,7 @@ fn push_node_ancestors_cte(qb: &mut QueryBuilder<'_, Postgres>, table_id: &str, 
 /// Restricts a row listing to the nodes shared with `principals` and everything under them.
 fn push_shared_rows_filter(qb: &mut QueryBuilder<'_, Postgres>, table_id: &str, principals: &[String]) {
     qb.push(" AND id IN (WITH RECURSIVE reach(id) AS (SELECT row_id FROM node_grants WHERE table_id = ")
-        .push_bind(table_id.to_string())
+        .push_bind(node_scope(table_id).to_string())
         .push(" AND principal = ANY(")
         .push_bind(principals.to_vec())
         .push(format!(
@@ -2855,6 +3123,27 @@ fn push_shared_rows_filter(qb: &mut QueryBuilder<'_, Postgres>, table_id: &str, 
              CROSS JOIN LATERAL jsonb_array_elements_text(p.parent_child) AS child(id)) SELECT id FROM reach)",
             user_table_ident(table_id)
         ));
+}
+
+/// Restricts a listing to the nodes a view shows: instances of its classes, and below them (down the tree)
+/// children of the classes it allows as children (by default its own classes) or of no class at all.
+/// Read from the registry in the same query (no extra round trip); a view with no registry entry shows
+/// the class with its id.
+fn push_view_filter(qb: &mut QueryBuilder<'_, Postgres>, view_id: &str) {
+    qb.push(" AND id IN (WITH RECURSIVE view_classes AS (SELECT COALESCE((SELECT class_ids FROM tables WHERE id = ")
+        .push_bind(view_id.to_string())
+        .push(" AND cardinality(class_ids) > 0), ARRAY[")
+        .push_bind(view_id.to_string())
+        .push("::text]) AS class_ids), view_children AS (SELECT COALESCE((SELECT ARRAY(SELECT jsonb_array_elements_text(view_options->'child_class_ids')) FROM tables WHERE id = ")
+        .push_bind(view_id.to_string())
+        .push(
+            " AND jsonb_typeof(view_options->'child_class_ids') = 'array'), (SELECT class_ids FROM view_classes)) AS class_ids), \
+             members(id) AS (SELECT n.id FROM nodes n WHERE n.classes ?| (SELECT class_ids FROM view_classes) \
+             UNION SELECT child.id FROM members JOIN nodes p ON p.id = members.id \
+             CROSS JOIN LATERAL jsonb_array_elements_text(p.parent_child) AS c(id) JOIN nodes child ON child.id = c.id \
+             WHERE child.classes ?| (SELECT class_ids FROM view_children) OR child.classes = '[]'::jsonb) \
+             SELECT id FROM members)",
+        );
 }
 
 fn push_table_row_filters<'q>(
@@ -2914,12 +3203,12 @@ async fn validate_many_to_many_items(
         return Ok(());
     }
     if field_id == "classes" || field_id == "superclasses" {
-        // Classes may live in the per-table row_classes (legacy) OR globally in t_classes.
+        // Classes may live in the per-table row_classes (legacy) OR globally as class nodes.
         let found: i64 = sqlx::query_scalar(
             r#"SELECT COUNT(*) FROM (
                  SELECT id FROM row_classes WHERE table_id = $1 AND id = ANY($2)
                  UNION
-                 SELECT id FROM "t_classes" WHERE id = ANY($2) AND when_deleted IS NULL
+                 SELECT id FROM nodes WHERE id = ANY($2) AND when_deleted IS NULL AND classes ? 'classes'
                ) combined"#,
         )
         .bind(table_id)

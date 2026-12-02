@@ -1906,6 +1906,8 @@ mod tests {
                 who_last_modified: None,
                 when_last_modified: now,
                 modify_count: 0,
+                class_ids: Some(vec![id.to_string()]),
+                view_options: None,
             })
         }
         async fn patch_table(
@@ -1929,6 +1931,8 @@ mod tests {
                 who_last_modified: who_last_modified.map(Into::into),
                 when_last_modified: now,
                 modify_count: 1,
+                class_ids: None,
+                view_options: None,
             })
         }
         async fn delete_table(&self, _id: &str) -> Result<()> {

@@ -746,5 +746,31 @@ pub const POSTGRES_SCHEMA: &[&str] = &[
     "INSERT INTO node_grants (table_id, row_id, principal, level)
      SELECT 'tables', t.id, 'user:' || t.who_created, 'owner' FROM tables t JOIN users u ON u.id = t.who_created
      ON CONFLICT DO NOTHING;",
+    // Tables are views of classes over one node store (see PgStore::ensure_node_store): a view's classes and
+    // its options (e.g. which classes may be children: {"child_class_ids": [...]}).
+    "ALTER TABLE tables ADD COLUMN IF NOT EXISTS class_ids TEXT[], ADD COLUMN IF NOT EXISTS view_options JSONB NOT NULL DEFAULT '{}'::jsonb;",
+    "UPDATE tables SET class_ids = ARRAY[id] WHERE class_ids IS NULL AND id <> 'tables';",
+    // Node ids are global: relation rows and grants on nodes are the node's, not the table's they were made in.
+    r#"
+    DELETE FROM many_to_many_assignments a
+    WHERE a.table_id NOT IN ('tables', 'nodes')
+      AND EXISTS (
+        SELECT 1 FROM many_to_many_assignments b
+        WHERE b.row_id = a.row_id AND b.field_id = a.field_id AND b.item_id = a.item_id
+          AND (b.table_id = 'nodes' OR (b.table_id NOT IN ('tables', 'nodes') AND b.ctid < a.ctid))
+      );
+    "#,
+    "UPDATE many_to_many_assignments SET table_id = 'nodes' WHERE table_id NOT IN ('tables', 'nodes');",
+    r#"
+    DELETE FROM node_grants a
+    WHERE a.table_id NOT IN ('tables', 'nodes')
+      AND EXISTS (
+        SELECT 1 FROM node_grants b
+        WHERE b.row_id = a.row_id AND b.principal = a.principal
+          AND (b.table_id = 'nodes' OR (b.table_id NOT IN ('tables', 'nodes')
+               AND (access_rank(b.level), b.ctid) > (access_rank(a.level), a.ctid)))
+      );
+    "#,
+    "UPDATE node_grants SET table_id = 'nodes' WHERE table_id NOT IN ('tables', 'nodes');",
 ];
 // Builtin column seeding has moved to seed::upload_to_structable, which uses the DataStore trait.

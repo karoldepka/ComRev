@@ -6,6 +6,7 @@ import { SlidersHorizontal, Trash2 } from 'lucide-react';
 import JobsIndicator from '../JobsIndicator';
 import type { useJobs } from '../../hooks/useJobs';
 import { MAX_CELL_LINES_OPTIONS } from './cellLines';
+import type { RowClass } from '../../types/table';
 import type { Column } from './columns';
 import { DONE_FILTER_OPTIONS, type DoneFilter } from './useNodeCompletion';
 
@@ -36,6 +37,10 @@ type Props = {
   doneFilter: DoneFilter;
   onDoneFilterChange: (filter: DoneFilter) => void;
   onOpenRecycleBin: () => void;
+  /** All classes, and the ones this view allows as children of its nodes (none offered when not a node view). */
+  classes: RowClass[];
+  childClassIds: string[];
+  onChildClassIdsChange?: (classIds: string[] | null) => void;
 };
 
 /** All / Not done / Done: which nodes the tree shows. */
@@ -108,7 +113,7 @@ export default function TableFooter(props: Props) {
 
 /** Less-used view settings, behind one icon so they don't crowd the footer. */
 /** View settings: which nodes show (filters) and how cells display. An active filter is named on the button. */
-function ViewSettings({ maxCellLines, onMaxCellLinesChange, doneFilter, onDoneFilterChange }: Props) {
+function ViewSettings({ maxCellLines, onMaxCellLinesChange, doneFilter, onDoneFilterChange, classes, childClassIds, onChildClassIdsChange }: Props) {
   const activeFilter = DONE_FILTER_OPTIONS.find((option) => option.value === doneFilter && option.value !== 'all');
   return (
     <Popover.Root>
@@ -140,9 +145,40 @@ function ViewSettings({ maxCellLines, onMaxCellLinesChange, doneFilter, onDoneFi
             onChange={onMaxCellLinesChange}
           />
           </div>
+          {onChildClassIdsChange && classes.length > 0 && (
+            <ChildClassesSection classes={classes} childClassIds={childClassIds} onChange={onChildClassIdsChange} />
+          )}
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>
+  );
+}
+
+/** Which classes may be children of this view's nodes (e.g. Tasks and Milestones under a Milestone). */
+function ChildClassesSection({ classes, childClassIds, onChange }: {
+  classes: RowClass[];
+  childClassIds: string[];
+  onChange: (classIds: string[] | null) => void;
+}) {
+  const toggle = (classId: string) => onChange(childClassIds.includes(classId)
+    ? childClassIds.filter((id) => id !== classId)
+    : [...childClassIds, classId]);
+  const sorted = [...classes].sort((a, b) => a.name.localeCompare(b.name));
+  return (
+    <div className="view-settings-section">
+      <span className="view-settings-heading">Children may be</span>
+      <ul className="view-settings-classes" aria-label="Classes allowed as children">
+        {sorted.map((cls) => (
+          <li key={cls.id}>
+            <label className="view-settings-class">
+              <input type="checkbox" checked={childClassIds.includes(cls.id)} onChange={() => toggle(cls.id)} />
+              <span className="row-class-chip" style={{ background: cls.color ?? undefined }}>{cls.name}</span>
+            </label>
+          </li>
+        ))}
+      </ul>
+      <span className="view-settings-hint">A new child gets the first one; children without a class always show.</span>
+    </div>
   );
 }
 

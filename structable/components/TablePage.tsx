@@ -45,6 +45,18 @@ export default function TablePage({ tableId }: Props) {
     router.push(`/t/${id}`);
   }, [router]);
 
+  /** This table's view: which classes its nodes may have as children (by default its own class). */
+  const view = tables.find((table) => table.id === tableId);
+  const childClassIds = view?.view_options?.child_class_ids ?? view?.class_ids ?? [tableId];
+  const handleChildClassIdsChange = useCallback((classIds: string[] | null) => {
+    setTables((prev) => prev.map((table) => (table.id === tableId
+      ? { ...table, view_options: { ...table.view_options, child_class_ids: classIds ?? undefined } }
+      : table)));
+    getSyncClient()
+      .then((c) => c.setViewChildClasses(tableId, classIds))
+      .catch((err: unknown) => logger.error({ error: String(err), tableId }, 'could not queue the child classes of the view'));
+  }, [tableId]);
+
   /** A class's instances live in the table with the class's id; create it on first open. */
   const openClassAsTable = useCallback((classId: string, className: string) => {
     if (!tables.some((t) => t.id === classId)) {
@@ -108,6 +120,8 @@ export default function TablePage({ tableId }: Props) {
             onRowClick={tableId === 'tables' ? (id) => router.push(`/t/${id}`) : undefined}
             onOpenRowAsTable={tableId === 'classes' ? openClassAsTable : undefined}
             onOpenClass={openClassAsTable}
+            childClassIds={childClassIds}
+            onChildClassIdsChange={handleChildClassIdsChange}
           />
         </div>
         {chatOpen && (

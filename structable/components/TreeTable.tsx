@@ -138,9 +138,14 @@ type Props = {
   /** Open a class's own table (its instances), from a node's classes. */
   onOpenClass?: (classId: string, className: string) => void;
   searchOpenRequest?: number;
+  /** Classes this view allows as children of its nodes; a new child gets the first one. */
+  childClassIds?: string[];
+  onChildClassIdsChange?: (classIds: string[] | null) => void;
 };
 
-export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, onOpenClass, searchOpenRequest = 0 }: Props) {
+export default function TreeTable({
+  tableId, onRowClick, onOpenRowAsTable, onOpenClass, searchOpenRequest = 0, childClassIds = [], onChildClassIdsChange,
+}: Props) {
   // Ready at once when this tab has shown a table before (browser Back): the view paints from RAM copies.
   const [api, setApi] = useState<SyncClient | null>(() => peekSyncClient());
   const [syncPending, setSyncPending] = useState(0);
@@ -2461,7 +2466,11 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, onOpe
     if (!api) return;
     // Created now (the server keeps this time even if the request is sent later).
     const now = new Date().toISOString();
-    const newRowValues = { [FULL_NAME_COL_ID]: payload.title, when_created: now, when_last_modified: now };
+    const childClass = relation?.parentIds.length ? childClassIds[0] : undefined;
+    const newRowValues = {
+      [FULL_NAME_COL_ID]: payload.title, when_created: now, when_last_modified: now,
+      ...(childClass ? { [CLASSES_COL_ID]: [childClass] } : {}),
+    };
     setRows((prev) => {
       const childRow = { id: payload.id, ...newRowValues, [PARENT_CHILD_FIELD_ID]: [] };
       const insertAfterRow = (nextRows: DataRow[]) => {
@@ -3338,6 +3347,9 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, onOpe
       </DragOverlay>
       </DndContext>
       <TableFooter
+        classes={rowClasses}
+        childClassIds={childClassIds}
+        onChildClassIdsChange={onChildClassIdsChange && ((ids) => { onChildClassIdsChange(ids); setRetryKey((key) => key + 1); })}
         onOpenRecycleBin={deletion.openBin}
         doneFilter={doneFilter}
         onDoneFilterChange={setDoneFilter}
