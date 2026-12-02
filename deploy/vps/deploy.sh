@@ -5,6 +5,7 @@
 # Usage: VPS_HOST=ubuntu@203.0.113.7 deploy/vps/deploy.sh
 #   DOMAIN   defaults to <ip-with-dashes>.sslip.io (free HTTPS, no account) when VPS_HOST is an IP.
 #   SSH_KEY  optional private key path.
+#   OWNER_EMAIL  optional: this person owns every table that has no owner yet (so access can be restricted).
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -73,6 +74,7 @@ phase "starting containers"
 # `sg docker` picks up the docker group on the very first run, before a re-login.
 remote "cd $remote_dir/src/deploy/vps && sg docker -c '
   export DOMAIN=$DOMAIN
+  export OWNER_EMAIL=${OWNER_EMAIL:-}
   export DATABASES_SECRETS_TOML_CONTENT=\"\$(cat $remote_dir/databases.secrets.toml)\"
   docker compose up -d $build_flag --remove-orphans && docker image prune -f >/dev/null'"
 
