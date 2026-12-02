@@ -11,6 +11,7 @@ import { useColumnPrefs } from '../hooks/useColumnPrefs';
 import { localStore } from '../services/localStore';
 import { cellKeyRowId, useTableSelection } from '../hooks/useTableSelection';
 import { editorValue, fillEditor, hasFormatting, sanitizeFormatting } from '../utils/richText';
+import { placeCellEditor } from './tree-table/cellEditorPlacement';
 import type { MenuAnchor } from '../hooks/useClampedMenuPosition';
 import AnchoredMenu from './AnchoredMenu';
 import ContextMenu from './ContextMenu';
@@ -3185,17 +3186,10 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, onOpe
                                 ref={(el) => {
                                   cellEditorRef.current = el;
                                   if (!el) return;
-                                  // Size to match the TD so the editor occupies the whole cell.
-                                  const td = el.closest('td') as HTMLTableCellElement | null;
-                                  if (td) el.style.height = `${td.offsetHeight}px`;
-                                  // Tree column: the editor starts where the node's text does (after its indent and
-                                  // bullet), so a new child is visibly edited at its level.
-                                  const treeText = el.closest('.tree-cell-content');
-                                  if (td && treeText) {
-                                    el.style.left = `${treeText.getBoundingClientRect().left - td.getBoundingClientRect().left}px`;
-                                    el.style.paddingLeft = '0';
-                                  }
                                   fillEditor(el, editingCell.value);
+                                  // Over the cell, its text exactly where the cell's was (tree column: after the indent).
+                                  const td = el.closest('td') as HTMLTableCellElement | null;
+                                  if (td) placeCellEditor(el, td);
                                   el.focus();
                                   // Move cursor to end.
                                   const range = document.createRange();
