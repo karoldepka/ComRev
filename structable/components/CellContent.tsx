@@ -3,6 +3,8 @@
 import type { DataRow } from '../types/table';
 import { formatCell } from '../utils/formatting';
 import { rowVal } from '../utils/rowVal';
+import { hasFormatting } from '../utils/richText';
+import FormattedText from './FormattedText';
 import RatingStars, { isRatingColumnType } from './RatingStars';
 
 const PINNED_COL = 'name';
@@ -36,6 +38,7 @@ function BooleanCell({ value }: { value: boolean }) {
 
 function renderCellValue(value: unknown, formatNumericStrings?: boolean): React.ReactNode {
   if (typeof value === 'boolean') return <BooleanCell value={value} />;
+  if (typeof value === 'string' && hasFormatting(value)) return <FormattedText text={value} />;
   return formatCell(value, { formatNumericStrings });
 }
 

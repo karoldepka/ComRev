@@ -1,4 +1,5 @@
 import { rowVal } from '../../utils/rowVal';
+import { plainText } from '../../utils/richText';
 import type { DataRow } from '../../types/table';
 import { FULL_NAME_COL_ID, type Column, type TreeRow } from './columns';
 
@@ -43,7 +44,7 @@ export const SEARCH_SCOPES: { scope: SearchScope; label: string; placeholder: st
 
 export function searchText(value: unknown): string {
   if (value == null) return '';
-  if (typeof value === 'string') return value;
+  if (typeof value === 'string') return plainText(value);
   if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint') return String(value);
   if (Array.isArray(value)) return value.map(searchText).filter(Boolean).join(' ');
   if (typeof value === 'object') {

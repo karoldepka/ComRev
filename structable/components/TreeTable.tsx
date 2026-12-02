@@ -10,6 +10,7 @@ import { MANUAL_ORDER_SORT, moveRowInList, planChildPlace, POSITION_FIELD, sortB
 import { useColumnPrefs } from '../hooks/useColumnPrefs';
 import { localStore } from '../services/localStore';
 import { cellKeyRowId, useTableSelection } from '../hooks/useTableSelection';
+import { editorValue, fillEditor, hasFormatting, sanitizeFormatting } from '../utils/richText';
 import type { MenuAnchor } from '../hooks/useClampedMenuPosition';
 import AnchoredMenu from './AnchoredMenu';
 import ContextMenu from './ContextMenu';
@@ -1767,12 +1768,18 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, onOpe
   }, [restoreEditCursor, persistCellValue]);
 
   /** Saves the open editor's text; false when it cannot be saved (not a number in a number column) and stays open. */
+  /**
+   * The edit Escape cancelled: moving focus back to the table blurs the editor before it is gone, and that
+   * blur must not save what Escape threw away.
+   */
+  const cancelledEditRef = useRef<EditingCell | null>(null);
+
   const commitEdit = useCallback((): boolean => {
-    if (!editingCell) return true;
+    if (!editingCell || cancelledEditRef.current === editingCell) return true;
     const { rowIndex, rowId, colId, value } = editingCell;
-    const committed = cellEditorRef.current?.textContent ?? value;
+    const committed = cellEditorRef.current ? editorValue(cellEditorRef.current) : value;
     // Nothing typed: leave the cell as it was (no local change, nothing queued or sent).
-    if (committed === value) {
+    if (committed === (hasFormatting(value) ? sanitizeFormatting(value) : value)) {
       setEditingCell(null);
       restoreEditCursor(rowIndex, colId);
       return true;
@@ -1807,6 +1814,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, onOpe
 
   const cancelEdit = useCallback(() => {
     if (!editingCell) return;
+    cancelledEditRef.current = editingCell;
     const { rowIndex, colId } = editingCell;
     setEditingCell(null);
     restoreEditCursor(rowIndex, colId);
@@ -3187,7 +3195,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, onOpe
                                     el.style.left = `${treeText.getBoundingClientRect().left - td.getBoundingClientRect().left}px`;
                                     el.style.paddingLeft = '0';
                                   }
-                                  el.textContent = editingCell.value;
+                                  fillEditor(el, editingCell.value);
                                   el.focus();
                                   // Move cursor to end.
                                   const range = document.createRange();

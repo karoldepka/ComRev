@@ -1,7 +1,7 @@
 'use client';
 
 import type { ComponentType, MouseEvent } from 'react';
-import { ArrowDown, ArrowUp, Check, CornerDownRight, Focus, IndentDecrease, IndentIncrease, Pencil, Plus } from 'lucide-react';
+import { ArrowDown, ArrowUp, Bold, Check, CornerDownRight, Focus, IndentDecrease, IndentIncrease, Italic, Pencil, Plus, Underline } from 'lucide-react';
 import { SHORTCUT_HINTS } from './outliner';
 
 export type OutlinerToolbarAction =
@@ -29,28 +29,57 @@ const BUTTONS: ButtonSpec[] = [
 /** Keep focus (and the on-screen keyboard) where it is: tapping a button must not blur the cell editor. */
 const keepFocus = (e: MouseEvent) => e.preventDefault();
 
-/** Touch-screen outliner commands for the row under the cursor (keyboard users have shortcuts). */
+/** Not needed mid-edit: while editing, their places go to formatting. */
+const HIDDEN_WHILE_EDITING = new Set<OutlinerToolbarAction>(['move-up', 'move-down', 'zoom-in']);
+
+type FormatSpec = { command: 'bold' | 'italic' | 'underline'; label: string; hint: string; Icon: ComponentType<{ size?: number }> };
+
+/** Formatting for the text being edited (the same as Ctrl+B / Ctrl+I / Ctrl+U in the editor). */
+const FORMATS: FormatSpec[] = [
+  { command: 'bold', label: 'Bold', hint: 'Ctrl+B', Icon: Bold },
+  { command: 'italic', label: 'Italic', hint: 'Ctrl+I', Icon: Italic },
+  { command: 'underline', label: 'Underline', hint: 'Ctrl+U', Icon: Underline },
+];
+
+/** Applies to the selection in the focused cell editor (the toolbar never takes focus). */
+// execCommand is the only cross-browser way to toggle formatting in a contentEditable selection.
+const applyFormat = (command: FormatSpec['command']) => document.execCommand(command);
+
+function ToolbarButton({ label, hint, Icon, disabled, onPress }: {
+  label: string; hint?: string; Icon: ComponentType<{ size?: number }>; disabled?: boolean; onPress: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      className="outliner-toolbar-button"
+      aria-label={label}
+      title={hint ? `${label} (${hint})` : label}
+      disabled={disabled}
+      onMouseDown={keepFocus}
+      onClick={onPress}
+    >
+      <Icon size={20} />
+    </button>
+  );
+}
+
+/** Touch-screen outliner commands for the row under the cursor (keyboard users have shortcuts); formatting while editing. */
 export default function OutlinerToolbar({ enabled, editing, onAction }: Props) {
   const editButton: ButtonSpec = editing
     ? { action: 'done', label: 'Done', Icon: Check }
     : { action: 'edit', label: 'Edit name', Icon: Pencil };
+  const outline = BUTTONS.filter(({ action }) => !editing || !HIDDEN_WHILE_EDITING.has(action));
+  const actionButton = ({ action, label, hint, Icon }: ButtonSpec) => (
+    <ToolbarButton key={action} label={label} hint={hint} Icon={Icon} disabled={action !== 'done' && !enabled[action]} onPress={() => onAction(action)} />
+  );
 
   return (
     <div className="outliner-toolbar" role="toolbar" aria-label="Outline">
-      {[...BUTTONS, editButton].map(({ action, label, hint, Icon }) => (
-        <button
-          key={action}
-          type="button"
-          className="outliner-toolbar-button"
-          aria-label={label}
-          title={hint ? `${label} (${hint})` : label}
-          disabled={action !== 'done' && !enabled[action]}
-          onMouseDown={keepFocus}
-          onClick={() => onAction(action)}
-        >
-          <Icon size={20} />
-        </button>
+      {outline.map(actionButton)}
+      {editing && FORMATS.map(({ command, label, hint, Icon }) => (
+        <ToolbarButton key={command} label={label} hint={hint} Icon={Icon} onPress={() => applyFormat(command)} />
       ))}
+      {actionButton(editButton)}
     </div>
   );
 }
