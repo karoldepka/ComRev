@@ -42,12 +42,31 @@ export type NodeSharing = {
   grants: SharedGrant[];
 };
 
-/** Who has access to a node (directly or through the nodes above it), and the viewer's own level. */
-export async function fetchNodeSharing(tableId: string, rowId: string): Promise<NodeSharing> {
-  const params = new URLSearchParams({ table_id: tableId, row_id: rowId });
-  const response = await backendFetch(`${REST_BASE}/sharing?${params}`);
+/** REST path of a node's sharing (also the key of its offline copy). */
+export const sharingPath = (tableId: string, rowId: string): string =>
+  `/sharing?${new URLSearchParams({ table_id: tableId, row_id: rowId })}`;
+
+/** Who has access to a node, from the server (see SyncClient.fetchNodeSharing for the offline-first read). */
+export async function fetchLiveNodeSharing(tableId: string, rowId: string): Promise<NodeSharing> {
+  const response = await backendFetch(`${REST_BASE}${sharingPath(tableId, rowId)}`);
   if (!response.ok) throw new Error(`Could not read who has access (${response.status}): ${await response.text()}`);
   return response.json();
+}
+
+/** `grants` with this node's grant for `principal` set to `level` ('' removes it). */
+export function withDirectGrant(grants: SharedGrant[], tableId: string, rowId: string, principal: string, level: AccessLevel | ''): SharedGrant[] {
+  const others = grants.filter((grant) => grant.inherited || grant.principal !== principal);
+  if (!level) return others;
+  const previous = grants.find((grant) => !grant.inherited && grant.principal === principal);
+  return [...others, {
+    table_id: tableId,
+    row_id: rowId,
+    principal,
+    level,
+    inherited: false,
+    email: previous?.email ?? null,
+    when_created: previous?.when_created ?? new Date().toISOString(),
+  }];
 }
 
 /** A principal in words: "Anyone with the link", an email, or "a person" (an id we have no email for). */

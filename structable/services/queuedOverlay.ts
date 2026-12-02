@@ -1,4 +1,5 @@
 import type { ApiCustomColumn, ApiFlag, ApiHiddenColumn, ApiHiddenRow, ApiRemark, DataRow, PagedResponse } from '../types/table';
+import { withDirectGrant, type AccessLevel, type NodeSharing } from './sharing';
 import type { QueuedChange } from './syncClient';
 
 /**
@@ -164,4 +165,15 @@ export function overlayFlags(flags: ApiFlag[], queue: QueuedChange[]): ApiFlag[]
     }
   }
   return result;
+}
+
+/** Who has access to a node, with this device's queued grant changes for that node applied in order. */
+export function overlayGrants(sharing: NodeSharing, tableId: string, rowId: string, queue: QueuedChange[]): NodeSharing {
+  let grants = sharing.grants;
+  for (const change of queue) {
+    const data = change.data ?? {};
+    if (change.kind !== 'set_node_grant' || text(data['table_id']) !== tableId || text(data['row_id']) !== rowId) continue;
+    grants = withDirectGrant(grants, tableId, rowId, text(data['principal']), text(data['level']) as AccessLevel | '');
+  }
+  return { ...sharing, grants };
 }

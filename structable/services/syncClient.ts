@@ -14,7 +14,8 @@ import logger from '../utils/logger';
 import { backendFetch, HAS_BACKEND, REST_BASE } from './apiBase';
 import { readThrough } from './offlineReads';
 import { supabase } from './auth';
-import { overlayColumns, overlayFlags, overlayHiddenColumns, overlayHiddenRows, overlayRemarks, overlayRows } from './queuedOverlay';
+import { overlayColumns, overlayFlags, overlayGrants, overlayHiddenColumns, overlayHiddenRows, overlayRemarks, overlayRows } from './queuedOverlay';
+import { fetchLiveNodeSharing, sharingPath, type NodeSharing } from './sharing';
 
 // ── Proto-aligned event types (mirrors structable.proto ServerEvent) ──────────
 
@@ -349,6 +350,11 @@ export class SyncClient {
   /** One matrix cell (row × instance); queued. Null deletes it. */
   async setMatrixCell(tableId: string, rowId: string, colId: string, instanceId: string, value: unknown): Promise<void> {
     await this.inner.set_matrix_cell(tableId, rowId, colId, instanceId, JSON.stringify(value ?? null));
+  }
+  /** Who has access to a node: the server's answer (or its offline copy) with this device's queued changes on top. */
+  async fetchNodeSharing(tableId: string, rowId: string): Promise<NodeSharing> {
+    const live = await readThrough(sharingPath(tableId, rowId), () => fetchLiveNodeSharing(tableId, rowId));
+    return overlayGrants(live, tableId, rowId, this.getQueueSummary());
   }
   /** Share a node with a principal at a level ('' stops sharing); queued. A table is row `id` of "tables". */
   async setNodeGrant(tableId: string, rowId: string, principal: string, level: string): Promise<void> {

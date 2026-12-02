@@ -2,6 +2,7 @@
 import { CloudOff } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { HAS_BACKEND } from '../services/apiBase';
+import { useOnline } from '../hooks/useOnline';
 
 type PendingChange = { id: string; description: string; timestamp: number };
 
@@ -58,22 +59,10 @@ function formatAge(timestamp: number): string {
 }
 
 export default function SyncIndicator({ pendingUploads, isDownloading, pendingChanges = [] }: Props) {
-  const [isOffline, setIsOffline] = useState(false);
+  const isOffline = !useOnline();
   const [isOpen, setIsOpen] = useState(false);
   const [, forceRender] = useState(0);
   const wrapperRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    setIsOffline(!navigator.onLine);
-    const goOnline  = () => setIsOffline(false);
-    const goOffline = () => setIsOffline(true);
-    window.addEventListener('online',  goOnline);
-    window.addEventListener('offline', goOffline);
-    return () => {
-      window.removeEventListener('online',  goOnline);
-      window.removeEventListener('offline', goOffline);
-    };
-  }, []);
 
   // Refresh relative timestamps every 10s while panel is open
   useEffect(() => {

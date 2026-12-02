@@ -2,11 +2,12 @@
 
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { useNodeSharing } from '../hooks/useNodeSharing';
+import { useOnline } from '../hooks/useOnline';
 import {
   ACCESS_LEVEL_LABELS,
   ACCESS_LEVELS,
   emailPrincipal,
-  fetchNodeSharing,
   isEmail,
   PUBLIC_PRINCIPAL,
   principalLabel,
@@ -33,28 +34,23 @@ type Props = {
 const grantableLevels = (myLevel: NodeSharing['my_level'] | null): AccessLevel[] =>
   ACCESS_LEVELS.filter((level) => myLevel === null || myLevel === 'owner' || rankOf(level) < rankOf('admin'));
 
+/** Touch screens: don't pop the keyboard up over the list before the user asks for it. */
+const prefersTouch = (): boolean => typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches;
+
 /**
  * Share one or several nodes (and everything under them): people by email at a level, and general access
- * for anyone with the link. Changes are queued like every other change (they work offline).
+ * for anyone with the link. Changes are queued like every other change, so sharing works offline; the list
+ * shows them at once. On phones it is a bottom sheet.
  */
 export default function ShareDialog({ api, tableId, rowIds, subject, onClose }: Props) {
   const single = rowIds.length === 1 ? rowIds[0] : null;
-  const [sharing, setSharing] = useState<NodeSharing | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const { sharing, loadError, applyLocally } = useNodeSharing(api, tableId, single);
+  const online = useOnline();
   const [email, setEmail] = useState('');
+  const [emailHint, setEmailHint] = useState(false);
   const [level, setLevel] = useState<AccessLevel>('edit');
-
-  useEffect(() => {
-    if (!single) return;
-    let active = true;
-    fetchNodeSharing(tableId, single)
-      .then((next) => { if (active) setSharing(next); })
-      .catch((error: unknown) => {
-        logger.warn({ error: String(error), tableId, rowId: single }, 'share: could not read who has access');
-        if (active) setLoadError(String(error instanceof Error ? error.message : error));
-      });
-    return () => { active = false; };
-  }, [tableId, single]);
+  /** Removing your own access takes a second tap (you may lose the node). */
+  const [confirmingRemoval, setConfirmingRemoval] = useState<string | null>(null);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
@@ -62,24 +58,38 @@ export default function ShareDialog({ api, tableId, rowIds, subject, onClose }: 
     return () => document.removeEventListener('keydown', onKeyDown);
   }, [onClose]);
 
+  const loading = Boolean(single) && !sharing && !loadError;
   const myLevel = sharing?.my_level ?? null;
-  // Unknown (several nodes, or offline): offer everything; the server refuses what is not allowed.
-  const canManage = myLevel === null || rankOf(myLevel) >= rankOf('admin');
+  // Unknown (several nodes, or no copy offline): offer everything; the server refuses what is not allowed.
+  const canManage = !loading && (myLevel === null || rankOf(myLevel) >= rankOf('admin'));
+  const isMe = (grant: SharedGrant) => sharing?.me.includes(grant.principal) ?? false;
 
   /** Queue the grant for every node and show it at once. */
   const setGrant = (principal: string, nextLevel: AccessLevel | '') => {
+    setConfirmingRemoval(null);
     for (const rowId of rowIds) {
       api.setNodeGrant(tableId, rowId, principal, nextLevel)
         .catch((error: unknown) => logger.error({ error: String(error), tableId, rowId, principal }, 'share: could not queue the change'));
     }
-    if (!single) return;
-    setSharing((prev) => prev && { ...prev, grants: withDirectGrant(prev.grants, tableId, single, principal, nextLevel) });
+    applyLocally(principal, nextLevel);
+  };
+
+  const changeGrant = (grant: SharedGrant, nextLevel: AccessLevel | '') => {
+    if (!nextLevel && isMe(grant) && confirmingRemoval !== grant.principal) {
+      setConfirmingRemoval(grant.principal);
+      return;
+    }
+    setGrant(grant.principal, nextLevel);
   };
 
   const addPerson = () => {
-    if (!isEmail(email)) return;
+    if (!isEmail(email)) {
+      setEmailHint(true);
+      return;
+    }
     setGrant(emailPrincipal(email), level);
     setEmail('');
+    setEmailHint(false);
   };
 
   if (typeof document === 'undefined') return null;
@@ -87,50 +97,64 @@ export default function ShareDialog({ api, tableId, rowIds, subject, onClose }: 
   const inherited = sharing?.grants.filter((grant) => grant.inherited) ?? [];
   const people = direct.filter((grant) => grant.principal !== PUBLIC_PRINCIPAL);
   const publicGrant = direct.find((grant) => grant.principal === PUBLIC_PRINCIPAL);
-  const isMe = (grant: SharedGrant) => sharing?.me.includes(grant.principal) ?? false;
   const levels = grantableLevels(myLevel);
 
   return createPortal(
-    <div className="dialog-backdrop" onMouseDown={onClose}>
+    <div className="dialog-backdrop share-backdrop" onMouseDown={onClose}>
       <div className="dialog share-dialog" role="dialog" aria-modal="true" aria-label={`Share ${subject}`} onMouseDown={(e) => e.stopPropagation()}>
         <h2 className="dialog-title">Share {subject}</h2>
         <p className="dialog-context">
           {tableId === TABLES_REGISTRY ? 'Everyone you add sees the whole table.' : 'Everyone you add also sees everything under it, including what is added later.'}
         </p>
-        {!canManage && <p className="dialog-context">You can see who has access; changing it needs “Can edit and share”.</p>}
-        {loadError && <p className="dialog-error">Who has access can’t be shown right now ({loadError}). You can still share; it is sent when the server is reachable.</p>}
+        {!online && <p className="share-notice">Offline: changes are kept on this device and shared when you are back online.</p>}
+        {online && loadError && <p className="share-notice">Who has access can’t be shown right now. You can still share; it is sent when the server answers.</p>}
+        {sharing && !canManage && <p className="share-notice">You can see who has access; changing it needs “Can edit and share”.</p>}
 
         <form className="share-add" onSubmit={(e) => { e.preventDefault(); addPerson(); }}>
           <input
             type="email"
-            autoFocus
+            inputMode="email"
+            autoComplete="email"
+            enterKeyHint="send"
+            autoFocus={!prefersTouch()}
             placeholder="Add people by email"
             value={email}
             disabled={!canManage}
-            onChange={(e) => setEmail(e.target.value)}
+            onChange={(e) => { setEmail(e.target.value); setEmailHint(false); }}
             aria-label="Email of the person to share with"
+            aria-invalid={emailHint}
+            aria-describedby={emailHint ? 'share-email-hint' : undefined}
           />
           <LevelSelect value={level} levels={levels} disabled={!canManage} onChange={(next) => next && setLevel(next)} />
-          <button type="submit" className="dialog-btn-primary" disabled={!canManage || !isEmail(email)}>Share</button>
+          <button type="submit" className="dialog-btn-primary" disabled={!canManage || !email.trim()}>Share</button>
         </form>
+        {emailHint && <p id="share-email-hint" className="share-hint">That doesn’t look like an email address.</p>}
 
-        {single && !sharing && !loadError && <p className="dialog-context">Loading who has access…</p>}
-        {people.length > 0 && (
-          <ul className="share-list" aria-label="People with access">
-            {people.map((grant) => (
-              <li key={grant.principal} className="share-item">
-                <span className="share-who">{principalLabel(grant.principal, grant.email)}{isMe(grant) && <span className="share-meta"> (you)</span>}</span>
-                <LevelSelect
-                  value={grant.level}
-                  levels={levels.includes(grant.level) ? levels : [...levels, grant.level]}
-                  disabled={!canManage || (grant.level === 'owner' && myLevel !== 'owner')}
-                  removable
-                  onChange={(next) => setGrant(grant.principal, next)}
-                />
-              </li>
-            ))}
-          </ul>
-        )}
+        <div className="share-people" aria-busy={loading}>
+          {loading && <p className="share-meta">Loading who has access…</p>}
+          {people.length > 0 && (
+            <ul className="share-list" aria-label="People with access">
+              {people.map((grant) => (
+                <li key={grant.principal} className="share-item">
+                  <span className="share-who">
+                    {principalLabel(grant.principal, grant.email)}
+                    {isMe(grant) && <span className="share-meta"> (you)</span>}
+                    {confirmingRemoval === grant.principal && (
+                      <span className="share-hint"> Choose “Remove access” again to lose your access.</span>
+                    )}
+                  </span>
+                  <LevelSelect
+                    value={confirmingRemoval === grant.principal ? '' : grant.level}
+                    levels={levels.includes(grant.level) ? levels : [...levels, grant.level]}
+                    disabled={!canManage || (grant.level === 'owner' && myLevel !== 'owner')}
+                    removable
+                    onChange={(next) => changeGrant(grant, next)}
+                  />
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
 
         <div className="share-general">
           <span className="share-who">Anyone with the link, signed in or not</span>
@@ -139,7 +163,7 @@ export default function ShareDialog({ api, tableId, rowIds, subject, onClose }: 
             levels={levels.filter((candidate) => rankOf(candidate) <= rankOf('edit'))}
             disabled={!canManage}
             removable
-            noneLabel="No access"
+            noneLabel={loading ? '…' : 'No access'}
             onChange={(next) => setGrant(PUBLIC_PRINCIPAL, next)}
           />
         </div>
@@ -176,7 +200,7 @@ function LevelSelect({ value, levels, disabled, removable, noneLabel = 'Remove a
   onChange: (level: AccessLevel | '') => void;
 }) {
   return (
-    <select className="share-level" value={value} disabled={disabled} onChange={(e) => onChange(e.target.value as AccessLevel | '')}>
+    <select className="share-level" value={value} disabled={disabled} aria-label="Access" onChange={(e) => onChange(e.target.value as AccessLevel | '')}>
       {removable && <option value="">{noneLabel}</option>}
       {levels.map((level) => <option key={level} value={level}>{ACCESS_LEVEL_LABELS[level]}</option>)}
     </select>
@@ -187,20 +211,4 @@ function LevelSelect({ value, levels, disabled, removable, noneLabel = 'Remove a
 function viaLabel(tableId: string, grant: SharedGrant): string {
   if (tableId === TABLES_REGISTRY) return 'a table above';
   return grant.table_id === TABLES_REGISTRY ? 'the table' : 'a node above';
-}
-
-/** `grants` with this node's grant for `principal` set to `level` ('' removes it). */
-function withDirectGrant(grants: SharedGrant[], tableId: string, rowId: string, principal: string, level: AccessLevel | ''): SharedGrant[] {
-  const others = grants.filter((grant) => grant.inherited || grant.principal !== principal);
-  if (!level) return others;
-  const previous = grants.find((grant) => !grant.inherited && grant.principal === principal);
-  return [...others, {
-    table_id: tableId,
-    row_id: rowId,
-    principal,
-    level,
-    inherited: false,
-    email: previous?.email ?? null,
-    when_created: previous?.when_created ?? new Date().toISOString(),
-  }];
 }
