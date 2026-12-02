@@ -1,5 +1,5 @@
 import type { SyncClient } from './syncClient';
-import type { DataRow } from '../types/table';
+import type { DataRow, PagedResponse } from '../types/table';
 
 /** Relation field holding a row's ordered child ids (same for data rows and the tables registry). */
 export const PARENT_CHILD_FIELD = 'parent_child';
@@ -13,12 +13,35 @@ export const childIdsOf = (row: DataRow | undefined): string[] => {
   return Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string') : [];
 };
 
+const allRowsPage = (page: number) =>
+  new URLSearchParams({ page: String(page), per_page: String(PAGE_SIZE), sort: 'when_created:asc' });
+
 /** Every row of the table (all pages): moves must see parents that aren't on the loaded page. */
 export async function fetchAllRows(api: SyncClient, tableId: string): Promise<DataRow[]> {
+  return (await collectAllRows((params) => api.fetchDataRows(tableId, params)))!;
+}
+
+/** Every row from this device's copies (RAM, else IndexedDB); undefined when a page has no copy. */
+export function cachedAllRows(api: SyncClient, tableId: string): Promise<DataRow[] | undefined> {
+  return collectAllRows((params) => api.cachedDataRows(tableId, params));
+}
+
+/** Every row from this tab's RAM copies, synchronously; undefined when a page has no copy. */
+export function peekAllRows(api: SyncClient, tableId: string): DataRow[] | undefined {
   const rows: DataRow[] = [];
   for (let page = 1; ; page++) {
-    const params = new URLSearchParams({ page: String(page), per_page: String(PAGE_SIZE), sort: 'when_created:asc' });
-    const payload = await api.fetchDataRows(tableId, params);
+    const payload = api.peekDataRows(tableId, allRowsPage(page));
+    if (!payload) return undefined;
+    rows.push(...payload.data);
+    if (payload.data.length === 0 || rows.length >= payload.total) return rows;
+  }
+}
+
+async function collectAllRows(readPage: (params: URLSearchParams) => Promise<PagedResponse | undefined>): Promise<DataRow[] | undefined> {
+  const rows: DataRow[] = [];
+  for (let page = 1; ; page++) {
+    const payload = await readPage(allRowsPage(page));
+    if (!payload) return undefined;
     rows.push(...payload.data);
     if (payload.data.length === 0 || rows.length >= payload.total) return rows;
   }

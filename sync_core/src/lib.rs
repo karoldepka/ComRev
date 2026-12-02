@@ -818,7 +818,7 @@ impl SyncClient {
         }
     }
 
-    /// Open IDB, load any persisted ops, flush them, and start reconnect listener.
+    /// Open IDB, load any persisted ops and start sending them (without waiting for that).
     /// Returns a Promise<void>.
     pub fn init(&self) -> js_sys::Promise {
         let inner = Rc::clone(&self.inner);
@@ -894,9 +894,9 @@ impl SyncClient {
                     );
                 }
             }
-            // Flush anything already in the queue
-            let inner2 = Rc::clone(&inner);
-            do_flush(inner2).await;
+            // Send anything already queued in the background: the client is ready as soon as the queue is
+            // restored, so the views can read (and show this device's copies) without waiting for the network.
+            wasm_bindgen_futures::spawn_local(do_flush(Rc::clone(&inner)));
             Ok(JsValue::UNDEFINED)
         })
     }

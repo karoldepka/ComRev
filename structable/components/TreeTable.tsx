@@ -1,10 +1,10 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { nanoid } from 'nanoid';
 import { ChevronDown, ChevronRight } from 'lucide-react';
-import { getSyncClient, isRowDeletedError, SyncClient, type QueuedChange } from '../services/syncClient';
+import { getSyncClient, isRowDeletedError, peekSyncClient, SyncClient, type QueuedChange, type TableExtras } from '../services/syncClient';
 import { describeQueuedChange, type ChangeNames } from '../services/pendingChanges';
 import { MANUAL_ORDER_SORT, planChildPlace, POSITION_FIELD, sortByPosition, type MoveDelta } from '../services/rowOrder';
 import { useColumnPrefs } from '../hooks/useColumnPrefs';
@@ -28,7 +28,7 @@ import SyncIndicator from './SyncIndicator';
 import { rowVal } from '../utils/rowVal';
 import { useAllRowSearch } from '../hooks/useAllRowSearch';
 import { useRowAnimations } from '../hooks/useRowAnimations';
-import { fetchTablePage } from '../services/pagedRows';
+import { cachedTablePage, fetchTablePage, peekTablePage } from '../services/pagedRows';
 import { CLASSES_TABLE_ID, HARDCODED_CLASS_IDS } from '../services/hardcodedClasses';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import GlobalSearchDialog from './tree-table/GlobalSearchDialog';
@@ -41,7 +41,7 @@ import { instancesFor } from './tree-table/classInstances';
 import { expandMatrixColumns, isMatrixTypes, withMatrixValue, type MatrixCell } from './tree-table/matrix';
 import { isTriangularTypes, parseTriangular, triangularEditText } from './tree-table/triangular';
 import TriangularCell from './TriangularCell';
-import { applyChildEdits, applyMove, childEditsForItem, descendantIds, fetchAllRows, planMove, subtreeView, treePickerItems as treePickerItemsFor } from '../services/rowTree';
+import { applyChildEdits, applyMove, cachedAllRows, childEditsForItem, descendantIds, fetchAllRows, peekAllRows, planMove, subtreeView, treePickerItems as treePickerItemsFor } from '../services/rowTree';
 import { colFilterParam } from '../utils/columnFilters';
 import logger from '../utils/logger';
 
@@ -139,7 +139,8 @@ type Props = {
 };
 
 export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, onOpenClass, searchOpenRequest = 0 }: Props) {
-  const [api, setApi] = useState<SyncClient | null>(null);
+  // Ready at once when this tab has shown a table before (browser Back): the view paints from RAM copies.
+  const [api, setApi] = useState<SyncClient | null>(() => peekSyncClient());
   const [syncPending, setSyncPending] = useState(0);
   const [cellPending, setCellPending] = useState(0);
   const [filePending, setFilePending] = useState(0);
@@ -194,7 +195,10 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, onOpe
     setIsGlobalSearchOpen(true);
   }, [searchOpenRequest]);
 
-  useEffect(() => {
+  const shownTableRef = useRef(tableId);
+  useLayoutEffect(() => {
+    if (shownTableRef.current === tableId) return;
+    shownTableRef.current = tableId;
     setRows([]);
     setCustomColumns([]);
     setRowClasses([]);
@@ -351,6 +355,10 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, onOpe
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
+  /** The rows on screen are this device's copy, being refreshed (no "Loading…" over them). */
+  const [showingCopy, setShowingCopy] = useState(false);
+  const loadingRef = useRef(loading);
+  loadingRef.current = loading;
   const [bootstrapping, setBootstrapping] = useState(true);
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [retryKey, setRetryKey] = useState(0);
@@ -479,34 +487,42 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, onOpe
   useEffect(() => { localStore.setShowRowNumbers(tableId, showRowNumbers); }, [tableId, showRowNumbers]);
 
   // ── Bootstrap: load flags, hidden columns, hidden rows, remarks ───────────
+  const showTableExtras = ({ flags, hiddenColumns: hiddenColsData, hiddenRows, remarks }: TableExtras) => {
+    const flagMap: Record<string, string> = {};
+    flags.forEach((f) => { flagMap[f.key] = f.color; });
+    setHiddenColumns(hiddenColsData.map((c) => c.column_id));
+    setCellFlags(flagMap);
+    setHiddenRowIds(new Set(hiddenRows.map((r) => r.row_id)));
+    // Build cellRemarks: each remark appears in every target cell's list
+    const remarkMap: Record<string, ApiRemark[]> = {};
+    for (const r of remarks) {
+      for (const t of r.targets) {
+        const key = `${t.row_id}:${t.column_id}`;
+        if (!remarkMap[key]) remarkMap[key] = [];
+        remarkMap[key].push(r);
+      }
+    }
+    setCellRemarks(remarkMap);
+  };
+
+  // A view opened again: this tab's copies before the first paint (hidden columns must not flash in).
+  useLayoutEffect(() => {
+    const extras = api?.peekTableExtras();
+    if (extras) showTableExtras(extras);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [api]);
+
   useEffect(() => {
     if (!api) return;
     const doBootstrap = async () => {
       try {
-        const [flagsData, hiddenColsData, hiddenRowsData, remarksData] = await Promise.all([
+        const [flags, hiddenColumns, hiddenRows, remarks] = await Promise.all([
           api.fetchFlags(),
           api.fetchHiddenColumns(),
           api.fetchHiddenRows(),
           api.fetchRemarks(),
         ]);
-
-        const flagMap: Record<string, string> = {};
-        flagsData.forEach((f) => { flagMap[f.key] = f.color; });
-
-        setHiddenColumns(hiddenColsData.map((c) => c.column_id));
-        setCellFlags(flagMap);
-        setHiddenRowIds(new Set(hiddenRowsData.map((r) => r.row_id)));
-
-        // Build cellRemarks: each remark appears in every target cell's list
-        const remarkMap: Record<string, ApiRemark[]> = {};
-        for (const r of remarksData) {
-          for (const t of r.targets) {
-            const key = `${t.row_id}:${t.column_id}`;
-            if (!remarkMap[key]) remarkMap[key] = [];
-            remarkMap[key].push(r);
-          }
-        }
-        setCellRemarks(remarkMap);
+        showTableExtras({ flags, hiddenColumns, hiddenRows, remarks });
         setBootstrapping(false);
       } catch (err) {
         toast.error(`Failed to load remarks: ${errMsg(err)}`, { id: 'bootstrap-error' });
@@ -523,22 +539,60 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, onOpe
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api, bootstrapRetryKey]);
 
+  type ViewRows = { rows: DataRow[]; total: number; zoomPath: DataRow[] };
+  /** Zoomed view: the node's whole subtree plus its ancestors (null when the node is gone). */
+  const zoomedView = (allRows: DataRow[], nodeId: string): ViewRows | null => {
+    const view = subtreeView(allRows, nodeId);
+    return view && { rows: view.rows, total: view.rows.length - view.path.length, zoomPath: view.path };
+  };
+  const pagedView = (payload: PagedResponse): ViewRows => ({ rows: payload.data, total: payload.total, zoomPath: [] });
+  const showViewRows = (view: ViewRows) => {
+    setRows(view.rows);
+    setTotal(view.total);
+    setZoomPath(view.zoomPath);
+  };
+  /** Sort and filters of the paged view, as query params. */
+  const pageQuery = (columns: ApiCustomColumn[]) => {
+    const params = new URLSearchParams({ sort: sortParam(sort, columns) });
+    Object.entries(filters).forEach(([k, v]) => params.set(k, v));
+    return params;
+  };
+  /** This view from this tab's RAM copies, synchronously (undefined when it was not shown before). */
+  const peekViewRows = (client: SyncClient): ViewRows | undefined => {
+    if (zoomRowId) {
+      const allRows = peekAllRows(client, tableId);
+      return (allRows && zoomedView(allRows, zoomRowId)) ?? undefined;
+    }
+    const columns = client.peekCustomColumns(tableId) ?? customColumnsRef.current;
+    const payload = peekTablePage((params) => client.peekDataRows(tableId, params), pageQuery(columns), page, perPage);
+    return payload && pagedView(payload);
+  };
+  /** This view from this device's copies (RAM, else IndexedDB) — for a fresh page load. */
+  const cachedViewRows = async (client: SyncClient): Promise<ViewRows | undefined> => {
+    if (zoomRowId) {
+      const allRows = await cachedAllRows(client, tableId);
+      return (allRows && zoomedView(allRows, zoomRowId)) ?? undefined;
+    }
+    const payload = await cachedTablePage((params) => client.cachedDataRows(tableId, params), pageQuery(customColumnsRef.current), page, perPage);
+    return payload && pagedView(payload);
+  };
+
   /** Zoomed view: the node's whole subtree (every page) plus its ancestors, independent of paging and filters. */
-  const loadZoomedSubtree = (nodeId: string, signal: AbortSignal) => {
+  const loadZoomedSubtree = (nodeId: string, signal: AbortSignal, elapsedMs: () => number) => {
     if (!api) return;
     fetchAllRows(api, tableId)
       .then((allRows) => {
         if (signal.aborted) return;
-        const view = subtreeView(allRows, nodeId);
+        const view = zoomedView(allRows, nodeId);
+        logger.info({ tableId, rows: allRows.length, ms: elapsedMs() }, 'view: zoomed rows from the server');
         if (!view) {
           toast.error('That node no longer exists; showing the whole table.');
           zoomTo(null, { replace: true });
           return;
         }
-        setRows(view.rows);
-        setZoomPath(view.path);
-        setTotal(view.rows.length - view.path.length);
+        showViewRows(view);
         setLoading(false);
+        setShowingCopy(false);
         setFetchError(null);
       })
       .catch((err: unknown) => {
@@ -555,7 +609,8 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, onOpe
   };
 
   // ── Fetch data rows (with abort to prevent race conditions) ───────────────
-  useEffect(() => {
+  // A layout effect: a view shown before in this tab (browser Back) paints from its RAM copy, never empty.
+  useLayoutEffect(() => {
     if (!api) return;
     fetchAbortRef.current?.abort();
     if (fetchRetryTimerRef.current !== null) { clearTimeout(fetchRetryTimerRef.current); fetchRetryTimerRef.current = null; }
@@ -564,20 +619,38 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, onOpe
 
     setLoading(true);
     setFetchError(null);
+    const started = performance.now();
+    const elapsedMs = () => Math.round(performance.now() - started);
+    const copy = peekViewRows(api);
+    if (copy) showViewRows(copy);
+    setShowingCopy(Boolean(copy));
+    if (copy) logger.info({ tableId, rows: copy.rows.length }, 'view: shown from this tab’s copy (RAM)');
+    if (!copy) {
+      // Fresh page load: the copy on this device (IndexedDB) while the server answers.
+      cachedViewRows(api)
+        .then((cached) => {
+          if (!cached || aborter.signal.aborted || fetchAbortRef.current !== aborter || !loadingRef.current) return;
+          showViewRows(cached);
+          setShowingCopy(true);
+          logger.info({ tableId, rows: cached.rows.length, ms: elapsedMs() }, 'view: shown from this device’s copy (IndexedDB)');
+        })
+        .catch((error: unknown) => logger.warn({ error: String(error), tableId }, 'could not read the offline copy of the view'));
+    }
     if (zoomRowId) {
       // Breadcrumb and already-loaded children show at once; the full subtree (every page) replaces them.
-      setZoomPath(subtreeView(rows, zoomRowId)?.path ?? []);
-      loadZoomedSubtree(zoomRowId, aborter.signal);
+      if (!copy) setZoomPath(subtreeView(rows, zoomRowId)?.path ?? []);
+      loadZoomedSubtree(zoomRowId, aborter.signal, elapsedMs);
       return () => aborter.abort();
     }
-    setZoomPath([]);
-    const params = new URLSearchParams({ sort: sortParam(sort, customColumnsRef.current) });
-    Object.entries(filters).forEach(([k, v]) => params.set(k, v));
-    fetchTablePage((chunkParams) => api.fetchDataRows(tableId, chunkParams, aborter.signal), params, page, perPage)
+    if (!copy) setZoomPath([]);
+    fetchTablePage((chunkParams) => api.fetchDataRows(tableId, chunkParams, aborter.signal), pageQuery(customColumnsRef.current), page, perPage)
       .then((payload: PagedResponse) => {
-        setRows(payload.data);
-        setTotal(payload.total);
-        if (!aborter.signal.aborted) { setLoading(false); setFetchError(null); }
+        if (aborter.signal.aborted) return;
+        logger.info({ tableId, rows: payload.data.length, ms: elapsedMs() }, 'view: rows from the server');
+        showViewRows(pagedView(payload));
+        setLoading(false);
+        setShowingCopy(false);
+        setFetchError(null);
         if (payload.errors?.length) {
           toast.error(
             `Data discrepancy detected:\n${payload.errors.join('\n')}`,
@@ -606,6 +679,15 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, onOpe
   }, [page, perPage, sort, filters, api, tableId, retryKey, zoomRowId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Fetch row classes ──────────────────────────────────────────────────────
+  const classRowsQuery = () => new URLSearchParams({ page: '1', per_page: '500' });
+  useLayoutEffect(() => {
+    if (!api || tableId === 'tables') return;
+    const classes = api.peekRowClasses('classes');
+    if (classes) setRowClasses(classes);
+    const classRows = api.peekDataRows('classes', classRowsQuery());
+    if (classRows) setClassDataRows(classRows.data);
+  }, [api, tableId]);
+
   useEffect(() => {
     if (!api || tableId === 'tables') return;
     let active = true;
@@ -620,7 +702,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, onOpe
         }, 1_000);
       });
     // Fetch full data rows for tree structure (parent-child) used by the class picker.
-    api.fetchDataRows('classes', new URLSearchParams({ page: '1', per_page: '500' }))
+    api.fetchDataRows('classes', classRowsQuery())
       .then((resp) => { if (active) setClassDataRows(resp.data); })
       .catch(() => { /* non-critical — picker falls back to flat list */ });
     return () => {
@@ -633,6 +715,11 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, onOpe
   }, [api, tableId, rowClassesRetryKey]);
 
   // ── Fetch custom columns ───────────────────────────────────────────────────
+  useLayoutEffect(() => {
+    const copy = api?.peekCustomColumns(tableId);
+    if (copy) setCustomColumns(copy);
+  }, [api, tableId]);
+
   useEffect(() => {
     if (!api) return;
     let active = true;
@@ -2573,7 +2660,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, onOpe
         onDragCancel={rowDrag.onDragCancel}
       >
       <div className="tree-table-container" style={cellMaxHeightStyle(maxCellLines)}>
-        {loading && (
+        {loading && !showingCopy && (
           <div className="table-loading-overlay">
             <span>Loading…</span>
           </div>

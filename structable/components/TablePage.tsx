@@ -8,14 +8,15 @@ import TableToolbar from './TableToolbar';
 import AddTableDialog, { type AddTablePayload } from './AddTableDialog';
 import TreeTable from './TreeTable';
 import ChatPanel from './ChatPanel';
-import { getSyncClient } from '../services/syncClient';
+import { getSyncClient, peekSyncClient } from '../services/syncClient';
 import type { ApiTable } from '../types/table';
 
 type Props = { tableId: string };
 
 export default function TablePage({ tableId }: Props) {
   const router = useRouter();
-  const [tables, setTables] = useState<ApiTable[]>([]);
+  // Opened again (browser Back): this tab's copy at once, refreshed below.
+  const [tables, setTables] = useState<ApiTable[]>(() => peekSyncClient()?.peekTables() ?? []);
   const [showAddTable, setShowAddTable] = useState(false);
   const [searchOpenRequest, setSearchOpenRequest] = useState(0);
   const [chatOpen, setChatOpen] = useState(false);

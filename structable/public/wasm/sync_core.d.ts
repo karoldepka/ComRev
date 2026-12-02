@@ -73,7 +73,7 @@ export class SyncClient {
      */
     get_queue_summary(): string;
     /**
-     * Open IDB, load any persisted ops, flush them, and start reconnect listener.
+     * Open IDB, load any persisted ops and start sending them (without waiting for that).
      * Returns a Promise<void>.
      */
     init(): Promise<any>;

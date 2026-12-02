@@ -13,6 +13,10 @@ import { HAS_BACKEND } from './apiBase';
  * read, or any read when no backend is configured, is answered from the fresher
  * of that cache and the bundled snapshot. Writes are unaffected: they queue
  * locally as always.
+ *
+ * The latest answer per path is also kept in RAM, so a view opened again (browser Back, switching tables)
+ * paints at once from `peekRead` while the live read refreshes it; `cachedRead` adds IndexedDB for a fresh
+ * page load.
  */
 
 type TableSnapshot = {
@@ -36,6 +40,33 @@ const CACHE_READ_TIMEOUT_MS = 2_000;
 const PAGING_PARAMS = new Set(['page', 'per_page', 'sort']);
 
 let cacheDbPromise: Promise<IDBPDatabase> | null = null;
+
+/** A copy of a read and when the read was asked for (ms): changes sent after that may be missing from it. */
+export type ReadCopy<T> = { value: T; readAt: number };
+
+/** Most recent answers kept in RAM (oldest dropped first). */
+const MEMORY_LIMIT = 300;
+const memory = new Map<string, ReadCopy<unknown>>();
+
+function remember(path: string, copy: ReadCopy<unknown>): void {
+  memory.delete(path);
+  memory.set(path, copy);
+  if (memory.size > MEMORY_LIMIT) memory.delete(memory.keys().next().value as string);
+}
+
+/** This tab's latest answer for `path`, synchronously (undefined when it has none). */
+export function peekRead<T>(path: string): ReadCopy<T> | undefined {
+  return memory.get(path) as ReadCopy<T> | undefined;
+}
+
+/** This device's latest copy of `path` without asking the backend: RAM, else IndexedDB or the bundled snapshot. */
+export async function cachedRead<T>(path: string): Promise<ReadCopy<T> | undefined> {
+  const inMemory = peekRead<T>(path);
+  if (inMemory) return inMemory;
+  const offline = await offlineCopy<T>(path);
+  if (offline && !memory.has(path)) remember(path, offline);
+  return offline;
+}
 
 function openCache(): Promise<IDBPDatabase> {
   cacheDbPromise ??= openDB(CACHE_DB_NAME, 1, {
@@ -70,8 +101,9 @@ export async function readThrough<T>(path: string, live: () => Promise<T>): Prom
     return offline;
   }
   try {
+    const readAt = Date.now();
     const value = await live();
-    saveRead(path, value);
+    saveRead(path, value, readAt);
     return value;
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') throw error;
@@ -82,18 +114,26 @@ export async function readThrough<T>(path: string, live: () => Promise<T>): Prom
   }
 }
 
-function saveRead(path: string, value: unknown): void {
-  const record: CachedRead = { path, value, fetchedAt: new Date().toISOString() };
+function saveRead(path: string, value: unknown, readAt: number): void {
+  remember(path, { value, readAt });
+  const record: CachedRead = { path, value, fetchedAt: new Date(readAt).toISOString() };
   openCache()
     .then((db) => db.put(CACHE_STORE, record))
     .catch((error) => logger.warn({ path, error: String(error) }, 'could not cache backend read'));
 }
 
 async function offlineRead<T>(path: string): Promise<T | undefined> {
+  return (await offlineCopy<T>(path))?.value;
+}
+
+/** The fresher of the IndexedDB copy and the bundled snapshot. */
+async function offlineCopy<T>(path: string): Promise<ReadCopy<T> | undefined> {
   const cached = await readCache(path);
   const fromSnapshot = snapshotRead(SNAPSHOT, path);
-  if (cached && (fromSnapshot === undefined || cached.fetchedAt > SNAPSHOT.exportedAt)) return cached.value as T;
-  return fromSnapshot as T | undefined;
+  if (cached && (fromSnapshot === undefined || cached.fetchedAt > SNAPSHOT.exportedAt)) {
+    return { value: cached.value as T, readAt: Date.parse(cached.fetchedAt) };
+  }
+  return fromSnapshot === undefined ? undefined : { value: fromSnapshot as T, readAt: Date.parse(SNAPSHOT.exportedAt) };
 }
 
 /** Answers a REST read path from the snapshot; undefined for paths it does not cover. */

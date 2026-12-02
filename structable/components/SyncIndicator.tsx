@@ -26,7 +26,8 @@ function deriveState(offline: boolean, uploads: boolean, downloading: boolean): 
 const LABELS: Record<SyncState, string> = {
   synced:      'All changes synced',
   uploading:   'Syncing…',
-  downloading: 'Loading…',
+  // What is on screen stays usable meanwhile (this device's copy), so not "Loading…".
+  downloading: 'Updating…',
   offline:     'Offline',
   local:       'Offline copy · no server',
 };

@@ -11,6 +11,30 @@ function backendPageSize(perPage: number): number {
   return 1;
 }
 
+/** The backend pages (as query params) that make up table page `page`; `params` carries sort/filters. */
+function backendPagesOf(params: URLSearchParams, page: number, perPage: number): URLSearchParams[] {
+  const size = backendPageSize(perPage);
+  const chunkCount = perPage / size;
+  const firstBackendPage = (page - 1) * chunkCount + 1;
+  return Array.from({ length: chunkCount }, (_, index) => {
+    const chunkParams = new URLSearchParams(params);
+    chunkParams.set('page', String(firstBackendPage + index));
+    chunkParams.set('per_page', String(size));
+    return chunkParams;
+  });
+}
+
+function joinPages(responses: PagedResponse[], page: number, perPage: number): PagedResponse {
+  const errors = responses.flatMap((response) => response.errors ?? []);
+  return {
+    data: responses.flatMap((response) => response.data),
+    total: responses[0]?.total ?? 0,
+    page,
+    per_page: perPage,
+    ...(errors.length > 0 ? { errors } : {}),
+  };
+}
+
 /**
  * One table page of `perPage` rows, fetched as parallel backend pages when perPage exceeds
  * the backend's per_page limit. `params` carries sort/filters; page and per_page are set here.
@@ -21,21 +45,27 @@ export async function fetchTablePage(
   page: number,
   perPage: number,
 ): Promise<PagedResponse> {
-  const size = backendPageSize(perPage);
-  const chunkCount = perPage / size;
-  const firstBackendPage = (page - 1) * chunkCount + 1;
-  const responses = await Promise.all(Array.from({ length: chunkCount }, (_, index) => {
-    const chunkParams = new URLSearchParams(params);
-    chunkParams.set('page', String(firstBackendPage + index));
-    chunkParams.set('per_page', String(size));
-    return fetchPage(chunkParams);
-  }));
-  const errors = responses.flatMap((response) => response.errors ?? []);
-  return {
-    data: responses.flatMap((response) => response.data),
-    total: responses[0]?.total ?? 0,
-    page,
-    per_page: perPage,
-    ...(errors.length > 0 ? { errors } : {}),
-  };
+  return joinPages(await Promise.all(backendPagesOf(params, page, perPage).map(fetchPage)), page, perPage);
+}
+
+/** The same table page from copies only (`readPage` answers undefined for a page it has no copy of). */
+export async function cachedTablePage(
+  readPage: (params: URLSearchParams) => Promise<PagedResponse | undefined>,
+  params: URLSearchParams,
+  page: number,
+  perPage: number,
+): Promise<PagedResponse | undefined> {
+  const responses = await Promise.all(backendPagesOf(params, page, perPage).map(readPage));
+  return responses.every((response) => response !== undefined) ? joinPages(responses as PagedResponse[], page, perPage) : undefined;
+}
+
+/** The same table page, synchronously from RAM copies; undefined unless every backend page is there. */
+export function peekTablePage(
+  peekPage: (params: URLSearchParams) => PagedResponse | undefined,
+  params: URLSearchParams,
+  page: number,
+  perPage: number,
+): PagedResponse | undefined {
+  const responses = backendPagesOf(params, page, perPage).map(peekPage);
+  return responses.every((response) => response !== undefined) ? joinPages(responses as PagedResponse[], page, perPage) : undefined;
 }

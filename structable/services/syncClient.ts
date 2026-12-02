@@ -12,10 +12,11 @@ import { BehaviorSubject, NEVER, Observable, Subject } from 'rxjs';
 import { share, takeUntil } from 'rxjs/operators';
 import logger from '../utils/logger';
 import { backendFetch, HAS_BACKEND, REST_BASE } from './apiBase';
-import { readThrough } from './offlineReads';
+import { cachedRead, peekRead, readThrough, type ReadCopy } from './offlineReads';
 import { supabase } from './auth';
 import { overlayColumns, overlayFlags, overlayGrants, overlayHiddenColumns, overlayHiddenRows, overlayRemarks, overlayRows } from './queuedOverlay';
 import { fetchLiveNodeSharing, sharingPath, type NodeSharing } from './sharing';
+import type { ApiCustomColumn, ApiFlag, ApiHiddenColumn, ApiHiddenRow, ApiRemark, PagedResponse } from '../types/table';
 
 // ── Proto-aligned event types (mirrors structable.proto ServerEvent) ──────────
 
@@ -144,6 +145,21 @@ const WASM_ASSET_VERSION = String(Date.now());
 
 let _wasm: WasmModule | null = null;
 let _initPromise: Promise<SyncClient> | null = null;
+/** The client once created, for synchronous use (first paint of a view opened again). */
+let _client: SyncClient | null = null;
+
+const rowClassesPath = (tableId: string) => `/tables/${encodeURIComponent(tableId)}/row-classes`;
+
+/** How long, and how many, sent changes are remembered for laying over older copies. */
+const SENT_MEMORY_MS = 30 * 60_000;
+const SENT_MEMORY_LIMIT = 2_000;
+
+/** A backend read: its REST path (key of the offline copies), the live call, and how queued changes show on it. */
+type ReadOverlay<T> = (value: T, queue: QueuedChange[]) => T;
+type ReadSpec<T> = { path: string; live: () => Promise<T>; overlay: ReadOverlay<T> };
+
+/** Table-wide extras every table view needs besides rows and columns. */
+export type TableExtras = { flags: ApiFlag[]; hiddenColumns: ApiHiddenColumn[]; hiddenRows: ApiHiddenRow[]; remarks: ApiRemark[] };
 
 async function loadWasm(): Promise<WasmModule> {
   if (_wasm) return _wasm;
@@ -169,6 +185,12 @@ export class SyncClient {
 
   private inner:   WasmSyncClient;
   private destroy$ = new Subject<void>();
+  /** The queue as last seen, to tell which changes have since been sent. */
+  private lastQueue: QueuedChange[] = [];
+  /** Changes sent recently and when: laid over copies read before they were sent (so they never seem undone). */
+  private sent: { change: QueuedChange; sentAt: number }[] = [];
+  /** Changes the server refused: they leave the queue too, but must not show as done. */
+  private refusedIds = new Set<string>();
 
   private constructor(inner: WasmSyncClient, events$: Observable<ServerEvent>, queueLength$: BehaviorSubject<number>) {
     this.inner       = inner;
@@ -183,11 +205,14 @@ export class SyncClient {
 
     inner.set_on_queue_change((count) => {
       logger.debug({ count }, 'sync queue length changed');
+      client?.noteSentChanges();
       queueLength$.next(count);
     });
     let client: SyncClient | null = null;
     inner.set_on_error((msg) => {
       logger.error({ msg }, 'sync_core: change rejected');
+      const refusedId = /^Op (\S+) rejected/.exec(msg)?.[1];
+      if (refusedId) client?.refusedIds.add(refusedId);
       client?.rejections$.next(msg);
     });
 
@@ -214,6 +239,7 @@ export class SyncClient {
       inner.set_auth_token(next?.access_token ?? null);
       if (next) client?.triggerFlush();
     });
+    client.lastQueue = client.getQueueSummary();
     await inner.init();
     logger.info({ queueLength: inner.queue_length() }, 'sync client initialized');
 
@@ -234,6 +260,26 @@ export class SyncClient {
 
   get queueLength(): number {
     return this.inner.queue_length();
+  }
+
+  /** Changes that left the queue since it was last seen were sent, except the refused ones. */
+  private noteSentChanges(): void {
+    const now = Date.now();
+    const queue = this.getQueueSummary();
+    const stillQueued = new Set(queue.map((change) => change.id));
+    for (const change of this.lastQueue) {
+      if (stillQueued.has(change.id)) continue;
+      if (this.refusedIds.delete(change.id)) continue;
+      this.sent.push({ change, sentAt: now });
+    }
+    this.lastQueue = queue;
+    this.sent = this.sent.filter((entry) => now - entry.sentAt < SENT_MEMORY_MS).slice(-SENT_MEMORY_LIMIT);
+  }
+
+  /** Changes a copy read at `readAt` may miss: those sent since, then those still queued. */
+  private changesSince(readAt: number): QueuedChange[] {
+    const sentSince = this.sent.filter((entry) => entry.sentAt >= readAt).map((entry) => entry.change);
+    return [...sentSince, ...this.getQueueSummary()];
   }
 
   getQueueSummary(): QueuedChange[] {
@@ -278,38 +324,82 @@ export class SyncClient {
   // Keyed by the matching REST path, so these share offline copies with tableApi.
 
   // Every read shows this device's queued changes on top (see queuedOverlay.ts): nothing seems lost after a reload.
-  async fetchFlags(): Promise<import('../types/table').ApiFlag[]> {
-    return overlayFlags(await readThrough('/flags', async () => JSON.parse(await this.inner.fetch_flags())), this.getQueueSummary());
+  // `peek…` answers synchronously from this tab's RAM copy (a view opened again paints at once); `cached…` adds
+  // IndexedDB (fresh page load); `fetch…` asks the backend (falling back to the offline copy).
+
+  private withChanges<T>(copy: ReadCopy<T> | undefined, overlay: ReadOverlay<T>): T | undefined {
+    return copy && overlay(copy.value, this.changesSince(copy.readAt));
   }
-  async fetchRemarks(): Promise<import('../types/table').ApiRemark[]> {
-    return overlayRemarks(await readThrough('/remarks', async () => JSON.parse(await this.inner.fetch_remarks())), this.getQueueSummary());
+  private async readLive<T>(read: ReadSpec<T>): Promise<T> {
+    const readAt = Date.now();
+    return read.overlay(await readThrough(read.path, read.live), this.changesSince(readAt));
   }
-  async fetchHiddenRows(): Promise<import('../types/table').ApiHiddenRow[]> {
-    return overlayHiddenRows(await readThrough('/hidden-rows', async () => JSON.parse(await this.inner.fetch_hidden_rows())), this.getQueueSummary());
-  }
-  async fetchHiddenColumns(): Promise<import('../types/table').ApiHiddenColumn[]> {
-    return overlayHiddenColumns(await readThrough('/hidden-columns', async () => JSON.parse(await this.inner.fetch_hidden_columns())), this.getQueueSummary());
-  }
-  async fetchCustomColumns(tableId = 'gh_repos'): Promise<import('../types/table').ApiCustomColumn[]> {
-    const columns = await readThrough(`/tables/${encodeURIComponent(tableId)}/custom-columns`, async () => JSON.parse(await this.inner.fetch_custom_columns(tableId)));
-    return overlayColumns(columns, tableId, this.getQueueSummary());
+  private peekRead<T>(read: ReadSpec<T>): T | undefined {
+    return this.withChanges(peekRead<T>(read.path), read.overlay);
   }
 
-  async fetchDataRows(tableId: string, params: URLSearchParams, _signal?: AbortSignal): Promise<import('../types/table').PagedResponse> {
+  private flagsRead(): ReadSpec<ApiFlag[]> {
+    return { path: '/flags', live: async () => JSON.parse(await this.inner.fetch_flags()), overlay: overlayFlags };
+  }
+  private remarksRead(): ReadSpec<ApiRemark[]> {
+    return { path: '/remarks', live: async () => JSON.parse(await this.inner.fetch_remarks()), overlay: overlayRemarks };
+  }
+  private hiddenRowsRead(): ReadSpec<ApiHiddenRow[]> {
+    return { path: '/hidden-rows', live: async () => JSON.parse(await this.inner.fetch_hidden_rows()), overlay: overlayHiddenRows };
+  }
+  private hiddenColumnsRead(): ReadSpec<ApiHiddenColumn[]> {
+    return { path: '/hidden-columns', live: async () => JSON.parse(await this.inner.fetch_hidden_columns()), overlay: overlayHiddenColumns };
+  }
+  private customColumnsRead(tableId: string): ReadSpec<ApiCustomColumn[]> {
+    return {
+      path: `/tables/${encodeURIComponent(tableId)}/custom-columns`,
+      live: async () => JSON.parse(await this.inner.fetch_custom_columns(tableId)),
+      overlay: (columns, queue) => overlayColumns(columns, tableId, queue),
+    };
+  }
+  private dataRowsRead(tableId: string, params: URLSearchParams): ReadSpec<PagedResponse> {
     const NUM_PARAMS = new Set(['page', 'per_page']);
-    const obj: Record<string, string | number> = {};
-    params.forEach((v, k) => { obj[k] = NUM_PARAMS.has(k) ? Number(v) : v; });
-    const page = await readThrough(
-      `/tables/${encodeURIComponent(tableId)}/data-rows?${params}`,
-      async () => JSON.parse(await this.inner.fetch_data_rows(tableId, JSON.stringify(obj))),
-    );
-    return overlayRows(page, tableId, params, this.getQueueSummary());
+    const query: Record<string, string | number> = {};
+    params.forEach((value, key) => { query[key] = NUM_PARAMS.has(key) ? Number(value) : value; });
+    return {
+      path: `/tables/${encodeURIComponent(tableId)}/data-rows?${params}`,
+      live: async () => JSON.parse(await this.inner.fetch_data_rows(tableId, JSON.stringify(query))),
+      overlay: (page, queue) => overlayRows(page, tableId, params, queue),
+    };
+  }
+
+  async fetchFlags(): Promise<ApiFlag[]> { return this.readLive(this.flagsRead()); }
+  async fetchRemarks(): Promise<ApiRemark[]> { return this.readLive(this.remarksRead()); }
+  async fetchHiddenRows(): Promise<ApiHiddenRow[]> { return this.readLive(this.hiddenRowsRead()); }
+  async fetchHiddenColumns(): Promise<ApiHiddenColumn[]> { return this.readLive(this.hiddenColumnsRead()); }
+  async fetchCustomColumns(tableId = 'gh_repos'): Promise<ApiCustomColumn[]> { return this.readLive(this.customColumnsRead(tableId)); }
+  async fetchDataRows(tableId: string, params: URLSearchParams, _signal?: AbortSignal): Promise<PagedResponse> {
+    return this.readLive(this.dataRowsRead(tableId, params));
+  }
+
+  /** Flags, hidden columns/rows and remarks from RAM, when this tab has read all of them before. */
+  peekTableExtras(): TableExtras | undefined {
+    const flags = this.peekRead(this.flagsRead());
+    const hiddenColumns = this.peekRead(this.hiddenColumnsRead());
+    const hiddenRows = this.peekRead(this.hiddenRowsRead());
+    const remarks = this.peekRead(this.remarksRead());
+    if (!flags || !hiddenColumns || !hiddenRows || !remarks) return undefined;
+    return { flags, hiddenColumns, hiddenRows, remarks };
+  }
+  peekCustomColumns(tableId: string): ApiCustomColumn[] | undefined { return this.peekRead(this.customColumnsRead(tableId)); }
+  peekDataRows(tableId: string, params: URLSearchParams): PagedResponse | undefined { return this.peekRead(this.dataRowsRead(tableId, params)); }
+  async cachedDataRows(tableId: string, params: URLSearchParams): Promise<PagedResponse | undefined> {
+    const read = this.dataRowsRead(tableId, params);
+    return this.withChanges(await cachedRead<PagedResponse>(read.path), read.overlay);
   }
 
   // ── Table CRUD ────────────────────────────────────────────────────────────────
 
   async fetchTables(): Promise<import('../types/table').ApiTable[]> {
     return readThrough('/tables', async () => JSON.parse(await this.inner.fetch_tables()));
+  }
+  peekTables(): import('../types/table').ApiTable[] | undefined {
+    return peekRead<import('../types/table').ApiTable[]>('/tables')?.value;
   }
   async createTable(payload: { id: string; title: string; tagline?: string | null; description?: string | null }): Promise<void> {
     await this.inner.create_table(JSON.stringify(payload));
@@ -383,8 +473,12 @@ export class SyncClient {
     return REST_BASE;
   }
 
+  peekRowClasses(tableId: string): import('../types/table').RowClass[] | undefined {
+    return peekRead<import('../types/table').RowClass[]>(rowClassesPath(tableId))?.value;
+  }
+
   async fetchRowClasses(tableId: string): Promise<import('../types/table').RowClass[]> {
-    const path = `/tables/${encodeURIComponent(tableId)}/row-classes`;
+    const path = rowClassesPath(tableId);
     return readThrough(path, async () => {
       const res = await backendFetch(`${this.restBase}${path}`);
       if (!res.ok) throw new Error(`fetchRowClasses: HTTP ${res.status}`);
@@ -422,7 +516,7 @@ export class SyncClient {
 export function getSyncClient(): Promise<SyncClient> {
   if (!_initPromise) {
     logger.debug('creating sync client singleton');
-    _initPromise = SyncClient.create().catch((err) => {
+    _initPromise = SyncClient.create().then((client) => { _client = client; return client; }, (err) => {
       // Reset so a retry is possible after a transient failure
       _initPromise = null;
       logger.error({ err }, 'sync client initialization failed');
@@ -430,6 +524,11 @@ export function getSyncClient(): Promise<SyncClient> {
     });
   }
   return _initPromise;
+}
+
+/** The sync client if it is ready (it is after the first view of this tab), else null. */
+export function peekSyncClient(): SyncClient | null {
+  return _client;
 }
 
 // ── React hook ────────────────────────────────────────────────────────────────
