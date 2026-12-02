@@ -9,6 +9,8 @@ import { describeQueuedChange, type ChangeNames } from '../services/pendingChang
 import { MANUAL_ORDER_SORT, moveRowInList, planChildPlace, POSITION_FIELD, sortByPosition, type MoveDelta } from '../services/rowOrder';
 import { useColumnPrefs } from '../hooks/useColumnPrefs';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
+import { useAppClipboard } from '../hooks/useAppClipboard';
+import { appClipboard$, setAppClipboard, type NodeClipboard } from '../services/appClipboard';
 import { localStore } from '../services/localStore';
 import { cellKeyRowId, useTableSelection } from '../hooks/useTableSelection';
 import { editorValue, fillEditor, hasFormatting, sanitizeFormatting } from '../utils/richText';
@@ -44,7 +46,7 @@ import { instancesFor } from './tree-table/classInstances';
 import { expandMatrixColumns, isMatrixTypes, withMatrixValue, type MatrixCell } from './tree-table/matrix';
 import { isTriangularTypes, parseTriangular, triangularEditText } from './tree-table/triangular';
 import TriangularCell from './TriangularCell';
-import { applyChildEdits, applyMove, cachedAllRows, childEditsForItem, descendantIds, fetchAllRows, peekAllRows, planMove, subtreeView, treePickerItems as treePickerItemsFor } from '../services/rowTree';
+import { applyChildEdits, applyMove, cachedAllRows, childEditsForItem, childIdsOf, copySubtrees, descendantIds, fetchAllRows, peekAllRows, planMove, subtreeRows, subtreeView, treePickerItems as treePickerItemsFor } from '../services/rowTree';
 import { colFilterParam } from '../utils/columnFilters';
 import logger from '../utils/logger';
 
@@ -1436,6 +1438,9 @@ export default function TreeTable({
       { id: 'node-done-toggle', label: completion.doneLabel(rowWithSelection(rowId)), run: () => completion.toggleDone(rowWithSelection(rowId)) },
       { id: 'node-move-into', label: 'Move into…', run: takeFocus(() => openMoveRows(rowWithSelection(rowId), anchor)) },
       { id: 'node-share', label: 'Share…', run: takeFocus(() => setShareRowIds(rowWithSelection(rowId))) },
+      { id: 'node-copy', label: 'Copy', run: () => void copyNodes(rowWithSelection(rowId), 'copy') },
+      { id: 'node-cut', label: 'Cut', run: () => void copyNodes(rowWithSelection(rowId), 'cut') },
+      ...(pasteLabel ? [{ id: 'node-paste-inside', label: pasteLabel, run: takeFocus(() => pasteInside(rowId)) }] : []),
     ];
   };
 
@@ -1505,6 +1510,16 @@ export default function TreeTable({
     if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.code === 'KeyA') {
       e.preventDefault(); // not the browser's select-all-text
       selectAllChildren();
+      return;
+    }
+
+    // App clipboard: Ctrl+C / Ctrl+X the node(s) under the cursor, Ctrl+V pastes inside the node under the cursor.
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && ['KeyC', 'KeyX', 'KeyV'].includes(e.code)) {
+      const cursorRowId = cursorPos ? treeRows[cursorPos.row]?.rowId : undefined;
+      if (!cursorRowId) return;
+      e.preventDefault();
+      if (e.code === 'KeyV') pasteInside(cursorRowId);
+      else void copyNodes(rowWithSelection(cursorRowId), e.code === 'KeyX' ? 'cut' : 'copy');
       return;
     }
 
@@ -2246,6 +2261,81 @@ export default function TreeTable({
     putCursorOnRow(moves[0].rowId, newParentId ?? undefined);
   }, [api, recordChange, tableId, putCursorOnRow]);
   moveRowsIntoRef.current = moveRowsInto;
+
+  // ── App clipboard: copy or cut nodes, paste them inside another node ──────
+  const appClipboard = useAppClipboard();
+  /** Nodes cut and not yet pasted (shown faded until then). */
+  const cutRowIds = useMemo(
+    () => new Set(appClipboard?.mode === 'cut' && appClipboard.tableId === tableId ? appClipboard.rootIds : []),
+    [appClipboard, tableId],
+  );
+
+  /** Put `rowIds` (with everything under them) on the app clipboard; their names also go to the system clipboard. */
+  const copyNodes = useCallback(async (rowIds: string[], mode: NodeClipboard['mode']) => {
+    if (!api || rowIds.length === 0) return;
+    let { nodes, complete } = subtreeRows(rowsRef.current, rowIds);
+    // A child on another page: read the whole table (offline: this device's copy).
+    if (!complete) ({ nodes } = subtreeRows(await fetchAllRows(api, tableId), rowIds));
+    setAppClipboard({ mode, tableId, rootIds: rowIds, nodes, when: Date.now() });
+    const titles = rowIds.map((id) => nodes.find((node) => String(node['id'] ?? '') === id)).filter(Boolean).map((node) => rowTitle(node!));
+    navigator.clipboard?.writeText(titles.join('\n'))
+      .catch((error: unknown) => logger.warn({ error: String(error) }, 'clipboard: could not put the node names on the system clipboard'));
+    const what = rowIds.length === 1 ? `"${titles[0] ?? ''}"` : `${rowIds.length} nodes`;
+    toast.success(`${mode === 'cut' ? 'Cut' : 'Copied'} ${what}. Paste inside a node with Ctrl+V (or its menu).`, { id: 'app-clipboard' });
+  }, [api, tableId]);
+
+  /** Paste the app clipboard inside `targetId` (as its last children): cut nodes move, copied ones are copied. */
+  const pasteInside = useCallback((targetId: string) => {
+    const clipboard = appClipboard$.value;
+    if (!api || !clipboard) return;
+    if (clipboard.mode === 'cut') {
+      if (clipboard.tableId !== tableId) {
+        toast.error('A cut node can only be pasted in its own table for now; copy it to paste it here.');
+        return;
+      }
+      moveRowsInto(clipboard.rootIds, targetId, rowsRef.current);
+      setAppClipboard(null);
+      return;
+    }
+    const target = rowsRef.current.find((row) => String(row['id'] ?? '') === targetId);
+    if (!target) return;
+    // Matrix cells are their own records, and in another table the copies take that table's class.
+    const skip = new Set([
+      ...allLeafColumns.filter((col) => col.matrix).map((col) => col.id),
+      ...(clipboard.tableId === tableId ? [] : [CLASSES_COL_ID]),
+    ]);
+    const copy = copySubtrees(clipboard.nodes, clipboard.rootIds, nanoid, skip);
+    const now = new Date().toISOString();
+    const existingChildren = childIdsOf(target);
+    setRows((prev) => [
+      ...prev.map((row) => (String(row['id'] ?? '') === targetId
+        ? { ...row, [PARENT_CHILD_FIELD_ID]: [...existingChildren, ...copy.rootIds] }
+        : row)),
+      ...copy.rows.map((row) => ({ ...row, when_created: now, when_last_modified: now })),
+    ]);
+    setTotal((count) => count + copy.rows.length);
+    for (const row of copy.rows) {
+      const { id, ...values } = row;
+      api.createRow(tableId, String(id), { ...values, when_created: now, when_last_modified: now })
+        .catch((error: unknown) => logger.error({ error: String(error), rowId: id }, 'paste: could not queue a copied node'));
+    }
+    let afterId = existingChildren[existingChildren.length - 1] ?? '';
+    for (const rootId of copy.rootIds) {
+      api.placeRelationItem(tableId, targetId, PARENT_CHILD_FIELD_ID, rootId, afterId, '')
+        .catch((error: unknown) => logger.error({ error: String(error), rootId }, 'paste: could not queue placing a copied node'));
+      afterId = rootId;
+    }
+    setCollapsedRowIds((prev) => { const next = new Set(prev); next.delete(targetId); return next; });
+    recordChange(`Paste ${copy.rows.length === 1 ? 'a node' : `${copy.rows.length} nodes`} inside "${rowTitle(target)}"`);
+    putCursorOnRow(copy.rootIds[0], targetId);
+  }, [api, tableId, moveRowsInto, allLeafColumns, recordChange, putCursorOnRow]);
+
+  /** "Paste … inside" for menus (null when the clipboard is empty). */
+  const pasteLabel = appClipboard
+    ? `Paste ${appClipboard.rootIds.length === 1
+      ? `"${truncateText(rowTitle(appClipboard.nodes.find((node) => String(node['id'] ?? '') === appClipboard.rootIds[0]) ?? {}), 30)}"`
+      : `${appClipboard.rootIds.length} nodes`} inside`
+    : null;
 
   // This table's class (table id = class id) decides which object actions its rows offer.
   const objectActions = useMemo(
@@ -3033,6 +3123,7 @@ export default function TreeTable({
                       rowDrag.activeRow?.pathKey === treeRow.pathKey ? 'row-dragging' : '',
                       isDone(row) ? 'row-done' : '',
                       rowDrag.dropIndicator?.pathKey === treeRow.pathKey ? `row-drop-${rowDrag.dropIndicator.edge}` : '',
+                      cutRowIds.has(rowId) ? 'row-cut' : '',
                     ].filter(Boolean).join(' ') || undefined}
                     data-tree-depth={treeRow.depth}
                     data-path-key={treeRow.pathKey}
@@ -3558,6 +3649,29 @@ export default function TreeTable({
           >
             Share…<MenuShortcut keys={SHORTCUT_HINTS.share} />
           </button>
+          <button
+            type="button"
+            title={SHORTCUT_HINTS.copy}
+            onClick={() => { setRowMenu(null); void copyNodes(rowWithSelection(rowMenu.rowId), 'copy'); }}
+          >
+            Copy<MenuShortcut keys={SHORTCUT_HINTS.copy} />
+          </button>
+          <button
+            type="button"
+            title={SHORTCUT_HINTS.cut}
+            onClick={() => { setRowMenu(null); void copyNodes(rowWithSelection(rowMenu.rowId), 'cut'); }}
+          >
+            Cut<MenuShortcut keys={SHORTCUT_HINTS.cut} />
+          </button>
+          {pasteLabel && (
+            <button
+              type="button"
+              title={SHORTCUT_HINTS.pasteInside}
+              onClick={() => { setRowMenu(null); pasteInside(rowMenu.rowId); }}
+            >
+              {pasteLabel}<MenuShortcut keys={SHORTCUT_HINTS.pasteInside} />
+            </button>
+          )}
           <button
             type="button"
             title="Delete (with everything under it; can be undone)"

@@ -2857,3 +2857,8 @@ tr.row-drop-into > td {
 tr.row-drop-into > td.tree-control-td {
   box-shadow: inset 3px 0 0 var(--color-primary);
 }
+
+/* Cut (on the app clipboard, not yet pasted): faded until pasted somewhere. */
+tr.row-cut > td {
+  opacity: 0.55;
+}

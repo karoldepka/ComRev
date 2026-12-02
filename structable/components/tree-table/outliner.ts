@@ -46,6 +46,9 @@ export const SHORTCUT_HINTS = {
   toggleDone: 'Alt+X',
   moveInto: 'Ctrl+Shift+M',
   share: 'Alt+S',
+  copy: 'Ctrl+C',
+  cut: 'Ctrl+X',
+  pasteInside: 'Ctrl+V',
   zoomOut: 'Alt+← or browser Back',
 } as const;
 

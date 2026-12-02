@@ -47,6 +47,57 @@ async function collectAllRows(readPage: (params: URLSearchParams) => Promise<Pag
   }
 }
 
+/**
+ * `rootIds` and every node under them, from `rows` (cycle-safe); `complete` is false when a child is not among
+ * `rows` (e.g. on another page), so the caller can read the whole table instead.
+ */
+export function subtreeRows(rows: DataRow[], rootIds: string[]): { nodes: DataRow[]; complete: boolean } {
+  const byId = new Map(rows.map((row) => [rowId(row), row]));
+  const nodes: DataRow[] = [];
+  const seen = new Set<string>();
+  let complete = true;
+  const stack = [...rootIds].reverse();
+  while (stack.length > 0) {
+    const id = stack.pop()!;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const node = byId.get(id);
+    if (!node) { complete = false; continue; }
+    nodes.push(node);
+    stack.push(...[...childIdsOf(node)].reverse());
+  }
+  return { nodes, complete };
+}
+
+/** A node's own identity, history and place: not copied with its content. */
+const NOT_COPIED_FIELDS = new Set([
+  'id', 'table_id', 'when_created', 'who_created', 'when_last_modified', 'who_last_modified', 'modify_count',
+  'position', 'user_ids_can_read', 'when_deleted',
+]);
+
+/**
+ * Fresh copies of the subtrees under `rootIds`: new ids, the same content (minus `skipFields`), the same tree
+ * among the copies (children outside the copied nodes are left out).
+ */
+export function copySubtrees(
+  nodes: DataRow[],
+  rootIds: string[],
+  newId: () => string,
+  skipFields: ReadonlySet<string> = new Set(),
+): { rows: DataRow[]; rootIds: string[] } {
+  const ids = new Map(nodes.map((node) => [rowId(node), newId()]));
+  const rows = nodes.map((node) => {
+    const copy: DataRow = {};
+    for (const [field, value] of Object.entries(node)) {
+      if (!NOT_COPIED_FIELDS.has(field) && !skipFields.has(field)) copy[field] = value;
+    }
+    copy['id'] = ids.get(rowId(node))!;
+    copy[PARENT_CHILD_FIELD] = childIdsOf(node).filter((id) => ids.has(id)).map((id) => ids.get(id)!);
+    return copy;
+  });
+  return { rows, rootIds: rootIds.map((id) => ids.get(id)).filter((id): id is string => Boolean(id)) };
+}
+
 /** Ids of all rows below `id` in the tree (cycle-safe). */
 export function descendantIds(rows: DataRow[], id: string): Set<string> {
   const childrenById = new Map(rows.map((row) => [rowId(row), childIdsOf(row)]));
