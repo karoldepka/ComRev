@@ -3524,6 +3524,7 @@ export default function TreeTable({ tableId, onRowClick, onOpenRowAsTable, onOpe
           <ItemPicker
             single
             title={rowIds.length === 1 ? 'Move into…' : `Move ${rowIds.length} nodes into…`}
+            loading={!allRows}
             items={allRows ? [{ id: MOVE_TO_TOP_LEVEL, label: '⤒ Top level' }, ...treePickerItemsFor(allRows, excluded, rowTitle)] : []}
             selectedIds={[]}
             anchor={moveRowState.anchor}

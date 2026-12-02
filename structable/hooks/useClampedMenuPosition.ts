@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import { useVisibleViewport } from './useVisibleViewport';
 
 /** Gap kept between a menu and every window edge. */
 const VIEWPORT_PADDING_PX = 8;
@@ -30,10 +31,11 @@ export type MenuAnchor = {
  * (left edge wins when the menu is wider than the window). A menu that doesn't fit below its
  * anchor opens upward from `flipBottom` when given and that fits; otherwise it is clamped.
  * align 'end' puts the menu's right edge at anchor.left. Hidden until measured, so it never
- * flashes at an off-screen spot.
+ * flashes at an off-screen spot. Placed again when the visible viewport changes (keyboard, resize).
  */
 export function useClampedMenuPosition(anchor: MenuAnchor, align: 'start' | 'end' = 'start') {
   const ref = useRef<HTMLDivElement>(null);
+  const viewport = useVisibleViewport();
   const [style, setStyle] = useState<CSSProperties>({
     position: 'absolute',
     top: anchor.top,
@@ -67,7 +69,7 @@ export function useClampedMenuPosition(anchor: MenuAnchor, align: 'start' | 'end
     element.style.top = `${top}px`;
     element.style.left = `${left}px`;
     setStyle({ position: 'absolute', top, left, maxHeight, overflowY: 'auto', visibility: 'visible' });
-  }, [anchor.top, anchor.left, anchor.flipBottom, align]);
+  }, [anchor.top, anchor.left, anchor.flipBottom, align, viewport]);
 
   return { ref, style };
 }

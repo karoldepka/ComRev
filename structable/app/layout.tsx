@@ -3,6 +3,7 @@ import { Toaster } from 'sonner';
 import CopilotProvider from '../components/CopilotProvider';
 import ServiceWorkerRegistrar from '../components/ServiceWorkerRegistrar';
 import AuthGate from '../components/AuthGate';
+import VisibleViewportVars from '../components/VisibleViewportVars';
 import './globals.css';
 
 // Android Chrome: the on-screen keyboard shrinks the layout, so bottom bars (outliner toolbar) stay above it.
@@ -28,6 +29,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         </AuthGate>
         <Toaster position="bottom-right" theme="dark" richColors />
         <ServiceWorkerRegistrar />
+        <VisibleViewportVars />
       </body>
     </html>
   );

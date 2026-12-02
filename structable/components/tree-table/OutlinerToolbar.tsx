@@ -2,7 +2,6 @@
 
 import type { ComponentType, MouseEvent } from 'react';
 import { ArrowDown, ArrowUp, Check, CornerDownRight, Focus, IndentDecrease, IndentIncrease, Pencil, Plus } from 'lucide-react';
-import { useKeyboardInset } from '../../hooks/useKeyboardInset';
 import { SHORTCUT_HINTS } from './outliner';
 
 export type OutlinerToolbarAction =
@@ -32,7 +31,6 @@ const keepFocus = (e: MouseEvent) => e.preventDefault();
 
 /** Touch-screen outliner commands for the row under the cursor (keyboard users have shortcuts). */
 export default function OutlinerToolbar({ enabled, editing, onAction }: Props) {
-  useKeyboardInset();
   const editButton: ButtonSpec = editing
     ? { action: 'done', label: 'Done', Icon: Check }
     : { action: 'edit', label: 'Edit name', Icon: Pencil };

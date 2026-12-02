@@ -1,7 +1,8 @@
 'use client';
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
+import { useVisibleViewport, type VisibleViewport } from '../hooks/useVisibleViewport';
 
 export type PickerItem = {
   id: string;
@@ -31,7 +32,27 @@ type Props = {
   colorChoices?: string[];
   /** Single choice: clicking an item confirms it immediately; footer offers Clear instead of Apply. */
   single?: boolean;
+  /** Items are still on their way (shows "Loading…" instead of "nothing here"). */
+  loading?: boolean;
 };
+
+/** Gap kept between the panel and the edges of the visible viewport. */
+const EDGE_GAP = 8;
+const PANEL_WIDTH = 290;
+/** Below this visible height (phone with the keyboard up) a single-choice picker drops its footer: × and tapping outside close it. */
+const CRAMPED_HEIGHT = 480;
+
+/**
+ * Where the anchored panel goes (desktop; phones get a bottom sheet in CSS): at the anchor, moved up and
+ * left as far as needed to stay inside what the user can see, and never taller than that.
+ */
+function placePanel(anchor: { top: number; left: number }, viewport: VisibleViewport, panelHeight: number): React.CSSProperties {
+  const maxHeight = viewport.height - 2 * EDGE_GAP;
+  const visibleBottom = viewport.top + viewport.height - EDGE_GAP;
+  const top = Math.max(viewport.top + EDGE_GAP, Math.min(anchor.top, visibleBottom - Math.min(panelHeight, maxHeight)));
+  const left = Math.max(EDGE_GAP, Math.min(anchor.left, viewport.width - PANEL_WIDTH - EDGE_GAP));
+  return { '--picker-top': `${top}px`, '--picker-left': `${left}px`, '--picker-max-height': `${maxHeight}px` } as React.CSSProperties;
+}
 
 const DEFAULT_COLORS = [
   '#6366f1', '#f97316', '#16a34a', '#dc2626',
@@ -49,6 +70,7 @@ export default function ItemPicker({
   createItem,
   colorChoices = DEFAULT_COLORS,
   single = false,
+  loading = false,
 }: Props) {
   const [selected, setSelected] = useState<Set<string>>(new Set(selectedIds));
   const [search, setSearch] = useState('');
@@ -60,7 +82,21 @@ export default function ItemPicker({
   const panelRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => { searchRef.current?.focus(); }, []);
+  const viewport = useVisibleViewport();
+  const [panelHeight, setPanelHeight] = useState(400);
+
+  useEffect(() => { searchRef.current?.focus({ preventScroll: true }); }, []);
+
+  // Re-place the panel when its height changes (search narrows the list, items arrive).
+  useLayoutEffect(() => {
+    const panel = panelRef.current;
+    if (!panel) return;
+    const measure = () => setPanelHeight(panel.offsetHeight);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(panel);
+    return () => observer.disconnect();
+  }, []);
 
   // Items may arrive after the picker opened (async load); keep items created in this session.
   useEffect(() => {
@@ -151,16 +187,9 @@ export default function ItemPicker({
     setSearch('');
   }
 
-  const style: React.CSSProperties = {
-    position: 'fixed',
-    top: Math.min(anchor.top, (typeof window !== 'undefined' ? window.innerHeight : 800) - 400),
-    left: Math.min(anchor.left, (typeof window !== 'undefined' ? window.innerWidth : 1200) - 310),
-    zIndex: 9999,
-  };
-
   return (
     <div className="item-picker-overlay">
-      <div className="item-picker" style={style} ref={panelRef} role="dialog" aria-label={title}>
+      <div className={`item-picker${single && viewport.height < CRAMPED_HEIGHT ? ' item-picker-cramped' : ''}`} style={placePanel(anchor, viewport, panelHeight)} ref={panelRef} role="dialog" aria-label={title}>
         <div className="item-picker-header">
           <span>{title}</span>
           <button type="button" className="item-picker-close" onClick={onClose} aria-label="Close">×</button>
@@ -180,7 +209,7 @@ export default function ItemPicker({
         <div className="item-picker-list">
           {visibleItems.length === 0 && (
             <div className="item-picker-empty">
-              {search ? 'No matches.' : 'No items yet. Add one below.'}
+              {emptyText(loading, search, allowCreate)}
             </div>
           )}
           {visibleItems.map((item) => {
@@ -278,4 +307,10 @@ export default function ItemPicker({
       </div>
     </div>
   );
+}
+
+function emptyText(loading: boolean, search: string, allowCreate: boolean): string {
+  if (loading) return 'Loading…';
+  if (search) return 'No matches.';
+  return allowCreate ? 'No items yet. Add one below.' : 'Nothing to choose from.';
 }

@@ -978,8 +978,13 @@
     @apply ml-auto text-[0.72rem] italic text-app-subtle;
   }
 
+  /* Covers only what the user can see: above the on-screen keyboard (--keyboard-inset), so a dialog with a
+     focused field shrinks and scrolls instead of hiding behind the keyboard. */
   .dialog-backdrop {
     @apply fixed inset-0 z-[1000] flex items-center justify-center bg-black/35 p-4;
+    top: var(--viewport-top, 0px);
+    bottom: var(--keyboard-inset, 0px);
+    transition: bottom 160ms ease-out, top 160ms ease-out;
   }
 
   /* Phone-width by default; tall dialogs scroll instead of running off-screen. */
@@ -1233,8 +1238,12 @@
     @apply pointer-events-none fixed inset-0 z-[9998];
   }
 
+  /* Anchored panel; ItemPicker sets the vars so it stays inside the visible viewport. Phones: a bottom sheet (below). */
   .item-picker {
-    @apply pointer-events-auto flex w-[290px] flex-col overflow-hidden rounded-xl text-sm;
+    @apply pointer-events-auto fixed z-[9999] flex w-[290px] flex-col overflow-hidden rounded-xl text-sm;
+    top: var(--picker-top);
+    left: var(--picker-left);
+    max-height: var(--picker-max-height);
   }
 
   .item-picker-search-wrap {
@@ -1246,8 +1255,9 @@
     @apply w-full;
   }
 
+  /* The part that gives way when space is short (keyboard open, small window). */
   .item-picker-list {
-    @apply max-h-[200px] flex-shrink-0 overflow-y-auto py-1;
+    @apply max-h-80 min-h-0 flex-shrink overflow-y-auto py-1;
   }
 
   .item-picker-empty {
@@ -1286,7 +1296,7 @@
   }
 
   .item-picker-add {
-    @apply flex flex-col gap-1.5 border-t border-app-border px-3.5 py-2;
+    @apply flex flex-shrink-0 flex-col gap-1.5 border-t border-app-border px-3.5 py-2;
   }
 
   .item-picker-colors {
@@ -2242,11 +2252,9 @@ tr.row-done .row-object-button {
 
 .share-dialog {
   max-width: none;
-  max-height: calc(100dvh - var(--keyboard-inset, 0px) - 24px);
-  margin-bottom: var(--keyboard-inset, 0px);
+  max-height: calc(100% - 48px); /* room at the top for the sync indicator */
   border-radius: 12px 12px 0 0;
   padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px));
-  transition: margin-bottom 160ms ease-out;
 }
 
 .share-add {
@@ -2648,4 +2656,67 @@ tr.row-done .row-object-button {
    CopilotKit's). The toolbar's chat button opens the chat; CopilotKit's floating launcher sat under "+". */
 .copilotKitButton {
   display: none !important;
+}
+
+/* Pickers (Move into…, references, classes) on phones: a bottom sheet filling what is visible above the
+   on-screen keyboard, so search and results both stay in view while typing; tapping outside closes it. */
+@media (pointer: coarse), (max-width: 767px) {
+  .item-picker-overlay {
+    pointer-events: auto;
+    top: var(--viewport-top, 0px);
+    bottom: var(--keyboard-inset, 0px);
+    background: rgb(0 0 0 / 0.35);
+    transition: bottom 160ms ease-out, top 160ms ease-out;
+  }
+
+  .item-picker {
+    position: absolute;
+    top: auto;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: auto;
+    /* Room at the top for the sync indicator, which always stays visible. */
+    height: min(calc(100% - 48px), 640px);
+    max-height: none;
+    border-radius: 12px 12px 0 0;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+
+  .item-picker-list {
+    flex: 1 1 auto;
+    max-height: none;
+  }
+
+  .item-picker-item {
+    min-height: 44px;
+  }
+
+  .item-picker-close {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .item-picker-tree-toggle {
+    width: 32px;
+    height: 44px;
+  }
+
+  .item-picker-footer button {
+    min-height: 40px;
+  }
+
+  /* Every pixel goes to the results while the keyboard is up. */
+  .item-picker-header {
+    padding-block: 0;
+  }
+
+  .item-picker-footer {
+    margin-top: 0;
+    padding-block: 4px;
+  }
+
+  .item-picker-cramped .item-picker-footer {
+    display: none;
+  }
 }
