@@ -1708,6 +1708,19 @@ export default function TreeTable({
       return;
     }
 
+    // Home: to the tree column (the node names) in this row; Ctrl/Cmd+Home: to the top-left cell.
+    // With Shift: selects from the current cell to there.
+    if (e.key === 'Home' && !e.altKey && treeRows.length > 0) {
+      e.preventDefault();
+      const toTopLeft = e.ctrlKey || e.metaKey;
+      const target = toTopLeft
+        ? { row: 0, col: 0 }
+        : { row: Math.min(Math.max(cursorPos?.row ?? 0, 0), treeRows.length - 1), col: showRowNumbers ? 1 : 0 };
+      const key = cursorToKeyFn(target);
+      if (key) selectKey(key, false, e.shiftKey);
+      return;
+    }
+
     if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) return;
     e.preventDefault();
 
