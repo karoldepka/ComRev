@@ -351,6 +351,14 @@ export class SyncClient {
         return ret;
     }
     /**
+     * Register the event callback without opening the server stream: this client's own events (acks of its
+     * ops) still reach it. For a browser tab whose server events come from the one tab holding the stream.
+     * @param {Function} on_event
+     */
+    listen(on_event) {
+        wasm.syncclient_listen(this.__wbg_ptr, on_event);
+    }
+    /**
      * @param {string} base_url
      */
     constructor(base_url) {

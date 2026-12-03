@@ -9,11 +9,12 @@
 // Once loaded it is a singleton; safe to call from multiple components.
 
 import { BehaviorSubject, NEVER, Observable, Subject } from 'rxjs';
-import { share, takeUntil } from 'rxjs/operators';
+import { takeUntil } from 'rxjs/operators';
 import logger from '../utils/logger';
 import { backendFetch, HAS_BACKEND, REST_BASE } from './apiBase';
 import { cachedRead, peekRead, readThrough, type ReadCopy } from './offlineReads';
 import { supabase } from './auth';
+import { startSharedServerEvents } from './sharedEventStream';
 import { overlayColumns, overlayFlags, overlayGrants, overlayHiddenColumns, overlayHiddenRows, overlayRemarks, overlayRows, overlayTables } from './queuedOverlay';
 import { fetchLiveNodeSharing, sharingPath, type NodeSharing } from './sharing';
 import type { ApiCustomColumn, ApiFlag, ApiHiddenColumn, ApiHiddenRow, ApiRemark, PagedResponse } from '../types/table';
@@ -89,6 +90,7 @@ interface WasmSyncClient {
   set_on_queue_change(cb: (count: number) => void): void;
   set_on_error(cb: (msg: string) => void): void;
   subscribe(onEvent: (json: string) => void): () => void;
+  listen(onEvent: (json: string) => void): void;
   queue_length(): number;
   get_queue_summary(): string;
   set_auth_token(token: string | null | undefined): void;
@@ -216,20 +218,16 @@ export class SyncClient {
       client?.rejections$.next(msg);
     });
 
-    // Build a cold Observable that starts the gRPC Subscribe stream
-    const rawEvents$ = new Observable<ServerEvent>((subscriber) => {
-      const unsub = inner.subscribe((json: string) => {
+    // Server events for this tab's whole life, from the one stream all tabs share (a stream can't be stopped, so
+    // it is never re-opened per consumer). Without a backend there is nothing to stream.
+    const serverEvents$ = new Subject<ServerEvent>();
+    if (HAS_BACKEND) {
+      startSharedServerEvents(inner, (json: string) => {
         logger.debug({ json }, 'sync event received');
-        subscriber.next(JSON.parse(json) as ServerEvent);
+        serverEvents$.next(JSON.parse(json) as ServerEvent);
       });
-      return () => {
-        unsub?.();
-        subscriber.complete();
-      };
-    });
-
-    // share() so multiple consumers reuse one gRPC stream. Without a backend there is nothing to stream.
-    const events$ = HAS_BACKEND ? rawEvents$.pipe(share()) : NEVER;
+    }
+    const events$ = HAS_BACKEND ? serverEvents$.asObservable() : NEVER;
 
     client = new SyncClient(inner, events$, queueLength$);
     // Queued changes go out as the signed-in user: the token is in place before the first flush (init).

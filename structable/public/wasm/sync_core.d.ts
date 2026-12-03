@@ -77,6 +77,11 @@ export class SyncClient {
      * Returns a Promise<void>.
      */
     init(): Promise<any>;
+    /**
+     * Register the event callback without opening the server stream: this client's own events (acks of its
+     * ops) still reach it. For a browser tab whose server events come from the one tab holding the stream.
+     */
+    listen(on_event: Function): void;
     constructor(base_url: string);
     nuke_db(): Promise<any>;
     patch_table(id: string, patch_json: string): Promise<any>;
@@ -162,6 +167,7 @@ export interface InitOutput {
     readonly syncclient_fetch_tables: (a: number) => any;
     readonly syncclient_get_queue_summary: (a: number) => [number, number];
     readonly syncclient_init: (a: number) => any;
+    readonly syncclient_listen: (a: number, b: any) => void;
     readonly syncclient_new: (a: number, b: number) => number;
     readonly syncclient_nuke_db: (a: number) => any;
     readonly syncclient_patch_table: (a: number, b: number, c: number, d: number, e: number) => any;

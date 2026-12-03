@@ -23,6 +23,7 @@ export const syncclient_fetch_remarks: (a: number) => any;
 export const syncclient_fetch_tables: (a: number) => any;
 export const syncclient_get_queue_summary: (a: number) => [number, number];
 export const syncclient_init: (a: number) => any;
+export const syncclient_listen: (a: number, b: any) => void;
 export const syncclient_new: (a: number, b: number) => number;
 export const syncclient_nuke_db: (a: number) => any;
 export const syncclient_patch_table: (a: number, b: number, c: number, d: number, e: number) => any;

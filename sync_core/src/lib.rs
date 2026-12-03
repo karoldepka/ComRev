@@ -913,6 +913,13 @@ impl SyncClient {
         self.inner.borrow_mut().on_error = Some(cb);
     }
 
+    /// Register the event callback without opening the server stream: this client's own events (acks of its
+    /// ops) still reach it. For a browser tab whose server events come from the one tab holding the stream.
+    pub fn listen(&self, on_event: js_sys::Function) {
+        logger::info("sync_core", "listening for own events (server stream held by another tab)");
+        self.inner.borrow_mut().on_event = Some(on_event);
+    }
+
     /// Register an event callback; called with a JSON string for each ServerEvent.
     /// Returns a `() => void` unsubscribe function.
     pub fn subscribe(&self, on_event: js_sys::Function) -> js_sys::Function {
