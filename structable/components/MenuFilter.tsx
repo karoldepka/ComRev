@@ -3,6 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { ITEM_SELECTOR } from '../hooks/useMenuKeyboard';
 import SearchField from './SearchField';
+import { actionSearchWords, wordsOf } from './actionKeywords';
 
 /** An action's name: its text without the shortcut hint ("Move into…", not "Move into…Ctrl+Shift+M"). */
 function actionName(button: HTMLElement): string {
@@ -12,10 +13,13 @@ function actionName(button: HTMLElement): string {
     .join('');
 }
 
-/** Every typed word starts a word of the name: "co" finds Copy and Add comment, "mo in" finds Move into. */
-export function actionMatches(name: string, query: string): boolean {
-  const terms = query.toLocaleLowerCase().split(/\s+/).filter(Boolean);
-  const words = name.toLocaleLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+/**
+ * Every typed word starts a word of the name or of its keywords: "co" finds Copy and Add comment, "mo in" finds
+ * Move into, "add sub-item" finds Add child (see actionKeywords.ts).
+ */
+export function actionMatches(name: string, query: string, extraKeywords = ''): boolean {
+  const terms = wordsOf(query);
+  const words = actionSearchWords(name, extraKeywords);
   return terms.every((term) => words.some((word) => word.startsWith(term)));
 }
 
@@ -33,7 +37,7 @@ function useMatchingActions(menuRef: RefObject<HTMLElement | null>, query: strin
     for (const element of Array.from(menu.children) as HTMLElement[]) {
       if (element.classList.contains('menu-search') || element.classList.contains('menu-search-empty')) continue;
       if (element.tagName === 'BUTTON') {
-        const match = !filtering || actionMatches(actionName(element), query);
+        const match = !filtering || actionMatches(actionName(element), query, element.dataset.keywords);
         element.hidden = !match;
         if (match) count++;
       } else {

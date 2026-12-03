@@ -2822,6 +2822,10 @@ tr.row-done .row-object-button {
   background: var(--surface-raised);
 }
 
+/* Actions the filter hides: menu buttons set their own display, which would beat the hidden attribute. */
+[role='menu'] > [hidden] {
+  display: none !important;
+}
 
 .menu-search-empty {
   padding: 6px 12px 8px;
