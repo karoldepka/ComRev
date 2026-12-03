@@ -263,7 +263,9 @@ impl PgStore {
         let acquire_secs = std::env::var("PG_ACQUIRE_TIMEOUT_SECS")
             .ok()
             .and_then(|s| s.parse::<u64>().ok())
-            .unwrap_or(5);
+            // A slow database (waking from suspend, far away) holds its connections for seconds: waiting
+            // longer for one beats failing a burst of requests with "pool timed out".
+            .unwrap_or(15);
         // Serverless Postgres (Neon) suspends idle compute and silently drops sockets; a pooled
         // connection that outlived that hangs until acquire_timeout ("pool timed out ...") forever.
         // Close idle connections before the ~5 min suspend and recycle all of them periodically.

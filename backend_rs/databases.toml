@@ -26,6 +26,9 @@ host    = "ep-quiet-silence-apo1zgem-pooler.c-7.us-east-1.aws.neon.tech"
 dbname  = "neondb"
 username = "neondb_owner"
 options = "sslmode=require&channel_binding=require"
+# Far away (us-east-1) and slow to wake from suspend: a page load's burst of reads needs more than the
+# default 10 (its pooler endpoint allows thousands of clients).
+max_connections = 20
 
 # [[database]]
 # id        = "surreal_local"
