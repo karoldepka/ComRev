@@ -14,7 +14,7 @@ import logger from '../utils/logger';
 import { backendFetch, HAS_BACKEND, REST_BASE } from './apiBase';
 import { cachedRead, peekRead, readThrough, type ReadCopy } from './offlineReads';
 import { supabase } from './auth';
-import { startSharedServerEvents } from './sharedEventStream';
+import { reloadIfStreamLeaked, startSharedServerEvents } from './sharedEventStream';
 import { overlayColumns, overlayFlags, overlayGrants, overlayHiddenColumns, overlayHiddenRows, overlayRemarks, overlayRows, overlayTables } from './queuedOverlay';
 import { fetchLiveNodeSharing, sharingPath, type NodeSharing } from './sharing';
 import type { ApiCustomColumn, ApiFlag, ApiHiddenColumn, ApiHiddenRow, ApiRemark, PagedResponse } from '../types/table';
@@ -585,6 +585,13 @@ export class SyncClient {
 }
 
 // ── Module-level singleton ─────────────────────────────────────────────────────
+
+// Each load of this module (page load, development hot reload) checks once that the tab has not leaked clients.
+if (typeof window !== 'undefined') {
+  setTimeout(() => {
+    reloadIfStreamLeaked().catch((error: unknown) => logger.error({ error: String(error) }, 'sync: leak check failed'));
+  }, 3_000);
+}
 
 export function getSyncClient(): Promise<SyncClient> {
   if (!slot.initPromise) {

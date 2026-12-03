@@ -59,3 +59,23 @@ export function startSharedServerEvents(source: EventSource, onEvent: (json: str
     }
   });
 }
+
+/**
+ * A tab that asked for the stream more than once has leaked sync clients (each one keeps a connection that can't be
+ * closed; before one client per tab was kept across development hot reloads, every reload added one). Enough of
+ * them use up the browser's connections to the backend, and no tab can send changes. Such a tab reloads itself:
+ * its queued changes are on the device, and the browser asks first if anything typed is unsaved.
+ */
+export async function reloadIfStreamLeaked(): Promise<void> {
+  if (typeof navigator === 'undefined' || !navigator.locks || typeof crypto === 'undefined') return;
+  // This tab's lock client id: the holder of a lock only it asks for.
+  const probe = `structable-probe-${crypto.randomUUID()}`;
+  await navigator.locks.request(probe, async () => {
+    const { held = [], pending = [] } = await navigator.locks.query();
+    const thisTab = held.find((lock) => lock.name === probe)?.clientId;
+    const requests = [...held, ...pending].filter((lock) => lock.name === STREAM_LOCK && lock.clientId === thisTab).length;
+    if (requests <= 1) return;
+    logger.warn({ requests }, 'this tab asked for the server stream more than once (leaked sync clients); reloading');
+    window.location.reload();
+  });
+}
