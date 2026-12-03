@@ -14,6 +14,11 @@ import logger from '../utils/logger';
 
 type Props = { tableId: string };
 
+/** A class's default view is named after its instances: class "Mantra" → table "Mantra Items" (renamable). */
+function classDefaultViewTitle(className: string): string {
+  return `${className} Items`;
+}
+
 export default function TablePage({ tableId }: Props) {
   const router = useRouter();
   // Opened again (browser Back): this tab's copy at once, refreshed below.
@@ -60,10 +65,11 @@ export default function TablePage({ tableId }: Props) {
   /** A class's instances live in the table with the class's id; create it on first open. */
   const openClassAsTable = useCallback((classId: string, className: string) => {
     if (!tables.some((t) => t.id === classId)) {
+      const title = classDefaultViewTitle(className);
       getSyncClient()
-        .then((c) => c.createTable({ id: classId, title: className }))
+        .then((c) => c.createTable({ id: classId, title }))
         .catch((err: unknown) => toast.error(`Failed to create table for class "${className}": ${err instanceof Error ? err.message : String(err)}`));
-      setTables((prev) => [...prev, { id: classId, title: className, tagline: null, description: null }]);
+      setTables((prev) => [...prev, { id: classId, title, tagline: null, description: null }]);
     }
     router.push(`/t/${classId}`);
   }, [router, tables]);
