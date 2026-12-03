@@ -228,8 +228,13 @@
     @apply border border-app-border bg-app-raised text-app-fg shadow-popover backdrop-blur-md;
   }
 
+  /* The whole panel scrolls (refused and pending changes, open details); section headers stay on top. */
   .sync-panel {
-    @apply flex max-h-[300px] w-[280px] flex-col overflow-hidden rounded-xl text-[0.8rem] text-app-muted;
+    @apply flex max-h-[min(75vh,44rem)] w-[min(30rem,calc(100vw-0.75rem))] flex-col overflow-y-auto overscroll-contain rounded-xl text-[0.8rem] text-app-muted;
+  }
+
+  .sync-panel .sync-panel-header {
+    @apply sticky top-0 z-[1] bg-app-raised;
   }
 
   .sync-panel-header,
@@ -250,7 +255,7 @@
   }
 
   .sync-panel-list {
-    @apply flex-1 overflow-y-auto py-1;
+    @apply flex-none py-1;
   }
 
   .sync-panel-empty,
