@@ -767,6 +767,21 @@
     @apply z-50 flex min-w-48 flex-col gap-2 rounded-app border border-app-border bg-app-raised p-3 text-sm text-app-fg shadow-popover;
   }
 
+  .ai-menu-popover {
+    @apply z-50 flex min-w-40 flex-col rounded-app border border-app-border bg-app-raised p-1 text-sm text-app-fg shadow-popover;
+  }
+
+  .ai-menu-popover > button {
+    @apply cursor-pointer whitespace-nowrap rounded-app border-none bg-transparent px-3 py-1.5 text-left text-inherit;
+  }
+
+  .ai-menu-popover > button:hover,
+  .ai-menu-popover > button:focus-visible {
+    background: color-mix(in srgb, var(--color-primary) 10%, transparent);
+    color: var(--color-primary);
+    outline: none;
+  }
+
   .view-settings-field {
     @apply flex items-center justify-between gap-3;
   }

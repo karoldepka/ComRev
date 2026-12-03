@@ -89,12 +89,7 @@ export default function TableFooter(props: Props) {
         />
       </span>
       <span className="table-note-actions">
-        <button type="button" className="ai-fill-trigger-button" onClick={props.onAiFill} title="Fill columns using AI">
-          ✦ AI Fill
-        </button>
-        <button type="button" className="ai-fill-trigger-button" onClick={props.onAiFillClasses} title="Auto-assign Classes using local Ollama">
-          ✦ AI Fill Classes
-        </button>
+        <AiMenu onAiFill={props.onAiFill} onAiFillClasses={props.onAiFillClasses} />
         <JobsIndicator jobs={props.jobs} actions={props.jobActions} />
       </span>
       <ViewSettings {...props} />
@@ -108,6 +103,31 @@ export default function TableFooter(props: Props) {
       )}
       <HiddenColumnsControls {...props} />
     </div>
+  );
+}
+
+/** The AI actions behind one button, so they don't crowd the footer. */
+function AiMenu({ onAiFill, onAiFillClasses }: Pick<Props, 'onAiFill' | 'onAiFillClasses'>) {
+  const [open, setOpen] = React.useState(false);
+  const run = (action: () => void) => () => { setOpen(false); action(); };
+  return (
+    <Popover.Root open={open} onOpenChange={setOpen}>
+      <Popover.Trigger asChild>
+        <button type="button" className="ai-fill-trigger-button" title="AI actions" aria-haspopup="menu">
+          ✦ AI
+        </button>
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content side="top" align="start" sideOffset={6} collisionPadding={16} className="ai-menu-popover" role="menu">
+          <button type="button" role="menuitem" onClick={run(onAiFill)} title="Fill columns using AI">
+            AI Fill columns
+          </button>
+          <button type="button" role="menuitem" onClick={run(onAiFillClasses)} title="Auto-assign Classes using local Ollama">
+            AI Fill Classes
+          </button>
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
   );
 }
 
