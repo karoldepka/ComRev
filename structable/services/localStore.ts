@@ -28,6 +28,10 @@ export type StoredRunningTimer = {
 };
 
 export const localStore = {
+  /** "Move into…" also goes to the node's new place (this device's choice, any table). */
+  getGoToMovedNode: (): boolean => parse(`${PREFIX}:go-to-moved-node`, false),
+  setGoToMovedNode: (v: boolean) => store(`${PREFIX}:go-to-moved-node`, v),
+
   getRunningTimer: (): StoredRunningTimer | null => parse(`${PREFIX}:running-timer`, null),
   setRunningTimer: (v: StoredRunningTimer | null) => store(`${PREFIX}:running-timer`, v),
 

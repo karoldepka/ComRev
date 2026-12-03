@@ -38,6 +38,8 @@ type Props = {
   single?: boolean;
   /** Items are still on their way (shows "Loading…" instead of "nothing here"). */
   loading?: boolean;
+  /** Choices about what happens after picking (e.g. "Go to its new place"), shown under the search. */
+  options?: React.ReactNode;
 };
 
 /** Gap kept between the panel and the edges of the visible viewport. */
@@ -75,6 +77,7 @@ export default function ItemPicker({
   colorChoices = DEFAULT_COLORS,
   single = false,
   loading = false,
+  options,
 }: Props) {
   const [selected, setSelected] = useState<Set<string>>(new Set(selectedIds));
   const [search, setSearch] = useState('');
@@ -218,6 +221,7 @@ export default function ItemPicker({
             onEscape={onClose}
           />
         </div>
+        {options && <div className="item-picker-options">{options}</div>}
 
         <div className="item-picker-list">
           {visibleItems.length === 0 && (

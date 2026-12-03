@@ -1298,6 +1298,15 @@
     @apply flex-shrink-0 px-2.5 pb-1 pt-1.5;
   }
 
+  /* Choices about what happens after picking ("Go to its new place"). */
+  .item-picker-options {
+    @apply flex-shrink-0 border-b border-app-border px-3 pb-1;
+  }
+
+  .item-picker-option {
+    @apply flex cursor-pointer items-center gap-2 py-1 text-xs text-app-muted;
+  }
+
   .search-field,
   .item-picker-new-input {
     @apply w-full;

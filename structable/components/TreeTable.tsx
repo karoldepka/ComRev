@@ -1234,6 +1234,19 @@ export default function TreeTable({
     zoomTo(rowId);
   };
 
+  /** Show the node where it is now: zoom into its parent (null = the top level) with the cursor on it. */
+  const goToNodeUnder = (rowId: string, parentId: string | null) => {
+    if (parentId === (zoomRowId ?? null)) {
+      putCursorOnRow(rowId, parentId ?? undefined);
+      return;
+    }
+    outliner.focusAfterRender(rowId, parentId);
+    zoomTo(parentId);
+  };
+
+  /** "Move into…" also goes to the new place (remembered on this device). */
+  const [goToMovedNode, setGoToMovedNode] = useState(() => localStore.getGoToMovedNode());
+
   /** Step out to the zoomed node's parent (or the virtual root); the cursor lands on the node we left. */
   const zoomOut = () => {
     if (!zoomRowId) return;
@@ -2208,7 +2221,7 @@ export default function TreeTable({
   }, [api, rows, treeRows, isManualOrder, tableId, recordChange, putCursorOnRow, placeTopLevelRow]);
 
   /** "Move into" for drag-into (the hook is set up before moveRowsInto is defined below). */
-  const moveRowsIntoRef = useRef<(rowIds: string[], newParentId: string | null, allRows: DataRow[]) => void>(() => {});
+  const moveRowsIntoRef = useRef<(rowIds: string[], newParentId: string | null, allRows: DataRow[]) => boolean>(() => false);
   const rowDrag = useRowReorderDrag(treeRows, moveRowTo, (rowId, parentId) => moveRowsIntoRef.current([rowId], parentId, rowsRef.current));
 
   const completion = useNodeCompletion({
@@ -2262,9 +2275,12 @@ export default function TreeTable({
       });
   }, [api, tableId]);
 
-  /** Make each of `rowIds` (in order) a child of `newParentId` (null = top level) and of nothing else. */
-  const moveRowsInto = useCallback((rowIds: string[], newParentId: string | null, allRows: DataRow[]) => {
-    if (!api) return;
+  /**
+   * Make each of `rowIds` (in order) a child of `newParentId` (null = top level) and of nothing else.
+   * Returns whether they are there now (false when the move is refused).
+   */
+  const moveRowsInto = useCallback((rowIds: string[], newParentId: string | null, allRows: DataRow[]): boolean => {
+    if (!api) return false;
     const idOf = (row: DataRow) => String(row['id'] ?? '');
     let working = allRows;
     const allChanges = new Map<string, string[]>();
@@ -2275,14 +2291,14 @@ export default function TreeTable({
         changes = planMove(working, rowId, newParentId);
       } catch (err) {
         toast.error(errMsg(err));
-        return;
+        return false;
       }
       if (changes.size === 0) continue;
       moves.push({ rowId, changes, before: working });
       changes.forEach((childIds, parentId) => allChanges.set(parentId, childIds));
       working = working.map((row) => (changes.has(idOf(row)) ? { ...row, [PARENT_CHILD_FIELD_ID]: changes.get(idOf(row)) } : row));
     }
-    if (moves.length === 0) return;
+    if (moves.length === 0) return true;
     const titleOf = (id: string) => {
       const row = allRows.find((candidate) => idOf(candidate) === id);
       return row ? `"${rowTitle(row)}"` : id;
@@ -2297,6 +2313,7 @@ export default function TreeTable({
       Promise.resolve(),
     ).catch((err: unknown) => toast.error(`Failed to move: ${errMsg(err)}`));
     putCursorOnRow(moves[0].rowId, newParentId ?? undefined);
+    return true;
   }, [api, recordChange, tableId, putCursorOnRow]);
   moveRowsIntoRef.current = moveRowsInto;
 
@@ -3930,9 +3947,26 @@ export default function TreeTable({
             items={allRows ? [{ id: MOVE_TO_TOP_LEVEL, label: '⤒ Top level' }, ...treePickerItemsFor(allRows, excluded, rowTitle)] : []}
             selectedIds={[]}
             anchor={moveRowState.anchor}
+            options={(
+              <label className="item-picker-option">
+                <input
+                  type="checkbox"
+                  checked={goToMovedNode}
+                  onChange={(e) => { setGoToMovedNode(e.target.checked); localStore.setGoToMovedNode(e.target.checked); }}
+                />
+                Go to {rowIds.length === 1 ? 'its' : 'their'} new place
+              </label>
+            )}
             onConfirm={([targetId]) => {
-              if (targetId && allRows) moveRowsInto(rowIds, targetId === MOVE_TO_TOP_LEVEL ? null : targetId, allRows);
               close();
+              if (!targetId || !allRows) return;
+              const newParentId = targetId === MOVE_TO_TOP_LEVEL ? null : targetId;
+              if (!moveRowsInto(rowIds, newParentId, allRows)) return;
+              const goThere = () => goToNodeUnder(rowIds[0], newParentId);
+              if (goToMovedNode) { goThere(); return; }
+              const target = newParentId ? allRows.find((row) => String(row['id'] ?? '') === newParentId) : undefined;
+              const place = target ? `“${truncateText(rowTitle(target), 40)}”` : 'the top level';
+              toast.success(`Moved into ${place}`, { action: { label: 'Go there', onClick: goThere } });
             }}
             onClose={close}
           />
