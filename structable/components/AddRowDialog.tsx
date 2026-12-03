@@ -9,6 +9,8 @@ import type { SyncClient } from '../services/syncClient';
 import type { DataRow } from '../types/table';
 import ItemPicker, { type PickerItem } from './ItemPicker';
 import ClassChips from './ClassChips';
+import ItemLink from './ItemLink';
+import type { ClassBadge } from './tree-table/classBadges';
 import { rowTitle } from './tree-table/search';
 
 export type AddRowPayload = {
@@ -36,6 +38,8 @@ type Props = {
   classChoices?: PickerItem[];
   /** Classes preselected for a new top-level node / a new child (the view's classes / its child class). */
   defaultClassIds?: (isChild: boolean) => string[];
+  /** Class icons of an existing row (shown on the links to similar rows). */
+  badgesOf?: (row: DataRow) => ClassBadge[];
 };
 
 function titleToId(t: string): string {
@@ -43,7 +47,7 @@ function titleToId(t: string): string {
 }
 
 export default function AddRowDialog({
-  onConfirm, onClose, parentRows = [], parentChoices, api, tableId, classChoices, defaultClassIds,
+  onConfirm, onClose, parentRows = [], parentChoices, api, tableId, classChoices, defaultClassIds, badgesOf,
 }: Props) {
   const [parentChoiceIndex, setParentChoiceIndex] = useState(0);
   const [title, setTitle]         = useState('');
@@ -165,7 +169,13 @@ export default function AddRowDialog({
             <ul>
               {similarRows.map((similar) => (
                 <li key={String(similar.row['id'] ?? similar.title)} className={similar.sameName ? 'same-name' : undefined}>
-                  {similar.title}
+                  <ItemLink
+                    tableId={tableId}
+                    rowId={String(similar.row['id'] ?? '')}
+                    title={similar.title}
+                    badges={badgesOf?.(similar.row)}
+                    onNavigate={onClose}
+                  />
                 </li>
               ))}
             </ul>

@@ -41,6 +41,10 @@ export const localStore = {
   getGoToMovedNode: (): boolean => parse(`${PREFIX}:go-to-moved-node`, false),
   setGoToMovedNode: (v: boolean) => store(`${PREFIX}:go-to-moved-node`, v),
 
+  /** Search shows matching rows before matching columns (else columns first). */
+  getSearchRowsFirst: (): boolean => parse(`${PREFIX}:search-rows-first`, false),
+  setSearchRowsFirst: (v: boolean) => store(`${PREFIX}:search-rows-first`, v),
+
   getRunningTimer: (): StoredRunningTimer | null => parse(`${PREFIX}:running-timer`, null),
   setRunningTimer: (v: StoredRunningTimer | null) => store(`${PREFIX}:running-timer`, v),
 

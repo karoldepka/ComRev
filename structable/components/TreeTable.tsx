@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { uniqueRows } from './tree-table/uniqueRows';
 import { useUnloadWarning } from '../hooks/useUnloadWarning';
 import { useFrozenColumnAxisLock } from './tree-table/useFrozenColumnAxisLock';
@@ -119,6 +119,7 @@ import { DndContext, DragOverlay } from '@dnd-kit/core';
 import OutlinerToolbar from './tree-table/OutlinerToolbar';
 import ShareDialog from './ShareDialog';
 import ShortcutsHelpDialog from './tree-table/ShortcutsHelpDialog';
+import ItemLink from './ItemLink';
 import { isPinned, refreshPins, togglePin, toolbarPins$, type PinLook } from '../services/toolbarPins';
 import { useBehaviorSubject } from '../hooks/useBehaviorSubject';
 import FileCell from './FileCell';
@@ -197,6 +198,8 @@ export default function TreeTable({
   const [isGlobalSearchOpen, setIsGlobalSearchOpen] = useState(false);
   const [globalSearchQuery, setGlobalSearchQuery] = useState('');
   const [globalSearchScope, setGlobalSearchScope] = useState<SearchScope>('all');
+  /** Search was opened by typing a letter in the table (that letter is already in it). */
+  const [searchOpenedByTyping, setSearchOpenedByTyping] = useState(false);
   const [pendingSearchTarget, setPendingSearchTarget] = useState<{ rowId: string; columnId: string | null } | null>(null);
   const [pendingSearchColumnId, setPendingSearchColumnId] = useState<string | null>(null);
 
@@ -210,6 +213,7 @@ export default function TreeTable({
     const onKeyDown = (e: KeyboardEvent) => {
       if (!(e.altKey && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f')) return;
       e.preventDefault();
+      setSearchOpenedByTyping(false);
       setIsGlobalSearchOpen(true);
     };
     document.addEventListener('keydown', onKeyDown);
@@ -218,6 +222,7 @@ export default function TreeTable({
 
   useEffect(() => {
     if (searchOpenRequest <= 0) return;
+    setSearchOpenedByTyping(false);
     setIsGlobalSearchOpen(true);
   }, [searchOpenRequest]);
 
@@ -1501,7 +1506,7 @@ export default function TreeTable({
       { id: 'node-pin-toggle', label: pinLabel(rowId), run: () => togglePinned(rowId) },
       { id: 'node-copy', label: 'Copy', run: () => copyNodes(rowWithSelection(rowId), 'copy') },
       { id: 'node-cut', label: 'Cut', run: () => copyNodes(rowWithSelection(rowId), 'cut') },
-      ...(pasteLabel ? [{ id: 'node-paste-inside', label: pasteLabel, run: takeFocus(() => pasteInside(rowId)) }] : []),
+      ...(pasteLabel ? [{ id: 'node-paste-inside', label: pasteLabel, run: takeFocus(() => pasteInsideChecked(rowId)) }] : []),
     ];
   };
 
@@ -1791,6 +1796,16 @@ export default function TreeTable({
     }
 
     if (handleNavigationKey(e)) return;
+
+    // Typing a letter (or digit, symbol) in the table opens search with it: never edits the cell.
+    // Keys with their own meaning here (space, -, =, +, ?) are handled above or below.
+    if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey && !' -=+?'.includes(e.key)) {
+      e.preventDefault();
+      setGlobalSearchQuery(e.key);
+      setSearchOpenedByTyping(true);
+      setIsGlobalSearchOpen(true);
+      return;
+    }
 
     // - / = collapse / expand the selected nodes (Workflowy-like); with Alt: everything under them too.
     // Keys by position as well (Alt changes the character on some keyboards); Ctrl +/- stays the browser's zoom.
@@ -2535,6 +2550,37 @@ export default function TreeTable({
   }, [api, tableId, moveRowsInto, allLeafColumns, recordChange, putCursorOnRow]);
 
   /**
+   * Paste, but first warn when the target already has a pasted node (the same node, or a child of the same
+   * name): the warning links to what is there and offers "Paste anyway".
+   */
+  const pasteInsideChecked = (targetId: string, clipboard: NodeClipboard | null = appClipboard$.value) => {
+    if (!clipboard) return;
+    const rowById = new Map(rowsRef.current.map((row) => [String(row['id'] ?? ''), row]));
+    const target = rowById.get(targetId);
+    const children = (target ? childIdsOf(target) : []).map((id) => rowById.get(id)).filter((row): row is DataRow => Boolean(row));
+    const nameKey = (row: DataRow) => rowTitle(row).trim().toLowerCase();
+    const pastedIds = new Set(clipboard.rootIds);
+    const pastedNames = new Set(clipboard.nodes.filter((node) => pastedIds.has(String(node['id'] ?? ''))).map(nameKey));
+    const existing = children.filter((child) => pastedIds.has(String(child['id'] ?? '')) || pastedNames.has(nameKey(child)));
+    if (!target || existing.length === 0) {
+      pasteInside(targetId, clipboard);
+      return;
+    }
+    toast.warning(
+      <span className="toast-item-links">
+        “{truncateText(rowTitle(target), 40)}” already has{' '}
+        {existing.map((row, index) => (
+          <Fragment key={String(row['id'] ?? '')}>
+            {index > 0 && ', '}
+            <ItemLink tableId={tableId} rowId={String(row['id'] ?? '')} title={rowTitle(row)} badges={rowClassBadges(row)} />
+          </Fragment>
+        ))}
+      </span>,
+      { id: 'paste-duplicate', duration: 15_000, action: { label: 'Paste anyway', onClick: () => pasteInside(targetId, clipboard) } },
+    );
+  };
+
+  /**
    * Ctrl+V in the table: nodes on the system clipboard (copied in any tab, window or browser of the app) are
    * pasted inside the node under the cursor; without them, this device's app clipboard, unless the system
    * clipboard holds other text (copied elsewhere since), which is not pasted as nodes.
@@ -2552,7 +2598,7 @@ export default function TreeTable({
     const text = data.getData('text/plain');
     const localStillCopied = local && (!text || sameClipboardText(text, clipboardTitles(local, rowTitle).join('\n')));
     const clipboard = fromSystem ?? (localStillCopied ? local : null);
-    if (clipboard) pasteInside(cursorRowId, clipboard);
+    if (clipboard) pasteInsideChecked(cursorRowId, clipboard);
     else if (text) toast.info('The clipboard holds text, not nodes: copy nodes with Ctrl+C to paste them here.');
     else toast.info('Nothing to paste: copy nodes with Ctrl+C first.');
   };
@@ -3066,6 +3112,7 @@ export default function TreeTable({
           onActivate={activateGlobalSearchResult}
           onClose={closeGlobalSearch}
           restoreFocus={() => wrapperRef.current?.focus({ preventScroll: true })}
+          continueTyping={searchOpenedByTyping}
         />
       )}
       {zoomRowId && (
@@ -3950,7 +3997,7 @@ export default function TreeTable({
             <button
               type="button"
               title={SHORTCUT_HINTS.pasteInside}
-              onClick={() => { setRowMenu(null); pasteInside(rowMenu.rowId); }}
+              onClick={() => { setRowMenu(null); pasteInsideChecked(rowMenu.rowId); }}
             >
               {pasteLabel}<MenuShortcut keys={SHORTCUT_HINTS.pasteInside} />
             </button>
@@ -4022,6 +4069,7 @@ export default function TreeTable({
           parentChoices={addRowChoosesParent ? viewRootParentChoices : undefined}
           classChoices={tableId === TABLES_TABLE_ID ? undefined : treePickerItems}
           defaultClassIds={newNodeClassIds}
+          badgesOf={rowClassBadges}
           onClose={() => { setShowAddRowDialog(false); setAddRowRelation(null); setAddRowChoosesParent(false); focusTableCell(); }}
         />
       )}

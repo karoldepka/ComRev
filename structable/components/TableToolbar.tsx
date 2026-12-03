@@ -251,7 +251,7 @@ export default function TableToolbar({
           💬
         </button>
       )}
-      <ToolbarPins tableId={tableId} />
+      <ToolbarPins />
     </div>
     {nukeUserDataOpen && onNukeUserData && (
       <NukeDbDialog
