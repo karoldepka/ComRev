@@ -238,7 +238,7 @@ export default function TreeTable({
     setCustomColumns([]);
     setRowClasses([]);
     setClassEditorState(null);
-    setCollapsedRowIds(new Set());
+    setCollapsedRowIdsAtOnce(new Set());
     setRowMenu(null);
     setAddRowRelation(null);
     setTotal(0);
@@ -465,7 +465,12 @@ export default function TreeTable({
   const rowClassesRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // ── Tree row state ─────────────────────────────────────────────────────────
-  const [collapsedRowIds, setCollapsedRowIds] = useState<Set<string>>(new Set());
+  const [collapsedRowIds, setCollapsedRowIdsAtOnce] = useState<Set<string>>(new Set());
+  /** Collapses / expands nodes, folding their rows smoothly (Workflowy-like). */
+  const setCollapsedRowIds: typeof setCollapsedRowIdsAtOnce = (update) => {
+    prepareFold();
+    setCollapsedRowIdsAtOnce(update);
+  };
   /** All / not done / done nodes (per table, per device). */
   const [doneFilter, setDoneFilterState] = useState<DoneFilter>(() => localStore.getDoneFilter(tableId));
   useEffect(() => { setDoneFilterState(localStore.getDoneFilter(tableId)); }, [tableId]);
@@ -981,7 +986,7 @@ export default function TreeTable({
   }, [collapsedRowIds, doneFilter, hiddenRowIds, rows, treeChildIdsByParent, zoomRowId]);
   /** Flat tables skip the expand-toggle spacer, which only keeps toggles aligned in trees (and costs a phone 24px per row). */
   const anyRowHasChildren = useMemo(() => treeRows.some((treeRow) => treeRow.hasChildren), [treeRows]);
-  const tbodyRef = useRowAnimations(useMemo(() => treeRows.map((treeRow) => treeRow.pathKey), [treeRows]));
+  const { tbodyRef, prepareFold } = useRowAnimations(useMemo(() => treeRows.map((treeRow) => treeRow.pathKey), [treeRows]));
   /** Latest tree rows for deferred callbacks (e.g. re-selecting a row after it moved). */
   /** Latest rows for event handlers (which outlive renders). */
   const rowsRef = useRef(rows);

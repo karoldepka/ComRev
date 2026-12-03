@@ -1879,6 +1879,23 @@ tr.row-deleting {
   pointer-events: none;
 }
 
+/* Folding rows (hooks/rowFold.ts): the part above their parent's bottom edge is hidden (animated). */
+@property --fold-clip {
+  syntax: '<length>';
+  inherits: true;
+  initial-value: 0px;
+}
+
+tr.row-folding > td,
+tr.row-folding > th {
+  clip-path: inset(var(--fold-clip) 0 0 0);
+}
+
+/* Copies of rows folding away: seen, never used. */
+tr.row-fold-ghost {
+  pointer-events: none;
+}
+
 @keyframes sync-pulse {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.35; }
