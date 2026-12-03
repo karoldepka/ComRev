@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import { toast } from 'sonner';
 import { nanoid } from 'nanoid';
 import { ChevronDown, ChevronRight } from 'lucide-react';
-import { getSyncClient, isRowDeletedError, peekSyncClient, SyncClient, type QueuedChange, type TableExtras } from '../services/syncClient';
+import { getSyncClient, isRowDeletedError, peekSyncClient, SyncClient, type QueuedChange, type RejectedChange, type TableExtras } from '../services/syncClient';
 import { describeQueuedChange, type ChangeNames } from '../services/pendingChanges';
 import { MANUAL_ORDER_SORT, moveRowInList, planChildPlace, POSITION_FIELD, sortByPosition, type MoveDelta } from '../services/rowOrder';
 import { useColumnPrefs } from '../hooks/useColumnPrefs';
@@ -29,7 +29,7 @@ import AiFillClassesDialog from './AiFillClassesDialog';
 import { useJobs } from '../hooks/useJobs';
 import CellContent from './CellContent';
 import RatingStars from './RatingStars';
-import SyncIndicator from './SyncIndicator';
+import SyncIndicator, { type RefusedChange } from './SyncIndicator';
 import { rowVal } from '../utils/rowVal';
 import { useAllRowSearch } from '../hooks/useAllRowSearch';
 import { useRowAnimations } from '../hooks/useRowAnimations';
@@ -157,6 +157,7 @@ export default function TreeTable({
   // Ready at once when this tab has shown a table before (browser Back): the view paints from RAM copies.
   const [api, setApi] = useState<SyncClient | null>(() => peekSyncClient());
   const [syncPending, setSyncPending] = useState(0);
+  const [rejectedChanges, setRejectedChanges] = useState<RejectedChange[]>([]);
   const [cellPending, setCellPending] = useState(0);
   const [filePending, setFilePending] = useState(0);
   const pendingUploads = syncPending + cellPending + filePending;
@@ -230,7 +231,8 @@ export default function TreeTable({
   useEffect(() => {
     if (!api) return;
     const sub = api.queueLength$.subscribe(setSyncPending);
-    return () => sub.unsubscribe();
+    const rejectedSub = api.rejected$.subscribe(setRejectedChanges);
+    return () => { sub.unsubscribe(); rejectedSub.unsubscribe(); };
   }, [api]);
 
   const [flashedCells, setFlashedCells] = useState<Set<string>>(new Set());
@@ -2819,6 +2821,17 @@ export default function TreeTable({
   const displayChanges: PendingChange[] = queueChanges.length > 0
     ? queueChanges
     : pendingChanges;
+  const refusedChanges: RefusedChange[] = rejectedChanges.map((change) => ({
+    id: change.id,
+    description: describeQueuedChange(change, changeNames),
+    reason: change.reason,
+    timestamp: change.rejected_at,
+  }));
+  const handleRefused = (action: 'retry' | 'discard') => (id: string) => {
+    if (!api) return;
+    (action === 'retry' ? api.retryRejected(id) : api.discardRejected(id))
+      .catch((err: unknown) => toast.error(`Could not ${action} the refused change: ${errMsg(err)}`));
+  };
 
   /** Everything the Properties dialog shows about the open node (null when closed or the row is gone). */
   const nodeProperties = ((): NodeProperties | null => {
@@ -2843,7 +2856,14 @@ export default function TreeTable({
 
   return (
     <>
-      <SyncIndicator pendingUploads={pendingUploads} isDownloading={isDownloading} pendingChanges={displayChanges} />
+      <SyncIndicator
+        pendingUploads={pendingUploads}
+        isDownloading={isDownloading}
+        pendingChanges={displayChanges}
+        refusedChanges={refusedChanges}
+        onRetryRefused={handleRefused('retry')}
+        onDiscardRefused={handleRefused('discard')}
+      />
       {isGlobalSearchOpen && (
         <GlobalSearchDialog
           query={globalSearchQuery}

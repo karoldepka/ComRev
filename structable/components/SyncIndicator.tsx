@@ -5,18 +5,24 @@ import { HAS_BACKEND } from '../services/apiBase';
 import { useOnline } from '../hooks/useOnline';
 
 type PendingChange = { id: string; description: string; timestamp: number };
+/** A change the server refused, kept on this device: the user retries or discards it. */
+export type RefusedChange = { id: string; description: string; reason: string; timestamp: number };
 
 type Props = {
   pendingUploads: number;
   isDownloading: boolean;
   pendingChanges?: PendingChange[];
+  refusedChanges?: RefusedChange[];
+  onRetryRefused?: (id: string) => void;
+  onDiscardRefused?: (id: string) => void;
 };
 
-/** 'local': this build has no backend (see HAS_BACKEND), so nothing ever syncs. */
-type SyncState = 'synced' | 'uploading' | 'downloading' | 'offline' | 'local';
+/** 'local': this build has no backend (see HAS_BACKEND), so nothing ever syncs. 'attention': a change was refused. */
+type SyncState = 'synced' | 'uploading' | 'downloading' | 'offline' | 'local' | 'attention';
 
-function deriveState(offline: boolean, uploads: boolean, downloading: boolean): SyncState {
+function deriveState(offline: boolean, uploads: boolean, downloading: boolean, refused: boolean): SyncState {
   if (!HAS_BACKEND) return 'local';
+  if (refused)     return 'attention';
   if (offline)     return 'offline';
   if (uploads)     return 'uploading';
   if (downloading) return 'downloading';
@@ -30,9 +36,11 @@ const LABELS: Record<SyncState, string> = {
   downloading: 'Updating…',
   offline:     'Offline',
   local:       'Offline copy · no server',
+  attention:   'Needs attention',
 };
 
-function stateLabel(state: SyncState, pendingUploads: number): string {
+function stateLabel(state: SyncState, pendingUploads: number, refused: number): string {
+  if (state === 'attention') return `${refused} change${refused !== 1 ? 's' : ''} refused`;
   const changes = `${pendingUploads} change${pendingUploads !== 1 ? 's' : ''}`;
   if (state === 'uploading') return `${changes} pending`;
   if (state === 'offline' && pendingUploads > 0) return `Offline · ${changes} saved here`;
@@ -59,7 +67,9 @@ function formatAge(timestamp: number): string {
   return `${Math.floor(secs / 60)}m ago`;
 }
 
-export default function SyncIndicator({ pendingUploads, isDownloading, pendingChanges = [] }: Props) {
+export default function SyncIndicator({
+  pendingUploads, isDownloading, pendingChanges = [], refusedChanges = [], onRetryRefused, onDiscardRefused,
+}: Props) {
   const isOffline = !useOnline();
   const [isOpen, setIsOpen] = useState(false);
   const [, forceRender] = useState(0);
@@ -82,8 +92,8 @@ export default function SyncIndicator({ pendingUploads, isDownloading, pendingCh
     return () => window.removeEventListener('mousedown', onDown);
   }, [isOpen]);
 
-  const state = deriveState(isOffline, pendingUploads > 0, isDownloading);
-  const label = stateLabel(state, pendingUploads);
+  const state = deriveState(isOffline, pendingUploads > 0, isDownloading, refusedChanges.length > 0);
+  const label = stateLabel(state, pendingUploads, refusedChanges.length);
   // No server is a permanent state, not news: a quiet icon, with the wording in the panel.
   const iconOnly = state === 'local';
   const className = [
@@ -120,8 +130,11 @@ export default function SyncIndicator({ pendingUploads, isDownloading, pendingCh
 
       {isOpen && (
         <div className="sync-panel" role="dialog" aria-label="Pending changes">
+          {refusedChanges.length > 0 && (
+            <RefusedList changes={refusedChanges} onRetry={onRetryRefused} onDiscard={onDiscardRefused} />
+          )}
           <div className="sync-panel-header">
-            <span>{panelHeading(state, pendingUploads, label)}</span>
+            <span>{panelHeading(state === 'attention' ? deriveState(isOffline, pendingUploads > 0, isDownloading, false) : state, pendingUploads, label)}</span>
             <button
               type="button"
               className="sync-panel-close"
@@ -146,6 +159,32 @@ export default function SyncIndicator({ pendingUploads, isDownloading, pendingCh
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+/** Changes the server refused, with why, kept here until the user sends them again or lets them go. */
+function RefusedList({ changes, onRetry, onDiscard }: {
+  changes: RefusedChange[];
+  onRetry?: (id: string) => void;
+  onDiscard?: (id: string) => void;
+}) {
+  return (
+    <div className="sync-panel-refused">
+      <div className="sync-panel-header">
+        <span>The server refused {changes.length === 1 ? 'this change' : `${changes.length} changes`}; kept on this device:</span>
+      </div>
+      {changes.map((change) => (
+        <div key={change.id} className="sync-panel-refused-item">
+          <div className="sync-panel-desc">{change.description}</div>
+          <div className="sync-panel-reason">{change.reason}</div>
+          <div className="sync-panel-refused-actions">
+            <span className="sync-panel-age">{formatAge(change.timestamp)}</span>
+            {onRetry && <button type="button" onClick={() => onRetry(change.id)}>Retry</button>}
+            {onDiscard && <button type="button" onClick={() => onDiscard(change.id)}>Discard</button>}
+          </div>
+        </div>
+      ))}
     </div>
   );
 }

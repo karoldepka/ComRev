@@ -58,6 +58,9 @@ export type QueuedChange = {
   data: Record<string, unknown>;
 };
 
+/** A change the server refused: kept on this device until the user retries or discards it. */
+export type RejectedChange = QueuedChange & { reason: string; rejected_at: number };
+
 /** Server answer to a write on a soft-deleted row (HTTP 410 Gone). */
 export const isRowDeletedError = (err: unknown) => /HTTP 410\b/.test(String(err instanceof Error ? err.message : err));
 
@@ -93,6 +96,9 @@ interface WasmSyncClient {
   listen(onEvent: (json: string) => void): void;
   queue_length(): number;
   get_queue_summary(): string;
+  get_rejected_summary(): string;
+  retry_rejected(opId: string): Promise<void>;
+  discard_rejected(opId: string): Promise<void>;
   set_auth_token(token: string | null | undefined): void;
   trigger_flush(): void;
 
@@ -177,6 +183,16 @@ async function loadWasm(): Promise<WasmModule> {
   return _wasm;
 }
 
+/** A JSON list from sync_core; unreadable is logged (never silently empty: the status must not say "synced"). */
+function parseSummary<T>(json: string, what: string): T[] {
+  try {
+    return JSON.parse(json) as T[];
+  } catch (error) {
+    logger.error({ error: String(error), what }, 'sync_core returned an unreadable list');
+    throw new Error(`Could not read the ${what} of this device`);
+  }
+}
+
 // ── SyncClient wrapper ─────────────────────────────────────────────────────────
 
 export class SyncClient {
@@ -184,6 +200,8 @@ export class SyncClient {
   readonly queueLength$: BehaviorSubject<number>;
   /** Queued changes the server refused (dropped from the queue): the user must be told. */
   readonly rejections$ = new Subject<string>();
+  /** Refused changes kept on this device (Retry / Discard in the sync panel). */
+  readonly rejected$ = new BehaviorSubject<RejectedChange[]>([]);
 
   private inner:   WasmSyncClient;
   private destroy$ = new Subject<void>();
@@ -208,6 +226,7 @@ export class SyncClient {
     inner.set_on_queue_change((count) => {
       logger.debug({ count }, 'sync queue length changed');
       client?.noteSentChanges();
+      client?.rejected$.next(client.getRejectedChanges());
       queueLength$.next(count);
     });
     let client: SyncClient | null = null;
@@ -241,10 +260,16 @@ export class SyncClient {
     await inner.init();
     logger.info({ queueLength: inner.queue_length() }, 'sync client initialized');
 
+    client.rejected$.next(client.getRejectedChanges());
+
     if (typeof window !== 'undefined') {
       window.addEventListener('online', () => {
         logger.info('browser online; triggering sync flush');
         client.triggerFlush();
+      });
+      // Back to this tab (e.g. a phone waking up): send what waits now instead of after the retry back-off.
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') client.triggerFlush();
       });
     }
 
@@ -281,7 +306,23 @@ export class SyncClient {
   }
 
   getQueueSummary(): QueuedChange[] {
-    try { return JSON.parse(this.inner.get_queue_summary()); } catch { return []; }
+    return parseSummary<QueuedChange>(this.inner.get_queue_summary(), 'pending changes');
+  }
+
+  getRejectedChanges(): RejectedChange[] {
+    return parseSummary<RejectedChange>(this.inner.get_rejected_summary(), 'refused changes');
+  }
+
+  /** Sends a refused change again (it goes to the end of the queue). */
+  async retryRejected(id: string): Promise<void> {
+    await this.inner.retry_rejected(id);
+    this.rejected$.next(this.getRejectedChanges());
+  }
+
+  /** Drops a refused change for good. */
+  async discardRejected(id: string): Promise<void> {
+    await this.inner.discard_rejected(id);
+    this.rejected$.next(this.getRejectedChanges());
   }
 
   triggerFlush(): void {

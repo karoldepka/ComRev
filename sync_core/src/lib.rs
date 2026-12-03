@@ -50,6 +50,17 @@ struct QueuedOp {
     enqueued_at: u64,
 }
 
+/// A queued op the server refused (validation, permission): kept on the device, never dropped, until the user
+/// retries or discards it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct RejectedOp {
+    #[serde(flatten)]
+    op: QueuedOp,
+    reason: String,
+    /// Milliseconds since Unix epoch.
+    rejected_at: u64,
+}
+
 fn describe_op(kind: &str, data: &serde_json::Value) -> String {
     let s = |key: &str| data[key].as_str().unwrap_or("").to_string();
     match kind {
@@ -313,6 +324,8 @@ impl QueuedOp {
 struct Inner {
     base_url: String,
     queue: Vec<QueuedOp>,
+    /// Refused by the server, waiting for the user's Retry or Discard (also in IDB).
+    rejected: Vec<RejectedOp>,
     flushing: bool,
     db: Option<Rc<Rexie>>,
     on_queue_change: Option<js_sys::Function>,
@@ -326,6 +339,7 @@ impl Inner {
         Inner {
             base_url,
             queue: Vec::new(),
+            rejected: Vec::new(),
             flushing: false,
             db: None,
             on_queue_change: None,
@@ -334,84 +348,153 @@ impl Inner {
             next_seq: 0,
         }
     }
+}
 
-    fn notify_queue_change(&self) {
-        if let Some(cb) = &self.on_queue_change {
-            let _ = cb.call1(&JsValue::NULL, &JsValue::from(self.queue.len() as u32));
+// ── Callbacks into JS ──────────────────────────────────────────────────────────
+// Called with no borrow of `inner` held: a callback reads the client back (queue summary) or queues a change,
+// which would panic on a held borrow (and the panic was swallowed, so the status silently went stale).
+
+fn call_js(what: &str, cb: Option<js_sys::Function>, arg: &JsValue) {
+    if let Some(cb) = cb {
+        if let Err(e) = cb.call1(&JsValue::NULL, arg) {
+            logger::error("sync_core", &format!("{what} callback failed: {e:?}"));
         }
     }
+}
 
-    fn notify_error(&self, msg: &str) {
-        if let Some(cb) = &self.on_error {
-            let _ = cb.call1(&JsValue::NULL, &JsValue::from_str(msg));
-        }
-    }
+fn emit_queue_change(inner: &Rc<RefCell<Inner>>) {
+    let (cb, len) = {
+        let g = inner.borrow();
+        (g.on_queue_change.clone(), g.queue.len() as u32)
+    };
+    call_js("queue change", cb, &JsValue::from(len));
+}
 
-    fn notify_event(&self, event_json: &str) {
-        if let Some(cb) = &self.on_event {
-            let _ = cb.call1(&JsValue::NULL, &JsValue::from_str(event_json));
-        }
-    }
+fn emit_error(inner: &Rc<RefCell<Inner>>, msg: &str) {
+    let cb = inner.borrow().on_error.clone();
+    call_js("error", cb, &JsValue::from_str(msg));
+}
+
+fn emit_event(inner: &Rc<RefCell<Inner>>, event_json: &str) {
+    let cb = inner.borrow().on_event.clone();
+    call_js("event", cb, &JsValue::from_str(event_json));
 }
 
 // ── IDB helpers ────────────────────────────────────────────────────────────────
 
 const IDB_NAME: &str = "structable_sync";
 const IDB_STORE: &str = "ops";
+const IDB_REJECTED_STORE: &str = "rejected";
 
 async fn idb_open() -> Result<Rexie, rexie::Error> {
     Rexie::builder(IDB_NAME)
-        .version(1)
+        .version(2)
         .add_object_store(
             ObjectStore::new(IDB_STORE)
                 .key_path("op_id")
                 .add_index(Index::new("seq", "seq")),
         )
+        .add_object_store(ObjectStore::new(IDB_REJECTED_STORE).key_path("op_id"))
         .build()
         .await
 }
 
-async fn idb_put(db: &Rexie, op: &QueuedOp) {
-    let tx = match db.transaction(&[IDB_STORE], TransactionMode::ReadWrite) {
-        Ok(t) => t,
-        Err(_) => return,
-    };
-    if let Ok(store) = tx.store(IDB_STORE) {
-        if let Ok(v) = serde_wasm_bindgen::to_value(op) {
-            let _ = store.put(&v, None).await;
-        }
-    }
-    let _ = tx.done().await;
+/// Writes `value` to `store`; the error says why it could not be stored.
+async fn idb_put_in<T: Serialize>(db: &Rexie, store_name: &str, value: &T) -> Result<(), String> {
+    let tx = db.transaction(&[store_name], TransactionMode::ReadWrite).map_err(|e| format!("{e:?}"))?;
+    let store = tx.store(store_name).map_err(|e| format!("{e:?}"))?;
+    let value = serde_wasm_bindgen::to_value(value).map_err(|e| format!("{e:?}"))?;
+    store.put(&value, None).await.map_err(|e| format!("{e:?}"))?;
+    tx.done().await.map_err(|e| format!("{e:?}"))?;
+    Ok(())
 }
 
-async fn idb_delete(db: &Rexie, op_id: &str) {
-    let tx = match db.transaction(&[IDB_STORE], TransactionMode::ReadWrite) {
-        Ok(t) => t,
-        Err(_) => return,
-    };
-    if let Ok(store) = tx.store(IDB_STORE) {
-        let key = JsValue::from_str(op_id);
-        let _ = store.delete(key).await;
+async fn idb_delete_in(db: &Rexie, store_name: &str, key: &str) -> Result<(), String> {
+    let tx = db.transaction(&[store_name], TransactionMode::ReadWrite).map_err(|e| format!("{e:?}"))?;
+    let store = tx.store(store_name).map_err(|e| format!("{e:?}"))?;
+    store.delete(JsValue::from_str(key)).await.map_err(|e| format!("{e:?}"))?;
+    tx.done().await.map_err(|e| format!("{e:?}"))?;
+    Ok(())
+}
+
+/// Stores a queued op on the device. A failure is logged and reported: the op then lives only in memory, so the
+/// user must know (closing the tab would lose it).
+async fn idb_put(inner: &Rc<RefCell<Inner>>, db: &Rexie, op: &QueuedOp) {
+    if let Err(e) = idb_put_in(db, IDB_STORE, op).await {
+        logger::error("sync_core", &format!("could not store op on this device: op_id={} error={e}", op.op_id));
+        emit_error(inner, &format!(
+            "This device could not store a change ({}): {e}. It is kept until it reaches the server; keep this tab open.",
+            describe_op(&op.kind, &op.data)
+        ));
     }
-    let _ = tx.done().await;
+}
+
+/// Removes a sent op from the device; a failure only means it may be sent again (ops are idempotent), so it is logged.
+async fn idb_delete(db: &Rexie, op_id: &str) {
+    if let Err(e) = idb_delete_in(db, IDB_STORE, op_id).await {
+        logger::warn("sync_core", &format!("could not remove sent op from this device: op_id={op_id} error={e}"));
+    }
+}
+
+/// Everything in `store`; entries that can't be read are logged (and left in place), never silently skipped.
+async fn idb_load_all_in<T: serde::de::DeserializeOwned>(db: &Rexie, store_name: &str) -> Vec<T> {
+    let loaded = async {
+        let tx = db.transaction(&[store_name], TransactionMode::ReadOnly).map_err(|e| format!("{e:?}"))?;
+        let store = tx.store(store_name).map_err(|e| format!("{e:?}"))?;
+        store.get_all(None, None).await.map_err(|e| format!("{e:?}"))
+    }
+    .await;
+    match loaded {
+        Ok(values) => values
+            .into_iter()
+            .filter_map(|value| match serde_wasm_bindgen::from_value(value) {
+                Ok(item) => Some(item),
+                Err(e) => {
+                    logger::error("sync_core", &format!("unreadable entry in idb store '{store_name}' (left there): {e:?}"));
+                    None
+                }
+            })
+            .collect(),
+        Err(e) => {
+            logger::error("sync_core", &format!("could not read idb store '{store_name}': {e}"));
+            vec![]
+        }
+    }
 }
 
 async fn idb_load_all(db: &Rexie) -> Vec<QueuedOp> {
-    let tx = match db.transaction(&[IDB_STORE], TransactionMode::ReadOnly) {
-        Ok(t) => t,
-        Err(_) => return vec![],
-    };
-    let store = match tx.store(IDB_STORE) {
-        Ok(s) => s,
-        Err(_) => return vec![],
-    };
-    let all = store.get_all(None, None).await.unwrap_or_default();
-    let mut ops: Vec<QueuedOp> = all
-        .into_iter()
-        .filter_map(|v| serde_wasm_bindgen::from_value(v).ok())
-        .collect();
+    let mut ops: Vec<QueuedOp> = idb_load_all_in(db, IDB_STORE).await;
     ops.sort_by_key(|o| o.seq);
     ops
+}
+
+/// Moves a refused op to the rejected store (on the device and in memory): kept and shown, never dropped.
+async fn keep_rejected(inner: &Rc<RefCell<Inner>>, db: Option<&Rexie>, op: &QueuedOp, reason: &str) {
+    let rejected = RejectedOp { op: op.clone(), reason: reason.to_string(), rejected_at: js_sys::Date::now() as u64 };
+    if let Some(db) = db {
+        if let Err(e) = idb_put_in(db, IDB_REJECTED_STORE, &rejected).await {
+            logger::error("sync_core", &format!("could not store refused op on this device: op_id={} error={e}", op.op_id));
+        }
+    }
+    let mut g = inner.borrow_mut();
+    g.rejected.retain(|r| r.op.op_id != op.op_id);
+    g.rejected.push(rejected);
+}
+
+/// Takes a refused op out of the rejected store (to retry or discard it).
+async fn take_rejected(inner: &Rc<RefCell<Inner>>, op_id: &str) -> Option<RejectedOp> {
+    let (taken, db) = {
+        let mut g = inner.borrow_mut();
+        let index = g.rejected.iter().position(|r| r.op.op_id == op_id)?;
+        (g.rejected.remove(index), g.db.clone())
+    };
+    if let Some(db) = &db {
+        if let Err(e) = idb_delete_in(db, IDB_REJECTED_STORE, op_id).await {
+            logger::warn("sync_core", &format!("could not remove refused op from this device: op_id={op_id} error={e}"));
+        }
+    }
+    emit_queue_change(inner);
+    Some(taken)
 }
 
 // ── gRPC client factory ────────────────────────────────────────────────────────
@@ -585,9 +668,8 @@ async fn do_flush(inner: Rc<RefCell<Inner>>) {
                 "sync_core",
                 &format!("dropping malformed op: op_id={} kind={}", op.op_id, op.kind),
             );
-            let mut g = inner.borrow_mut();
-            g.queue.remove(0);
-            g.notify_queue_change();
+            inner.borrow_mut().queue.remove(0);
+            emit_queue_change(&inner);
             continue;
         };
 
@@ -614,15 +696,14 @@ async fn do_flush(inner: Rc<RefCell<Inner>>) {
                             idb_delete(db, &op.op_id).await;
                         }
                     }
-                    let mut g = inner.borrow_mut();
-                    g.queue.retain(|q| !is_same_op(q, &op));
-                    g.notify_queue_change();
+                    inner.borrow_mut().queue.retain(|q| !is_same_op(q, &op));
+                    emit_queue_change(&inner);
 
                     // Emit ack as server event
                     let ack_json = serde_json::json!({
                         "ack": { "op_id": op.op_id, "response": result.response }
                     });
-                    g.notify_event(&ack_json.to_string());
+                    emit_event(&inner, &ack_json.to_string());
                 } else {
                     logger::warn(
                         "sync_core",
@@ -631,17 +712,18 @@ async fn do_flush(inner: Rc<RefCell<Inner>>) {
                             op.op_id, op.kind, result.error
                         ),
                     );
-                    // 4xx-style rejection: drop and report (a newer op under the same id still goes out)
+                    // Definite refusal: kept in the rejected store (Retry / Discard), reported, never dropped.
+                    // A newer op under the same id still goes out.
+                    keep_rejected(&inner, db_ref.as_deref(), &op, &result.error).await;
                     if !is_superseded(&inner, &op) {
                         if let Some(db) = &db_ref {
                             idb_delete(db, &op.op_id).await;
                         }
                     }
-                    let mut g = inner.borrow_mut();
-                    g.queue.retain(|q| !is_same_op(q, &op));
+                    inner.borrow_mut().queue.retain(|q| !is_same_op(q, &op));
                     let msg = format!("Op {} rejected: {}", op.op_id, result.error);
-                    g.notify_error(&msg);
-                    g.notify_queue_change();
+                    emit_error(&inner, &msg);
+                    emit_queue_change(&inner);
                 }
             }
             Err(status) => {
@@ -771,14 +853,14 @@ async fn enqueue(inner: Rc<RefCell<Inner>>, kind: &str, data: serde_json::Value)
                 g.queue.len()
             ),
         );
-        g.notify_queue_change();
         op
     };
+    emit_queue_change(&inner);
 
     // Persist to IDB (fire-and-forget; crash insurance)
     let db = inner.borrow().db.clone();
     if let Some(db) = &db {
-        idb_put(db, &op).await;
+        idb_put(&inner, db, &op).await;
         logger::debug(
             "sync_core",
             &format!("persisted queued op to idb: op_id={}", op.op_id),
@@ -862,35 +944,49 @@ impl SyncClient {
                         .map(|i| stored[i].clone())
                         .collect();
 
-                    let mut g = inner.borrow_mut();
-                    g.db = Some(db);
-                    // Merge stored ops that are not already in memory
-                    let in_memory_ids: std::collections::HashSet<_> =
-                        g.queue.iter().map(|o| o.op_id.clone()).collect();
-                    let mut max_seq = g.next_seq;
-                    for op in deduped {
-                        if !in_memory_ids.contains(&op.op_id) {
-                            max_seq = max_seq.max(op.seq + 1);
-                            g.queue.push(op);
+                    let rejected: Vec<RejectedOp> = idb_load_all_in(&db, IDB_REJECTED_STORE).await;
+                    // Ops queued before the device store opened come after the stored (older) ones, in their
+                    // order, and are stored now: until this point they lived only in memory.
+                    let memory_only = {
+                        let mut g = inner.borrow_mut();
+                        g.db = Some(Rc::clone(&db));
+                        let stored_ids: std::collections::HashSet<_> =
+                            deduped.iter().map(|o| o.op_id.clone()).collect();
+                        let mut memory_only: Vec<QueuedOp> =
+                            g.queue.drain(..).filter(|op| !stored_ids.contains(&op.op_id)).collect();
+                        let mut next_seq = deduped.iter().map(|o| o.seq + 1).max().unwrap_or(0);
+                        for op in &mut memory_only {
+                            op.seq = next_seq;
+                            next_seq += 1;
                         }
+                        g.queue = deduped;
+                        g.queue.extend(memory_only.iter().cloned());
+                        g.next_seq = next_seq;
+                        g.rejected = rejected;
+                        logger::info(
+                            "sync_core",
+                            &format!(
+                                "sync queue restored: stored={} active_queue={} refused={}",
+                                stored_count,
+                                g.queue.len(),
+                                g.rejected.len()
+                            ),
+                        );
+                        memory_only
+                    };
+                    emit_queue_change(&inner);
+                    for op in &memory_only {
+                        idb_put(&inner, &db, op).await;
                     }
-                    g.queue.sort_by_key(|o| o.seq);
-                    g.next_seq = max_seq;
-                    g.notify_queue_change();
-                    logger::info(
-                        "sync_core",
-                        &format!(
-                            "sync queue restored: stored={} active_queue={}",
-                            stored_count,
-                            g.queue.len()
-                        ),
-                    );
                 }
                 Err(e) => {
-                    // IDB unavailable (private browsing etc.) — queue is memory-only
-                    logger::warn(
+                    // IDB unavailable (private browsing etc.): the queue is memory-only, and the user must know.
+                    logger::error(
                         "sync_core",
                         &format!("IDB unavailable, queue is memory-only: {e:?}"),
+                    );
+                    emit_error(&inner, 
+                        "This device cannot store changes (browser storage unavailable): changes are kept only until they reach the server; keep this tab open.",
                     );
                 }
             }
@@ -948,7 +1044,7 @@ impl SyncClient {
                                             "sync_core",
                                             &format!("received server event: {json}"),
                                         );
-                                        inner.borrow().notify_event(&json);
+                                        emit_event(&inner, &json);
                                     }
                                 }
                                 Ok(None) => {
@@ -1005,6 +1101,56 @@ impl SyncClient {
     }
 
     /// Returns a JSON string: `[{ "id": "…", "description": "…" }, …]`
+    /// Returns a JSON string: the changes the server refused, `[{ "id", "description", "reason", "rejected_at", "kind", "data" }, …]`.
+    pub fn get_rejected_summary(&self) -> String {
+        let g = self.inner.borrow();
+        let items: Vec<serde_json::Value> = g
+            .rejected
+            .iter()
+            .map(|rejected| {
+                serde_json::json!({
+                    "id": rejected.op.op_id,
+                    "description": describe_op(&rejected.op.kind, &rejected.op.data),
+                    "reason": rejected.reason,
+                    "rejected_at": rejected.rejected_at,
+                    "kind": rejected.op.kind,
+                    "data": rejected.op.data,
+                })
+            })
+            .collect();
+        serde_json::to_string(&items).unwrap_or_else(|e| {
+            logger::error("sync_core", &format!("could not list refused changes: {e}"));
+            "[]".to_string()
+        })
+    }
+
+    /// Sends a refused change again (queued last, as a new change).
+    pub fn retry_rejected(&self, op_id: String) -> js_sys::Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let Some(rejected) = take_rejected(&inner, &op_id).await else {
+                return Err(JsValue::from_str(&format!("no refused change {op_id}")));
+            };
+            logger::info("sync_core", &format!("retrying refused op: op_id={op_id}"));
+            enqueue(inner, &rejected.op.kind, rejected.op.data).await;
+            Ok(JsValue::UNDEFINED)
+        })
+    }
+
+    /// Drops a refused change for good (the user chose to).
+    pub fn discard_rejected(&self, op_id: String) -> js_sys::Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            match take_rejected(&inner, &op_id).await {
+                Some(_) => {
+                    logger::info("sync_core", &format!("discarded refused op: op_id={op_id}"));
+                    Ok(JsValue::UNDEFINED)
+                }
+                None => Err(JsValue::from_str(&format!("no refused change {op_id}"))),
+            }
+        })
+    }
+
     pub fn get_queue_summary(&self) -> String {
         let g = self.inner.borrow();
         let items: Vec<serde_json::Value> = g

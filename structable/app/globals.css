@@ -203,6 +203,8 @@
   .sync-indicator--uploading .sync-dot { background: var(--color-secondary); }
   .sync-indicator--downloading .sync-dot { background: var(--cyan); }
   .sync-indicator--offline .sync-dot { background: var(--danger); }
+  .sync-indicator--attention { color: var(--warning); }
+  .sync-indicator--attention .sync-dot { background: var(--warning); }
   .sync-indicator--icon-only {
     @apply w-7 justify-center p-0 text-app-subtle;
     transition: color 0.4s ease;
@@ -280,6 +282,32 @@
 
   .sync-panel-age {
     @apply flex-shrink-0 text-[0.72rem] text-app-subtle;
+  }
+
+  .sync-panel-refused {
+    @apply border-b border-app-border;
+    background: color-mix(in srgb, var(--warning) 8%, transparent);
+  }
+
+  .sync-panel-refused-item {
+    @apply flex flex-col gap-0.5 px-3 py-1.5;
+  }
+
+  .sync-panel-reason {
+    @apply text-[0.72rem];
+    color: var(--warning);
+    overflow-wrap: anywhere;
+  }
+
+  .sync-panel-refused-actions {
+    @apply flex items-center justify-end gap-2;
+  }
+
+  .sync-panel-refused-actions > button {
+    @apply cursor-pointer rounded-app border px-2 py-0.5 text-xs;
+    border-color: color-mix(in srgb, var(--app-fg) 25%, transparent);
+    background: transparent;
+    color: inherit;
   }
 
   .tree-table {

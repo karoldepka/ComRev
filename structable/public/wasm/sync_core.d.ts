@@ -61,6 +61,10 @@ export class SyncClient {
     delete_row(table_id: string, row_id: string): Promise<any>;
     delete_row_class(table_id: string, id: string): Promise<any>;
     delete_table(id: string): Promise<any>;
+    /**
+     * Drops a refused change for good (the user chose to).
+     */
+    discard_rejected(op_id: string): Promise<any>;
     fetch_custom_columns(table_id: string): Promise<any>;
     fetch_data_rows(table_id: string, params_json: string): Promise<any>;
     fetch_flags(): Promise<any>;
@@ -68,10 +72,12 @@ export class SyncClient {
     fetch_hidden_rows(): Promise<any>;
     fetch_remarks(): Promise<any>;
     fetch_tables(): Promise<any>;
+    get_queue_summary(): string;
     /**
      * Returns a JSON string: `[{ "id": "…", "description": "…" }, …]`
+     * Returns a JSON string: the changes the server refused, `[{ "id", "description", "reason", "rejected_at", "kind", "data" }, …]`.
      */
-    get_queue_summary(): string;
+    get_rejected_summary(): string;
     /**
      * Open IDB, load any persisted ops and start sending them (without waiting for that).
      * Returns a Promise<void>.
@@ -104,6 +110,10 @@ export class SyncClient {
      * Undo a soft delete of a row; queued.
      */
     restore_row(table_id: string, row_id: string): Promise<any>;
+    /**
+     * Sends a refused change again (queued last, as a new change).
+     */
+    retry_rejected(op_id: string): Promise<any>;
     /**
      * Kick off a flush without awaiting it — safe to call from JS event handlers.
      * The signed-in user's access token (None when signed out); later requests carry it. Does not flush
@@ -158,6 +168,7 @@ export interface InitOutput {
     readonly syncclient_delete_row: (a: number, b: number, c: number, d: number, e: number) => any;
     readonly syncclient_delete_row_class: (a: number, b: number, c: number, d: number, e: number) => any;
     readonly syncclient_delete_table: (a: number, b: number, c: number) => any;
+    readonly syncclient_discard_rejected: (a: number, b: number, c: number) => any;
     readonly syncclient_fetch_custom_columns: (a: number, b: number, c: number) => any;
     readonly syncclient_fetch_data_rows: (a: number, b: number, c: number, d: number, e: number) => any;
     readonly syncclient_fetch_flags: (a: number) => any;
@@ -166,6 +177,7 @@ export interface InitOutput {
     readonly syncclient_fetch_remarks: (a: number) => any;
     readonly syncclient_fetch_tables: (a: number) => any;
     readonly syncclient_get_queue_summary: (a: number) => [number, number];
+    readonly syncclient_get_rejected_summary: (a: number) => [number, number];
     readonly syncclient_init: (a: number) => any;
     readonly syncclient_listen: (a: number, b: any) => void;
     readonly syncclient_new: (a: number, b: number) => number;
@@ -178,6 +190,7 @@ export interface InitOutput {
     readonly syncclient_remove_hidden_row: (a: number, b: number, c: number) => any;
     readonly syncclient_remove_relation_item: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => any;
     readonly syncclient_restore_row: (a: number, b: number, c: number, d: number, e: number) => any;
+    readonly syncclient_retry_rejected: (a: number, b: number, c: number) => any;
     readonly syncclient_set_auth_token: (a: number, b: number, c: number) => void;
     readonly syncclient_set_column_frozen: (a: number, b: number, c: number, d: number, e: number, f: number) => any;
     readonly syncclient_set_column_source_path: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => any;

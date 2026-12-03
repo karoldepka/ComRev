@@ -130,7 +130,7 @@ server refusals. Each must end converged, with nothing lost and an honest status
 | String row ids end to end (remark targets, hidden rows) | done (were coerced to numbers → 0) |
 | Coalescing without dropping an in-flight successor | done |
 | Pending changes listed in words; offline wording | done |
-| Refused changes reported to the user | done (toast); **todo:** keep them in a rejected store with Retry/Discard |
+| Refused changes kept on the device (IndexedDB `rejected` store), listed in the sync panel with Retry / Discard, status "N changes refused" | done (Copy: **todo**) |
 | `when_created` from the client, `when_last_modified` on every change | done |
 | Ops log + crash replay + divergence repair on the server | done |
 | HLC timestamps and `tx_id` on ops | **todo** |
@@ -139,6 +139,9 @@ server refusals. Each must end converged, with nothing lost and an honest status
 | App opens with no network | done (`public/sw.js` service worker, production builds: pages network-first with a 4 s fallback, hashed assets cache-first) |
 | Children as per-child positioned ops (not whole-list `set_many_to_many`) | done (`place_relation_item` / `remove_relation_item`; integration test with two concurrent adds) |
 | Change feed with cursor; catch-up after reconnect; echo suppression | **todo** |
-| One flusher per browser (Web Locks + BroadcastChannel) | **todo** |
+| One server event stream per browser (Web Lock holder relays on a BroadcastChannel; `services/sharedEventStream.ts`) | done |
+| One flusher per browser (Web Locks + BroadcastChannel) | **todo** (each tab sends the shared queue it loaded; ops are idempotent) |
+| Device storage failures (IndexedDB write / unavailable) logged and reported, never silent; ops queued before IndexedDB opened are stored then, after the older ones | done |
+| Flush when the tab becomes visible | done (focus: **todo**) |
 | Tables, columns frozen/source path: still direct REST | **todo**: move to the queue |
 | Status smoothing + "needs attention" state | **todo** |
