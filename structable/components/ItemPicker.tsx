@@ -40,6 +40,8 @@ type Props = {
   loading?: boolean;
   /** Choices about what happens after picking (e.g. "Go to its new place"), shown under the search. */
   options?: React.ReactNode;
+  /** What the pick applies to (e.g. the nodes about to be moved), shown under the title. */
+  subject?: React.ReactNode;
 };
 
 /** Gap kept between the panel and the edges of the visible viewport. */
@@ -78,6 +80,7 @@ export default function ItemPicker({
   single = false,
   loading = false,
   options,
+  subject,
 }: Props) {
   const [selected, setSelected] = useState<Set<string>>(new Set(selectedIds));
   const [search, setSearch] = useState('');
@@ -208,6 +211,7 @@ export default function ItemPicker({
           <span>{title}</span>
           <button type="button" className="item-picker-close" onClick={onClose} aria-label="Close">×</button>
         </div>
+        {subject && <div className="item-picker-subject">{subject}</div>}
 
         <div className="item-picker-search-wrap">
           <SearchField

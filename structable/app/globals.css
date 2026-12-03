@@ -1349,6 +1349,19 @@
     @apply flex-shrink-0 px-2.5 pb-1 pt-1.5;
   }
 
+  /* What the pick applies to (the nodes being moved): a short list under the title. */
+  .item-picker-subject {
+    @apply max-h-24 flex-shrink-0 overflow-y-auto px-3 pb-1 text-xs text-app-muted;
+  }
+
+  .item-picker-subject li {
+    @apply truncate;
+  }
+
+  .item-picker-subject li::before {
+    content: '• ';
+  }
+
   /* Choices about what happens after picking ("Go to its new place"). */
   .item-picker-options {
     @apply flex-shrink-0 border-b border-app-border px-3 pb-1;

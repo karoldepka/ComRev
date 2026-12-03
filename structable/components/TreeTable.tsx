@@ -134,6 +134,8 @@ import {
 const GLOBAL_SEARCH_DEBOUNCE_MS = 250;
 /** Picker choice for "Move under…" meaning no parent. */
 const MOVE_TO_TOP_LEVEL = '__top_level__';
+/** The "Move into" picker names this many of the nodes being moved, then "and N more". */
+const MOVING_NAMES_SHOWN = 50;
 /** Full Name holds whole sentences: wide enough that most fit on one or two lines. */
 const FULL_NAME_DEFAULT_WIDTH = 300;
 
@@ -4035,10 +4037,21 @@ export default function TreeTable({
           );
         }
         const excluded = new Set(allRows ? rowIds.flatMap((rowId) => [rowId, ...descendantIds(allRows, rowId)]) : []);
+        const shownMoving = rowIds.slice(0, MOVING_NAMES_SHOWN);
+        const movingRowById = new Map((allRows ?? rows).map((row) => [String(row['id'] ?? ''), row]));
         return (
           <ItemPicker
             single
             title={rowIds.length === 1 ? 'Move into…' : `Move ${rowIds.length} nodes into…`}
+            subject={(
+              <ul aria-label="Moving">
+                {shownMoving.map((rowId) => {
+                  const row = movingRowById.get(rowId);
+                  return <li key={rowId}>{row ? rowTitle(row) || '(no name)' : '(not loaded)'}</li>;
+                })}
+                {rowIds.length > shownMoving.length && <li>and {rowIds.length - shownMoving.length} more</li>}
+              </ul>
+            )}
             loading={!allRows}
             items={allRows ? [{ id: MOVE_TO_TOP_LEVEL, label: '⤒ Top level' }, ...treePickerItemsFor(allRows, excluded, rowTitle)] : []}
             selectedIds={[]}
