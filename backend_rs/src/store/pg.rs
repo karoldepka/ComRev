@@ -639,6 +639,12 @@ impl PgStore {
                 tracing::debug!(db_id, table_id, "migration: skipping a test table");
                 continue;
             }
+            // The registry's rows live in `tables`; a `t_tables` only holds stray copies of them (their ids are
+            // the tables' ids, i.e. the class nodes' ids), so it is never moved.
+            if table_id == TABLES_REGISTRY_ID {
+                tracing::debug!(db_id, "migration: skipping t_tables (stray copies of the tables registry)");
+                continue;
+            }
             let table_started = std::time::Instant::now();
             match self.migrate_legacy_table(table_id).await {
                 Ok(rows) => {
