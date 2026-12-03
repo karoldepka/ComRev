@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import ItemPicker, { type PickerItem } from './ItemPicker';
+import ClassChips from './ClassChips';
 import { MATRIX_VALUE_TYPES, type MatrixValueType } from './tree-table/matrix';
 
 // Column ids that are reserved by the built-in table schema.
@@ -165,32 +166,12 @@ export default function AddColumnDialog({ afterColId, existingNames, tables, cur
               Only nodes of classes
               <span className="dialog-hint"> — subclasses included; none picked = any node</span>
             </span>
-            <div className="dialog-class-chips">
-              {refClassIds.map((classId) => {
-                const cls = classes.find((candidate) => candidate.id === classId);
-                return (
-                  <span key={classId} className="row-class-chip" style={{ background: cls?.color ?? 'var(--color-primary)' }}>
-                    {cls?.label ?? classId}
-                    <button
-                      type="button"
-                      className="dialog-class-chip-remove"
-                      aria-label={`Remove ${cls?.label ?? classId}`}
-                      onClick={() => setRefClassIds((ids) => ids.filter((id) => id !== classId))}
-                    >×</button>
-                  </span>
-                );
-              })}
-              <button
-                type="button"
-                className="dialog-btn-secondary dialog-class-choose"
-                onClick={(e) => {
-                  const rect = e.currentTarget.getBoundingClientRect();
-                  setClassPickerAnchor({ top: rect.bottom + 4, left: rect.left });
-                }}
-              >
-                {refClassIds.length > 0 ? 'Change…' : 'Choose classes…'}
-              </button>
-            </div>
+            <ClassChips
+              classIds={refClassIds}
+              classChoices={classes}
+              onRemove={(classId) => setRefClassIds((ids) => ids.filter((id) => id !== classId))}
+              onChoose={setClassPickerAnchor}
+            />
           </div>
         )}
 

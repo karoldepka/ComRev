@@ -1,11 +1,13 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { nanoid } from 'nanoid';
 import { useSimilarRows } from '../hooks/useSimilarRows';
 import type { SyncClient } from '../services/syncClient';
 import type { DataRow } from '../types/table';
+import ItemPicker, { type PickerItem } from './ItemPicker';
+import ClassChips from './ClassChips';
 import { rowTitle } from './tree-table/search';
 
 export type AddRowPayload = {
@@ -13,6 +15,8 @@ export type AddRowPayload = {
   title: string;
   /** Chosen in the "Add under" dropdown (null = top level); absent when the dialog offers no choice. */
   parentId?: string | null;
+  /** Classes the new node gets (chosen in the dialog); absent when the dialog offers no class choice. */
+  classIds?: string[];
 };
 
 /** A node the new row can go under; id null = the virtual root (top level of the table). */
@@ -27,13 +31,19 @@ type Props = {
   /** Used to warn about existing rows with a similar Full Name. */
   api: SyncClient | null;
   tableId: string;
+  /** Classes the new node may get; absent: no class choice (e.g. the tables registry). */
+  classChoices?: PickerItem[];
+  /** Classes preselected for a new top-level node / a new child (the view's classes / its child class). */
+  defaultClassIds?: (isChild: boolean) => string[];
 };
 
 function titleToId(t: string): string {
   return t.trim().replace(/\s+/g, '_');
 }
 
-export default function AddRowDialog({ onConfirm, onClose, parentRows = [], parentChoices, api, tableId }: Props) {
+export default function AddRowDialog({
+  onConfirm, onClose, parentRows = [], parentChoices, api, tableId, classChoices, defaultClassIds,
+}: Props) {
   const [parentChoiceIndex, setParentChoiceIndex] = useState(0);
   const [title, setTitle]         = useState('');
   const similarRows = useSimilarRows(api, tableId, title);
@@ -46,6 +56,14 @@ export default function AddRowDialog({ onConfirm, onClose, parentRows = [], pare
   const isChild = parentRows.length > 0 || Boolean(chosenParent?.id);
   const headingText = isChild ? 'Add child row' : 'Add row';
   const submitText = isChild ? 'Add child' : 'Add row';
+  // Untouched (null), the classes follow the default for where the node goes (top level or child).
+  const [chosenClassIds, setChosenClassIds] = useState<string[] | null>(null);
+  const classIds = chosenClassIds ?? defaultClassIds?.(isChild) ?? [];
+  // A top-level node without any of the table's classes is not listed here: say so before it "disappears".
+  const viewClassIds = defaultClassIds?.(false) ?? [];
+  const hiddenFromView = !isChild && viewClassIds.length > 0 && !viewClassIds.some((id) => classIds.includes(id));
+  const [classPickerAnchor, setClassPickerAnchor] = useState<{ top: number; left: number } | null>(null);
+  const classButtonRef = useRef<HTMLButtonElement>(null);
   const parentSummary = isChild
     ? `Add child of ${parentRows.map(rowTitle).join(', ')}`
     : null;
@@ -73,14 +91,17 @@ export default function AddRowDialog({ onConfirm, onClose, parentRows = [], pare
       id: customId.trim() || nanoid(),
       title: title.trim(),
       ...(chosenParent ? { parentId: chosenParent.id } : {}),
+      ...(classChoices ? { classIds } : {}),
     });
   };
 
   useEffect(() => {
+    // Escape in the class picker closes only the picker (it listens itself).
+    if (classPickerAnchor) return;
     const handler = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
     document.addEventListener('keydown', handler);
     return () => document.removeEventListener('keydown', handler);
-  }, [onClose]);
+  }, [onClose, classPickerAnchor]);
 
   if (typeof document === 'undefined') return null;
 
@@ -117,6 +138,22 @@ export default function AddRowDialog({ onConfirm, onClose, parentRows = [], pare
             placeholder="e.g. My project"
           />
         </label>
+
+        {classChoices && (
+          <div className="dialog-field">
+            <span className="dialog-label">Classes</span>
+            <ClassChips
+              classIds={classIds}
+              classChoices={classChoices}
+              buttonRef={classButtonRef}
+              onRemove={(classId) => setChosenClassIds(classIds.filter((id) => id !== classId))}
+              onChoose={setClassPickerAnchor}
+            />
+          </div>
+        )}
+        {classChoices && hiddenFromView && (
+          <p className="dialog-hint" role="status">Without one of this table&apos;s classes, the new node won&apos;t be listed in this table.</p>
+        )}
 
         {similarRows.length > 0 && (
           <div className="dialog-similar-rows" role="status">
@@ -170,7 +207,21 @@ export default function AddRowDialog({ onConfirm, onClose, parentRows = [], pare
           </button>
         </div>
       </div>
+      {classPickerAnchor && classChoices && (
+        // Outside .dialog: its backdrop blur would make it the containing block of the fixed picker.
+        <div onMouseDown={(e) => e.stopPropagation()}>
+          <ItemPicker
+            items={classChoices}
+            selectedIds={classIds}
+            anchor={classPickerAnchor}
+            title="Classes"
+            onConfirm={(ids) => { setChosenClassIds(ids); setClassPickerAnchor(null); classButtonRef.current?.focus(); }}
+            onClose={() => { setClassPickerAnchor(null); classButtonRef.current?.focus(); }}
+          />
+        </div>
+      )}
     </div>,
     document.body,
   );
 }
+

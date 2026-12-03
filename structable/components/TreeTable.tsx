@@ -143,13 +143,16 @@ type Props = {
   searchOpenRequest?: number;
   /** Classes this view allows as children of its nodes; a new child gets the first one. */
   childClassIds?: string[];
+  /** The view's classes: a new top-level node gets them (unless chosen otherwise when adding it). */
+  viewClassIds?: string[];
   /** The table's name, for the browser tab (with the zoomed node's in front). */
   viewTitle?: string;
   onChildClassIdsChange?: (classIds: string[] | null) => void;
 };
 
 export default function TreeTable({
-  tableId, onRowClick, onOpenRowAsTable, onOpenClass, searchOpenRequest = 0, childClassIds = [], onChildClassIdsChange, viewTitle,
+  tableId, onRowClick, onOpenRowAsTable, onOpenClass, searchOpenRequest = 0, childClassIds = [], viewClassIds = [tableId],
+  onChildClassIdsChange, viewTitle,
 }: Props) {
   // Ready at once when this tab has shown a table before (browser Back): the view paints from RAM copies.
   const [api, setApi] = useState<SyncClient | null>(() => peekSyncClient());
@@ -2613,15 +2616,21 @@ export default function TreeTable({
     setRowMenu(null);
   }, []);
 
+  /** Classes a new node gets unless chosen otherwise: the view's, or its first child class for a child (none in the tables registry). */
+  const newNodeClassIds = useCallback((isChild: boolean): string[] => {
+    if (tableId === TABLES_TABLE_ID) return [];
+    return isChild ? childClassIds.slice(0, 1) : viewClassIds;
+  }, [tableId, childClassIds, viewClassIds]);
+
   /** Create a row locally + on the server, attached under `relation` (null = root, appended). */
   const insertRow = useCallback((payload: AddRowPayload, relation: RowRelation | null) => {
     if (!api) return;
     // Created now (the server keeps this time even if the request is sent later).
     const now = new Date().toISOString();
-    const childClass = relation?.parentIds.length ? childClassIds[0] : undefined;
+    const classIds = payload.classIds ?? newNodeClassIds(Boolean(relation?.parentIds.length));
     const newRowValues = {
       [FULL_NAME_COL_ID]: payload.title, when_created: now, when_last_modified: now,
-      ...(childClass ? { [CLASSES_COL_ID]: [childClass] } : {}),
+      ...(tableId === TABLES_TABLE_ID ? {} : { [CLASSES_COL_ID]: classIds }),
     };
     setRows((prev) => {
       const childRow = { id: payload.id, ...newRowValues, [PARENT_CHILD_FIELD_ID]: [] };
@@ -2671,7 +2680,7 @@ export default function TreeTable({
           .catch((err: unknown) => toast.error(`Failed to attach child row: ${errMsg(err)}`));
       });
     }
-  }, [api, recordChange, rows, tableId, placeTopLevelRow]);
+  }, [api, recordChange, rows, tableId, placeTopLevelRow, newNodeClassIds]);
 
   /** Adds the row from the Add-row dialog; returns where it went (for focusing it). */
   const handleAddRowConfirm = useCallback((payload: AddRowPayload): RowRelation | null => {
@@ -3793,6 +3802,8 @@ export default function TreeTable({
             outliner.focusAfterRender(payload.id, relation?.parentIds[0] ?? zoomRowId ?? null, FULL_NAME_COL_ID);
           }}
           parentChoices={addRowChoosesParent ? viewRootParentChoices : undefined}
+          classChoices={tableId === TABLES_TABLE_ID ? undefined : treePickerItems}
+          defaultClassIds={newNodeClassIds}
           onClose={() => { setShowAddRowDialog(false); setAddRowRelation(null); setAddRowChoosesParent(false); focusTableCell(); }}
         />
       )}
