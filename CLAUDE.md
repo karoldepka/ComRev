@@ -65,6 +65,7 @@ The user should always feel confident in the app:
 * **Predictable conflicts**: the later edit of the same cell wins; different cells never conflict; a delete is reported to whoever is still editing it.
 * **Keyboard-first, touch-equal**: every outliner command has a shortcut and a touch control; focus always stays where the user is working.
 * A plain keypress never starts editing a cell (no type-to-overwrite).
+* **Scrollable when big**: anything that can hold a large amount of data (panels, popovers, menus, lists, dialogs, details) scrolls within the screen; content is never cut off or pushed out of reach.
 
 The sync algorithm that delivers this: `docs/sync.md` (UX → model → client → server, and what is still to build).
 
