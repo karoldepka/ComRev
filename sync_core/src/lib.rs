@@ -410,7 +410,11 @@ async fn idb_open() -> Result<Rexie, rexie::Error> {
 async fn idb_put_in<T: Serialize>(db: &Rexie, store_name: &str, value: &T) -> Result<(), String> {
     let tx = db.transaction(&[store_name], TransactionMode::ReadWrite).map_err(|e| format!("{e:?}"))?;
     let store = tx.store(store_name).map_err(|e| format!("{e:?}"))?;
-    let value = serde_wasm_bindgen::to_value(value).map_err(|e| format!("{e:?}"))?;
+    // Plain JS objects (maps too): the store's key path (op_id) must be a property. The default serializer
+    // turns maps (e.g. a flattened struct) into JS Map objects, which have none.
+    let value = value
+        .serialize(&serde_wasm_bindgen::Serializer::json_compatible())
+        .map_err(|e| format!("{e:?}"))?;
     store.put(&value, None).await.map_err(|e| format!("{e:?}"))?;
     tx.done().await.map_err(|e| format!("{e:?}"))?;
     Ok(())
@@ -486,6 +490,24 @@ async fn keep_rejected(inner: &Rc<RefCell<Inner>>, db: Option<&Rexie>, op: &Queu
     let mut g = inner.borrow_mut();
     g.rejected.retain(|r| r.op.op_id != op.op_id);
     g.rejected.push(rejected);
+}
+
+/// Attempts after which an op the server keeps failing to apply (storage trouble, not a refusal) is kept as
+/// refused (Retry / Discard) instead of holding back every change queued after it (~2 min of back-off).
+const SERVER_FAILURE_LIMIT: u32 = 8;
+
+/// The op won't go out as it is: kept as refused (on the device and shown), out of the queue, reported.
+async fn refuse_op(inner: &Rc<RefCell<Inner>>, db: Option<&Rexie>, op: &QueuedOp, reason: &str) {
+    keep_rejected(inner, db, op, reason).await;
+    // A newer op under the same id still goes out.
+    if !is_superseded(inner, op) {
+        if let Some(db) = db {
+            idb_delete(db, &op.op_id).await;
+        }
+    }
+    inner.borrow_mut().queue.retain(|q| !is_same_op(q, op));
+    emit_error(inner, &format!("Op {} rejected: {reason}", op.op_id));
+    emit_queue_change(inner);
 }
 
 /// Takes a refused op out of the rejected store (to retry or discard it).
@@ -798,17 +820,7 @@ async fn do_flush(inner: Rc<RefCell<Inner>>) {
                         ),
                     );
                     // Definite refusal: kept in the rejected store (Retry / Discard), reported, never dropped.
-                    // A newer op under the same id still goes out.
-                    keep_rejected(&inner, db_ref.as_deref(), &op, &result.error).await;
-                    if !is_superseded(&inner, &op) {
-                        if let Some(db) = &db_ref {
-                            idb_delete(db, &op.op_id).await;
-                        }
-                    }
-                    inner.borrow_mut().queue.retain(|q| !is_same_op(q, &op));
-                    let msg = format!("Op {} rejected: {}", op.op_id, result.error);
-                    emit_error(&inner, &msg);
-                    emit_queue_change(&inner);
+                    refuse_op(&inner, db_ref.as_deref(), &op, &result.error).await;
                 }
             }
             Err(status) => {
@@ -821,6 +833,13 @@ async fn do_flush(inner: Rc<RefCell<Inner>>) {
                         op.retries + 1,
                     ),
                 );
+                // The server got it but could not apply it now (Aborted: e.g. its database timed out): retried,
+                // but after SERVER_FAILURE_LIMIT attempts kept as refused so the changes after it go out.
+                if status.code() == tonic::Code::Aborted && op.retries + 1 >= SERVER_FAILURE_LIMIT {
+                    let reason = format!("the server could not apply it ({} attempts): {}", op.retries + 1, status.message());
+                    refuse_op(&inner, db_ref.as_deref(), &op, &reason).await;
+                    continue;
+                }
                 // Retry forever, backing off (1s, 2s, 4s … 30s) so an offline device doesn't spin;
                 // coming back online triggers an immediate flush (trigger_flush on the 'online' event).
                 let delay_ms = {

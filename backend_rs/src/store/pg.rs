@@ -1338,7 +1338,8 @@ impl DataStore for PgStore {
 
         for t in targets {
             sqlx::query(
-                "INSERT INTO remark_targets (remark_id, row_id, column_id) VALUES ($1, $2, $3)",
+                // ON CONFLICT: the same remark saved twice at once (a resend racing the original).
+                "INSERT INTO remark_targets (remark_id, row_id, column_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
             )
             .bind(id)
             .bind(&t.row_id)
@@ -1796,8 +1797,9 @@ impl DataStore for PgStore {
         for item_id in item_ids {
             sqlx::query(
                 // clock_timestamp() (unlike NOW()) advances within the transaction, so items keep their list order.
+                // ON CONFLICT: the same op sent again (a resend racing the original) inserts the same items.
                 "INSERT INTO many_to_many_assignments (table_id, row_id, field_id, item_id, when_created)
-                 VALUES ($1, $2, $3, $4, clock_timestamp())",
+                 VALUES ($1, $2, $3, $4, clock_timestamp()) ON CONFLICT DO NOTHING",
             )
             .bind(table_id)
             .bind(row_id)

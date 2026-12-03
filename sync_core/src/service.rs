@@ -190,9 +190,15 @@ impl<B: SyncBackend> SyncGrpc for SyncServiceImpl<B> {
                 let _ = self.backend.event_tx().send(event);
                 Ok(Response::new(OpResult { op_id, ok: true, error: String::new(), response }))
             }
-            Err(e) => {
-                tracing::error!("apply_op({op_id}) failed: {e}");
+            // A definite "no" (not allowed, invalid): the client keeps it as refused (Retry / Discard).
+            Err(e) if e.downcast_ref::<Refused>().is_some() => {
+                tracing::warn!("apply_op({op_id}) refused: {e}");
                 Ok(Response::new(OpResult { op_id, ok: false, error: e.to_string(), response: vec![] }))
+            }
+            // Anything else (a database timing out, a lost connection…) may work next time: the client retries.
+            Err(e) => {
+                tracing::error!("apply_op({op_id}) failed (the client will retry): {e:#}");
+                Err(Status::aborted(format!("could not apply it now: {e}")))
             }
         }
     }
@@ -232,6 +238,30 @@ impl<B: SyncBackend> SyncGrpc for SyncServiceImpl<B> {
         });
         Ok(Response::new(Box::pin(tokio_stream::wrappers::ReceiverStream::new(receiver))))
     }
+}
+
+// ── Refusals ──────────────────────────────────────────────────────────────────
+
+/// A definite "no" to an op (not allowed, invalid): sending it again would get the same answer, so the client
+/// keeps it as refused. Every other failure is taken as temporary and the op is sent again.
+#[derive(Debug)]
+pub struct Refused(pub String);
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Refused {}
+
+pub fn refused(message: impl Into<String>) -> anyhow::Error {
+    anyhow::Error::new(Refused(message.into()))
+}
+
+/// An invalid request (e.g. no table id) as a refusal.
+fn refused_status(status: Status) -> anyhow::Error {
+    refused(status.message().to_string())
 }
 
 // ── Who is acting ─────────────────────────────────────────────────────────────
@@ -317,7 +347,7 @@ impl<B: SyncBackend> SyncServiceImpl<B> {
             }
             OpPayload::CreateCustomCol(p) => {
                 let table_id = require_table_id(p.table_id.clone(), "CreateCustomCol")
-                    .map_err(|e| anyhow::anyhow!("{e}"))?;
+                    .map_err(refused_status)?;
                 let id = Self::record_id(&op_id, &p.id);
                 let col = self.backend.create_custom_col(&table_id, &id, p).await?;
                 let resp = serde_json::to_vec(&serde_json::json!({ "id": col.id }))?;
@@ -329,7 +359,7 @@ impl<B: SyncBackend> SyncServiceImpl<B> {
             }
             OpPayload::CreateRowClass(p) => {
                 require_table_id(p.table_id.clone(), "CreateRowClass")
-                    .map_err(|e| anyhow::anyhow!("{e}"))?;
+                    .map_err(refused_status)?;
                 let row_class = self.backend.create_row_class(p).await?;
                 let resp = serde_json::to_vec(&serde_json::json!({
                     "id": row_class.id,
@@ -341,13 +371,13 @@ impl<B: SyncBackend> SyncServiceImpl<B> {
             }
             OpPayload::DeleteRowClass(p) => {
                 let table_id = require_table_id(p.table_id, "DeleteRowClass")
-                    .map_err(|e| anyhow::anyhow!("{e}"))?;
+                    .map_err(refused_status)?;
                 self.backend.delete_row_class(&table_id, &p.id).await?;
                 Ok((row_class_event(EventKind::Delete, RowClass { id: p.id, table_id, ..Default::default() }), vec![]))
             }
             OpPayload::SetManyToMany(p) => {
                 require_table_id(p.table_id.clone(), "SetManyToMany")
-                    .map_err(|e| anyhow::anyhow!("{e}"))?;
+                    .map_err(refused_status)?;
                 let value = self.backend.set_many_to_many(p).await?;
                 let resp = serde_json::to_vec(&serde_json::json!({
                     "table_id": value.table_id,
@@ -358,50 +388,50 @@ impl<B: SyncBackend> SyncServiceImpl<B> {
                 Ok((many_to_many_event(EventKind::Upsert, value), resp))
             }
             OpPayload::CreateRow(p) => {
-                let table_id = require_table_id(p.table_id.clone(), "CreateRow").map_err(|e| anyhow::anyhow!("{e}"))?;
+                let table_id = require_table_id(p.table_id.clone(), "CreateRow").map_err(refused_status)?;
                 let row_id = p.row_id.clone();
                 let row = self.backend.create_row(p).await?;
                 let resp = serde_json::to_vec(&row)?;
                 Ok((row_created_event(table_id, row_id, row.to_string()), resp))
             }
             OpPayload::DeleteRow(p) => {
-                let table_id = require_table_id(p.table_id, "DeleteRow").map_err(|e| anyhow::anyhow!("{e}"))?;
+                let table_id = require_table_id(p.table_id, "DeleteRow").map_err(refused_status)?;
                 self.backend.delete_row(&table_id, &p.row_id).await?;
                 Ok((row_deleted_event(table_id, p.row_id), vec![]))
             }
             OpPayload::PlaceRelationItem(p) => {
-                require_table_id(p.table_id.clone(), "PlaceRelationItem").map_err(|e| anyhow::anyhow!("{e}"))?;
+                require_table_id(p.table_id.clone(), "PlaceRelationItem").map_err(refused_status)?;
                 let value = self.backend.place_relation_item(p).await?;
                 let resp = serde_json::to_vec(&serde_json::json!({ "row_id": value.row_id, "item_ids": value.item_ids }))?;
                 Ok((many_to_many_event(EventKind::Upsert, value), resp))
             }
             OpPayload::RemoveRelationItem(p) => {
-                require_table_id(p.table_id.clone(), "RemoveRelationItem").map_err(|e| anyhow::anyhow!("{e}"))?;
+                require_table_id(p.table_id.clone(), "RemoveRelationItem").map_err(refused_status)?;
                 let value = self.backend.remove_relation_item(p).await?;
                 let resp = serde_json::to_vec(&serde_json::json!({ "row_id": value.row_id, "item_ids": value.item_ids }))?;
                 Ok((many_to_many_event(EventKind::Upsert, value), resp))
             }
             OpPayload::PlaceRow(p) => {
-                let table_id = require_table_id(p.table_id.clone(), "PlaceRow").map_err(|e| anyhow::anyhow!("{e}"))?;
+                let table_id = require_table_id(p.table_id.clone(), "PlaceRow").map_err(refused_status)?;
                 let row_id = p.row_id.clone();
                 let position = self.backend.place_row(p).await?;
                 let value_json = serde_json::to_string(&position)?;
                 Ok((cell_value_event(table_id, row_id, "position", value_json.clone()), value_json.into_bytes()))
             }
             OpPayload::RestoreRow(p) => {
-                let table_id = require_table_id(p.table_id, "RestoreRow").map_err(|e| anyhow::anyhow!("{e}"))?;
+                let table_id = require_table_id(p.table_id, "RestoreRow").map_err(refused_status)?;
                 let row = self.backend.restore_row(&table_id, &p.row_id).await?;
                 let resp = serde_json::to_vec(&row)?;
                 Ok((row_created_event(table_id, p.row_id, row.to_string()), resp))
             }
             OpPayload::SetMatrixCell(p) => {
-                require_table_id(p.table_id.clone(), "SetMatrixCell").map_err(|e| anyhow::anyhow!("{e}"))?;
+                require_table_id(p.table_id.clone(), "SetMatrixCell").map_err(refused_status)?;
                 let event = matrix_cell_event(&p);
                 self.backend.set_matrix_cell(p).await?;
                 Ok((event, vec![]))
             }
             OpPayload::PatchCell(p) => {
-                require_table_id(p.table_id.clone(), "PatchCell").map_err(|e| anyhow::anyhow!("{e}"))?;
+                require_table_id(p.table_id.clone(), "PatchCell").map_err(refused_status)?;
                 let event = cell_value_event(&p.table_id, &p.row_id, &p.col_id, &p.value_json);
                 self.backend.patch_cell(p).await?;
                 Ok((event, vec![]))
@@ -469,7 +499,7 @@ pub async fn authorize<B: SyncBackend + ?Sized>(backend: &B, payload: &OpPayload
     for need in access_needs(payload) {
         let has = backend.access_level(&principals, &need.table_id, need.row_id.as_deref()).await?;
         if has < need.level {
-            anyhow::bail!("not allowed: needs {} access to {} (you have {has})", need.level, describe_node(&need.table_id, need.row_id.as_deref()));
+            return Err(refused(format!("not allowed: needs {} access to {} (you have {has})", need.level, describe_node(&need.table_id, need.row_id.as_deref()))));
         }
     }
     match payload {
@@ -509,24 +539,28 @@ pub async fn creator_grants<B: SyncBackend + ?Sized>(
     }
     match actor {
         Some(actor) => Ok(vec![grant(user_principal(&actor.user_id), AccessLevel::Owner)]),
-        None => anyhow::bail!("not allowed: adding to {} needs edit access (sign in, or ask for access)", describe_node(table_id, None)),
+        None => Err(refused(format!("not allowed: adding to {} needs edit access (sign in, or ask for access)", describe_node(table_id, None)))),
     }
 }
 
 async fn check_grant_change<B: SyncBackend + ?Sized>(backend: &B, principals: &[String], op: &SetNodeGrantOp) -> anyhow::Result<()> {
-    anyhow::ensure!(!op.table_id.is_empty() && !op.row_id.is_empty(), "sharing: table_id and row_id are required");
-    anyhow::ensure!(is_valid_principal(&op.principal), "sharing: '{}' is not a person or 'public'", op.principal);
+    if op.table_id.is_empty() || op.row_id.is_empty() {
+        return Err(refused("sharing: table_id and row_id are required"));
+    }
+    if !is_valid_principal(&op.principal) {
+        return Err(refused(format!("sharing: '{}' is not a person or 'public'", op.principal)));
+    }
     let wanted = if op.level.is_empty() {
         AccessLevel::None
     } else {
         AccessLevel::parse(&op.level)
             .filter(|level| *level != AccessLevel::None)
-            .ok_or_else(|| anyhow::anyhow!("sharing: unknown level '{}'", op.level))?
+            .ok_or_else(|| refused(format!("sharing: unknown level '{}'", op.level)))?
     };
     let has = backend.access_level(principals, &op.table_id, Some(&op.row_id)).await?;
     let current = backend.direct_grant(&op.table_id, &op.row_id, &op.principal).await?;
     if let Some(reason) = grant_change_refusal(has, current, wanted) {
-        anyhow::bail!("not allowed: {reason}");
+        return Err(refused(format!("not allowed: {reason}")));
     }
     Ok(())
 }
@@ -738,6 +772,8 @@ mod tests {
         assert!(authorize_as(None, patch("open", "r1")).await.is_ok());
         let refused = authorize_as(person("bob"), patch("private_t", "r1")).await.unwrap_err();
         assert!(refused.to_string().contains("needs edit access to row r1"), "{refused}");
+        // A definite "no": kept as refused by the client, not retried.
+        assert!(refused.downcast_ref::<Refused>().is_some());
         assert!(authorize_as(person("ana"), patch("private_t", "mine")).await.is_ok());
     }
 
