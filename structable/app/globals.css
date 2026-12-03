@@ -262,6 +262,39 @@
     @apply flex items-center gap-2 px-3 py-1.5;
   }
 
+  /* A pending change's line opens its full details (what, where, value, attempts, last error, raw data). */
+  .sync-panel-item--expandable {
+    @apply w-full cursor-pointer text-left;
+  }
+
+  .sync-panel-chevron {
+    @apply flex-none text-app-muted;
+    transition: transform 150ms ease;
+  }
+
+  .sync-panel-item--expandable[aria-expanded='true'] .sync-panel-chevron {
+    transform: rotate(90deg);
+  }
+
+  .sync-panel-details {
+    @apply mx-3 mb-2 rounded-[5px] border border-app-border px-2 py-1.5 text-xs;
+    background: var(--surface-soft);
+  }
+
+  .sync-panel-detail {
+    @apply grid gap-2 py-0.5;
+    grid-template-columns: 6.5rem minmax(0, 1fr);
+  }
+
+  .sync-panel-detail dt {
+    @apply text-app-muted;
+  }
+
+  .sync-panel-detail dd {
+    @apply m-0 max-h-48 overflow-auto whitespace-pre-wrap break-words;
+    font-family: ui-monospace, monospace;
+  }
+
   .sync-panel-item:hover,
   .item-picker-item:hover,
   .table-dropdown button:hover,

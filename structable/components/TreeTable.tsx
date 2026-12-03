@@ -8,7 +8,7 @@ import { toast } from 'sonner';
 import { nanoid } from 'nanoid';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { getSyncClient, isRowDeletedError, peekSyncClient, SyncClient, type QueuedChange, type RejectedChange, type TableExtras } from '../services/syncClient';
-import { describeQueuedChange, type ChangeNames } from '../services/pendingChanges';
+import { describeQueuedChange, queuedChangeDetails, type ChangeDetail, type ChangeNames } from '../services/pendingChanges';
 import { MANUAL_ORDER_SORT, moveRowInList, planChildPlace, POSITION_FIELD, sortByPosition, type MoveDelta } from '../services/rowOrder';
 import { useColumnPrefs } from '../hooks/useColumnPrefs';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
@@ -171,7 +171,7 @@ export default function TreeTable({
     return subscribePendingFiles(setFilePending);
   }, []);
 
-  type PendingChange = { id: string; description: string; timestamp: number };
+  type PendingChange = { id: string; description: string; timestamp: number; details?: ChangeDetail[] };
   const [pendingChanges, setPendingChanges] = useState<PendingChange[]>([]);
   const [cellQueueSummary, setCellQueueSummary] = useState<PendingChange[]>([]);
   const [syncQueueSummary, setSyncQueueSummary] = useState<QueuedChange[]>([]);
@@ -523,7 +523,9 @@ export default function TreeTable({
   }, [editingCell?.rowId, editingCell?.colId]); // eslint-disable-line react-hooks/exhaustive-deps
   const isRemarkMode = (mode: string) => mode === 'note' || mode === 'comment';
   // Leaving the page asks first while typed text is not saved yet (cell edit, note or comment).
-  useUnloadWarning(() => (editorTypedRef.current && cellEditorRef.current !== null)
+  // …and while changes have not reached the server (they are kept on this device, but only sent while a tab is open).
+  useUnloadWarning(() => pendingUploads > 0
+    || (editorTypedRef.current && cellEditorRef.current !== null)
     || (draftText.trim() !== '' && ((cellMenu !== null && isRemarkMode(cellMenuMode)) || (openMenuColumn !== null && isRemarkMode(headerMenuMode)))));
 
   const resizingRef = useRef<{ id: string; startX: number; startWidth: number } | null>(null);
@@ -2857,6 +2859,7 @@ export default function TreeTable({
       id: change.id,
       description: describeQueuedChange(change, changeNames),
       timestamp: change.enqueued_at || Date.now(),
+      details: queuedChangeDetails(change, changeNames),
     })),
   ];
   const displayChanges: PendingChange[] = queueChanges.length > 0
@@ -2867,6 +2870,7 @@ export default function TreeTable({
     description: describeQueuedChange(change, changeNames),
     reason: change.reason,
     timestamp: change.rejected_at,
+    details: queuedChangeDetails(change, changeNames),
   }));
   const handleRefused = (action: 'retry' | 'discard') => (id: string) => {
     if (!api) return;

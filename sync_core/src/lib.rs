@@ -48,6 +48,9 @@ struct QueuedOp {
     // Milliseconds since Unix epoch; 0 = unknown (ops from older builds without this field)
     #[serde(default)]
     enqueued_at: u64,
+    /// Why the last attempt to send it failed (network error, no answer in time), shown in the sync panel.
+    #[serde(default)]
+    last_error: Option<String>,
 }
 
 /// A queued op the server refused (validation, permission): kept on the device, never dropped, until the user
@@ -332,6 +335,9 @@ struct Inner {
     on_error: Option<js_sys::Function>,
     on_event: Option<js_sys::Function>,
     next_seq: u64,
+    /// Ops taken over from the device store that this tab did not queue (another tab, an earlier session):
+    /// when one disappears from the store, whoever queued it has sent it.
+    adopted: std::collections::HashSet<String>,
 }
 
 impl Inner {
@@ -346,6 +352,7 @@ impl Inner {
             on_error: None,
             on_event: None,
             next_seq: 0,
+            adopted: std::collections::HashSet::new(),
         }
     }
 }
@@ -625,6 +632,82 @@ fn is_superseded(inner: &Rc<RefCell<Inner>>, op: &QueuedOp) -> bool {
 
 const RETRY_MAX_DELAY_MS: u32 = 30_000;
 
+/// How often each tab checks the device store for changes still to send that it does not know about.
+const RESCAN_INTERVAL_MS: u32 = 15_000;
+
+/// Brings this tab's queue in line with the device store (shared by all tabs): changes there that this tab does
+/// not have (queued by another tab, or left by one that closed, crashed or got stuck) are taken over and sent;
+/// newer versions of a change replace this tab's copy; taken-over changes gone from the store were sent by
+/// whoever queued them. Sending a change twice is harmless (applying it again gives the same result).
+async fn rescan_device_queue(inner: &Rc<RefCell<Inner>>) {
+    let Some(db) = inner.borrow().db.clone() else { return };
+    let stored = idb_load_all(&db).await;
+    let (taken_over, finished_elsewhere, updated) = {
+        let mut g = inner.borrow_mut();
+        let stored_by_id: std::collections::HashMap<&str, &QueuedOp> =
+            stored.iter().map(|op| (op.op_id.as_str(), op)).collect();
+        let in_flight = if g.flushing { g.queue.first().map(|op| (op.op_id.clone(), op.seq)) } else { None };
+
+        let adopted = std::mem::take(&mut g.adopted);
+        let before = g.queue.len();
+        g.queue.retain(|op| {
+            !adopted.contains(&op.op_id)
+                || stored_by_id.contains_key(op.op_id.as_str())
+                || in_flight.as_ref() == Some(&(op.op_id.clone(), op.seq))
+        });
+        let finished_elsewhere = before - g.queue.len();
+
+        // A newer version of the same change (edited again in another tab) replaces this tab's copy, under a
+        // fresh local seq so an ack of the older copy in flight never counts for it.
+        let mut updated = 0;
+        let mut next_seq = g.next_seq;
+        for op in g.queue.iter_mut() {
+            if let Some(newer) = stored_by_id.get(op.op_id.as_str()).filter(|stored| stored.enqueued_at > op.enqueued_at) {
+                *op = (*newer).clone();
+                op.seq = next_seq;
+                next_seq += 1;
+                updated += 1;
+            }
+        }
+
+        let known: std::collections::HashSet<String> = g.queue.iter().map(|op| op.op_id.clone()).collect();
+        let mut missing: Vec<QueuedOp> = stored.iter().filter(|op| !known.contains(&op.op_id)).cloned().collect();
+        missing.sort_by_key(|op| (op.enqueued_at, op.seq));
+        let mut adopted: std::collections::HashSet<String> =
+            adopted.into_iter().filter(|id| known.contains(id)).collect();
+        for op in &mut missing {
+            op.seq = next_seq;
+            next_seq += 1;
+            adopted.insert(op.op_id.clone());
+        }
+        let taken_over = missing.len();
+        g.queue.extend(missing);
+        g.adopted = adopted;
+        g.next_seq = next_seq;
+        (taken_over, finished_elsewhere, updated)
+    };
+    if taken_over + finished_elsewhere + updated > 0 {
+        logger::info(
+            "sync_core",
+            &format!(
+                "device queue rescan: taken over={taken_over} sent elsewhere={finished_elsewhere} newer versions={updated}"
+            ),
+        );
+        emit_queue_change(inner);
+    }
+}
+
+/// Rescan the device store now and then for the rest of the tab's life, sending whatever is found.
+async fn keep_rescanning(inner: Rc<RefCell<Inner>>) {
+    loop {
+        TimeoutFuture::new(RESCAN_INTERVAL_MS).await;
+        rescan_device_queue(&inner).await;
+        if !inner.borrow().queue.is_empty() {
+            do_flush(Rc::clone(&inner)).await;
+        }
+    }
+}
+
 /// 1s, 2s, 4s … capped at 30s.
 fn retry_delay_ms(previous_retries: u32) -> u32 {
     1_000u32.saturating_mul(1u32 << previous_retries.min(5)).min(RETRY_MAX_DELAY_MS)
@@ -744,6 +827,7 @@ async fn do_flush(inner: Rc<RefCell<Inner>>) {
                     let mut g = inner.borrow_mut();
                     if let Some(first) = g.queue.first_mut() {
                         first.retries += 1;
+                        first.last_error = Some(format!("{:?}: {}", status.code(), status.message()));
                     }
                     g.flushing = false;
                     retry_delay_ms(op.retries)
@@ -844,6 +928,7 @@ async fn enqueue(inner: Rc<RefCell<Inner>>, kind: &str, data: serde_json::Value)
             kind: kind.to_string(),
             data,
             enqueued_at: js_sys::Date::now() as u64,
+            last_error: None,
         };
         g.queue.push(op.clone());
         logger::info(
@@ -995,6 +1080,7 @@ impl SyncClient {
             // Send anything already queued in the background: the client is ready as soon as the queue is
             // restored, so the views can read (and show this device's copies) without waiting for the network.
             wasm_bindgen_futures::spawn_local(do_flush(Rc::clone(&inner)));
+            wasm_bindgen_futures::spawn_local(keep_rescanning(Rc::clone(&inner)));
             Ok(JsValue::UNDEFINED)
         })
     }
@@ -1094,6 +1180,16 @@ impl SyncClient {
         AUTH_TOKEN.with(|current| *current.borrow_mut() = token);
     }
 
+    /// Check the device store for changes still to send (another tab's, an earlier session's), then send.
+    pub fn rescan(&self) -> js_sys::Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            rescan_device_queue(&inner).await;
+            wasm_bindgen_futures::spawn_local(do_flush(Rc::clone(&inner)));
+            Ok(JsValue::UNDEFINED)
+        })
+    }
+
     pub fn trigger_flush(&self) {
         logger::debug("sync_core", "manual flush triggered");
         let inner = Rc::clone(&self.inner);
@@ -1158,14 +1254,18 @@ impl SyncClient {
         let items: Vec<serde_json::Value> = g
             .queue
             .iter()
-            .map(|op| {
+            .enumerate()
+            .map(|(index, op)| {
                 // kind + data let the UI describe the change with names (rows, columns) it knows.
                 serde_json::json!({
+                    "sending": g.flushing && index == 0,
                     "id": op.op_id,
                     "description": describe_op(&op.kind, &op.data),
                     "enqueued_at": op.enqueued_at,
                     "kind": op.kind,
                     "data": op.data,
+                    "retries": op.retries,
+                    "last_error": op.last_error,
                 })
             })
             .collect();
@@ -2010,6 +2110,7 @@ mod tests {
             kind: kind.into(),
             data,
             enqueued_at: 0,
+            last_error: None,
         }
     }
 

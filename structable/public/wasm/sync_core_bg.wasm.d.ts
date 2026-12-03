@@ -35,6 +35,7 @@ export const syncclient_queue_length: (a: number) => number;
 export const syncclient_remove_hidden_column: (a: number, b: number, c: number) => any;
 export const syncclient_remove_hidden_row: (a: number, b: number, c: number) => any;
 export const syncclient_remove_relation_item: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => any;
+export const syncclient_rescan: (a: number) => any;
 export const syncclient_restore_row: (a: number, b: number, c: number, d: number, e: number) => any;
 export const syncclient_retry_rejected: (a: number, b: number, c: number) => any;
 export const syncclient_set_auth_token: (a: number, b: number, c: number) => void;

@@ -107,6 +107,10 @@ export class SyncClient {
      */
     remove_relation_item(table_id: string, row_id: string, field_id: string, item_id: string): Promise<any>;
     /**
+     * Check the device store for changes still to send (another tab's, an earlier session's), then send.
+     */
+    rescan(): Promise<any>;
+    /**
      * Undo a soft delete of a row; queued.
      */
     restore_row(table_id: string, row_id: string): Promise<any>;
@@ -189,6 +193,7 @@ export interface InitOutput {
     readonly syncclient_remove_hidden_column: (a: number, b: number, c: number) => any;
     readonly syncclient_remove_hidden_row: (a: number, b: number, c: number) => any;
     readonly syncclient_remove_relation_item: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => any;
+    readonly syncclient_rescan: (a: number) => any;
     readonly syncclient_restore_row: (a: number, b: number, c: number, d: number, e: number) => any;
     readonly syncclient_retry_rejected: (a: number, b: number, c: number) => any;
     readonly syncclient_set_auth_token: (a: number, b: number, c: number) => void;

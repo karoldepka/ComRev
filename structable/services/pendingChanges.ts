@@ -38,9 +38,49 @@ export function describeQueuedChange(change: QueuedChange, names: ChangeNames): 
   switch (change.kind) {
     case 'create_row': {
       const values = (data['values'] ?? {}) as Record<string, unknown>;
-      const title = text(values['full_name']);
-      return title ? `Add ${quote(title)}` : 'Add a node';
+      // A node made empty and named afterwards: its name now.
+      const title = text(values['full_name']) || names.rowTitle(text(data['id'])) || '';
+      return title ? `Add ${quote(title)}` : 'Add a new node (no name yet)';
     }
+    case 'restore_row':
+      return `Restore ${nodeName(names, rowId)}`;
+    case 'place_row':
+      return `Reorder ${nodeName(names, rowId)}`;
+    case 'place_relation_item': {
+      const field = text(data['field_id']);
+      const item = nodeName(names, text(data['item_id']));
+      if (field === 'parent_child') return `Put ${item} under ${nodeName(names, rowId)}`;
+      return `Add ${item} to ${columnName(names, field)} of ${nodeName(names, rowId)}`;
+    }
+    case 'remove_relation_item': {
+      const field = text(data['field_id']);
+      const item = nodeName(names, text(data['item_id']));
+      if (field === 'parent_child') return `Take ${item} out of ${nodeName(names, rowId)}`;
+      return `Remove ${item} from ${columnName(names, field)} of ${nodeName(names, rowId)}`;
+    }
+    case 'set_matrix_cell':
+      return `Set ${columnName(names, text(data['col_id']))} of ${nodeName(names, rowId)} to ${preview(data['value'])}`;
+    case 'upsert_remark': {
+      const kind = text(data['kind']) === 'comment' ? 'comment' : 'note';
+      const body = text(data['body']);
+      return body ? `Save ${kind} ${quote(body)}` : `Save ${kind}`;
+    }
+    case 'delete_remark':
+      return 'Delete a note or comment';
+    case 'upsert_flag':
+      return 'Flag a cell';
+    case 'delete_flag':
+      return 'Remove a flag';
+    case 'create_custom_col': {
+      const title = text(data['title']);
+      return title ? `Add column ${quote(title)}` : 'Add a column';
+    }
+    case 'delete_custom_col':
+      return `Delete column ${columnName(names, text(data['id']))}`;
+    case 'create_row_class':
+      return text(data['name']) ? `Create class ${quote(text(data['name']))}` : 'Create a class';
+    case 'delete_row_class':
+      return 'Delete a class';
     case 'delete_row':
       return `Delete ${nodeName(names, rowId)}`;
     case 'patch_cell': {
@@ -76,4 +116,50 @@ export function describeQueuedChange(change: QueuedChange, names: ChangeNames): 
     default:
       return change.description;
   }
+}
+
+/** One line of a change's full details: a label and its whole value (nothing shortened). */
+export type ChangeDetail = { label: string; value: string };
+
+/** A value in full: text as is, anything else as indented JSON. */
+function fullValue(value: unknown): string {
+  if (value === null || value === undefined || value === '') return 'empty';
+  return typeof value === 'string' ? value : JSON.stringify(value, null, 2);
+}
+
+/** Where sending a change stands: being sent, or waiting (after how many failed attempts). */
+function sendStatus(change: QueuedChange): string {
+  const failed = change.retries ?? 0;
+  const attempts = failed === 0 ? '' : ` (${failed} failed attempt${failed === 1 ? '' : 's'} so far)`;
+  if (change.sending) return `Sending now${attempts}`;
+  return failed === 0 ? 'Waiting to be sent' : `Waiting to try again${attempts}`;
+}
+
+/** A name with its id after it, or just the id when no name is known. */
+const named = (name: string | undefined, id: string) => (name ? `${name} (${id})` : id);
+
+/**
+ * Everything known about a queued or refused change, for the sync panel: what it touches (names and ids),
+ * its new value in full, when it was made, how sending it went, and the raw data as sent.
+ */
+export function queuedChangeDetails(change: QueuedChange, names: ChangeNames): ChangeDetail[] {
+  const data = change.data ?? {};
+  const rowId = text(data['row_id']) || (change.kind === 'create_row' ? text(data['id']) : '');
+  const columnId = text(data['col_id']) || text(data['field_id']) || text(data['column_id']);
+  const details: (ChangeDetail | null)[] = [
+    { label: 'Change', value: describeQueuedChange(change, names) },
+    rowId ? { label: 'Node', value: named(names.rowTitle(rowId), rowId) } : null,
+    text(data['table_id']) ? { label: 'Table', value: text(data['table_id']) } : null,
+    columnId ? { label: 'Column', value: named(names.columnLabel(columnId), columnId) } : null,
+    text(data['item_id']) ? { label: 'Item', value: named(names.rowTitle(text(data['item_id'])), text(data['item_id'])) } : null,
+    'value' in data ? { label: 'New value', value: fullValue(data['value']) } : null,
+    'item_ids' in data ? { label: 'Items', value: fullValue(data['item_ids']) } : null,
+    change.enqueued_at ? { label: 'Made', value: new Date(change.enqueued_at).toLocaleString() } : null,
+    { label: 'Status', value: sendStatus(change) },
+    change.last_error ? { label: 'Last error', value: change.last_error } : null,
+    { label: 'Kind', value: change.kind },
+    { label: 'Change id', value: change.id },
+    { label: 'Data', value: JSON.stringify(data, null, 2) },
+  ];
+  return details.filter((detail): detail is ChangeDetail => detail !== null);
 }

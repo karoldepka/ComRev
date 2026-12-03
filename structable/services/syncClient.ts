@@ -56,6 +56,11 @@ export type QueuedChange = {
   enqueued_at: number;
   kind: string;
   data: Record<string, unknown>;
+  /** Failed attempts to send it so far, and why the last one failed. */
+  retries?: number;
+  last_error?: string | null;
+  /** Being sent right now. */
+  sending?: boolean;
 };
 
 /** A change the server refused: kept on this device until the user retries or discards it. */
@@ -101,6 +106,8 @@ interface WasmSyncClient {
   discard_rejected(opId: string): Promise<void>;
   set_auth_token(token: string | null | undefined): void;
   trigger_flush(): void;
+  /** Check the device store for changes still to send (another tab's, an earlier session's), then send. */
+  rescan(): Promise<void>;
 
   upsert_flag(key: string, color: string): Promise<void>;
   delete_flag(key: string): Promise<void>;
@@ -275,7 +282,10 @@ export class SyncClient {
       });
       // Back to this tab (e.g. a phone waking up): send what waits now instead of after the retry back-off.
       document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState === 'visible') client.triggerFlush();
+        // Hidden: often the last moment before a phone freezes or closes the tab, so send now.
+        if (document.visibilityState !== 'visible') { client.triggerFlush(); return; }
+        // Another tab may have left changes on the device meanwhile: take those too, then send.
+        inner.rescan().catch((error: unknown) => logger.error({ error: String(error) }, 'sync: device queue rescan failed'));
       });
     }
 

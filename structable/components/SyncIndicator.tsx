@@ -1,12 +1,14 @@
 'use client';
-import { CloudOff } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { ChevronRight, CloudOff } from 'lucide-react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { HAS_BACKEND } from '../services/apiBase';
 import { useOnline } from '../hooks/useOnline';
+import type { ChangeDetail } from '../services/pendingChanges';
 
-type PendingChange = { id: string; description: string; timestamp: number };
+/** `details`: everything about the change, shown when its line is clicked. */
+type PendingChange = { id: string; description: string; timestamp: number; details?: ChangeDetail[] };
 /** A change the server refused, kept on this device: the user retries or discards it. */
-export type RefusedChange = { id: string; description: string; reason: string; timestamp: number };
+export type RefusedChange = { id: string; description: string; reason: string; timestamp: number; details?: ChangeDetail[] };
 
 type Props = {
   pendingUploads: number;
@@ -149,11 +151,11 @@ export default function SyncIndicator({
               <div className="sync-panel-empty">Nothing to show</div>
             ) : (
               pendingChanges.map((c) => (
-                <div key={c.id} className="sync-panel-item">
+                <ExpandableChange key={c.id} details={c.details}>
                   <span className="sync-panel-dot" />
                   <span className="sync-panel-desc">{c.description}</span>
                   <span className="sync-panel-age">{formatAge(c.timestamp)}</span>
-                </div>
+                </ExpandableChange>
               ))
             )}
           </div>
@@ -176,7 +178,9 @@ function RefusedList({ changes, onRetry, onDiscard }: {
       </div>
       {changes.map((change) => (
         <div key={change.id} className="sync-panel-refused-item">
-          <div className="sync-panel-desc">{change.description}</div>
+          <ExpandableChange details={change.details}>
+            <span className="sync-panel-desc">{change.description}</span>
+          </ExpandableChange>
           <div className="sync-panel-reason">{change.reason}</div>
           <div className="sync-panel-refused-actions">
             <span className="sync-panel-age">{formatAge(change.timestamp)}</span>
@@ -185,6 +189,35 @@ function RefusedList({ changes, onRetry, onDiscard }: {
           </div>
         </div>
       ))}
+    </div>
+  );
+}
+
+/** A change's line; clicking it (when there are details) shows or hides everything about the change. */
+function ExpandableChange({ details, children }: { details?: ChangeDetail[]; children: ReactNode }) {
+  const [expanded, setExpanded] = useState(false);
+  if (!details?.length) return <div className="sync-panel-item">{children}</div>;
+  return (
+    <div className="sync-panel-change">
+      <button
+        type="button"
+        className="sync-panel-item sync-panel-item--expandable"
+        aria-expanded={expanded}
+        onClick={() => setExpanded((open) => !open)}
+      >
+        {children}
+        <ChevronRight size={12} className="sync-panel-chevron" aria-hidden />
+      </button>
+      {expanded && (
+        <dl className="sync-panel-details">
+          {details.map((detail) => (
+            <div key={detail.label} className="sync-panel-detail">
+              <dt>{detail.label}</dt>
+              <dd>{detail.value}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
     </div>
   );
 }
