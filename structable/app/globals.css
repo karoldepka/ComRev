@@ -1244,6 +1244,15 @@
     color: inherit;
   }
 
+  /* Class icons on a chip: text-sized, also on touch screens (where the row handles' are larger). */
+  .toolbar-pin .row-handle-icon {
+    @apply h-4 text-[0.85rem];
+  }
+
+  .toolbar-pin .row-handle-initial {
+    @apply h-3.5 w-3.5 text-[0.55rem];
+  }
+
   .toolbar-pin-title {
     @apply truncate;
   }

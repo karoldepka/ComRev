@@ -4,6 +4,7 @@ import type { MouseEvent } from 'react';
 import { useDraggable } from '@dnd-kit/core';
 import { CircleDot } from 'lucide-react';
 import type { ClassBadge } from './classBadges';
+import ClassBadgeIcon from './ClassBadgeIcon';
 
 /** Badges shown on the handle; more classes show as "+N" (all are named in the tooltip). */
 const MAX_VISIBLE_BADGES = 2;
@@ -20,15 +21,6 @@ type Props = {
   trackedLabel?: string;
   onClick: (e: MouseEvent<HTMLButtonElement>) => void;
 };
-
-function Badge({ badge }: { badge: ClassBadge }) {
-  if (badge.icon) return <span className="row-handle-icon" aria-hidden>{badge.icon}</span>;
-  return (
-    <span className="row-handle-initial" style={{ background: badge.color }} aria-hidden>
-      {badge.name.trim().charAt(0).toUpperCase() || '?'}
-    </span>
-  );
-}
 
 /**
  * A node's handle: shows its classes' icons (a plain bullet when it has none).
@@ -60,7 +52,7 @@ export default function RowBulletButton({ pathKey, label, badges, timing = false
         <CircleDot size={13} />
       ) : (
         <>
-          {visible.map((badge) => <Badge key={badge.id} badge={badge} />)}
+          {visible.map((badge) => <ClassBadgeIcon key={badge.id} badge={badge} />)}
           {hidden > 0 && <span className="row-handle-more" aria-hidden>+{hidden}</span>}
         </>
       )}

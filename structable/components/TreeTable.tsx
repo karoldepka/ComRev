@@ -119,7 +119,7 @@ import { DndContext, DragOverlay } from '@dnd-kit/core';
 import OutlinerToolbar from './tree-table/OutlinerToolbar';
 import ShareDialog from './ShareDialog';
 import ShortcutsHelpDialog from './tree-table/ShortcutsHelpDialog';
-import { isPinned, refreshPinTitles, togglePin, toolbarPins$ } from '../services/toolbarPins';
+import { isPinned, refreshPins, togglePin, toolbarPins$, type PinLook } from '../services/toolbarPins';
 import { useBehaviorSubject } from '../hooks/useBehaviorSubject';
 import FileCell from './FileCell';
 import { actionsForClass, type ObjectAction } from '../services/objectActions';
@@ -2547,15 +2547,16 @@ export default function TreeTable({
   // ── Top bar pins: nodes one click away from any table ─────────────────────
   const toolbarPins = useBehaviorSubject(toolbarPins$, []);
   const pinLabel = (rowId: string) => (isPinned(toolbarPins, tableId, rowId) ? 'Unpin from top bar' : 'Pin to top bar');
+  const pinLook = (row: DataRow): PinLook => ({ title: rowTitle(row), badges: rowClassBadges(row) });
   const togglePinned = (rowId: string) => {
     const row = rowsRef.current.find((candidate) => String(candidate['id'] ?? '') === rowId);
-    togglePin({ tableId, rowId, title: row ? rowTitle(row) : '' });
+    togglePin({ tableId, rowId, ...(row ? pinLook(row) : { title: '' }) });
   };
-  // Pinned nodes of this table show their current names.
+  // Pinned nodes of this table show their current names and class icons.
   useEffect(() => {
     const byId = new Map(rows.map((row) => [String(row['id'] ?? ''), row]));
-    refreshPinTitles(tableId, (rowId) => { const row = byId.get(rowId); return row ? rowTitle(row) : undefined; });
-  }, [rows, tableId, toolbarPins]);
+    refreshPins(tableId, (rowId) => { const row = byId.get(rowId); return row ? pinLook(row) : undefined; });
+  }, [rows, tableId, toolbarPins, classBadgeById]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** "Paste … inside" for menus (null when the clipboard is empty). */
   const pasteLabel = appClipboard

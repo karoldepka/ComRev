@@ -1,4 +1,5 @@
 import { BehaviorSubject } from 'rxjs';
+import type { ClassBadge } from '../components/tree-table/classBadges';
 import logger from '../utils/logger';
 
 /**
@@ -11,7 +12,12 @@ export type ToolbarPin = {
   rowId: string;
   /** The node's name when last seen: shown while its table is not loaded. */
   title: string;
+  /** Its classes' icons when last seen (same reason). */
+  badges?: ClassBadge[];
 };
+
+/** How a pinned node looks: what its chip shows. */
+export type PinLook = Pick<ToolbarPin, 'title' | 'badges'>;
 
 const STORAGE_KEY = 'structable.toolbarPins';
 
@@ -54,15 +60,18 @@ export function unpin(tableId: string, rowId: string): void {
   save(toolbarPins$.value.filter((pin) => !samePin(pin, tableId, rowId)));
 }
 
-/** Keeps the pins' names current with the nodes as `tableId` shows them (`titleOf` undefined = not loaded). */
-export function refreshPinTitles(tableId: string, titleOf: (rowId: string) => string | undefined): void {
+const sameLook = (pin: ToolbarPin, look: PinLook): boolean =>
+  pin.title === look.title && JSON.stringify(pin.badges ?? []) === JSON.stringify(look.badges ?? []);
+
+/** Keeps the pins' names and class icons current with the nodes as `tableId` shows them (`lookOf` undefined = not loaded). */
+export function refreshPins(tableId: string, lookOf: (rowId: string) => PinLook | undefined): void {
   const pins = toolbarPins$.value;
   let changed = false;
   const next = pins.map((pin) => {
-    const title = pin.tableId === tableId ? titleOf(pin.rowId) : undefined;
-    if (title === undefined || title === pin.title) return pin;
+    const look = pin.tableId === tableId ? lookOf(pin.rowId) : undefined;
+    if (!look || sameLook(pin, look)) return pin;
     changed = true;
-    return { ...pin, title };
+    return { ...pin, ...look };
   });
   if (changed) save(next);
 }
