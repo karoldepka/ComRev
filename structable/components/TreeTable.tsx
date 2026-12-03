@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { uniqueRows } from './tree-table/uniqueRows';
 import { useUnloadWarning } from '../hooks/useUnloadWarning';
+import { useFrozenColumnAxisLock } from './tree-table/useFrozenColumnAxisLock';
 import { toast } from 'sonner';
 import { nanoid } from 'nanoid';
 import { ChevronDown, ChevronRight } from 'lucide-react';
@@ -415,6 +416,7 @@ export default function TreeTable({
     updateGroupLabel,
   } = useColumnPrefs(tableId);
   const wrapperRef = useRef<HTMLDivElement>(null);
+  useFrozenColumnAxisLock(wrapperRef);
 
   // ── Column state ───────────────────────────────────────────────────────────
   const [showRowNumbers, setShowRowNumbers] = useState(
