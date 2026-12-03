@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { uniqueRows } from './tree-table/uniqueRows';
 import { toast } from 'sonner';
 import { nanoid } from 'nanoid';
 import { ChevronDown, ChevronRight } from 'lucide-react';
@@ -366,7 +367,11 @@ export default function TreeTable({
   }, [pendingUploads]);
 
   // ── Repo data ──────────────────────────────────────────────────────────────
-  const [rows, setRows] = useState<DataRow[]>([]);
+  const [rows, setRowsAsIs] = useState<DataRow[]>([]);
+  /** Every update of the rows keeps each node once (see uniqueRows). */
+  const setRows = useCallback((update: React.SetStateAction<DataRow[]>) => {
+    setRowsAsIs((prev) => uniqueRows(typeof update === 'function' ? update(prev) : update));
+  }, []);
   /** Node the view is zoomed into (null = the virtual root: the whole table) and the path down to it. */
   const { zoomRowId, zoomTo } = useNodeZoom(tableId);
   const zoomedNode = zoomRowId ? rows.find((row) => String(row['id'] ?? '') === zoomRowId) : undefined;

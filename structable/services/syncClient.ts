@@ -152,9 +152,15 @@ const GRPC_BASE = process.env.NEXT_PUBLIC_GRPC_URL ?? 'http://localhost:3002';
 const WASM_ASSET_VERSION = String(Date.now());
 
 let _wasm: WasmModule | null = null;
-let _initPromise: Promise<SyncClient> | null = null;
-/** The client once created, for synchronous use (first paint of a view opened again). */
-let _client: SyncClient | null = null;
+
+/**
+ * The tab's one sync client, kept on globalThis: a hot reload in development re-runs this module, and a second
+ * client would open more connections (its stream can't be stopped) and flush the same queue as the first.
+ */
+type ClientSlot = { initPromise: Promise<SyncClient> | null; client: SyncClient | null };
+const SLOT_KEY = '__structableSyncClient';
+const slot: ClientSlot = ((globalThis as Record<string, unknown>)[SLOT_KEY] as ClientSlot | undefined)
+  ?? ((globalThis as Record<string, unknown>)[SLOT_KEY] = { initPromise: null, client: null } satisfies ClientSlot);
 
 const rowClassesPath = (tableId: string) => `/tables/${encodeURIComponent(tableId)}/row-classes`;
 
@@ -571,21 +577,21 @@ export class SyncClient {
 // ── Module-level singleton ─────────────────────────────────────────────────────
 
 export function getSyncClient(): Promise<SyncClient> {
-  if (!_initPromise) {
+  if (!slot.initPromise) {
     logger.debug('creating sync client singleton');
-    _initPromise = SyncClient.create().then((client) => { _client = client; return client; }, (err) => {
+    slot.initPromise = SyncClient.create().then((client) => { slot.client = client; return client; }, (err) => {
       // Reset so a retry is possible after a transient failure
-      _initPromise = null;
+      slot.initPromise = null;
       logger.error({ err }, 'sync client initialization failed');
       throw err;
     });
   }
-  return _initPromise;
+  return slot.initPromise;
 }
 
 /** The sync client if it is ready (it is after the first view of this tab), else null. */
 export function peekSyncClient(): SyncClient | null {
-  return _client;
+  return slot.client;
 }
 
 // ── React hook ────────────────────────────────────────────────────────────────
