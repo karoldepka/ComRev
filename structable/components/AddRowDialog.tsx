@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { nanoid } from 'nanoid';
 import { useSimilarRows } from '../hooks/useSimilarRows';
+import { useUnloadWarning } from '../hooks/useUnloadWarning';
 import type { SyncClient } from '../services/syncClient';
 import type { DataRow } from '../types/table';
 import ItemPicker, { type PickerItem } from './ItemPicker';
@@ -46,6 +47,7 @@ export default function AddRowDialog({
 }: Props) {
   const [parentChoiceIndex, setParentChoiceIndex] = useState(0);
   const [title, setTitle]         = useState('');
+  useUnloadWarning(() => title.trim() !== '');
   const similarRows = useSimilarRows(api, tableId, title);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [customId, setCustomId]   = useState('');

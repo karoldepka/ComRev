@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { uniqueRows } from './tree-table/uniqueRows';
+import { useUnloadWarning } from '../hooks/useUnloadWarning';
 import { toast } from 'sonner';
 import { nanoid } from 'nanoid';
 import { ChevronDown, ChevronRight } from 'lucide-react';
@@ -506,6 +507,22 @@ export default function TreeTable({
   const [cellMenu, setCellMenu] = useState<{ anchor: { top: number; left: number }; targets: CellTarget[]; focusOnOpen?: boolean; returnFocusKey?: string | null } | null>(null);
   const [cellMenuMode, setCellMenuMode] = useState<'menu' | 'note' | 'comment' | 'flag'>('menu');
   const [draftText, setDraftText] = useState('');
+
+  /** Typed in the open cell editor since it opened (not saved until the edit is committed). */
+  const editorTypedRef = useRef(false);
+  useEffect(() => {
+    editorTypedRef.current = false;
+    if (!editingCell) return;
+    const onInput = (event: Event) => {
+      if (cellEditorRef.current?.contains(event.target as Node)) editorTypedRef.current = true;
+    };
+    document.addEventListener('input', onInput, true);
+    return () => document.removeEventListener('input', onInput, true);
+  }, [editingCell?.rowId, editingCell?.colId]); // eslint-disable-line react-hooks/exhaustive-deps
+  const isRemarkMode = (mode: string) => mode === 'note' || mode === 'comment';
+  // Leaving the page asks first while typed text is not saved yet (cell edit, note or comment).
+  useUnloadWarning(() => (editorTypedRef.current && cellEditorRef.current !== null)
+    || (draftText.trim() !== '' && ((cellMenu !== null && isRemarkMode(cellMenuMode)) || (openMenuColumn !== null && isRemarkMode(headerMenuMode)))));
 
   const resizingRef = useRef<{ id: string; startX: number; startWidth: number } | null>(null);
   const pendingFocusColRef = useRef<string | null>(null);
