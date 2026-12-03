@@ -510,23 +510,23 @@ export default function TreeTable({
   const [cellMenuMode, setCellMenuMode] = useState<'menu' | 'note' | 'comment' | 'flag'>('menu');
   const [draftText, setDraftText] = useState('');
 
-  /** Typed in the open cell editor since it opened (not saved until the edit is committed). */
-  const editorTypedRef = useRef(false);
+  /** Typed in the open cell editor since it opened (not saved until the edit is committed or cancelled). */
+  const [editorTyped, setEditorTyped] = useState(false);
   useEffect(() => {
-    editorTypedRef.current = false;
+    setEditorTyped(false);
     if (!editingCell) return;
     const onInput = (event: Event) => {
-      if (cellEditorRef.current?.contains(event.target as Node)) editorTypedRef.current = true;
+      if (cellEditorRef.current?.contains(event.target as Node)) setEditorTyped(true);
     };
     document.addEventListener('input', onInput, true);
     return () => document.removeEventListener('input', onInput, true);
   }, [editingCell?.rowId, editingCell?.colId]); // eslint-disable-line react-hooks/exhaustive-deps
   const isRemarkMode = (mode: string) => mode === 'note' || mode === 'comment';
-  // Leaving the page asks first while typed text is not saved yet (cell edit, note or comment).
-  // …and while changes have not reached the server (they are kept on this device, but only sent while a tab is open).
-  useUnloadWarning(() => pendingUploads > 0
-    || (editorTypedRef.current && cellEditorRef.current !== null)
-    || (draftText.trim() !== '' && ((cellMenu !== null && isRemarkMode(cellMenuMode)) || (openMenuColumn !== null && isRemarkMode(headerMenuMode)))));
+  const remarkDraftOpen = draftText.trim() !== ''
+    && ((cellMenu !== null && isRemarkMode(cellMenuMode)) || (openMenuColumn !== null && isRemarkMode(headerMenuMode)));
+  // Leaving the page asks first only while something is unsaved: typed text not committed (cell edit, note or
+  // comment), or changes not on the server yet (kept on this device, but only sent while a tab is open).
+  useUnloadWarning(pendingUploads > 0 || (editorTyped && editingCell !== null) || remarkDraftOpen);
 
   const resizingRef = useRef<{ id: string; startX: number; startWidth: number } | null>(null);
   const pendingFocusColRef = useRef<string | null>(null);

@@ -47,7 +47,7 @@ export default function AddRowDialog({
 }: Props) {
   const [parentChoiceIndex, setParentChoiceIndex] = useState(0);
   const [title, setTitle]         = useState('');
-  useUnloadWarning(() => title.trim() !== '');
+  useUnloadWarning(title.trim() !== '');
   const similarRows = useSimilarRows(api, tableId, title);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [customId, setCustomId]   = useState('');
