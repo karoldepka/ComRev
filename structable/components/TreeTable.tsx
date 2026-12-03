@@ -1331,14 +1331,15 @@ export default function TreeTable({
     return [...seen];
   };
 
-  const setRowsRecursivelyExpanded = (expand: boolean) => {
+  /** Expands / collapses the selected nodes; `recursive`: everything under them too. */
+  const setRowsExpanded = (expand: boolean, recursive: boolean) => {
     const rootRowIds = selectedTreeRowIds();
     if (rootRowIds.length === 0) {
       toast.info('Select one or more rows first.');
       return;
     }
 
-    const rowIds = treeRowIdsWithDescendants(rootRowIds);
+    const rowIds = recursive ? treeRowIdsWithDescendants(rootRowIds) : rootRowIds;
     setCollapsedRowIds((prev) => {
       const next = new Set(prev);
       for (const rowId of rowIds) {
@@ -1791,6 +1792,18 @@ export default function TreeTable({
 
     if (handleNavigationKey(e)) return;
 
+    // - / = collapse / expand the selected nodes (Workflowy-like); with Alt: everything under them too.
+    // Keys by position as well (Alt changes the character on some keyboards); Ctrl +/- stays the browser's zoom.
+    if (!e.ctrlKey && !e.metaKey) {
+      const collapse = e.key === '-' || e.code === 'Minus' || e.code === 'NumpadSubtract';
+      const expand = e.key === '=' || e.key === '+' || e.code === 'Equal' || e.code === 'NumpadAdd';
+      if (collapse || expand) {
+        e.preventDefault();
+        setRowsExpanded(expand, e.altKey);
+        return;
+      }
+    }
+
     if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) return;
     e.preventDefault();
 
@@ -1806,7 +1819,7 @@ export default function TreeTable({
     }
 
     if (e.ctrlKey && e.altKey && e.shiftKey && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
-      setRowsRecursivelyExpanded(e.key === 'ArrowRight');
+      setRowsExpanded(e.key === 'ArrowRight', true);
       return;
     }
 

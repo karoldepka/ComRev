@@ -51,6 +51,10 @@ export const SHORTCUT_HINTS = {
   cut: 'Ctrl+X',
   pasteInside: 'Ctrl+V',
   zoomOut: 'Alt+← or browser Back',
+  collapse: '- or Ctrl+Alt+←',
+  expand: '= or Ctrl+Alt+→',
+  collapseAll: 'Alt+- or Ctrl+Alt+Shift+←',
+  expandAll: 'Alt+= or Ctrl+Alt+Shift+→',
 } as const;
 
 /** The outliner command for a key press; `inEditor` = typing in a cell (text-editing keys stay text keys). */
