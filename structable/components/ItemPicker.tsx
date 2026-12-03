@@ -44,6 +44,9 @@ type Props = {
   subject?: React.ReactNode;
 };
 
+/** A shown row: an item at a place in the tree (`key`: its path there; an item may show more than once). */
+type PickerRow = { item: PickerItem; depth: number; key: string; open: boolean; isMatch?: boolean };
+
 /** Gap kept between the panel and the edges of the visible viewport. */
 const EDGE_GAP = 8;
 const PANEL_WIDTH = 290;
@@ -89,6 +92,8 @@ export default function ItemPicker({
   const [localItems, setLocalItems] = useState<PickerItem[]>(items);
   const [pendingNew, setPendingNew] = useState<PickerItem[]>([]);
   const [collapsedIds, setCollapsedIds] = useState<Set<string>>(new Set());
+  /** While searching: the result rows opened to show what is under them (by row key; all start closed). */
+  const [openSearchRows, setOpenSearchRows] = useState<Set<string>>(new Set());
   const panelRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
 
@@ -149,21 +154,34 @@ export default function ItemPicker({
 
   const needle = search.toLowerCase();
 
-  // When searching show all label-matching items flat; otherwise traverse the tree respecting collapse.
-  const visibleItems = useMemo<PickerItem[]>(() => {
-    if (needle) {
-      return localItems.filter((item) => `${item.path ?? ''} ${item.label}`.toLowerCase().includes(needle));
-    }
-    const result: PickerItem[] = [];
-    const visit = (parentId: string | null) => {
+  /**
+   * Rows shown. Browsing: the tree, minus collapsed branches. Searching: every item whose name matches, at the
+   * top level and closed; opening one shows the tree under it (its branches closed until opened in turn).
+   * Row keys are tree paths: an item may show twice (as a match and under another match).
+   */
+  const visibleRows = useMemo<PickerRow[]>(() => {
+    const rows: PickerRow[] = [];
+    const visit = (parentId: string | null, depth: number, parentKey: string, isOpen: (key: string, item: PickerItem) => boolean) => {
       for (const item of (childrenByParent.get(parentId) ?? [])) {
-        result.push(item);
-        if (!collapsedIds.has(item.id)) visit(item.id);
+        const key = `${parentKey}/${item.id}`;
+        const open = isOpen(key, item);
+        rows.push({ item, depth, key, open });
+        if (open) visit(item.id, depth + 1, key, isOpen);
       }
     };
-    visit(null);
-    return result;
-  }, [needle, localItems, childrenByParent, collapsedIds]);
+    if (!needle) {
+      visit(null, 0, '', (_key, item) => !collapsedIds.has(item.id));
+      return rows;
+    }
+    const isOpenInSearch = (key: string) => openSearchRows.has(key);
+    for (const item of localItems.filter((candidate) => candidate.label.toLowerCase().includes(needle))) {
+      const key = `match/${item.id}`;
+      const open = isOpenInSearch(key);
+      rows.push({ item, depth: 0, key, open, isMatch: true });
+      if (open) visit(item.id, 1, key, isOpenInSearch);
+    }
+    return rows;
+  }, [needle, localItems, childrenByParent, collapsedIds, openSearchRows]);
 
   function toggle(id: string) {
     if (localItems.find((item) => item.id === id)?.disabled) return;
@@ -180,16 +198,18 @@ export default function ItemPicker({
 
   /** Enter in the search: the first pickable match (single: picked at once; several: ticked). */
   function pickFirstMatch() {
-    const first = visibleItems.find((item) => !item.disabled);
-    if (first) toggle(first.id);
+    const first = visibleRows.find((row) => !row.item.disabled);
+    if (first) toggle(first.item.id);
   }
 
-  function toggleCollapse(id: string) {
-    setCollapsedIds((prev) => {
+  function toggleOpen(row: PickerRow) {
+    const flip = (prev: Set<string>, key: string) => {
       const next = new Set(prev);
-      if (next.has(id)) next.delete(id); else next.add(id);
+      if (next.has(key)) next.delete(key); else next.add(key);
       return next;
-    });
+    };
+    if (needle) setOpenSearchRows((prev) => flip(prev, row.key));
+    else setCollapsedIds((prev) => flip(prev, row.item.id));
   }
 
   function addNew() {
@@ -228,18 +248,19 @@ export default function ItemPicker({
         {options && <div className="item-picker-options">{options}</div>}
 
         <div className="item-picker-list">
-          {visibleItems.length === 0 && (
+          {visibleRows.length === 0 && (
             <div className="item-picker-empty">
               {emptyText(loading, search, allowCreate)}
             </div>
           )}
-          {visibleItems.map((item) => {
+          {visibleRows.map((row) => {
+            const { item } = row;
             const hasChildren = hasChildrenSet.has(item.id);
-            const isExpanded = !collapsedIds.has(item.id);
-            const indent = (item.depth ?? 0) * 14;
+            const isExpanded = row.open;
+            const indent = row.depth * 14;
             return (
               <div
-                key={item.id}
+                key={row.key}
                 className={item.disabled ? 'item-picker-item item-picker-item--disabled' : 'item-picker-item'}
                 style={{ paddingLeft: indent + 2 }}
                 title={item.disabled ? item.disabledReason : undefined}
@@ -248,7 +269,7 @@ export default function ItemPicker({
                   type="button"
                   className="item-picker-tree-toggle"
                   style={{ visibility: hasChildren ? 'visible' : 'hidden' }}
-                  onClick={() => toggleCollapse(item.id)}
+                  onClick={() => toggleOpen(row)}
                   aria-label={isExpanded ? 'Collapse' : 'Expand'}
                 >
                   {isExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
@@ -256,12 +277,12 @@ export default function ItemPicker({
                 <input
                   type={single ? 'radio' : 'checkbox'}
                   name={single ? 'item-picker-choice' : undefined}
-                  id={`pick-${item.id}`}
+                  id={`pick-${row.key}`}
                   checked={selected.has(item.id)}
                   disabled={item.disabled}
                   onChange={() => toggle(item.id)}
                 />
-                <label htmlFor={`pick-${item.id}`} className="item-picker-label-wrap">
+                <label htmlFor={`pick-${row.key}`} className="item-picker-label-wrap">
                   {item.color != null ? (
                     <span className="row-class-chip" style={{ background: item.color }}>
                       {item.label}
@@ -269,7 +290,7 @@ export default function ItemPicker({
                   ) : (
                     <span className="item-picker-label">{item.label}</span>
                   )}
-                  {needle && item.path && <span className="item-picker-path">{item.path}</span>}
+                  {row.isMatch && item.path && <span className="item-picker-path">{item.path}</span>}
                 </label>
               </div>
             );
