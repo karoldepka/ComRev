@@ -12,8 +12,17 @@ export function placeCellEditor(editor: HTMLElement, td: HTMLElement): void {
     : parseFloat(cell.paddingLeft);
 
   editor.style.height = `${td.offsetHeight}px`;
-  editor.style.left = treeText ? `${textLeft - border}px` : '0px';
-  editor.style.paddingLeft = treeText ? '0px' : `${Math.max(0, textLeft - border)}px`;
+  if (treeText) {
+    // Room between the text and the border (0.5rem): the editor reaches left into the gap after the class icon
+    // as far as it can, so the text moves right only by what doesn't fit there.
+    const padding = 0.5 * (parseFloat(getComputedStyle(document.documentElement).fontSize) || 16);
+    const reach = Math.min(padding, Math.max(0, gapBefore(treeText) - border - ICON_CLEARANCE));
+    editor.style.left = `${textLeft - border - reach}px`;
+    editor.style.paddingLeft = `${padding}px`;
+  } else {
+    editor.style.left = '0px';
+    editor.style.paddingLeft = `${Math.max(0, textLeft - border)}px`;
+  }
   editor.style.paddingRight = `${Math.max(0, parseFloat(cell.paddingRight) - border)}px`;
 
   editor.style.paddingTop = '0px';
@@ -24,4 +33,14 @@ export function placeCellEditor(editor: HTMLElement, td: HTMLElement): void {
   const textHeight = range.getBoundingClientRect().height || lineHeight;
   const centered = (td.offsetHeight - 2 * border - textHeight) / 2;
   editor.style.paddingTop = `${Math.max(0, Math.max(parseFloat(cell.paddingTop) - border, centered))}px`;
+}
+
+/** Space kept between the editor's border and the class icon (or toggle) before the node's text. */
+const ICON_CLEARANCE = 2;
+
+/** Free space between the tree cell's text and whatever is drawn just before it (its full width if nothing). */
+function gapBefore(treeText: Element): number {
+  const before = treeText.previousElementSibling;
+  const left = treeText.getBoundingClientRect().left;
+  return before ? left - before.getBoundingClientRect().right : left - (treeText.parentElement?.getBoundingClientRect().left ?? left);
 }
