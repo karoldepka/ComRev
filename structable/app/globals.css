@@ -1081,6 +1081,24 @@
     @apply -mt-2 text-sm text-app-muted;
   }
 
+  /* Keyboard shortcuts help: wider than other dialogs, key on the left, what it does on the right. */
+  .shortcuts-dialog {
+    @apply max-w-[640px] outline-none;
+  }
+
+  .shortcuts-section-title {
+    @apply mb-1 mt-1 text-xs font-semibold uppercase tracking-wide text-app-muted;
+  }
+
+  .shortcuts-item {
+    @apply grid gap-3 py-0.5 text-sm;
+    grid-template-columns: minmax(9rem, 40%) 1fr;
+  }
+
+  .shortcuts-item kbd {
+    @apply rounded-app border border-app-border px-1.5 py-px font-mono text-xs;
+  }
+
   /* Possible duplicates of the row being added. */
   .dialog-similar-rows {
     @apply -mt-1 max-h-32 overflow-y-auto rounded-app px-3 py-2 text-xs text-app-fg;

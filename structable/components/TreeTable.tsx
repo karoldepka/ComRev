@@ -116,6 +116,7 @@ import { useRowReorderDrag } from './tree-table/useRowReorderDrag';
 import { DndContext, DragOverlay } from '@dnd-kit/core';
 import OutlinerToolbar from './tree-table/OutlinerToolbar';
 import ShareDialog from './ShareDialog';
+import ShortcutsHelpDialog from './tree-table/ShortcutsHelpDialog';
 import FileCell from './FileCell';
 import { actionsForClass, type ObjectAction } from '../services/objectActions';
 import { fileRefsOf, resumePendingUploads, subscribePendingFiles } from '../services/fileStore';
@@ -463,6 +464,7 @@ export default function TreeTable({
   /** "Move under…" picker; allRows = every row of the table (null while loading). */
   /** Nodes being shared (Share dialog). */
   const [shareRowIds, setShareRowIds] = useState<string[] | null>(null);
+  const [shortcutsHelpOpen, setShortcutsHelpOpen] = useState(false);
   /**
    * The node picker (searchable, whole table): `move` the nodes `rowIds` into the picked node, or `add-child`:
    * put the picked existing node under `rowIds[0]` too (it then shows in both places).
@@ -1133,7 +1135,7 @@ export default function TreeTable({
     cursorPos, setCursorPos,
     selectedSet, selectedRows, selectedCols,
     addRowIsSelected,
-    selectKey: selectKeyHook, moveCursor,
+    selectKey: selectKeyHook, moveCursor, selectBlock, collapseToCursor,
     beginDrag, extendDrag, endDrag,
     cursorToKey: cursorToKeyFn,
   } = useTableSelection(allColumnsForSelection, leafHeaderKeyWithVirtual, treeRowIds);
@@ -1555,8 +1557,73 @@ export default function TreeTable({
     return true;
   };
 
+  /** Rows that fit on screen, measured by the cursor's row (rows can be taller when text wraps). */
+  const visibleRowsPerPage = (): number => {
+    const wrap = wrapperRef.current;
+    const key = cursorPos ? cursorToKeyFn(cursorPos) : null;
+    const cell = key ? wrap?.querySelector(`[data-key="${CSS.escape(key)}"]`) : null;
+    const rowHeight = cell?.closest('tr')?.getBoundingClientRect().height || 32;
+    const headerHeight = wrap?.querySelector('thead')?.getBoundingClientRect().height ?? 0;
+    return Math.max(1, Math.floor(((wrap?.clientHeight ?? 0) - headerHeight) / rowHeight) - 1);
+  };
+
+  /**
+   * Spreadsheet navigation (Google Sheets keys); with Shift each one selects from the current cell to there:
+   * Home → tree column, End → last column, Ctrl+Home / Ctrl+End → top-left / bottom-right,
+   * Ctrl+↑ / Ctrl+↓ → first / last row, Ctrl+Shift+← / → → first / last column (selecting),
+   * PageUp / PageDown → a screenful of rows; Shift+Space / Ctrl+Space select the row / column,
+   * Esc keeps only the cursor's cell. True when the key was handled.
+   */
+  const handleNavigationKey = (e: React.KeyboardEvent): boolean => {
+    if (e.altKey || treeRows.length === 0) return false;
+    const modifier = e.ctrlKey || e.metaKey;
+    const lastRow = treeRows.length - 1;
+    const lastCol = selectableColumns.length - 1;
+    const row = Math.min(Math.max(cursorPos?.row ?? 0, 0), lastRow);
+    const col = Math.min(Math.max(cursorPos?.col ?? 0, 0), lastCol);
+    const jumpTo = (target: { row: number; col: number }) => {
+      e.preventDefault();
+      const key = cursorToKeyFn(target);
+      if (key) selectKey(key, false, e.shiftKey);
+      return true;
+    };
+
+    if (e.key === 'Home') return jumpTo(modifier ? { row: 0, col: 0 } : { row, col: showRowNumbers ? 1 : 0 });
+    if (e.key === 'End') return jumpTo(modifier ? { row: lastRow, col: lastCol } : { row, col: lastCol });
+    if (e.key === 'PageUp' || e.key === 'PageDown') {
+      const page = visibleRowsPerPage();
+      return jumpTo({ row: Math.min(Math.max(row + (e.key === 'PageUp' ? -page : page), 0), lastRow), col });
+    }
+    if (modifier && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+      return jumpTo({ row: e.key === 'ArrowUp' ? 0 : lastRow, col });
+    }
+    // Ctrl+← / → without Shift stay below (Ctrl+← in the first column goes to the parent).
+    if (modifier && e.shiftKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+      return jumpTo({ row, col: e.key === 'ArrowLeft' ? 0 : lastCol });
+    }
+    if (e.key === ' ' && e.shiftKey !== modifier && cursorPos) {
+      e.preventDefault();
+      if (e.shiftKey) selectBlock({ row, col: 0 }, { row, col: lastCol });
+      else selectBlock({ row: 0, col }, { row: lastRow, col });
+      return true;
+    }
+    if (e.key === 'Escape' && !modifier && !e.shiftKey && selectedKeys.length > 1) {
+      e.preventDefault();
+      collapseToCursor();
+      return true;
+    }
+    return false;
+  };
+
   const handleTableKeyDown = (e: React.KeyboardEvent) => {
     if (editingCell) return; // let the input handle keys
+
+    // Ctrl/Cmd+/ or ?: the list of keyboard shortcuts.
+    if (((e.ctrlKey || e.metaKey) && !e.altKey && e.key === '/') || (e.key === '?' && !e.ctrlKey && !e.metaKey && !e.altKey)) {
+      e.preventDefault();
+      setShortcutsHelpOpen(true);
+      return;
+    }
 
     if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.code === 'KeyA') {
       e.preventDefault(); // not the browser's select-all-text
@@ -1708,18 +1775,7 @@ export default function TreeTable({
       return;
     }
 
-    // Home: to the tree column (the node names) in this row; Ctrl/Cmd+Home: to the top-left cell.
-    // With Shift: selects from the current cell to there.
-    if (e.key === 'Home' && !e.altKey && treeRows.length > 0) {
-      e.preventDefault();
-      const toTopLeft = e.ctrlKey || e.metaKey;
-      const target = toTopLeft
-        ? { row: 0, col: 0 }
-        : { row: Math.min(Math.max(cursorPos?.row ?? 0, 0), treeRows.length - 1), col: showRowNumbers ? 1 : 0 };
-      const key = cursorToKeyFn(target);
-      if (key) selectKey(key, false, e.shiftKey);
-      return;
-    }
+    if (handleNavigationKey(e)) return;
 
     if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) return;
     e.preventDefault();
@@ -3938,6 +3994,10 @@ export default function TreeTable({
           onClose={() => setClassEditorState(null)}
         />
       )}
+      <ShortcutsHelpDialog
+        open={shortcutsHelpOpen}
+        onOpenChange={(open) => { setShortcutsHelpOpen(open); if (!open) wrapperRef.current?.focus({ preventScroll: true }); }}
+      />
       {shareRowIds && api && (
         <ShareDialog
           api={api}

@@ -174,6 +174,18 @@ export function useTableSelection(
     setCursorKey(key);
   }, [cursorKey]);
 
+  /** Selects the block between two positions (a whole row / column); the cursor stays where it is. */
+  const selectBlock = useCallback((from: CursorPos, to: CursorPos) => {
+    setSelectedKeys(keysInRange(from, to, layoutRef.current));
+  }, []);
+
+  /** Leaves only the cursor's cell selected. */
+  const collapseToCursor = useCallback(() => {
+    if (!cursorKey) return;
+    setSelectedKeys([cursorKey]);
+    anchorKeyRef.current = cursorKey;
+  }, [cursorKey]);
+
   const selectedSet = new Set(selectedKeys); // stable reference only needed in render
   /** Ids of rows with a selected cell. */
   const selectedRows = new Set(selectedKeys.map(cellKeyRowId).filter((id): id is string => id !== null));
@@ -191,6 +203,7 @@ export function useTableSelection(
     addRowIsSelected,
     selectKey,
     moveCursor,
+    selectBlock, collapseToCursor,
     beginDrag, extendDrag, endDrag,
     cursorToKey: (pos: CursorPos) => cursorToKey(pos, layoutRef.current),
   };

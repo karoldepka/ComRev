@@ -1,0 +1,97 @@
+'use client';
+
+import * as Dialog from '@radix-ui/react-dialog';
+import { SHORTCUT_HINTS } from './outliner';
+
+type Shortcut = { keys: string; action: string };
+type Section = { title: string; shortcuts: Shortcut[] };
+
+/** Every table shortcut, grouped; outliner keys come from SHORTCUT_HINTS so menus and help never disagree. */
+export const SHORTCUT_SECTIONS: Section[] = [
+  {
+    title: 'Move around',
+    shortcuts: [
+      { keys: '← ↑ → ↓', action: 'Move the cursor (← in the first column: to the parent)' },
+      { keys: 'Home', action: 'To the node names (tree column) of this row' },
+      { keys: 'End', action: 'To the last column of this row' },
+      { keys: 'Ctrl+Home', action: 'To the top-left cell' },
+      { keys: 'Ctrl+End', action: 'To the bottom-right cell' },
+      { keys: 'Ctrl+← / Ctrl+→', action: 'To the first / last column' },
+      { keys: 'Ctrl+↑ / Ctrl+↓', action: 'To the first / last row' },
+      { keys: 'PageUp / PageDown', action: 'Up / down by a screenful of rows' },
+      { keys: SHORTCUT_HINTS.zoomIn, action: 'Zoom into the node' },
+      { keys: SHORTCUT_HINTS.zoomOut, action: 'Zoom out to the parent' },
+      { keys: 'Ctrl+Alt+F', action: 'Search everything' },
+    ],
+  },
+  {
+    title: 'Select',
+    shortcuts: [
+      { keys: 'Shift + any move key', action: 'Select from the current cell to there' },
+      { keys: 'Shift+Space', action: 'Select the whole row' },
+      { keys: 'Ctrl+Space', action: 'Select the whole column' },
+      { keys: 'Ctrl+A', action: 'Select all children' },
+      { keys: 'Esc', action: 'Keep only the cursor’s cell selected' },
+    ],
+  },
+  {
+    title: 'Edit',
+    shortcuts: [
+      { keys: 'Enter or F2', action: 'Edit the cell (a yes/no cell toggles)' },
+      { keys: 'Alt+Enter or Menu key', action: 'The cell’s / node’s menu' },
+      { keys: 'Delete', action: 'Delete the selected nodes (asks first)' },
+      { keys: 'Ctrl+Z', action: 'Undo a deletion' },
+      { keys: SHORTCUT_HINTS.copy, action: 'Copy the nodes' },
+      { keys: SHORTCUT_HINTS.cut, action: 'Cut the nodes' },
+      { keys: SHORTCUT_HINTS.pasteInside, action: 'Paste inside the node' },
+    ],
+  },
+  {
+    title: 'Outline',
+    shortcuts: [
+      { keys: SHORTCUT_HINTS.addSibling, action: 'Add a node below' },
+      { keys: SHORTCUT_HINTS.addChild, action: 'Add a child node' },
+      { keys: SHORTCUT_HINTS.indent, action: 'Indent' },
+      { keys: SHORTCUT_HINTS.outdent, action: 'Outdent' },
+      { keys: `${SHORTCUT_HINTS.moveUp} / ${SHORTCUT_HINTS.moveDown}`, action: 'Move the node up / down' },
+      { keys: 'Ctrl+Alt+← / Ctrl+Alt+→', action: 'Collapse / expand' },
+      { keys: 'Ctrl+Alt+Shift+← / →', action: 'Collapse / expand everything' },
+      { keys: SHORTCUT_HINTS.moveInto, action: 'Move into another node' },
+      { keys: SHORTCUT_HINTS.addExistingChild, action: 'Add an existing node as a child' },
+      { keys: SHORTCUT_HINTS.toggleDone, action: 'Mark complete / not complete' },
+      { keys: SHORTCUT_HINTS.toggleTimer, action: 'Start / stop the timer' },
+      { keys: SHORTCUT_HINTS.share, action: 'Share' },
+    ],
+  },
+];
+
+export const SHORTCUTS_HELP_HINT = 'Ctrl+/';
+
+/** The list of keyboard shortcuts (Ctrl+/ or ? in the table). */
+export default function ShortcutsHelpDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+  return (
+    <Dialog.Root open={open} onOpenChange={onOpenChange}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="dialog-backdrop">
+          <Dialog.Content className="dialog shortcuts-dialog">
+            <Dialog.Title className="dialog-title">Keyboard shortcuts</Dialog.Title>
+            <Dialog.Description className="dialog-context">On a Mac, Cmd works where Ctrl is shown.</Dialog.Description>
+            {SHORTCUT_SECTIONS.map((section) => (
+              <section key={section.title} className="shortcuts-section">
+                <h3 className="shortcuts-section-title">{section.title}</h3>
+                <dl className="shortcuts-list">
+                  {section.shortcuts.map((shortcut) => (
+                    <div key={shortcut.keys + shortcut.action} className="shortcuts-item">
+                      <dt><kbd>{shortcut.keys}</kbd></dt>
+                      <dd>{shortcut.action}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </section>
+            ))}
+          </Dialog.Content>
+        </Dialog.Overlay>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}
