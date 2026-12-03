@@ -119,6 +119,8 @@ import { DndContext, DragOverlay } from '@dnd-kit/core';
 import OutlinerToolbar from './tree-table/OutlinerToolbar';
 import ShareDialog from './ShareDialog';
 import ShortcutsHelpDialog from './tree-table/ShortcutsHelpDialog';
+import { isPinned, refreshPinTitles, togglePin, toolbarPins$ } from '../services/toolbarPins';
+import { useBehaviorSubject } from '../hooks/useBehaviorSubject';
 import FileCell from './FileCell';
 import { actionsForClass, type ObjectAction } from '../services/objectActions';
 import { fileRefsOf, resumePendingUploads, subscribePendingFiles } from '../services/fileStore';
@@ -1495,6 +1497,7 @@ export default function TreeTable({
       { id: 'node-move-into', label: 'Move into…', run: takeFocus(() => openMoveRows(rowWithSelection(rowId), anchor)) },
       { id: 'node-add-existing-child', label: 'Add existing node as child…', run: takeFocus(() => openMoveRows([rowId], anchor, 'add-child')) },
       { id: 'node-share', label: 'Share…', run: takeFocus(() => setShareRowIds(rowWithSelection(rowId))) },
+      { id: 'node-pin-toggle', label: pinLabel(rowId), run: () => togglePinned(rowId) },
       { id: 'node-copy', label: 'Copy', run: () => copyNodes(rowWithSelection(rowId), 'copy') },
       { id: 'node-cut', label: 'Cut', run: () => copyNodes(rowWithSelection(rowId), 'cut') },
       ...(pasteLabel ? [{ id: 'node-paste-inside', label: pasteLabel, run: takeFocus(() => pasteInside(rowId)) }] : []),
@@ -2540,6 +2543,19 @@ export default function TreeTable({
     else if (text) toast.info('The clipboard holds text, not nodes: copy nodes with Ctrl+C to paste them here.');
     else toast.info('Nothing to paste: copy nodes with Ctrl+C first.');
   };
+
+  // ── Top bar pins: nodes one click away from any table ─────────────────────
+  const toolbarPins = useBehaviorSubject(toolbarPins$, []);
+  const pinLabel = (rowId: string) => (isPinned(toolbarPins, tableId, rowId) ? 'Unpin from top bar' : 'Pin to top bar');
+  const togglePinned = (rowId: string) => {
+    const row = rowsRef.current.find((candidate) => String(candidate['id'] ?? '') === rowId);
+    togglePin({ tableId, rowId, title: row ? rowTitle(row) : '' });
+  };
+  // Pinned nodes of this table show their current names.
+  useEffect(() => {
+    const byId = new Map(rows.map((row) => [String(row['id'] ?? ''), row]));
+    refreshPinTitles(tableId, (rowId) => { const row = byId.get(rowId); return row ? rowTitle(row) : undefined; });
+  }, [rows, tableId, toolbarPins]);
 
   /** "Paste … inside" for menus (null when the clipboard is empty). */
   const pasteLabel = appClipboard
@@ -3895,6 +3911,12 @@ export default function TreeTable({
             onClick={() => { setRowMenu(null); setShareRowIds(rowWithSelection(rowMenu.rowId)); }}
           >
             Share…<MenuShortcut keys={SHORTCUT_HINTS.share} />
+          </button>
+          <button
+            type="button"
+            onClick={() => { setRowMenu(null); togglePinned(rowMenu.rowId); }}
+          >
+            {pinLabel(rowMenu.rowId)}
           </button>
           <button
             type="button"

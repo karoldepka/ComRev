@@ -6,6 +6,7 @@ import { usePathname } from 'next/navigation';
 import { Search } from 'lucide-react';
 import type { ApiTable } from '../types/table';
 import NukeDbDialog from './NukeDbDialog';
+import ToolbarPins from './ToolbarPins';
 import { setSignInSkipped, signOut, useSession } from '../services/auth';
 import { toast } from 'sonner';
 
@@ -250,6 +251,7 @@ export default function TableToolbar({
           💬
         </button>
       )}
+      <ToolbarPins tableId={tableId} />
     </div>
     {nukeUserDataOpen && onNukeUserData && (
       <NukeDbDialog

@@ -1228,6 +1228,40 @@
     @apply w-full font-mono;
   }
 
+  /* Nodes pinned to the top bar: small chips after the table's buttons, scrolling sideways when many. */
+  .toolbar-pins {
+    @apply flex min-w-0 items-center gap-1 overflow-x-auto;
+    scrollbar-width: none;
+  }
+
+  .toolbar-pin {
+    @apply inline-flex max-w-[14rem] flex-shrink-0 items-center rounded-app border border-app-border text-xs text-app-muted;
+    background: color-mix(in srgb, var(--color-primary) 6%, transparent);
+  }
+
+  .toolbar-pin-link {
+    @apply inline-flex min-w-0 items-center gap-1 py-0.5 pl-1.5 pr-1 no-underline hover:text-app-fg;
+    color: inherit;
+  }
+
+  .toolbar-pin-title {
+    @apply truncate;
+  }
+
+  .toolbar-pin-unpin {
+    @apply inline-flex items-center rounded-app px-1 py-0.5 opacity-0 transition-opacity hover:text-app-fg focus-visible:opacity-100;
+  }
+
+  .toolbar-pin:hover .toolbar-pin-unpin {
+    @apply opacity-100;
+  }
+
+  @media (pointer: coarse) {
+    .toolbar-pin-unpin {
+      @apply opacity-100;
+    }
+  }
+
   .table-toolbar {
     @apply sticky top-0 z-20 flex items-center gap-1.5 border-b border-app-border bg-app-surface px-2.5 py-1.5;
   }
