@@ -3939,12 +3939,12 @@ export default function TreeTable({
   );
 }
 
-/** What a node deletion removes, in words, and that it can be undone. */
 /** A command's shortcut, shown at the right edge of a menu item. */
 function MenuShortcut({ keys }: { keys: string }) {
   return <span className="menu-shortcut">{keys}</span>;
 }
 
+/** What a node deletion removes, in words (saying so when nothing is under it), and that it can be undone. */
 function DeletionSummary({ pending, label }: { pending: PendingDeletion; label: string }) {
   const under = pending.deleteIds ? pending.deleteIds.length - pending.rootIds.length : null;
   const it = pending.rootIds.length === 1 ? 'it' : 'them';
@@ -3953,7 +3953,9 @@ function DeletionSummary({ pending, label }: { pending: PendingDeletion; label: 
       <p>
         {under === null
           ? <>Counting the nodes under {label}…</>
-          : <><strong>{label}</strong>{under > 0 ? ` and the ${under} node${under === 1 ? '' : 's'} under ${it}` : ''} will be deleted.</>}
+          : under > 0
+            ? <><strong>{label}</strong> and the {under} node{under === 1 ? '' : 's'} under {it} will be deleted.</>
+            : <><strong>{label}</strong> will be deleted (no child nodes).</>}
       </p>
       {pending.titles.length > 1 && (
         <p className="dialog-context">
