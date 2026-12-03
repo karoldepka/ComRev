@@ -68,8 +68,20 @@ export default function TableToolbar({
         !btnRef.current?.contains(e.target as Node)
       ) setMenuOpen(false);
     };
+    // Escape closes the menu (and nothing else: the table under it doesn't see it); focus goes back to ☰.
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      e.stopPropagation();
+      setMenuOpen(false);
+      btnRef.current?.focus();
+    };
     document.addEventListener('pointerdown', onDown);
-    return () => document.removeEventListener('pointerdown', onDown);
+    document.addEventListener('keydown', onKey, true);
+    return () => {
+      document.removeEventListener('pointerdown', onDown);
+      document.removeEventListener('keydown', onKey, true);
+    };
   }, [menuOpen]);
 
   const saveTitle = () => {
