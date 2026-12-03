@@ -25,11 +25,14 @@ const CommandDialog = ({
   children,
   className,
   onCloseAutoFocus,
+  onOpenAutoFocus,
   ...props
 }: DialogPrimitive.DialogProps & {
   className?: string;
   /** Where focus goes when it closes (preventDefault to stop the default: back to whatever opened it). */
   onCloseAutoFocus?: (event: Event) => void;
+  /** Where focus goes when it opens (preventDefault to stop the default: the first field, its text selected). */
+  onOpenAutoFocus?: (event: Event) => void;
 }) => {
   return (
     <DialogPrimitive.Root {...props}>
@@ -37,6 +40,7 @@ const CommandDialog = ({
         <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-slate-950/25" />
         <DialogPrimitive.Content
           onCloseAutoFocus={onCloseAutoFocus}
+          onOpenAutoFocus={onOpenAutoFocus}
           className={cn(
             'fixed left-1/2 top-20 z-50 w-[calc(100vw-2rem)] max-w-2xl -translate-x-1/2 overflow-hidden rounded-app border border-app-border bg-app-raised shadow-popover',
             className,

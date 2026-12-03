@@ -200,6 +200,9 @@ export default function TreeTable({
   const [globalSearchScope, setGlobalSearchScope] = useState<SearchScope>('all');
   /** Search was opened by typing a letter in the table (that letter is already in it). */
   const [searchOpenedByTyping, setSearchOpenedByTyping] = useState(false);
+  /** Set at once by the first typed letter (before re-rendering), cleared when search closes. */
+  const searchTypedRef = useRef(false);
+  useEffect(() => { if (!isGlobalSearchOpen) searchTypedRef.current = false; }, [isGlobalSearchOpen]);
   const [pendingSearchTarget, setPendingSearchTarget] = useState<{ rowId: string; columnId: string | null } | null>(null);
   const [pendingSearchColumnId, setPendingSearchColumnId] = useState<string | null>(null);
 
@@ -1799,9 +1802,13 @@ export default function TreeTable({
 
     // Typing a letter (or digit, symbol) in the table opens search with it: never edits the cell.
     // Keys with their own meaning here (space, -, =, +, ?) are handled above or below.
+    // Letters typed fast, before the search box has focus, still land here: they are added, not swapped in.
     if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey && !' -=+?'.includes(e.key)) {
       e.preventDefault();
-      setGlobalSearchQuery(e.key);
+      const typed = e.key;
+      const opening = searchTypedRef.current;
+      setGlobalSearchQuery((previous) => (opening ? previous + typed : typed));
+      searchTypedRef.current = true;
       setSearchOpenedByTyping(true);
       setIsGlobalSearchOpen(true);
       return;

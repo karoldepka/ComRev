@@ -56,21 +56,26 @@ export default function GlobalSearchDialog({ query, onQueryChange, scope, onScop
   const [highlighted, setHighlighted] = useState(firstResultId);
   useEffect(() => setHighlighted(firstResultId), [firstResultId, results]);
 
-  useEffect(() => {
-    const focusTimer = setTimeout(() => {
-      const input = document.querySelector<HTMLInputElement>('[cmdk-input]');
-      input?.focus();
-      if (continueTyping) input?.setSelectionRange(input.value.length, input.value.length);
-      else input?.select();
-    }, 0);
-    return () => clearTimeout(focusTimer);
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  /**
+   * Focus the search box as the dialog opens, before the next key arrives: opened by typing, the caret goes
+   * after the typed letter (selecting it, as the dialog would, lets the next letter replace it); else its
+   * text is selected, to be typed over.
+   */
+  const focusSearchBox = (event: Event) => {
+    const input = (event.currentTarget as HTMLElement | null)?.querySelector<HTMLInputElement>('[cmdk-input]');
+    if (!input) return;
+    event.preventDefault();
+    input.focus();
+    if (continueTyping) input.setSelectionRange(input.value.length, input.value.length);
+    else input.select();
+  };
 
   return (
     <CommandDialog
       open
       onOpenChange={(open) => { if (!open) onClose(); }}
       onCloseAutoFocus={(event) => { event.preventDefault(); restoreFocus(); }}
+      onOpenAutoFocus={focusSearchBox}
     >
       <Command shouldFilter={false} value={highlighted} onValueChange={setHighlighted}>
         <div className="flex items-center border-b border-app-border">
