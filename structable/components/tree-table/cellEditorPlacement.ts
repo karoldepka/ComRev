@@ -1,7 +1,8 @@
 /**
  * Puts a cell editor over its cell so its text sits exactly where the cell's text was: same left edge (after the
  * node's indent and class icon in the tree column), same vertical middle (cells center their content), the
- * editor's border drawn around it. One placement for every column; it grows downward as lines are typed.
+ * editor's border drawn around it. One placement for every column. It is taller than the cell (room for
+ * EDITOR_MIN_LINES lines, reaching down over the rows below) and grows as lines are typed (CSS caps it).
  */
 export function placeCellEditor(editor: HTMLElement, td: HTMLElement): void {
   const cell = getComputedStyle(td);
@@ -11,7 +12,7 @@ export function placeCellEditor(editor: HTMLElement, td: HTMLElement): void {
     ? treeText.getBoundingClientRect().left - td.getBoundingClientRect().left
     : parseFloat(cell.paddingLeft);
 
-  editor.style.height = `${td.offsetHeight}px`;
+  editor.style.height = '';
   if (treeText) {
     // Room between the text and the border (0.5rem): the editor reaches left into the gap after the class icon
     // as far as it can, so the text moves right only by what doesn't fit there.
@@ -32,8 +33,14 @@ export function placeCellEditor(editor: HTMLElement, td: HTMLElement): void {
   const lineHeight = parseFloat(getComputedStyle(editor).lineHeight) || 20;
   const textHeight = range.getBoundingClientRect().height || lineHeight;
   const centered = (td.offsetHeight - 2 * border - textHeight) / 2;
-  editor.style.paddingTop = `${Math.max(0, Math.max(parseFloat(cell.paddingTop) - border, centered))}px`;
+  const paddingTop = Math.max(0, Math.max(parseFloat(cell.paddingTop) - border, centered));
+  editor.style.paddingTop = `${paddingTop}px`;
+  editor.style.paddingBottom = `${paddingTop}px`;
+  editor.style.minHeight = `${Math.max(td.offsetHeight, 2 * (border + paddingTop) + EDITOR_MIN_LINES * lineHeight)}px`;
 }
+
+/** Lines of text the cell editor has room for before it grows. */
+const EDITOR_MIN_LINES = 4;
 
 /** Space kept between the editor's border and the class icon (or toggle) before the node's text. */
 const ICON_CLEARANCE = 2;
