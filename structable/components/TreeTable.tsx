@@ -13,7 +13,9 @@ import { MANUAL_ORDER_SORT, moveRowInList, planChildPlace, POSITION_FIELD, sortB
 import { useColumnPrefs } from '../hooks/useColumnPrefs';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { useAppClipboard } from '../hooks/useAppClipboard';
-import { appClipboard$, setAppClipboard, type NodeClipboard } from '../services/appClipboard';
+import {
+  appClipboard$, clipboardFromHtml, clipboardTitles, sameClipboardText, setAppClipboard, writeSystemClipboard, type NodeClipboard,
+} from '../services/appClipboard';
 import { localStore } from '../services/localStore';
 import { cellKeyRowId, useTableSelection } from '../hooks/useTableSelection';
 import { editorValue, fillEditor, hasFormatting, sanitizeFormatting } from '../utils/richText';
@@ -1493,8 +1495,8 @@ export default function TreeTable({
       { id: 'node-move-into', label: 'Move into…', run: takeFocus(() => openMoveRows(rowWithSelection(rowId), anchor)) },
       { id: 'node-add-existing-child', label: 'Add existing node as child…', run: takeFocus(() => openMoveRows([rowId], anchor, 'add-child')) },
       { id: 'node-share', label: 'Share…', run: takeFocus(() => setShareRowIds(rowWithSelection(rowId))) },
-      { id: 'node-copy', label: 'Copy', run: () => void copyNodes(rowWithSelection(rowId), 'copy') },
-      { id: 'node-cut', label: 'Cut', run: () => void copyNodes(rowWithSelection(rowId), 'cut') },
+      { id: 'node-copy', label: 'Copy', run: () => copyNodes(rowWithSelection(rowId), 'copy') },
+      { id: 'node-cut', label: 'Cut', run: () => copyNodes(rowWithSelection(rowId), 'cut') },
       ...(pasteLabel ? [{ id: 'node-paste-inside', label: pasteLabel, run: takeFocus(() => pasteInside(rowId)) }] : []),
     ];
   };
@@ -1637,9 +1639,16 @@ export default function TreeTable({
     if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && ['KeyC', 'KeyX', 'KeyV'].includes(e.code)) {
       const cursorRowId = cursorPos ? treeRows[cursorPos.row]?.rowId : undefined;
       if (!cursorRowId) return;
+      // Ctrl+V: the paste lands in the paste catcher (see pasteFromClipboard), then focus comes back.
+      if (e.code === 'KeyV') {
+        pasteCatcherRef.current?.focus({ preventScroll: true });
+        setTimeout(() => {
+          if (document.activeElement === pasteCatcherRef.current) wrapperRef.current?.focus({ preventScroll: true });
+        }, 0);
+        return;
+      }
       e.preventDefault();
-      if (e.code === 'KeyV') pasteInside(cursorRowId);
-      else void copyNodes(rowWithSelection(cursorRowId), e.code === 'KeyX' ? 'cut' : 'copy');
+      copyNodes(rowWithSelection(cursorRowId), e.code === 'KeyX' ? 'cut' : 'copy');
       return;
     }
 
@@ -2437,23 +2446,35 @@ export default function TreeTable({
     [appClipboard, tableId],
   );
 
-  /** Put `rowIds` (with everything under them) on the app clipboard; their names also go to the system clipboard. */
-  const copyNodes = useCallback(async (rowIds: string[], mode: NodeClipboard['mode']) => {
+  /**
+   * Put `rowIds` (with everything under them) on the app clipboard and on the system clipboard (so they
+   * paste in any tab, window or browser); other apps get their names. Synchronous until the clipboard
+   * write has started: browsers allow it only during the key press / click.
+   */
+  const copyNodes = useCallback((rowIds: string[], mode: NodeClipboard['mode']) => {
     if (!api || rowIds.length === 0) return;
-    let { nodes, complete } = subtreeRows(rowsRef.current, rowIds);
-    // A child on another page: read the whole table (offline: this device's copy).
-    if (!complete) ({ nodes } = subtreeRows(await fetchAllRows(api, tableId), rowIds));
-    setAppClipboard({ mode, tableId, rootIds: rowIds, nodes, when: Date.now() });
-    const titles = rowIds.map((id) => nodes.find((node) => String(node['id'] ?? '') === id)).filter(Boolean).map((node) => rowTitle(node!));
-    navigator.clipboard?.writeText(titles.join('\n'))
-      .catch((error: unknown) => logger.warn({ error: String(error) }, 'clipboard: could not put the node names on the system clipboard'));
-    const what = rowIds.length === 1 ? `"${titles[0] ?? ''}"` : `${rowIds.length} nodes`;
-    toast.success(`${mode === 'cut' ? 'Cut' : 'Copied'} ${what}. Paste inside a node with Ctrl+V (or its menu).`, { id: 'app-clipboard' });
+    const content = (async () => {
+      let { nodes, complete } = subtreeRows(rowsRef.current, rowIds);
+      // A child on another page: read the whole table (offline: this device's copy).
+      if (!complete) ({ nodes } = subtreeRows(await fetchAllRows(api, tableId), rowIds));
+      const clipboard: NodeClipboard = { mode, tableId, rootIds: rowIds, nodes, when: Date.now() };
+      return { clipboard, titles: clipboardTitles(clipboard, rowTitle) };
+    })();
+    writeSystemClipboard(content);
+    content
+      .then(({ clipboard, titles }) => {
+        setAppClipboard(clipboard);
+        const what = rowIds.length === 1 ? `"${titles[0] ?? ''}"` : `${rowIds.length} nodes`;
+        toast.success(`${mode === 'cut' ? 'Cut' : 'Copied'} ${what}. Paste inside a node with Ctrl+V (or its menu), in any tab.`, { id: 'app-clipboard' });
+      })
+      .catch((error: unknown) => {
+        logger.error({ error: String(error), rowIds }, 'clipboard: could not read the nodes to copy');
+        toast.error(`Could not ${mode} the nodes: ${errMsg(error)}`);
+      });
   }, [api, tableId]);
 
-  /** Paste the app clipboard inside `targetId` (as its last children): cut nodes move, copied ones are copied. */
-  const pasteInside = useCallback((targetId: string) => {
-    const clipboard = appClipboard$.value;
+  /** Paste inside `targetId` (as its last children): cut nodes move, copied ones are copied. */
+  const pasteInside = useCallback((targetId: string, clipboard: NodeClipboard | null = appClipboard$.value) => {
     if (!api || !clipboard) return;
     if (clipboard.mode === 'cut') {
       if (clipboard.tableId !== tableId) {
@@ -2496,6 +2517,29 @@ export default function TreeTable({
     recordChange(`Paste ${copy.rows.length === 1 ? 'a node' : `${copy.rows.length} nodes`} inside "${rowTitle(target)}"`);
     putCursorOnRow(copy.rootIds[0], targetId);
   }, [api, tableId, moveRowsInto, allLeafColumns, recordChange, putCursorOnRow]);
+
+  /**
+   * Ctrl+V in the table: nodes on the system clipboard (copied in any tab, window or browser of the app) are
+   * pasted inside the node under the cursor; without them, this device's app clipboard, unless the system
+   * clipboard holds other text (copied elsewhere since), which is not pasted as nodes.
+   * The paste is caught by a hidden editable element: browsers hand only plain text to a non-editable one.
+   */
+  const pasteCatcherRef = useRef<HTMLDivElement>(null);
+  const pasteFromClipboard = (event: React.ClipboardEvent) => {
+    event.preventDefault();
+    wrapperRef.current?.focus({ preventScroll: true });
+    const cursorRowId = cursorPos ? treeRows[cursorPos.row]?.rowId : undefined;
+    if (!cursorRowId) return;
+    const data = event.clipboardData;
+    const fromSystem = clipboardFromHtml(data.getData('text/html'));
+    const local = appClipboard$.value;
+    const text = data.getData('text/plain');
+    const localStillCopied = local && (!text || sameClipboardText(text, clipboardTitles(local, rowTitle).join('\n')));
+    const clipboard = fromSystem ?? (localStillCopied ? local : null);
+    if (clipboard) pasteInside(cursorRowId, clipboard);
+    else if (text) toast.info('The clipboard holds text, not nodes: copy nodes with Ctrl+C to paste them here.');
+    else toast.info('Nothing to paste: copy nodes with Ctrl+C first.');
+  };
 
   /** "Paste … inside" for menus (null when the clipboard is empty). */
   const pasteLabel = appClipboard
@@ -3029,6 +3073,8 @@ export default function TreeTable({
           onClickCapture={handleTableClickCapture}
           style={{ outline: 'none' }}
         >
+          {/* Receives Ctrl+V (see pasteFromClipboard): only an editable element gets the clipboard's HTML. */}
+          <div ref={pasteCatcherRef} className="paste-catcher" contentEditable suppressContentEditableWarning tabIndex={-1} aria-hidden onPaste={pasteFromClipboard} />
           <table className="tree-table">
             <colgroup>
               {showRowNumbers && (
@@ -3853,14 +3899,14 @@ export default function TreeTable({
           <button
             type="button"
             title={SHORTCUT_HINTS.copy}
-            onClick={() => { setRowMenu(null); void copyNodes(rowWithSelection(rowMenu.rowId), 'copy'); }}
+            onClick={() => { setRowMenu(null); copyNodes(rowWithSelection(rowMenu.rowId), 'copy'); }}
           >
             Copy<MenuShortcut keys={SHORTCUT_HINTS.copy} />
           </button>
           <button
             type="button"
             title={SHORTCUT_HINTS.cut}
-            onClick={() => { setRowMenu(null); void copyNodes(rowWithSelection(rowMenu.rowId), 'cut'); }}
+            onClick={() => { setRowMenu(null); copyNodes(rowWithSelection(rowMenu.rowId), 'cut'); }}
           >
             Cut<MenuShortcut keys={SHORTCUT_HINTS.cut} />
           </button>

@@ -1081,6 +1081,11 @@
     @apply -mt-2 text-sm text-app-muted;
   }
 
+  /* Hidden editable spot that receives Ctrl+V in the table (browsers give the clipboard's HTML only to editable elements). */
+  .paste-catcher {
+    @apply pointer-events-none fixed left-0 top-0 h-px w-px overflow-hidden opacity-0;
+  }
+
   /* Keyboard shortcuts help: wider than other dialogs, key on the left, what it does on the right. */
   .shortcuts-dialog {
     @apply max-w-[640px] outline-none;
