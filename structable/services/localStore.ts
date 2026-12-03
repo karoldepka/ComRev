@@ -1,3 +1,5 @@
+import logger from '../utils/logger';
+
 const PREFIX = 'structable';
 
 export type StoredColumnGroup = { id: string; label: string; childIds: string[] };
@@ -12,13 +14,20 @@ function parse<T>(key: string, fallback: T): T {
   try {
     const raw = localStorage.getItem(key);
     return raw ? (JSON.parse(raw) as T) : fallback;
-  } catch {
+  } catch (error) {
+    logger.warn({ key, error: String(error) }, 'local preference unreadable; using the default');
     return fallback;
   }
 }
 
 function store(key: string, value: unknown): void {
-  if (typeof window !== 'undefined') localStorage.setItem(key, JSON.stringify(value));
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch (error) {
+    // Full or blocked storage: the preference lasts until reload, the page keeps working.
+    logger.warn({ key, error: String(error) }, 'local preference not saved');
+  }
 }
 
 /** The timer running on this device (any table), so it survives reloads and shows on every table. */

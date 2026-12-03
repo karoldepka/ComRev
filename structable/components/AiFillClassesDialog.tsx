@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { backendFetch } from '../services/apiBase';
+import logger from '../utils/logger';
 import type { JobActions, RowLogEntry } from '../hooks/useJobs';
 
 const BACKEND_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
@@ -134,7 +135,8 @@ export default function AiFillClassesDialog({ tableId, jobActions, onClose, sort
           let event: SseEvent;
           try {
             event = JSON.parse(line.slice(6)) as SseEvent;
-          } catch {
+          } catch (error) {
+            logger.warn({ line: line.slice(0, 200), error: String(error) }, 'AI fill classes: unreadable stream event skipped');
             continue;
           }
 

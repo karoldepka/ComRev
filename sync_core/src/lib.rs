@@ -541,74 +541,74 @@ fn rest_base(grpc_base: &str) -> String {
     std::env::var("NEXT_PUBLIC_API_URL").unwrap_or_else(|_| grpc_base.replace(":3002", ":3001"))
 }
 
-async fn http_get_text(url: &str) -> Result<JsValue, JsValue> {
-    let resp = with_auth(gloo_net::http::Request::get(url))
-        .send()
-        .await
-        .map_err(|e| JsValue::from_str(&e.to_string()))?;
-    if !resp.ok() {
-        return Err(JsValue::from_str(&format!(
-            "GET {url} — HTTP {}",
-            resp.status()
-        )));
+/// How long a read or a queued change may wait for the server before this attempt is given up (and retried).
+/// Without a deadline one stuck request (e.g. the browser's connections per host all in use) stalls syncing forever.
+const READ_DEADLINE_MS: u32 = 45_000;
+const OP_DEADLINE_MS: u32 = 30_000;
+
+/// `future`'s result, or `None` (logged) when it takes longer than `deadline_ms`.
+async fn within<T>(deadline_ms: u32, what: &str, future: impl std::future::Future<Output = T>) -> Option<T> {
+    let future = std::pin::pin!(future);
+    let timer = std::pin::pin!(TimeoutFuture::new(deadline_ms));
+    match futures_util::future::select(future, timer).await {
+        futures_util::future::Either::Left((value, _)) => Some(value),
+        futures_util::future::Either::Right(_) => {
+            logger::warn("sync_core", &format!("{what}: no answer after {deadline_ms} ms; giving up this attempt"));
+            None
+        }
     }
-    resp.text()
-        .await
-        .map(|t| JsValue::from_str(&t))
-        .map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
+fn js_error(error: impl std::fmt::Display) -> JsValue {
+    JsValue::from_str(&error.to_string())
+}
+
+/// One REST request with the current token; aborted (freeing the connection) when it passes the deadline.
+async fn http_send(
+    method: fn(&str) -> gloo_net::http::RequestBuilder,
+    method_name: &str,
+    url: &str,
+    json_body: Option<&str>,
+) -> Result<String, JsValue> {
+    let what = format!("{method_name} {url}");
+    let controller = web_sys::AbortController::new()?;
+    let builder = with_auth(method(url)).abort_signal(Some(&controller.signal()));
+    let request = match json_body {
+        Some(body) => builder.header("Content-Type", "application/json").body(body),
+        None => builder.build(),
+    }
+    .map_err(js_error)?;
+    let exchange = async {
+        let response = request.send().await.map_err(js_error)?;
+        let text = response.text().await.map_err(js_error)?;
+        Ok::<_, JsValue>((response.ok(), response.status(), text))
+    };
+    let Some(result) = within(READ_DEADLINE_MS, &what, exchange).await else {
+        controller.abort();
+        return Err(JsValue::from_str(&format!("{what} — no answer after {} s", READ_DEADLINE_MS / 1000)));
+    };
+    let (ok, status, text) = result?;
+    if !ok {
+        let detail: String = text.chars().take(500).collect();
+        return Err(JsValue::from_str(&format!("{what} — HTTP {status}: {detail}")));
+    }
+    Ok(text)
+}
+
+async fn http_get_text(url: &str) -> Result<JsValue, JsValue> {
+    http_send(gloo_net::http::Request::get, "GET", url, None).await.map(|text| JsValue::from_str(&text))
 }
 
 async fn http_post_json(url: &str, body: &str) -> Result<JsValue, JsValue> {
-    let resp = with_auth(gloo_net::http::Request::post(url))
-        .header("Content-Type", "application/json")
-        .body(body)
-        .map_err(|e| JsValue::from_str(&e.to_string()))?
-        .send()
-        .await
-        .map_err(|e| JsValue::from_str(&e.to_string()))?;
-    if !resp.ok() {
-        return Err(JsValue::from_str(&format!(
-            "POST {url} — HTTP {}",
-            resp.status()
-        )));
-    }
-    resp.text()
-        .await
-        .map(|t| JsValue::from_str(&t))
-        .map_err(|e| JsValue::from_str(&e.to_string()))
+    http_send(gloo_net::http::Request::post, "POST", url, Some(body)).await.map(|text| JsValue::from_str(&text))
 }
 
 async fn http_patch_json(url: &str, body: &str) -> Result<JsValue, JsValue> {
-    let resp = with_auth(gloo_net::http::Request::patch(url))
-        .header("Content-Type", "application/json")
-        .body(body)
-        .map_err(|e| JsValue::from_str(&e.to_string()))?
-        .send()
-        .await
-        .map_err(|e| JsValue::from_str(&e.to_string()))?;
-    if !resp.ok() {
-        let status = resp.status();
-        let detail = resp.text().await.unwrap_or_default();
-        return Err(JsValue::from_str(&format!("PATCH {url} — HTTP {status}: {detail}")));
-    }
-    resp.text()
-        .await
-        .map(|t| JsValue::from_str(&t))
-        .map_err(|e| JsValue::from_str(&e.to_string()))
+    http_send(gloo_net::http::Request::patch, "PATCH", url, Some(body)).await.map(|text| JsValue::from_str(&text))
 }
 
 async fn http_delete(url: &str) -> Result<JsValue, JsValue> {
-    let resp = with_auth(gloo_net::http::Request::delete(url))
-        .send()
-        .await
-        .map_err(|e| JsValue::from_str(&e.to_string()))?;
-    if !resp.ok() {
-        return Err(JsValue::from_str(&format!(
-            "DELETE {url} — HTTP {}",
-            resp.status()
-        )));
-    }
-    Ok(JsValue::UNDEFINED)
+    http_send(gloo_net::http::Request::delete, "DELETE", url, None).await.map(|_| JsValue::UNDEFINED)
 }
 
 // ── Flush logic ────────────────────────────────────────────────────────────────
@@ -681,7 +681,9 @@ async fn do_flush(inner: Rc<RefCell<Inner>>) {
                 op.op_id, op.kind, op.retries
             ),
         );
-        match client.apply_op(tonic::Request::new(client_op)).await {
+        let sent = within(OP_DEADLINE_MS, &format!("apply_op {}", op.op_id), client.apply_op(tonic::Request::new(client_op))).await;
+        // No answer in time: retried like a network error (applying an op twice gives the same result).
+        match sent.unwrap_or_else(|| Err(tonic::Status::deadline_exceeded("no answer from the server in time"))) {
             Ok(resp) => {
                 let result = resp.into_inner();
                 if result.ok {

@@ -1030,6 +1030,7 @@ dependencies = [
  "anyhow",
  "async-trait",
  "futures-core",
+ "futures-util",
  "getrandom 0.2.17",
  "gloo-net",
  "gloo-timers",
