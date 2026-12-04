@@ -1,6 +1,7 @@
 import { useAutoAnimate } from '@formkit/auto-animate/react';
-import { useCallback, useLayoutEffect, useRef } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import { animateFold, snapshotRows, type FoldSnapshot, type RunningFold } from './rowFold';
+import { glideMovedRows, movedRows, rowTops, type RowTops } from './rowMove';
 
 /** More rows appearing/disappearing at once than this is paging or filtering, not an edit: no animation. */
 const MAX_ANIMATED_ROW_CHANGES = 5;
@@ -24,7 +25,7 @@ const noAnimation = (element: Element) => new KeyframeEffect(element, [], { dura
  * Respects prefers-reduced-motion (auto-animate's default).
  *
  * `prepareFold()`, called right before nodes are collapsed / expanded, makes that change fold smoothly
- * (see rowFold.ts) instead.
+ * (see rowFold.ts) instead. Moved nodes (shown under a new path) glide from where they were (rowMove.ts).
  */
 export function useRowAnimations(rowKeys: readonly string[]) {
   const animateRef = useRef(false);
@@ -32,19 +33,46 @@ export function useRowAnimations(rowKeys: readonly string[]) {
   const tbodyElementRef = useRef<HTMLTableSectionElement | null>(null);
   const foldSnapshotRef = useRef<FoldSnapshot | null>(null);
   const runningFoldRef = useRef<RunningFold | null>(null);
+  /** Where rows were before the change being rendered (refreshed after each change and on user input). */
+  const rowTopsRef = useRef<RowTops>(new Map());
+  /** Rows gliding from their old place (auto-animate must not fade them in). */
+  const glidingRef = useRef(new WeakSet<Element>());
+
+  const rememberRowTops = useCallback(() => {
+    const tbody = tbodyElementRef.current;
+    if (tbody && !runningFoldRef.current) rowTopsRef.current = rowTops(tbody);
+  }, []);
 
   // Runs after React's DOM commit but before auto-animate's MutationObserver callback (a microtask).
   useLayoutEffect(() => {
+    const moved = movedRows(rowTopsRef.current, rowKeys);
+    // A node moved (e.g. indented, which also expands its new parent): it glides rather than folds.
+    if (moved.size > 0) foldSnapshotRef.current = null;
     if (startFold()) return;
     const current = new Set(rowKeys);
     const previous = previousKeysRef.current;
-    const changed = previous ? countChangedKeys(previous, current) : Infinity;
+    const tbody = tbodyElementRef.current;
+    // A moved node counts as no change (it leaves one path and shows under another).
+    const changed = previous ? countChangedKeys(previous, current) - 2 * moved.size : Infinity;
     animateRef.current = rowKeys.length <= MAX_ANIMATED_ROWS && changed <= MAX_ANIMATED_ROW_CHANGES;
+    if (tbody && animateRef.current) glideMovedRows(tbody, rowTopsRef.current, moved).forEach((tr) => glidingRef.current.add(tr));
     previousKeysRef.current = current;
+    rememberRowTops();
   }, [rowKeys]); // eslint-disable-line react-hooks/exhaustive-deps -- startFold reads only refs
 
+  // The places before a change: user input comes before it (row heights also change without new rows).
+  useEffect(() => {
+    const options = { capture: true, passive: true };
+    window.addEventListener('keydown', rememberRowTops, options);
+    window.addEventListener('pointerdown', rememberRowTops, options);
+    return () => {
+      window.removeEventListener('keydown', rememberRowTops, options);
+      window.removeEventListener('pointerdown', rememberRowTops, options);
+    };
+  }, [rememberRowTops]);
+
   const [tbodyRef, setAutoAnimateEnabled] = useAutoAnimate<HTMLTableSectionElement>((element, action, oldCoords, newCoords) => {
-    if (!animateRef.current || action === 'remove') return noAnimation(element);
+    if (!animateRef.current || action === 'remove' || glidingRef.current.has(element)) return noAnimation(element);
     if (action === 'add') {
       return new KeyframeEffect(
         element,
@@ -76,6 +104,7 @@ export function useRowAnimations(rowKeys: readonly string[]) {
     const resume = () => {
       if (runningFoldRef.current !== fold) return;
       runningFoldRef.current = null;
+      rememberRowTops();
       // After auto-animate has seen the copies go (its MutationObserver), so it does not glide the rows.
       setTimeout(() => { if (!runningFoldRef.current) setAutoAnimateEnabled(true); }, 0);
     };

@@ -26,7 +26,7 @@ type Slot = { tr: HTMLTableRowElement; kind: Kind; top: number; height: number }
 type Motion = { slot: Slot; from: number; to: number; run?: { offset: number; height: number } };
 
 const rowKey = (tr: HTMLTableRowElement) => tr.dataset.pathKey;
-const keyedRows = (tbody: HTMLTableSectionElement) =>
+export const keyedRows = (tbody: HTMLTableSectionElement) =>
   Array.from(tbody.rows).filter((tr) => rowKey(tr) !== undefined && !tr.classList.contains(GHOST_CLASS));
 
 const prefersReducedMotion = () =>
