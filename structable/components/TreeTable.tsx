@@ -1159,6 +1159,17 @@ export default function TreeTable({
     cursorToKey: cursorToKeyFn,
   } = useTableSelection(allColumnsForSelection, leafHeaderKeyWithVirtual, treeRowIds);
 
+  /** Top-down path (inside the view) to the node under the cursor, for the breadcrumb. */
+  const cursorPathKey = cursorPos && cursorPos.row >= 0 ? treeRows[cursorPos.row]?.pathKey : undefined;
+  const selectedPath = useMemo<DataRow[]>(() => {
+    if (!cursorPathKey) return [];
+    const rowByPathKey = new Map(treeRows.map((treeRow) => [treeRow.pathKey, treeRow.row]));
+    const ids = cursorPathKey.split('/');
+    return ids
+      .map((_id, index) => rowByPathKey.get(ids.slice(0, index + 1).join('/')))
+      .filter((row): row is DataRow => Boolean(row));
+  }, [cursorPathKey, treeRows]);
+
   /** Key of a body cell at a row position (keys hold the row's stable id, so they survive row changes). */
   const cellKey = useCallback((rowIndex: number, colId: string) => `cell:${treeRows[rowIndex]?.pathKey ?? ''}:${colId}`, [treeRows]);
   /** Current row position of a `cell:` key, or -1 when that row is not displayed. */
@@ -3127,9 +3138,11 @@ export default function TreeTable({
           continueTyping={searchOpenedByTyping}
         />
       )}
-      {zoomRowId && (
-        <NodeBreadcrumb path={zoomPath} onNavigate={(rowId) => (rowId === null || rowId !== zoomRowId) && zoomTo(rowId)} />
-      )}
+      <NodeBreadcrumb
+        zoomPath={zoomRowId ? zoomPath : null}
+        selectedPath={selectedPath}
+        onNavigate={(rowId) => rowId !== zoomRowId && zoomTo(rowId)}
+      />
       {rows.length === 0 && columns.length === 0 ? (
         fetchError
           ? <div style={{ padding: '1rem', color: 'red' }}>Error: {fetchError}</div>

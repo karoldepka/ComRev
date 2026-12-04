@@ -2706,7 +2706,8 @@ tr.row-done .row-object-button {
   background: var(--highlight-strong);
 }
 
-/* Zoomed view: virtual root (Home = whole table) › ancestors › current node. Scrolls sideways on narrow screens. */
+/* Path: virtual root (Home = whole table) › zoomed node's ancestors › zoomed node › path to the selected node.
+   Always shown (the table never jumps); scrolls sideways when long. */
 .node-breadcrumb {
   display: flex;
   align-items: center;
@@ -2757,6 +2758,13 @@ tr.row-done .row-object-button {
   font-size: 1rem;
   font-weight: 600;
   color: var(--app-fg);
+}
+
+/* The selected node (end of the path). */
+.node-breadcrumb-selected {
+  background: var(--highlight);
+  color: var(--app-fg);
+  font-weight: 500;
 }
 
 .node-breadcrumb-loading {

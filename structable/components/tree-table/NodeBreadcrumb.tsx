@@ -1,24 +1,60 @@
 'use client';
 
 import { ChevronRight, Home } from 'lucide-react';
+import { useLayoutEffect, useRef } from 'react';
 import type { DataRow } from '../../types/table';
 import { rowTitle } from './search';
 import { SHORTCUT_HINTS } from './outliner';
 
 type Props = {
-  /** Top-down path to the zoomed node (last = the node shown). */
-  path: DataRow[];
+  /** Zoomed in: top-down path to the zoomed node (last = the node shown; empty while it loads). */
+  zoomPath: DataRow[] | null;
+  /** Top-down path, inside the view, to the selected node (last = that node); empty when none is selected. */
+  selectedPath: DataRow[];
+  /** Zooms to a node (null: the whole table). */
   onNavigate: (rowId: string | null) => void;
 };
 
-/**
- * Where the zoomed view sits: virtual root (whole table) › ancestors › current node. Every crumb but the last
- * zooms out to it. An empty path means the zoomed node is still loading.
- */
-export default function NodeBreadcrumb({ path, onNavigate }: Props) {
-  const current = path[path.length - 1];
+const rowIdOf = (row: DataRow) => String(row['id'] ?? '');
+
+function Crumb({ row, className, current, onNavigate }: {
+  row: DataRow;
+  className: string;
+  current?: 'page' | 'location';
+  onNavigate?: (rowId: string) => void;
+}) {
+  const title = rowTitle(row) || 'Untitled';
   return (
-    <nav className="node-breadcrumb" aria-label="Zoomed node">
+    <span className="node-breadcrumb-step">
+      <ChevronRight size={14} aria-hidden className="node-breadcrumb-separator" />
+      {onNavigate ? (
+        <button type="button" className={className} aria-current={current} title={`Zoom into “${title}”`} onClick={() => onNavigate(rowIdOf(row))}>
+          {title}
+        </button>
+      ) : (
+        <span className={className} aria-current={current}>{title}</span>
+      )}
+    </span>
+  );
+}
+
+/**
+ * Where you are: virtual root (whole table) › ancestors › zoomed node (the page title) › the path to the
+ * selected node (it last, highlighted). Always shown, so the table never jumps; every crumb zooms to its node.
+ */
+export default function NodeBreadcrumb({ zoomPath, selectedPath, onNavigate }: Props) {
+  const navRef = useRef<HTMLElement>(null);
+  const zoomed = zoomPath?.[zoomPath.length - 1];
+  const selected = selectedPath[selectedPath.length - 1];
+
+  // A long path scrolls sideways: keep its end (the selected node) in sight.
+  useLayoutEffect(() => {
+    const nav = navRef.current;
+    if (nav) nav.scrollLeft = nav.scrollWidth;
+  }, [zoomPath, selectedPath]);
+
+  return (
+    <nav ref={navRef} className="node-breadcrumb" aria-label="Path to the selected node">
       <button
         type="button"
         className="node-breadcrumb-item"
@@ -28,28 +64,24 @@ export default function NodeBreadcrumb({ path, onNavigate }: Props) {
       >
         <Home size={16} />
       </button>
-      {path.length === 0 && (
+      {zoomPath?.length === 0 && (
         <span className="node-breadcrumb-step">
           <ChevronRight size={14} aria-hidden className="node-breadcrumb-separator" />
           <span className="node-breadcrumb-current node-breadcrumb-loading" aria-current="page">Loading…</span>
         </span>
       )}
-      {path.map((row) => {
-        const id = String(row['id'] ?? '');
-        const isCurrent = row === current;
-        return (
-          <span key={id} className="node-breadcrumb-step">
-            <ChevronRight size={14} aria-hidden className="node-breadcrumb-separator" />
-            {isCurrent ? (
-              <span className="node-breadcrumb-current" aria-current="page">{rowTitle(row) || 'Untitled'}</span>
-            ) : (
-              <button type="button" className="node-breadcrumb-item" onClick={() => onNavigate(id)}>
-                {rowTitle(row) || 'Untitled'}
-              </button>
-            )}
-          </span>
-        );
-      })}
+      {zoomPath?.map((row) => (row === zoomed
+        ? <Crumb key={rowIdOf(row)} row={row} className="node-breadcrumb-current" current="page" />
+        : <Crumb key={rowIdOf(row)} row={row} className="node-breadcrumb-item" onNavigate={onNavigate} />))}
+      {selectedPath.map((row) => (
+        <Crumb
+          key={`selected/${rowIdOf(row)}`}
+          row={row}
+          className={row === selected ? 'node-breadcrumb-item node-breadcrumb-selected' : 'node-breadcrumb-item'}
+          current={row === selected ? 'location' : undefined}
+          onNavigate={onNavigate}
+        />
+      ))}
     </nav>
   );
 }
