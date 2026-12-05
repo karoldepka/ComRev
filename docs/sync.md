@@ -121,6 +121,32 @@ server refusals. Each must end converged, with nothing lost and an honest status
 
 ---
 
+## 5b. CRDTs (spike, 2026-12-05)
+
+`sync_core/src/crdt.rs` (feature `crdt`, off by default; `cargo test --features crdt crdt`) checks Loro, a Rust
+CRDT library that also runs in the browser, against our conflict cases. All pass:
+
+- moves of different nodes compose (C › A › B); concurrent moves of one node leave it in one place on every
+  device; moves that would make a cycle leave none;
+- two devices typing in the same note keep both their words (today the later whole value wins, the other's
+  words are lost);
+- updates applied in any order, or twice, give the same document: two databases holding the same updates hold
+  the same data, so repairing a divergence is "send the updates the other lacks" (4 nodes, 3 moves and a
+  note: 725 bytes of updates).
+
+Costs and limits found:
+
+- **Size**: the browser bundle grows from 268 KB to 1.26 MB gzipped (741 KB → 3.3 MB raw, after wasm-opt).
+  Load it lazily (a second WASM module fetched when a document is first edited), not in the first page load.
+- **One parent per node**: Loro's tree gives a node one place. Our nodes can be listed under several parents;
+  with Loro that becomes a primary place plus references (mirrors) elsewhere.
+- **Queries**: Postgres stays the indexed, queryable copy (per-column indexes), written from the CRDT state
+  by the server; the CRDT updates go into the ops log.
+
+Proposed order: (1) rich-text cells as Loro text (the clearest win: no lost words), (2) the outline tree,
+(3) divergence repair by exchanging updates between the databases. Row fields other than text keep the
+per-cell later-edit-wins rule (`cell_hlc`), which is already what a CRDT register would do.
+
 ## 6. Where we are (2026-12-05)
 
 | Area | Status |

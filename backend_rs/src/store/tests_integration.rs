@@ -2708,3 +2708,121 @@ async fn reset_pooled_search_path() {
         eprintln!("reset {} pooled connections from test search paths {reset:?} ({failed} attempts failed)", reset.len());
     }
 }
+
+/// Removes what the sync tests wrote into a database's real (`public`) schema when a transaction-mode pooler
+/// dropped their `search_path`: the `sync_*` / `outline` tables, their class nodes, and the nodes classed only
+/// under them. Dry run (counts per table) unless APPLY=1; one transaction per database.
+///   cargo test remove_leaked_sync_test_data -- --ignored --nocapture
+#[tokio::test]
+#[ignore]
+async fn remove_leaked_sync_test_data() {
+    global_test_init().await;
+    let apply = std::env::var("APPLY").as_deref() == Ok("1");
+    for url in all_db_urls().into_iter().filter(|url| url.starts_with("postgres")) {
+        let host = url.rsplit('@').next().unwrap_or_default().split(['/', '?']).next().unwrap_or_default().to_string();
+        let pool = sqlx::postgres::PgPoolOptions::new().max_connections(1).connect(&url).await.expect("connects");
+        let mut transaction = pool.begin().await.expect("begins");
+        let tables: Vec<String> = sqlx::query_scalar(r"SELECT id FROM public.tables WHERE id LIKE 'sync\_%' OR id = 'outline'")
+            .fetch_all(&mut *transaction)
+            .await
+            .expect("lists test tables");
+        // Nodes whose every class is a test table (a node also in a real table is left alone).
+        let nodes: Vec<String> = sqlx::query_scalar(
+            "SELECT row_id FROM public.many_to_many_assignments WHERE table_id = 'nodes' AND field_id = 'classes'
+             GROUP BY row_id HAVING bool_and(item_id = ANY($1))",
+        )
+        .bind(&tables)
+        .fetch_all(&mut *transaction)
+        .await
+        .expect("lists test nodes");
+        let ids: Vec<String> = tables.iter().chain(nodes.iter()).cloned().collect();
+        eprintln!("{host}: {} test tables {tables:?}, {} nodes only in them {nodes:?}", tables.len(), nodes.len());
+        if ids.is_empty() {
+            continue;
+        }
+        // Every public table with a column that names a table, row or item.
+        let columns: Vec<(String, String)> = sqlx::query_as(
+            "SELECT table_name::text, column_name::text FROM information_schema.columns
+             WHERE table_schema = 'public' AND column_name IN ('table_id', 'row_id', 'item_id', 'view_id')
+                OR (table_schema = 'public' AND table_name IN ('tables', 'nodes') AND column_name = 'id')
+             ORDER BY table_name, column_name",
+        )
+        .fetch_all(&mut *transaction)
+        .await
+        .expect("lists columns");
+        for (table, column) in columns {
+            if table == "ops_log" {
+                continue; // the log of what happened stays
+            }
+            let condition = format!("\"{column}\"::text = ANY($1)");
+            let count: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM public.\"{table}\" WHERE {condition}"))
+                .bind(&ids)
+                .fetch_one(&mut *transaction)
+                .await
+                .unwrap_or(-1);
+            if count == 0 {
+                continue;
+            }
+            if apply {
+                let deleted = sqlx::query(&format!("DELETE FROM public.\"{table}\" WHERE {condition}"))
+                    .bind(&ids)
+                    .execute(&mut *transaction)
+                    .await
+                    .unwrap_or_else(|error| panic!("{host}: delete from {table}.{column} failed: {error}"))
+                    .rows_affected();
+                eprintln!("{host}:   {table}.{column}: deleted {deleted}");
+            } else {
+                eprintln!("{host}:   {table}.{column}: {count} rows would be deleted");
+            }
+        }
+        if apply {
+            transaction.commit().await.expect("commits");
+            eprintln!("{host}: committed");
+        }
+    }
+}
+
+/// Drops the `_test_<nanoseconds>…` schemas that test runs left behind (killed, or ended before their cleanup
+/// ran), when more than an hour old, so a test running now keeps its own.
+///   cargo test drop_leftover_test_schemas -- --ignored --nocapture
+#[tokio::test]
+#[ignore]
+async fn drop_leftover_test_schemas() {
+    global_test_init().await;
+    const AT_ONCE: usize = 3;
+    let hour_ago_nanos = (std::time::SystemTime::now() - std::time::Duration::from_secs(3600))
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    for url in all_db_urls().into_iter().filter(|url| url.starts_with("postgres")) {
+        let started = std::time::Instant::now();
+        let host = url.rsplit('@').next().unwrap_or_default().split(['/', '?']).next().unwrap_or_default().to_string();
+        let pool = sqlx::postgres::PgPoolOptions::new().max_connections(AT_ONCE as u32).connect(&url).await.expect("connects");
+        let schemas: Vec<String> = sqlx::query_scalar(r"SELECT nspname FROM pg_namespace WHERE nspname LIKE '\_test\_%'")
+            .fetch_all(&pool)
+            .await
+            .expect("lists schemas");
+        let old: Vec<String> = schemas
+            .into_iter()
+            .filter(|schema| {
+                let nanos = schema.trim_start_matches("_test_").split('_').next().and_then(|digits| digits.parse::<u128>().ok());
+                nanos.is_some_and(|nanos| nanos < hour_ago_nanos)
+            })
+            .collect();
+        eprintln!("{host}: dropping {} test schemas older than an hour", old.len());
+        let failed = std::sync::atomic::AtomicUsize::new(0);
+        use futures::StreamExt;
+        futures::stream::iter(old.iter())
+            .for_each_concurrent(AT_ONCE, |schema| {
+                let (pool, failed, host) = (&pool, &failed, &host);
+                async move {
+                    if let Err(error) = sqlx::query(&format!("DROP SCHEMA IF EXISTS \"{schema}\" CASCADE")).execute(pool).await {
+                        failed.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        eprintln!("{host}: could not drop {schema}: {error}");
+                    }
+                }
+            })
+            .await;
+        eprintln!("{host}: done in {} s ({} failed)", started.elapsed().as_secs(), failed.into_inner());
+    }
+}

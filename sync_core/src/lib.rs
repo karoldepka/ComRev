@@ -17,6 +17,10 @@ pub mod access;
 /// Hybrid logical clock: which of two edits of the same thing came later.
 pub mod hlc;
 
+/// CRDT spike (Loro): the outline as a movable tree, cell text as collaborative text.
+#[cfg(feature = "crdt")]
+pub mod crdt;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 

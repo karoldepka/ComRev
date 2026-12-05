@@ -11,6 +11,8 @@ crate-type = ["cdylib", "rlib"]
 # Enables the gRPC server service (SyncServiceImpl, SyncBackend trait).
 # Do not enable when compiling to WASM.
 server = ["tonic/server", "tokio", "tokio-stream", "async-trait", "futures-core", "anyhow", "tracing"]
+# CRDT spike (Loro): movable tree + collaborative text. Off by default: the shipped WASM is unchanged.
+crdt = ["loro"]
 
 [dependencies]
 # Proto + gRPC
@@ -47,6 +49,9 @@ serde_json            = "1"
 nanoid                = "0.4"
 getrandom             = { version = "0.2", features = ["js"] }
 structable_logger     = { path = "../structable_logger" }
+
+# CRDTs (see src/crdt.rs; feature `crdt`)
+loro                  = { version = "1.20", optional = true }
 
 [build-dependencies]
 tonic-build          = "0.12"
