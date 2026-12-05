@@ -51,6 +51,7 @@ import { instancesFor } from './tree-table/classInstances';
 import { expandMatrixColumns, isMatrixTypes, withMatrixValue, type MatrixCell } from './tree-table/matrix';
 import { isTriangularTypes, parseTriangular, triangularEditText } from './tree-table/triangular';
 import TriangularCell from './TriangularCell';
+import { outlineClipboard } from '../services/outlineText';
 import { ancestorIds, applyChildEdits, applyMove, cachedAllRows, childEditsForItem, childEditsForList, childIdsOf, copySubtrees, descendantIds, fetchAllRows, peekAllRows, planMove, subtreeRows, subtreeView, treePickerItems as treePickerItemsFor } from '../services/rowTree';
 import { colFilterParam } from '../utils/columnFilters';
 import logger from '../utils/logger';
@@ -2620,7 +2621,8 @@ export default function TreeTable({
   /**
    * Ctrl+V in the table: nodes on the system clipboard (copied in any tab, window or browser of the app) are
    * pasted inside the node under the cursor; without them, this device's app clipboard, unless the system
-   * clipboard holds other text (copied elsewhere since), which is not pasted as nodes.
+   * clipboard holds other text (copied elsewhere since): that is pasted as an outline, one node per line,
+   * nested by indentation (a list from Workflowy, Markdown, an email…).
    * The paste is caught by a hidden editable element: browsers hand only plain text to a non-editable one.
    */
   const pasteCatcherRef = useRef<HTMLDivElement>(null);
@@ -2635,9 +2637,10 @@ export default function TreeTable({
     const text = data.getData('text/plain');
     const localStillCopied = local && (!text || sameClipboardText(text, clipboardTitles(local, rowTitle).join('\n')));
     const clipboard = fromSystem ?? (localStillCopied ? local : null);
+    const outline = clipboard ? null : outlineClipboard(text, tableId);
     if (clipboard) pasteInsideChecked(cursorRowId, clipboard);
-    else if (text) toast.info('The clipboard holds text, not nodes: copy nodes with Ctrl+C to paste them here.');
-    else toast.info('Nothing to paste: copy nodes with Ctrl+C first.');
+    else if (outline) pasteInsideChecked(cursorRowId, outline);
+    else toast.info('Nothing to paste: copy nodes (Ctrl+C) or a list of lines first.');
   };
 
   // ── Top bar pins: nodes one click away from any table ─────────────────────

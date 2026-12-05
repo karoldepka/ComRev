@@ -43,7 +43,7 @@ export const SHORTCUT_SECTIONS: Section[] = [
       { keys: 'Ctrl+Z', action: 'Undo a deletion' },
       { keys: SHORTCUT_HINTS.copy, action: 'Copy the nodes' },
       { keys: SHORTCUT_HINTS.cut, action: 'Cut the nodes' },
-      { keys: SHORTCUT_HINTS.pasteInside, action: 'Paste inside the node' },
+      { keys: SHORTCUT_HINTS.pasteInside, action: 'Paste inside the node (copied nodes, or lines of text as an indented outline)' },
     ],
   },
   {
