@@ -84,6 +84,7 @@ fn is_stale(e: &anyhow::Error) -> bool {
         || is_check_violation(e)
         || e.downcast_ref::<crate::store::MissingReference>().is_some()
         || e.downcast_ref::<crate::store::RowDeleted>().is_some()
+        || e.downcast_ref::<crate::store::Refusal>().is_some()
 }
 
 tokio::task_local! {
@@ -392,14 +393,21 @@ async fn replay_op(store: &Arc<dyn DataStore>, op: &PendingOp) -> anyhow::Result
                 .await?;
         }
         "row.patch" => {
+            // With the device's timestamp when it had one: a replay never overwrites a later edit.
+            let hlc = p["hlc"].as_str().map(str::to_owned).unwrap_or_else(crate::store::pg::server_hlc);
             store
-                .patch_row_value(
+                .patch_cell_at(
                     str(p, "table_id")?,
                     str(p, "row_id")?,
                     str(p, "col_id")?,
                     p["value"].clone(),
+                    &hlc,
                 )
                 .await?;
+        }
+        "many_to_many.move" => {
+            let change: crate::store::RelationMove = serde_json::from_value(p.clone())?;
+            store.move_relation_item(&change).await?;
         }
         "rows.batch_upsert" => {
             let table_id = str(p, "table_id")?;

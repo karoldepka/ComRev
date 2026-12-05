@@ -70,7 +70,12 @@ pub trait SyncBackend: Send + std::marker::Sync + 'static {
     async fn place_row(&self, op: PlaceRowOp) -> anyhow::Result<String>;
     /// Undo a soft delete; returns the restored row as JSON.
     async fn restore_row(&self, table_id: &str, row_id: &str) -> anyhow::Result<serde_json::Value>;
-    async fn patch_cell(&self, op: PatchCellOp) -> anyhow::Result<()>;
+    /// Writes one cell unless a later edit of it (by `hlc`) is stored already. Ok(None): written;
+    /// Ok(Some(value_json)): an older edit, not written: the cell's current value.
+    async fn patch_cell(&self, op: PatchCellOp, hlc: &str) -> anyhow::Result<Option<String>>;
+    /// Moves an item between lists (see MoveRelationItemOp). Returns whether it applied (false: a later move
+    /// of the item was applied already) and the resulting lists it touched (to correct every screen).
+    async fn move_relation_item(&self, op: MoveRelationItemOp, hlc: &str) -> anyhow::Result<(bool, Vec<ManyToManyValue>)>;
     async fn set_matrix_cell(&self, op: SetMatrixCellOp) -> anyhow::Result<()>;
     /// Place / remove one item of an ordered relation list; return the resulting list.
     async fn place_relation_item(&self, op: PlaceRelationItemOp) -> anyhow::Result<ManyToManyValue>;
@@ -95,8 +100,15 @@ pub struct SyncServiceImpl<B: SyncBackend> {
     backend: Arc<B>,
 }
 
+impl<B: SyncBackend> SyncServiceImpl<B> {
+    /// The service without the gRPC server around it (tests call its methods directly).
+    pub fn new(backend: B) -> Self {
+        Self { backend: Arc::new(backend) }
+    }
+}
+
 pub fn make_server<B: SyncBackend>(backend: B) -> SyncServer<SyncServiceImpl<B>> {
-    SyncServer::new(SyncServiceImpl { backend: Arc::new(backend) })
+    SyncServer::new(SyncServiceImpl::new(backend))
 }
 
 // ── Stream type alias ─────────────────────────────────────────────────────────
@@ -174,26 +186,31 @@ impl<B: SyncBackend> SyncGrpc for SyncServiceImpl<B> {
         let actor = request.extensions().get::<Actor>().cloned();
         let op = request.into_inner();
         let op_id = op.op_id.clone();
+        let server_time_ms = now_ms();
+        // When it was done: the device's clock, unless it has none or runs too far ahead (see hlc.rs).
+        let hlc = crate::hlc::effective(&op.hlc, server_time_ms);
         let payload = op.payload.ok_or_else(|| {
             Status::invalid_argument("missing payload")
         })?;
         let work = async {
             let creator_grants = authorize(&*self.backend, &payload).await?;
-            let applied = self.dispatch(op_id.clone(), payload).await?;
+            let applied = self.dispatch(op_id.clone(), payload, &hlc).await?;
             for grant in creator_grants {
                 self.backend.set_node_grant(grant).await?;
             }
             Ok::<_, anyhow::Error>(applied)
         };
         match with_actor(actor, work).await {
-            Ok((event, response)) => {
-                let _ = self.backend.event_tx().send(event);
-                Ok(Response::new(OpResult { op_id, ok: true, error: String::new(), response }))
+            Ok((events, response)) => {
+                for event in events {
+                    let _ = self.backend.event_tx().send(event);
+                }
+                Ok(Response::new(OpResult { op_id, ok: true, error: String::new(), response, server_time_ms }))
             }
             // A definite "no" (not allowed, invalid): the client keeps it as refused (Retry / Discard).
             Err(e) if e.downcast_ref::<Refused>().is_some() => {
                 tracing::warn!("apply_op({op_id}) refused: {e}");
-                Ok(Response::new(OpResult { op_id, ok: false, error: e.to_string(), response: vec![] }))
+                Ok(Response::new(OpResult { op_id, ok: false, error: e.to_string(), response: vec![], server_time_ms }))
             }
             // Anything else (a database timing out, a lost connection…) may work next time: the client retries.
             Err(e) => {
@@ -238,6 +255,13 @@ impl<B: SyncBackend> SyncGrpc for SyncServiceImpl<B> {
         });
         Ok(Response::new(Box::pin(tokio_stream::wrappers::ReceiverStream::new(receiver))))
     }
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as u64)
+        .unwrap_or_default()
 }
 
 // ── Refusals ──────────────────────────────────────────────────────────────────
@@ -300,50 +324,53 @@ impl<B: SyncBackend> SyncServiceImpl<B> {
             .to_string()
     }
 
+    /// Applies an op; `hlc` is when it was done (cells and moves keep the later of concurrent edits).
+    /// Returns the events to broadcast and the response for the sender.
     async fn dispatch(
         &self,
         op_id: String,
         payload: OpPayload,
-    ) -> anyhow::Result<(ServerEvent, Vec<u8>)> {
+        hlc: &str,
+    ) -> anyhow::Result<(Vec<ServerEvent>, Vec<u8>)> {
         match payload {
             OpPayload::UpsertFlag(p) => {
                 let id = Self::record_id(&op_id, &p.id);
                 let f = self.backend.upsert_flag(&id, &p.key, &p.color).await?;
                 let resp = serde_json::to_vec(&serde_json::json!({ "id": f.id, "key": f.key, "color": f.color }))?;
-                Ok((flag_event(EventKind::Upsert, f), resp))
+                Ok((vec![flag_event(EventKind::Upsert, f)], resp))
             }
             OpPayload::DeleteFlag(p) => {
                 self.backend.delete_flag(&p.key).await?;
-                Ok((flag_event(EventKind::Delete, Flag { id: String::new(), key: p.key, color: String::new() }), vec![]))
+                Ok((vec![flag_event(EventKind::Delete, Flag { id: String::new(), key: p.key, color: String::new() })], vec![]))
             }
             OpPayload::UpsertRemark(p) => {
                 let r = self.backend.upsert_remark(p).await?;
                 let resp = serde_json::to_vec(&serde_json::json!({ "id": r.id, "body": r.body, "kind": r.kind }))?;
-                Ok((remark_event(EventKind::Upsert, r), resp))
+                Ok((vec![remark_event(EventKind::Upsert, r)], resp))
             }
             OpPayload::DeleteRemark(p) => {
                 self.backend.delete_remark(&p.id).await?;
-                Ok((remark_event(EventKind::Delete, Remark { id: p.id, ..Default::default() }), vec![]))
+                Ok((vec![remark_event(EventKind::Delete, Remark { id: p.id, ..Default::default() })], vec![]))
             }
             OpPayload::AddHiddenRow(p) => {
                 let id = Self::record_id(&op_id, &p.id);
                 let row = self.backend.add_hidden_row(&id, &p.row_id).await?;
                 let resp = serde_json::to_vec(&serde_json::json!({ "id": row.id, "row_id": row.row_id }))?;
-                Ok((hidden_row_event(EventKind::Upsert, row), resp))
+                Ok((vec![hidden_row_event(EventKind::Upsert, row)], resp))
             }
             OpPayload::RemoveHiddenRow(p) => {
                 self.backend.remove_hidden_row(&p.row_id).await?;
-                Ok((hidden_row_event(EventKind::Delete, HiddenRow { id: String::new(), row_id: p.row_id }), vec![]))
+                Ok((vec![hidden_row_event(EventKind::Delete, HiddenRow { id: String::new(), row_id: p.row_id })], vec![]))
             }
             OpPayload::AddHiddenCol(p) => {
                 let id = Self::record_id(&op_id, &p.id);
                 let col = self.backend.add_hidden_col(&id, &p.column_id).await?;
                 let resp = serde_json::to_vec(&serde_json::json!({ "id": col.id }))?;
-                Ok((hidden_col_event(EventKind::Upsert, col), resp))
+                Ok((vec![hidden_col_event(EventKind::Upsert, col)], resp))
             }
             OpPayload::RemoveHiddenCol(p) => {
                 self.backend.remove_hidden_col(&p.column_id).await?;
-                Ok((hidden_col_event(EventKind::Delete, HiddenCol { id: String::new(), column_id: p.column_id }), vec![]))
+                Ok((vec![hidden_col_event(EventKind::Delete, HiddenCol { id: String::new(), column_id: p.column_id })], vec![]))
             }
             OpPayload::CreateCustomCol(p) => {
                 let table_id = require_table_id(p.table_id.clone(), "CreateCustomCol")
@@ -351,11 +378,11 @@ impl<B: SyncBackend> SyncServiceImpl<B> {
                 let id = Self::record_id(&op_id, &p.id);
                 let col = self.backend.create_custom_col(&table_id, &id, p).await?;
                 let resp = serde_json::to_vec(&serde_json::json!({ "id": col.id }))?;
-                Ok((custom_col_event(EventKind::Upsert, col), resp))
+                Ok((vec![custom_col_event(EventKind::Upsert, col)], resp))
             }
             OpPayload::DeleteCustomCol(p) => {
                 self.backend.delete_custom_col(&p.id).await?;
-                Ok((custom_col_event(EventKind::Delete, CustomCol { id: p.id, ..Default::default() }), vec![]))
+                Ok((vec![custom_col_event(EventKind::Delete, CustomCol { id: p.id, ..Default::default() })], vec![]))
             }
             OpPayload::CreateRowClass(p) => {
                 require_table_id(p.table_id.clone(), "CreateRowClass")
@@ -367,13 +394,13 @@ impl<B: SyncBackend> SyncServiceImpl<B> {
                     "name": row_class.name,
                     "color": row_class.color,
                 }))?;
-                Ok((row_class_event(EventKind::Upsert, row_class), resp))
+                Ok((vec![row_class_event(EventKind::Upsert, row_class)], resp))
             }
             OpPayload::DeleteRowClass(p) => {
                 let table_id = require_table_id(p.table_id, "DeleteRowClass")
                     .map_err(refused_status)?;
                 self.backend.delete_row_class(&table_id, &p.id).await?;
-                Ok((row_class_event(EventKind::Delete, RowClass { id: p.id, table_id, ..Default::default() }), vec![]))
+                Ok((vec![row_class_event(EventKind::Delete, RowClass { id: p.id, table_id, ..Default::default() })], vec![]))
             }
             OpPayload::SetManyToMany(p) => {
                 require_table_id(p.table_id.clone(), "SetManyToMany")
@@ -385,61 +412,75 @@ impl<B: SyncBackend> SyncServiceImpl<B> {
                     "field_id": value.field_id,
                     "item_ids": value.item_ids,
                 }))?;
-                Ok((many_to_many_event(EventKind::Upsert, value), resp))
+                Ok((vec![many_to_many_event(EventKind::Upsert, value)], resp))
             }
             OpPayload::CreateRow(p) => {
                 let table_id = require_table_id(p.table_id.clone(), "CreateRow").map_err(refused_status)?;
                 let row_id = p.row_id.clone();
                 let row = self.backend.create_row(p).await?;
                 let resp = serde_json::to_vec(&row)?;
-                Ok((row_created_event(table_id, row_id, row.to_string()), resp))
+                Ok((vec![row_created_event(table_id, row_id, row.to_string())], resp))
             }
             OpPayload::DeleteRow(p) => {
                 let table_id = require_table_id(p.table_id, "DeleteRow").map_err(refused_status)?;
                 self.backend.delete_row(&table_id, &p.row_id).await?;
-                Ok((row_deleted_event(table_id, p.row_id), vec![]))
+                Ok((vec![row_deleted_event(table_id, p.row_id)], vec![]))
             }
             OpPayload::PlaceRelationItem(p) => {
                 require_table_id(p.table_id.clone(), "PlaceRelationItem").map_err(refused_status)?;
                 let value = self.backend.place_relation_item(p).await?;
                 let resp = serde_json::to_vec(&serde_json::json!({ "row_id": value.row_id, "item_ids": value.item_ids }))?;
-                Ok((many_to_many_event(EventKind::Upsert, value), resp))
+                Ok((vec![many_to_many_event(EventKind::Upsert, value)], resp))
             }
             OpPayload::RemoveRelationItem(p) => {
                 require_table_id(p.table_id.clone(), "RemoveRelationItem").map_err(refused_status)?;
                 let value = self.backend.remove_relation_item(p).await?;
                 let resp = serde_json::to_vec(&serde_json::json!({ "row_id": value.row_id, "item_ids": value.item_ids }))?;
-                Ok((many_to_many_event(EventKind::Upsert, value), resp))
+                Ok((vec![many_to_many_event(EventKind::Upsert, value)], resp))
             }
             OpPayload::PlaceRow(p) => {
                 let table_id = require_table_id(p.table_id.clone(), "PlaceRow").map_err(refused_status)?;
                 let row_id = p.row_id.clone();
                 let position = self.backend.place_row(p).await?;
                 let value_json = serde_json::to_string(&position)?;
-                Ok((cell_value_event(table_id, row_id, "position", value_json.clone()), value_json.into_bytes()))
+                Ok((vec![cell_value_event(table_id, row_id, "position", value_json.clone())], value_json.into_bytes()))
             }
             OpPayload::RestoreRow(p) => {
                 let table_id = require_table_id(p.table_id, "RestoreRow").map_err(refused_status)?;
                 let row = self.backend.restore_row(&table_id, &p.row_id).await?;
                 let resp = serde_json::to_vec(&row)?;
-                Ok((row_created_event(table_id, p.row_id, row.to_string()), resp))
+                Ok((vec![row_created_event(table_id, p.row_id, row.to_string())], resp))
             }
             OpPayload::SetMatrixCell(p) => {
                 require_table_id(p.table_id.clone(), "SetMatrixCell").map_err(refused_status)?;
                 let event = matrix_cell_event(&p);
                 self.backend.set_matrix_cell(p).await?;
-                Ok((event, vec![]))
+                Ok((vec![event], vec![]))
             }
             OpPayload::PatchCell(p) => {
                 require_table_id(p.table_id.clone(), "PatchCell").map_err(refused_status)?;
-                let event = cell_value_event(&p.table_id, &p.row_id, &p.col_id, &p.value_json);
-                self.backend.patch_cell(p).await?;
-                Ok((event, vec![]))
+                let (table_id, row_id, col_id) = (p.table_id.clone(), p.row_id.clone(), p.col_id.clone());
+                let sent_value = p.value_json.clone();
+                // An older edit than the one stored is not written; everyone (the sender too, whose screen
+                // shows its own value) gets the value that won.
+                let stored_value = self.backend.patch_cell(p, hlc).await?;
+                let applied = stored_value.is_none();
+                let value = stored_value.unwrap_or(sent_value);
+                let resp = serde_json::to_vec(&serde_json::json!({ "applied": applied }))?;
+                Ok((vec![cell_value_event(table_id, row_id, col_id, value)], resp))
+            }
+            OpPayload::MoveRelationItem(p) => {
+                require_table_id(p.table_id.clone(), "MoveRelationItem").map_err(refused_status)?;
+                // Not applied: a later move of the item stands; the lists still go out, so the sender's screen
+                // (which shows its own move) shows where the item is.
+                let (applied, lists) = self.backend.move_relation_item(p, hlc).await?;
+                let resp = serde_json::to_vec(&serde_json::json!({ "applied": applied }))?;
+                Ok((lists.into_iter().map(|value| many_to_many_event(EventKind::Upsert, value)).collect(), resp))
             }
             OpPayload::SetNodeGrant(p) => {
                 let event = node_grant_event(&p);
                 self.backend.set_node_grant(p).await?;
-                Ok((event, vec![]))
+                Ok((vec![event], vec![]))
             }
         }
     }
@@ -487,6 +528,11 @@ pub fn access_needs(payload: &OpPayload) -> Vec<AccessNeed> {
         }
         OpPayload::PlaceRelationItem(p) => vec![need(&p.table_id, Some(&p.row_id), Edit)],
         OpPayload::RemoveRelationItem(p) => vec![need(&p.table_id, Some(&p.row_id), Edit)],
+        OpPayload::MoveRelationItem(p) => [&p.row_id, &p.from_row_id, &p.item_id]
+            .into_iter()
+            .filter(|row_id| !row_id.is_empty())
+            .map(|row_id| need(&p.table_id, Some(row_id), Edit))
+            .collect(),
         _ => vec![],
     }
 }
@@ -723,7 +769,8 @@ mod tests {
         async fn restore_row(&self, _: &str, row_id: &str) -> anyhow::Result<serde_json::Value> {
             Ok(serde_json::json!({ "id": row_id }))
         }
-        async fn patch_cell(&self, _: PatchCellOp) -> anyhow::Result<()> { Ok(()) }
+        async fn patch_cell(&self, _: PatchCellOp, _: &str) -> anyhow::Result<Option<String>> { Ok(None) }
+        async fn move_relation_item(&self, _: MoveRelationItemOp, _: &str) -> anyhow::Result<(bool, Vec<ManyToManyValue>)> { Ok((true, vec![])) }
         async fn set_matrix_cell(&self, _: SetMatrixCellOp) -> anyhow::Result<()> { Ok(()) }
         async fn place_relation_item(&self, op: PlaceRelationItemOp) -> anyhow::Result<ManyToManyValue> {
             Ok(ManyToManyValue { table_id: op.table_id, row_id: op.row_id, field_id: op.field_id, item_ids: vec![op.item_id] })
@@ -853,8 +900,8 @@ mod tests {
         let op = OpPayload::UpsertFlag(UpsertFlagOp {
             id: "f1".into(), key: "header:name".into(), color: "blue".into(),
         });
-        let (ev, resp) = svc.dispatch("op:f1".into(), op).await.unwrap();
-        assert!(matches!(ev.payload, Some(server_event::Payload::Flag(_))));
+        let (ev, resp) = svc.dispatch("op:f1".into(), op, "").await.unwrap();
+        assert!(matches!(ev[0].payload, Some(server_event::Payload::Flag(_))));
         assert!(!resp.is_empty());
     }
 
@@ -862,7 +909,7 @@ mod tests {
     async fn dispatch_delete_flag_returns_empty_response() {
         let svc = SyncServiceImpl { backend: Arc::new(DummyBackend) };
         let op = OpPayload::DeleteFlag(DeleteFlagOp { key: "header:name".into() });
-        let (_, resp) = svc.dispatch("op:del".into(), op).await.unwrap();
+        let (_, resp) = svc.dispatch("op:del".into(), op, "").await.unwrap();
         assert!(resp.is_empty());
     }
 
@@ -872,8 +919,8 @@ mod tests {
         let op = OpPayload::CreateRow(CreateRowOp {
             table_id: "t1".into(), row_id: "r1".into(), values_json: r#"{"full_name":"A"}"#.into(),
         });
-        let (ev, resp) = svc.dispatch("create_row:r1".into(), op).await.unwrap();
-        match ev.payload {
+        let (ev, resp) = svc.dispatch("create_row:r1".into(), op, "").await.unwrap();
+        match &ev[0].payload {
             Some(server_event::Payload::RowCreated(created)) => {
                 assert_eq!((created.table_id.as_str(), created.row_id.as_str()), ("t1", "r1"));
             }
@@ -888,8 +935,8 @@ mod tests {
         let op = OpPayload::PatchCell(PatchCellOp {
             table_id: "t1".into(), row_id: "r1".into(), col_id: "when_done".into(), value_json: "null".into(),
         });
-        let (ev, _) = svc.dispatch("patch_cell:t1:r1:when_done".into(), op).await.unwrap();
-        assert!(matches!(ev.payload, Some(server_event::Payload::CellValue(_))));
+        let (ev, _) = svc.dispatch("patch_cell:t1:r1:when_done".into(), op, "").await.unwrap();
+        assert!(matches!(ev[0].payload, Some(server_event::Payload::CellValue(_))));
     }
 
     #[tokio::test]
@@ -899,10 +946,10 @@ mod tests {
             table_id: "t1".into(), row_id: "parent".into(), field_id: "parent_child".into(),
             item_id: "child".into(), after_id: "older".into(), before_id: String::new(),
         });
-        let (ev, _) = svc.dispatch("place_relation_item:t1:parent:parent_child:child".into(), op).await.unwrap();
-        match ev.payload {
+        let (ev, _) = svc.dispatch("place_relation_item:t1:parent:parent_child:child".into(), op, "").await.unwrap();
+        match &ev[0].payload {
             Some(server_event::Payload::ManyToMany(event)) => {
-                assert_eq!(event.data.map(|value| value.item_ids), Some(vec!["child".to_string()]));
+                assert_eq!(event.data.as_ref().map(|value| value.item_ids.clone()), Some(vec!["child".to_string()]));
             }
             other => panic!("expected ManyToMany, got {other:?}"),
         }
@@ -912,7 +959,7 @@ mod tests {
     async fn dispatch_row_ops_require_table_id() {
         let svc = SyncServiceImpl { backend: Arc::new(DummyBackend) };
         let op = OpPayload::DeleteRow(DeleteRowOp { table_id: String::new(), row_id: "r1".into() });
-        assert!(svc.dispatch("delete_row:r1".into(), op).await.is_err());
+        assert!(svc.dispatch("delete_row:r1".into(), op, "").await.is_err());
     }
 
     #[tokio::test]
@@ -922,7 +969,7 @@ mod tests {
             id: "c1".into(), title: "Stars".into(), table_id: String::new(),
             ..Default::default()
         });
-        assert!(svc.dispatch("op:c1".into(), op).await.is_err());
+        assert!(svc.dispatch("op:c1".into(), op, "").await.is_err());
     }
 }
 

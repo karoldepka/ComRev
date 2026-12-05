@@ -187,7 +187,8 @@ export function planMove(rows: DataRow[], id: string, newParentId: string | null
 /** One change to one parent's children: place the item between neighbours, or remove it. */
 export type ChildEdit =
   | { kind: 'place'; parentId: string; itemId: string; afterId: string; beforeId: string }
-  | { kind: 'remove'; parentId: string; itemId: string };
+  | { kind: 'remove'; parentId: string; itemId: string }
+  | { kind: 'move'; fromParentId: string; parentId: string; itemId: string; afterId: string; beforeId: string };
 
 /**
  * The per-child edits that turn each parent's old children list into its new one for ONE moved/added item.
@@ -211,7 +212,60 @@ export function childEditsForItem(itemId: string, newLists: Map<string, string[]
       removes.push({ kind: 'remove', parentId, itemId });
     }
   }
-  return [...places, ...removes];
+  return asOneMove(places, removes) ?? [...places, ...removes];
+}
+
+/**
+ * Out of one parent and into another = ONE move op: atomic on the server, and of two devices moving the same
+ * node concurrently the later move wins (two separate place + remove ops would leave it under both).
+ */
+function asOneMove(places: ChildEdit[], removes: ChildEdit[]): ChildEdit[] | null {
+  const [place] = places;
+  const [remove] = removes;
+  if (places.length !== 1 || removes.length !== 1 || place.kind !== 'place' || remove.kind !== 'remove') return null;
+  return [{ kind: 'move', fromParentId: remove.parentId, parentId: place.parentId, itemId: place.itemId, afterId: place.afterId, beforeId: place.beforeId }];
+}
+
+/**
+ * A whole new children list for one parent (e.g. picked in the reference editor or pasted) as per-child edits:
+ * removes, then places. The longest run of items already in the new order stays put; every other item is
+ * placed (in the new order) after its new predecessor, which is in place by then. The server only adds from a
+ * whole list, so a removal must be its own edit.
+ */
+export function childEditsForList(parentId: string, previous: string[], next: string[]): ChildEdit[] {
+  const removes: ChildEdit[] = previous.filter((id) => !next.includes(id)).map((itemId) => ({ kind: 'remove', parentId, itemId }));
+  const staying = itemsAlreadyInOrder(previous, next);
+  const places: ChildEdit[] = [];
+  next.forEach((itemId, at) => {
+    if (staying.has(itemId)) return;
+    // Anchored before an item that stays (not the next one, which may itself still move).
+    const beforeId = next.slice(at + 1).find((id) => staying.has(id)) ?? '';
+    places.push({ kind: 'place', parentId, itemId, afterId: next[at - 1] ?? '', beforeId });
+  });
+  return [...removes, ...places];
+}
+
+/** The largest set of items of `next` that are already in that order in `previous` (longest increasing subsequence). */
+function itemsAlreadyInOrder(previous: string[], next: string[]): Set<string> {
+  const indexes = next.map((id) => previous.indexOf(id)).filter((index) => index >= 0);
+  const tails: number[] = [];
+  const tailAt: number[] = [];
+  const predecessor: number[] = [];
+  indexes.forEach((value, at) => {
+    let low = 0;
+    let high = tails.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (tails[middle] < value) low = middle + 1;
+      else high = middle;
+    }
+    tails[low] = value;
+    tailAt[low] = at;
+    predecessor[at] = low > 0 ? tailAt[low - 1] : -1;
+  });
+  const staying = new Set<string>();
+  for (let at = tails.length > 0 ? tailAt[tails.length - 1] : -1; at >= 0; at = predecessor[at]) staying.add(previous[indexes[at]]);
+  return staying;
 }
 
 /** Send child edits (queued: stored on the device first, then synced). */
@@ -219,6 +273,8 @@ export async function applyChildEdits(api: SyncClient, tableId: string, edits: C
   for (const edit of edits) {
     if (edit.kind === 'place') {
       await api.placeRelationItem(tableId, edit.parentId, PARENT_CHILD_FIELD, edit.itemId, edit.afterId, edit.beforeId);
+    } else if (edit.kind === 'move') {
+      await api.moveRelationItem(tableId, edit.fromParentId, edit.parentId, PARENT_CHILD_FIELD, edit.itemId, edit.afterId, edit.beforeId);
     } else {
       await api.removeRelationItem(tableId, edit.parentId, PARENT_CHILD_FIELD, edit.itemId);
     }

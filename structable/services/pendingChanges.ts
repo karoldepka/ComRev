@@ -52,6 +52,12 @@ export function describeQueuedChange(change: QueuedChange, names: ChangeNames): 
       if (field === 'parent_child') return `Put ${item} under ${nodeName(names, rowId)}`;
       return `Add ${item} to ${columnName(names, field)} of ${nodeName(names, rowId)}`;
     }
+    case 'move_relation_item': {
+      const field = text(data['field_id']);
+      const item = nodeName(names, text(data['item_id']));
+      if (field === 'parent_child') return `Move ${item} under ${nodeName(names, rowId)}`;
+      return `Move ${item} to ${columnName(names, field)} of ${nodeName(names, rowId)}`;
+    }
     case 'remove_relation_item': {
       const field = text(data['field_id']);
       const item = nodeName(names, text(data['item_id']));

@@ -122,10 +122,56 @@ impl std::fmt::Display for RowDeleted {
 
 impl std::error::Error for RowDeleted {}
 
+/// A write that is not allowed as it stands (e.g. a move that would put a node inside itself): sending it
+/// again gives the same answer. The message is for people.
+#[derive(Debug)]
+pub struct Refusal(pub String);
+
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Refusal {}
+
+/// What a timestamped cell write did.
+#[derive(Debug, Clone, PartialEq)]
+pub enum CellWrite {
+    Written,
+    /// A later edit of the cell is stored: not written. The cell's current value.
+    Older { current: serde_json::Value },
+}
+
+/// One item moved from one relation list to another (a node to another parent). See `move_relation_item`.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct RelationMove {
+    pub table_id: String,
+    pub field_id: String,
+    pub item_id: String,
+    /// The list it is moved from (empty: it was in none, e.g. a top-level node).
+    pub from_row_id: String,
+    pub to_row_id: String,
+    pub after_id: String,
+    pub before_id: String,
+    /// When the move was made (hybrid logical clock): of concurrent moves of the item, the later wins.
+    pub hlc: String,
+}
+
+/// What a move did: `applied` false when a later move of the item was applied already. `lists`: the
+/// resulting lists it touched (row id, items), for everyone's screens (the sender's too, when not applied).
+#[derive(Debug, Clone, Default)]
+pub struct MoveOutcome {
+    pub applied: bool,
+    pub lists: Vec<(String, Vec<String>)>,
+}
+
 pub mod pg;
 mod pg_schema;
 #[cfg(test)]
 pub mod tests_integration;
+#[cfg(test)]
+pub mod tests_sync;
 
 pub use pg::PgStore;
 
@@ -366,6 +412,29 @@ pub trait DataStore: Send + Sync {
         col_id: &str,
         value: serde_json::Value,
     ) -> Result<()>;
+
+    /// Writes one cell unless a later edit of it (by hybrid logical clock `hlc`) is stored already: the
+    /// later edit of a cell wins whatever order edits arrive in. Children (`parent_child`) are only added
+    /// (a node's other children are never dropped). Default: written unconditionally.
+    async fn patch_cell_at(
+        &self,
+        table_id: &str,
+        row_id: &str,
+        col_id: &str,
+        value: serde_json::Value,
+        hlc: &str,
+    ) -> Result<CellWrite> {
+        let _ = hlc;
+        self.patch_row_value(table_id, row_id, col_id, value).await.map(|()| CellWrite::Written)
+    }
+
+    /// Moves one item between relation lists in one step. The item's entry keeps its identity (and the
+    /// lists it came from): of concurrent moves of it, the later (by `hlc`) wins, wherever the earlier put it.
+    /// A move that would put a node inside itself, or into a deleted node, is refused (`Refusal`).
+    async fn move_relation_item(&self, change: &RelationMove) -> Result<MoveOutcome> {
+        let _ = change;
+        anyhow::bail!("this store cannot move relation items")
+    }
 
     /// Sets one matrix cell (value of `row_id` at `instance_id` in matrix column `column_id`);
     /// a JSON null deletes it. Different cells never overwrite each other.

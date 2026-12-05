@@ -23,12 +23,17 @@ function placeItem(list: string[], itemId: string, afterId: string, beforeId: st
   if (after >= 0) return [...rest.slice(0, after + 1), itemId, ...rest.slice(after + 1)];
   const before = beforeId ? rest.indexOf(beforeId) : -1;
   if (before >= 0) return [...rest.slice(0, before), itemId, ...rest.slice(before)];
-  return afterId || !beforeId ? [...rest, itemId] : [itemId, ...rest];
+  return afterId ? [...rest, itemId] : [itemId, ...rest]; // as the server: no neighbour found = first, unless it came after one
 }
 
 /** One queued change applied to one row (the row is returned unchanged when the change is about another row). */
 function applyToRow(row: DataRow, change: QueuedChange): DataRow {
   const data = change.data ?? {};
+  if (change.kind === 'move_relation_item' && text(data['from_row_id']) === idOf(row)) {
+    // Moved out of this row (and into data.row_id, handled below as a place).
+    const field = text(data['field_id']);
+    return { ...row, [field]: listOf(row[field]).filter((id) => id !== text(data['item_id'])) };
+  }
   if (text(data['row_id']) !== idOf(row)) return row;
   switch (change.kind) {
     case 'patch_cell':
@@ -43,7 +48,8 @@ function applyToRow(row: DataRow, change: QueuedChange): DataRow {
     }
     case 'set_many_to_many':
       return { ...row, [text(data['field_id'])]: listOf(data['item_ids']) };
-    case 'place_relation_item': {
+    case 'place_relation_item':
+    case 'move_relation_item': {
       const field = text(data['field_id']);
       return { ...row, [field]: placeItem(listOf(row[field]), text(data['item_id']), text(data['after_id']), text(data['before_id'])) };
     }

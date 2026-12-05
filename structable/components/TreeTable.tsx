@@ -51,7 +51,7 @@ import { instancesFor } from './tree-table/classInstances';
 import { expandMatrixColumns, isMatrixTypes, withMatrixValue, type MatrixCell } from './tree-table/matrix';
 import { isTriangularTypes, parseTriangular, triangularEditText } from './tree-table/triangular';
 import TriangularCell from './TriangularCell';
-import { ancestorIds, applyChildEdits, applyMove, cachedAllRows, childEditsForItem, childIdsOf, copySubtrees, descendantIds, fetchAllRows, peekAllRows, planMove, subtreeRows, subtreeView, treePickerItems as treePickerItemsFor } from '../services/rowTree';
+import { ancestorIds, applyChildEdits, applyMove, cachedAllRows, childEditsForItem, childEditsForList, childIdsOf, copySubtrees, descendantIds, fetchAllRows, peekAllRows, planMove, subtreeRows, subtreeView, treePickerItems as treePickerItemsFor } from '../services/rowTree';
 import { colFilterParam } from '../utils/columnFilters';
 import logger from '../utils/logger';
 
@@ -359,6 +359,12 @@ export default function TreeTable({
       }
       if ('row_deleted' in ev && ev.row_deleted.table_id === tableId) {
         removeLocalRow(ev.row_deleted.row_id);
+      }
+      if ('resync' in ev) {
+        // The live stream was down: what other devices changed meanwhile never arrived. Re-read in place.
+        logger.info({ tableId }, 'live stream reconnected: refreshing rows');
+        quietRefreshRef.current = true;
+        setRetryKey((key) => key + 1);
       }
     });
     return () => {
@@ -1982,9 +1988,17 @@ export default function TreeTable({
       persistMatrixValue(rowId, colId, matrixCell, value);
       return;
     }
+    const previousRow = rowsRef.current.find((row) => String(row['id'] ?? '') === rowId);
     setRows((prev) => prev.map((row) => String(row['id'] ?? '') === rowId ? { ...row, [colId]: value } : row));
     flashCell(rowId, colId);
     recordChange(`Edit cell [${colId}]`);
+    if (colId === PARENT_CHILD_FIELD_ID) {
+      // Per-child edits, never the whole list: children added or moved on another device meanwhile stay.
+      const next = Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string') : [];
+      const edits = childEditsForList(rowId, previousRow ? relationshipIds(previousRow, PARENT_CHILD_FIELD_ID) : [], next);
+      applyChildEdits(api, tableId, edits).catch((err: unknown) => handleCellWriteError(rowId, err));
+      return;
+    }
     api.upsertCellValue(rowId, colId, value, tableId).catch((err: unknown) => handleCellWriteError(rowId, err));
   }, [recordChange, api, tableId, flashCell, handleCellWriteError, allLeafColumns, persistMatrixValue]);
 

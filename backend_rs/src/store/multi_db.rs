@@ -1348,6 +1348,28 @@ impl DataStore for MultiStore {
         )
     }
 
+    async fn patch_cell_at(
+        &self,
+        table_id: &str,
+        row_id: &str,
+        col_id: &str,
+        value: serde_json::Value,
+        hlc: &str,
+    ) -> Result<crate::store::CellWrite> {
+        // Borrowed: each store's write takes its own copy.
+        let value = &value;
+        fan_out!(
+            self,
+            "row.patch",
+            serde_json::json!({"table_id": table_id, "row_id": row_id, "col_id": col_id, "value": value, "hlc": hlc}),
+            patch_cell_at(table_id, row_id, col_id, value.clone(), hlc)
+        )
+    }
+
+    async fn move_relation_item(&self, change: &crate::store::RelationMove) -> Result<crate::store::MoveOutcome> {
+        fan_out!(self, "many_to_many.move", serde_json::to_value(change)?, move_relation_item(change))
+    }
+
     async fn patch_row_value(
         &self,
         table_id: &str,

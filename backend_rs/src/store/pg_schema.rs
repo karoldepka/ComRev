@@ -399,6 +399,9 @@ pub const POSTGRES_SCHEMA: &[&str] = &[
     "ALTER TABLE many_to_many_assignments ADD COLUMN IF NOT EXISTS table_id TEXT, ADD COLUMN IF NOT EXISTS when_created TIMESTAMPTZ NOT NULL DEFAULT NOW();",
     // Order of an item in its list (fractional key, compared bytewise): moving one item writes only its key.
     "ALTER TABLE many_to_many_assignments ADD COLUMN IF NOT EXISTS position TEXT COLLATE \"C\";",
+    // An entry keeps its identity when it moves (e.g. a node to another parent): when it last moved (hybrid
+    // logical clock: of concurrent moves the later wins) and every list it came from (only ever added to).
+    "ALTER TABLE many_to_many_assignments ADD COLUMN IF NOT EXISTS moved_hlc TEXT COLLATE \"C\", ADD COLUMN IF NOT EXISTS came_from JSONB NOT NULL DEFAULT '[]'::jsonb;",
     r#"
     UPDATE many_to_many_assignments mma
     SET table_id = rc.table_id

@@ -121,7 +121,7 @@ server refusals. Each must end converged, with nothing lost and an honest status
 
 ---
 
-## 6. Where we are (2026-12-01)
+## 6. Where we are (2026-12-05)
 
 | Area | Status |
 |---|---|
@@ -133,12 +133,18 @@ server refusals. Each must end converged, with nothing lost and an honest status
 | Refused changes kept on the device (IndexedDB `rejected` store), listed in the sync panel with Retry / Discard, status "N changes refused" | done (Copy: **todo**) |
 | `when_created` from the client, `when_last_modified` on every change | done |
 | Ops log + crash replay + divergence repair on the server | done |
-| HLC timestamps and `tx_id` on ops | **todo** |
+| HLC timestamps on ops (`sync_core/src/hlc.rs`; server clamps clocks > 5 min ahead, devices observe the server's time) | done (`tx_id`: **todo**) |
+| Per-cell last-writer-wins by HLC (`cell_hlc` per row; a stale edit is not applied and the winning value is broadcast) | done |
+| Move = one op (`move_relation_item`): atomic, later move of the same node wins (entry keeps `moved_hlc` + `came_from` lineage); moves into its own subtree or into a deleted node refused | done |
+| Whole children lists (`parent_child` cell) only add; the UI sends per-child removes / places | done |
+| Refusals (deleted node, cycle, invalid JSON, missing reference) answered at once as `ok:false`, not retried | done |
+| Integration tests of the corner cases on Supabase + Neon (`backend_rs/src/store/tests_sync.rs`) | done |
+| Divergence between databases: compare values (not only presence), `cell_hlc` / `moved_hlc` based repair, periodic replay of pending ops-log entries, delete propagation | **todo** |
 | Batched apply (`ApplyOps`) | **todo** (one request per op today) |
 | Read path = cache + pending ops replayed | done (`services/queuedOverlay.ts`: every read — rows, columns, hidden rows/columns, remarks, flags — shows the queued changes on top; position-only moves (`place_row`) and restores show after sync) |
 | App opens with no network | done (`public/sw.js` service worker, production builds: pages network-first with a 4 s fallback, hashed assets cache-first) |
 | Children as per-child positioned ops (not whole-list `set_many_to_many`) | done (`place_relation_item` / `remove_relation_item`; integration test with two concurrent adds) |
-| Change feed with cursor; catch-up after reconnect; echo suppression | **todo** |
+| Change feed with cursor; catch-up after reconnect; echo suppression | **todo** (after a reconnect the client is told `resync` and re-reads quietly) |
 | One server event stream per browser (Web Lock holder relays on a BroadcastChannel; `services/sharedEventStream.ts`) | done |
 | One flusher per browser (Web Locks + BroadcastChannel) | **todo** (each tab sends the shared queue it loaded; ops are idempotent) |
 | Device storage failures (IndexedDB write / unavailable) logged and reported, never silent; ops queued before IndexedDB opened are stored then, after the older ones | done |

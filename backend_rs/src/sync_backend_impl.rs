@@ -11,6 +11,8 @@ use sync_core::{
 };
 
 use crate::data_row::AppState;
+use crate::store::{CellWrite, MissingReference, Refusal, RelationMove, RowDeleted};
+use sync_core::service::refused;
 
 #[async_trait]
 impl SyncBackend for AppState {
@@ -181,18 +183,40 @@ impl SyncBackend for AppState {
     }
 
     async fn set_matrix_cell(&self, op: SetMatrixCellOp) -> anyhow::Result<()> {
-        let value: serde_json::Value = serde_json::from_str(&op.value_json)
-            .map_err(|e| anyhow::anyhow!("set_matrix_cell: value is not JSON: {e}"))?;
-        Ok(self
-            .store
+        let value = json_value(&op.value_json)?;
+        self.store
             .set_matrix_cell(&op.table_id, &op.row_id, &op.col_id, &op.instance_id, value)
-            .await?)
+            .await
+            .map_err(refusal_of)
     }
 
-    async fn patch_cell(&self, op: PatchCellOp) -> anyhow::Result<()> {
-        let value: serde_json::Value = serde_json::from_str(&op.value_json)
-            .map_err(|e| anyhow::anyhow!("patch_cell: value is not JSON: {e}"))?;
-        Ok(self.store.patch_row_value(&op.table_id, &op.row_id, &op.col_id, value).await?)
+    async fn patch_cell(&self, op: PatchCellOp, hlc: &str) -> anyhow::Result<Option<String>> {
+        let value = json_value(&op.value_json)?;
+        let written = self.store.patch_cell_at(&op.table_id, &op.row_id, &op.col_id, value, hlc).await.map_err(refusal_of)?;
+        Ok(match written {
+            CellWrite::Written => None,
+            CellWrite::Older { current } => Some(current.to_string()),
+        })
+    }
+
+    async fn move_relation_item(&self, op: MoveRelationItemOp, hlc: &str) -> anyhow::Result<(bool, Vec<ManyToManyValue>)> {
+        let change = RelationMove {
+            table_id: op.table_id.clone(),
+            field_id: op.field_id.clone(),
+            item_id: op.item_id,
+            from_row_id: op.from_row_id,
+            to_row_id: op.row_id,
+            after_id: op.after_id,
+            before_id: op.before_id,
+            hlc: hlc.to_string(),
+        };
+        let outcome = self.store.move_relation_item(&change).await.map_err(refusal_of)?;
+        let lists = outcome
+            .lists
+            .into_iter()
+            .map(|(row_id, item_ids)| ManyToManyValue { table_id: op.table_id.clone(), row_id, field_id: op.field_id.clone(), item_ids })
+            .collect();
+        Ok((outcome.applied, lists))
     }
 
     async fn add_hidden_col(&self, id: &str, column_id: &str) -> anyhow::Result<HiddenCol> {
@@ -269,7 +293,8 @@ impl SyncBackend for AppState {
         let item_ids = self
             .store
             .place_many_to_many_item(&op.table_id, &op.row_id, &op.field_id, &op.item_id, &op.after_id, &op.before_id)
-            .await?;
+            .await
+            .map_err(refusal_of)?;
         Ok(ManyToManyValue { table_id: op.table_id, row_id: op.row_id, field_id: op.field_id, item_ids })
     }
 
@@ -277,13 +302,39 @@ impl SyncBackend for AppState {
         let item_ids = self
             .store
             .remove_many_to_many_item(&op.table_id, &op.row_id, &op.field_id, &op.item_id)
-            .await?;
+            .await
+            .map_err(refusal_of)?;
         Ok(ManyToManyValue { table_id: op.table_id, row_id: op.row_id, field_id: op.field_id, item_ids })
     }
 
     fn event_tx(&self) -> &EventTx {
         &self.event_tx
     }
+}
+
+// ── Refusals ──────────────────────────────────────────────────────────────────
+
+/// A value sent as JSON; anything else is refused (sending it again would not help).
+fn json_value(value_json: &str) -> anyhow::Result<serde_json::Value> {
+    serde_json::from_str(value_json).map_err(|e| refused(format!("the value is not valid JSON: {e}")))
+}
+
+/// Store errors that mean "no" (the node was deleted, the change is not allowed) become refusals: the
+/// client keeps the change and says so at once, instead of retrying it for minutes as a server failure.
+fn refusal_of(error: anyhow::Error) -> anyhow::Error {
+    if let Some(deleted) = error.downcast_ref::<RowDeleted>() {
+        return refused(format!(
+            "node {} was deleted (on another device?): restore it from the recycle bin to apply this change",
+            deleted.row_id
+        ));
+    }
+    if let Some(refusal) = error.downcast_ref::<Refusal>() {
+        return refused(refusal.0.clone());
+    }
+    if let Some(missing) = error.downcast_ref::<MissingReference>() {
+        return refused(missing.to_string());
+    }
+    error
 }
 
 // ── Conversion helpers ────────────────────────────────────────────────────────

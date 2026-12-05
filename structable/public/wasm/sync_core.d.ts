@@ -88,6 +88,11 @@ export class SyncClient {
      * ops) still reach it. For a browser tab whose server events come from the one tab holding the stream.
      */
     listen(on_event: Function): void;
+    /**
+     * Move one item from one relation list to another (a node to another parent), atomically; queued.
+     * Of concurrent moves of the same item the later wins; a move into itself is refused.
+     */
+    move_relation_item(table_id: string, from_row_id: string, row_id: string, field_id: string, item_id: string, after_id: string, before_id: string): Promise<any>;
     constructor(base_url: string);
     nuke_db(): Promise<any>;
     patch_table(id: string, patch_json: string): Promise<any>;
@@ -184,6 +189,7 @@ export interface InitOutput {
     readonly syncclient_get_rejected_summary: (a: number) => [number, number];
     readonly syncclient_init: (a: number) => any;
     readonly syncclient_listen: (a: number, b: any) => void;
+    readonly syncclient_move_relation_item: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number) => any;
     readonly syncclient_new: (a: number, b: number) => number;
     readonly syncclient_nuke_db: (a: number) => any;
     readonly syncclient_patch_table: (a: number, b: number, c: number, d: number, e: number) => any;

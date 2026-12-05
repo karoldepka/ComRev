@@ -14,6 +14,9 @@ pub mod service;
 /// Sharing levels and principals (server enforcement and browser controls).
 pub mod access;
 
+/// Hybrid logical clock: which of two edits of the same thing came later.
+pub mod hlc;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -51,6 +54,9 @@ struct QueuedOp {
     /// Why the last attempt to send it failed (network error, no answer in time), shown in the sync panel.
     #[serde(default)]
     last_error: Option<String>,
+    /// When the user did it (hybrid logical clock, see hlc.rs): the later edit of a cell wins on the server.
+    #[serde(default)]
+    hlc: String,
 }
 
 /// A queued op the server refused (validation, permission): kept on the device, never dropped, until the user
@@ -102,6 +108,7 @@ fn describe_op(kind: &str, data: &serde_json::Value) -> String {
         },
         "place_relation_item" => format!("Place {} in [{}] of row {}", s("item_id"), s("field_id"), s("row_id")),
         "remove_relation_item" => format!("Remove {} from [{}] of row {}", s("item_id"), s("field_id"), s("row_id")),
+        "move_relation_item" => format!("Move {} from row {} to row {}", s("item_id"), s("from_row_id"), s("row_id")),
         "add_hidden_col" => {
             let col = s("column_id");
             format!("Hide column [{col}]")
@@ -277,6 +284,15 @@ impl QueuedOp {
                 after_id: self.data["after_id"].as_str().unwrap_or("").to_string(),
                 before_id: self.data["before_id"].as_str().unwrap_or("").to_string(),
             })),
+            "move_relation_item" => Some(OpPayload::MoveRelationItem(MoveRelationItemOp {
+                table_id: self.data["table_id"].as_str().unwrap_or("").to_string(),
+                row_id: self.data["row_id"].as_str().unwrap_or("").to_string(),
+                field_id: self.data["field_id"].as_str().unwrap_or("").to_string(),
+                item_id: self.data["item_id"].as_str().unwrap_or("").to_string(),
+                after_id: self.data["after_id"].as_str().unwrap_or("").to_string(),
+                before_id: self.data["before_id"].as_str().unwrap_or("").to_string(),
+                from_row_id: self.data["from_row_id"].as_str().unwrap_or("").to_string(),
+            })),
             "remove_relation_item" => Some(OpPayload::RemoveRelationItem(RemoveRelationItemOp {
                 table_id: self.data["table_id"].as_str().unwrap_or("").to_string(),
                 row_id: self.data["row_id"].as_str().unwrap_or("").to_string(),
@@ -317,6 +333,7 @@ impl QueuedOp {
         Some(ClientOp {
             op_id: self.op_id,
             seq: self.seq,
+            hlc: self.hlc,
             payload: Some(payload),
         })
     }
@@ -335,10 +352,22 @@ struct Inner {
     on_error: Option<js_sys::Function>,
     on_event: Option<js_sys::Function>,
     next_seq: u64,
+    /// This device's hybrid logical clock: stamps each op with when the user did it.
+    clock: hlc::Clock,
     /// Ops taken over from the device store that this tab did not queue (another tab, an earlier session):
     /// when one disappears from the store, whoever queued it has sent it.
     adopted: std::collections::HashSet<String>,
 }
+
+/// Event (not from the server) telling the page to reload what it shows: the stream was down for a while.
+const RESYNC_EVENT_JSON: &str = r#"{"resync":{}}"#;
+
+/// Device names in timestamps: no '-' (it separates a timestamp's parts).
+const DEVICE_ALPHABET: [char; 62] = [
+    '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l',
+    'm', 'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z', 'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H',
+    'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z',
+];
 
 impl Inner {
     fn new(base_url: String) -> Self {
@@ -352,6 +381,7 @@ impl Inner {
             on_error: None,
             on_event: None,
             next_seq: 0,
+            clock: hlc::Clock::new(nanoid::nanoid!(8, &DEVICE_ALPHABET)),
             adopted: std::collections::HashSet::new(),
         }
     }
@@ -791,6 +821,8 @@ async fn do_flush(inner: Rc<RefCell<Inner>>) {
         match sent.unwrap_or_else(|| Err(tonic::Status::deadline_exceeded("no answer from the server in time"))) {
             Ok(resp) => {
                 let result = resp.into_inner();
+                // Later edits here come after what the server has seen (a device clock running slow).
+                inner.borrow_mut().clock.observe(result.server_time_ms);
                 if result.ok {
                     logger::info(
                         "sync_core",
@@ -940,14 +972,16 @@ async fn enqueue(inner: Rc<RefCell<Inner>>, kind: &str, data: serde_json::Value)
 
         let seq = g.next_seq;
         g.next_seq += 1;
+        let now = js_sys::Date::now() as u64;
         let op = QueuedOp {
             op_id: logical_id.clone(),
             seq,
             retries: 0,
             kind: kind.to_string(),
             data,
-            enqueued_at: js_sys::Date::now() as u64,
+            enqueued_at: now,
             last_error: None,
+            hlc: g.clock.tick(now),
         };
         g.queue.push(op.clone());
         logger::info(
@@ -1065,6 +1099,9 @@ impl SyncClient {
                             op.seq = next_seq;
                             next_seq += 1;
                         }
+                        for op in deduped.iter().chain(memory_only.iter()) {
+                            g.clock.observe_hlc(&op.hlc);
+                        }
                         g.queue = deduped;
                         g.queue.extend(memory_only.iter().cloned());
                         g.next_seq = next_seq;
@@ -1132,6 +1169,7 @@ impl SyncClient {
         // Start the gRPC Subscribe stream in the background
         let inner = Rc::clone(&self.inner);
         wasm_bindgen_futures::spawn_local(async move {
+            let mut connected_before = false;
             loop {
                 let (base_url, client_id) = {
                     let g = inner.borrow();
@@ -1142,6 +1180,13 @@ impl SyncClient {
                 match client.subscribe(req).await {
                     Ok(response) => {
                         logger::info("sync_core", "subscribe stream connected");
+                        // Back after a break (offline, server restart): changes made elsewhere meanwhile were
+                        // not streamed here, so the page reloads what it shows (its own pending changes stay on top).
+                        if connected_before {
+                            logger::info("sync_core", "subscribe stream reconnected: asking the page to catch up");
+                            emit_event(&inner, RESYNC_EVENT_JSON);
+                        }
+                        connected_before = true;
                         let mut stream = response.into_inner();
                         loop {
                             match stream.message().await {
@@ -1658,6 +1703,33 @@ impl SyncClient {
         })
     }
 
+    /// Move one item from one relation list to another (a node to another parent), atomically; queued.
+    /// Of concurrent moves of the same item the later wins; a move into itself is refused.
+    pub fn move_relation_item(
+        &self,
+        table_id: String,
+        from_row_id: String,
+        row_id: String,
+        field_id: String,
+        item_id: String,
+        after_id: String,
+        before_id: String,
+    ) -> js_sys::Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            enqueue(
+                inner,
+                "move_relation_item",
+                serde_json::json!({
+                    "table_id": table_id, "from_row_id": from_row_id, "row_id": row_id, "field_id": field_id,
+                    "item_id": item_id, "after_id": after_id, "before_id": before_id,
+                }),
+            )
+            .await;
+            Ok(JsValue::UNDEFINED)
+        })
+    }
+
     /// Remove one item from a relation list; queued.
     pub fn remove_relation_item(
         &self,
@@ -2130,6 +2202,7 @@ mod tests {
             data,
             enqueued_at: 0,
             last_error: None,
+            hlc: String::new(),
         }
     }
 

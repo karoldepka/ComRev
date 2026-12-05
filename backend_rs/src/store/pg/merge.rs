@@ -1,0 +1,305 @@
+//! Merging edits from devices that did them in parallel (one of them offline, say):
+//! - a cell keeps the later edit (by hybrid logical clock, `cell_hlc` per row: `{column id: timestamp}`),
+//!   whatever order the edits arrive in;
+//! - a node moves in one step; its entry under a parent (a row of many_to_many_assignments) keeps its
+//!   identity when it moves, remembering when it last moved (`moved_hlc`) and every parent it came from
+//!   (`came_from`, only ever added to). Of two concurrent moves of a node the later wins, wherever the
+//!   earlier put it; moves of different nodes both apply (A into C and, meanwhile, B into A: C › A › B);
+//! - a node is never put inside itself (that would detach both from the tree) or into a deleted node.
+
+use super::*;
+use crate::store::{CellWrite, MoveOutcome, Refusal, RelationMove};
+
+/// The relation that forms the tree: no node may end up inside itself.
+const TREE_FIELD: &str = "parent_child";
+
+/// Timestamp for a write that came without one (REST, imports, AI fill): now, on the server's clock.
+pub fn server_hlc() -> String {
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as u64)
+        .unwrap_or_default();
+    sync_core::hlc::format(now_ms, 0, sync_core::hlc::SERVER_DEVICE)
+}
+
+/// Serializes every change of a tree (moves, places) so a cycle check sees what it guards.
+pub(super) async fn lock_tree(transaction: &mut sqlx::Transaction<'_, Postgres>, table_id: &str, field_id: &str) -> Result<()> {
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(format!("tree:{table_id}:{field_id}"))
+        .execute(&mut **transaction)
+        .await?;
+    Ok(())
+}
+
+/// Whether `node_id` is `ancestor_id` or under it (cycle-safe).
+async fn is_within(transaction: &mut sqlx::Transaction<'_, Postgres>, table_id: &str, field_id: &str, ancestor_id: &str, node_id: &str) -> Result<bool> {
+    if ancestor_id == node_id {
+        return Ok(true);
+    }
+    // UNION (not UNION ALL): a cycle already in the data ends the walk instead of looping.
+    let within: bool = sqlx::query_scalar(
+        "WITH RECURSIVE under(id) AS (
+           SELECT item_id FROM many_to_many_assignments WHERE table_id = $1 AND field_id = $2 AND row_id = $3
+           UNION
+           SELECT m.item_id FROM many_to_many_assignments m JOIN under ON m.row_id = under.id
+            WHERE m.table_id = $1 AND m.field_id = $2
+         )
+         SELECT EXISTS (SELECT 1 FROM under WHERE id = $4)",
+    )
+    .bind(table_id)
+    .bind(field_id)
+    .bind(ancestor_id)
+    .bind(node_id)
+    .fetch_one(&mut **transaction)
+    .await?;
+    Ok(within)
+}
+
+/// A node's name for messages (its id when it has none or is unknown).
+async fn node_name(transaction: &mut sqlx::Transaction<'_, Postgres>, table_id: &str, row_id: &str) -> String {
+    let tname = row_table_ident(table_id);
+    sqlx::query_scalar::<_, String>(&format!("SELECT full_name FROM {tname} WHERE id = $1"))
+        .bind(row_id)
+        .fetch_optional(&mut **transaction)
+        .await
+        .ok()
+        .flatten()
+        .filter(|name| !name.is_empty())
+        .map(|name| format!("“{name}”"))
+        .unwrap_or_else(|| row_id.to_string())
+}
+
+/// Refuses putting `item_id` under `parent_id` when that makes a cycle, or when the parent was deleted.
+pub(super) async fn check_tree_place(
+    transaction: &mut sqlx::Transaction<'_, Postgres>,
+    table_id: &str,
+    field_id: &str,
+    parent_id: &str,
+    item_id: &str,
+) -> Result<()> {
+    if field_id != TREE_FIELD || parent_id.is_empty() {
+        return Ok(());
+    }
+    if is_within(transaction, table_id, field_id, item_id, parent_id).await? {
+        let (item, parent) = (node_name(transaction, table_id, item_id).await, node_name(transaction, table_id, parent_id).await);
+        return Err(Refusal(format!("{item} cannot go into {parent}: {parent} is inside {item} (moved there meanwhile?)")).into());
+    }
+    let tname = row_table_ident(table_id);
+    let deleted: Option<bool> = sqlx::query_scalar(&format!("SELECT when_deleted IS NOT NULL FROM {tname} WHERE id = $1"))
+        .bind(parent_id)
+        .fetch_optional(&mut **transaction)
+        .await?;
+    if deleted == Some(true) {
+        let parent = node_name(transaction, table_id, parent_id).await;
+        return Err(Refusal(format!("{parent} was deleted (on another device?): restore it from the recycle bin to put things in it")).into());
+    }
+    Ok(())
+}
+
+/// Position key for `item_id` in `row_id`'s list right after `after_id` (if there; else right before
+/// `before_id`; else first when `after_id` is empty, last otherwise).
+pub(super) async fn position_between(
+    transaction: &mut sqlx::Transaction<'_, Postgres>,
+    table_id: &str,
+    row_id: &str,
+    field_id: &str,
+    item_id: &str,
+    after_id: &str,
+    before_id: &str,
+) -> Result<String> {
+    let items = positioned_relation_items(transaction, table_id, row_id, field_id).await?;
+    let others: Vec<&(String, String)> = items.iter().filter(|(id, _)| id != item_id).collect();
+    let index_of = |id: &str| (!id.is_empty()).then(|| others.iter().position(|(other, _)| other == id)).flatten();
+    let slot = match (index_of(after_id), index_of(before_id)) {
+        (Some(after), _) => after + 1,
+        (None, Some(before)) => before,
+        (None, None) if after_id.is_empty() => 0,
+        (None, None) => others.len(),
+    };
+    let key_at = |index: usize| others.get(index).and_then(|(_, key)| FractionalIndex::from_string(key).ok());
+    let lower = slot.checked_sub(1).and_then(key_at);
+    let upper = key_at(slot);
+    Ok(FractionalIndex::new(lower.as_ref(), upper.as_ref())
+        .ok_or_else(|| anyhow::anyhow!("cannot order {item_id} between its neighbours in {field_id} of {row_id}"))?
+        .to_string())
+}
+
+/// The item's entry that a move from `from_row_id` is about: the one still there, else the one an earlier
+/// (concurrent) move took from there. (parent now, when it last moved, the parents it came from)
+async fn entry_moved_from(
+    transaction: &mut sqlx::Transaction<'_, Postgres>,
+    change: &RelationMove,
+    table_id: &str,
+) -> Result<Option<(String, Option<String>, serde_json::Value)>> {
+    if change.from_row_id.is_empty() {
+        return Ok(None);
+    }
+    Ok(sqlx::query_as(
+        "SELECT row_id, moved_hlc, came_from FROM many_to_many_assignments
+          WHERE table_id = $1 AND field_id = $2 AND item_id = $3 AND (row_id = $4 OR came_from ? $4)
+          ORDER BY (row_id = $4) DESC, moved_hlc DESC NULLS LAST
+          LIMIT 1",
+    )
+    .bind(table_id)
+    .bind(&change.field_id)
+    .bind(&change.item_id)
+    .bind(&change.from_row_id)
+    .fetch_optional(&mut **transaction)
+    .await?)
+}
+
+/// `came_from` plus `parent` (kept once, in order): parents are only ever added.
+fn with_parent(came_from: &serde_json::Value, parent: &str) -> serde_json::Value {
+    let mut parents: Vec<serde_json::Value> = came_from.as_array().cloned().unwrap_or_default();
+    if !parent.is_empty() && !parents.iter().any(|known| known == parent) {
+        parents.push(serde_json::Value::String(parent.to_string()));
+    }
+    serde_json::Value::Array(parents)
+}
+
+impl PgStore {
+    pub(super) async fn move_relation_item_in_tx(&self, change: &RelationMove) -> Result<MoveOutcome> {
+        let table_id = node_scope(&change.table_id);
+        let field_id = change.field_id.as_str();
+        validate_field_id(field_id)?;
+        self.ensure_many_to_many_field(table_id, field_id).await?;
+        let mut transaction = self.pool.begin().await?;
+        lock_tree(&mut transaction, table_id, field_id).await?;
+        validate_many_to_many_items(&mut transaction, table_id, field_id, &[change.item_id.clone()]).await?;
+        check_tree_place(&mut transaction, table_id, field_id, &change.to_row_id, &change.item_id).await?;
+
+        let entry = entry_moved_from(&mut transaction, change, table_id).await?;
+        // A concurrent move took it from there later than this one: that one stands.
+        if let Some((now_in, Some(moved_hlc), _)) = &entry {
+            if now_in != &change.from_row_id && moved_hlc.as_str() > change.hlc.as_str() {
+                let lists = vec![
+                    (now_in.clone(), sync_many_to_many_jsonb(&mut transaction, table_id, now_in, field_id).await?),
+                    (change.to_row_id.clone(), sync_many_to_many_jsonb(&mut transaction, table_id, &change.to_row_id, field_id).await?),
+                ];
+                transaction.commit().await?;
+                return Ok(MoveOutcome { applied: false, lists });
+            }
+        }
+
+        let (source, came_from) = match entry {
+            Some((now_in, _, came_from)) => {
+                let came_from = with_parent(&came_from, &now_in);
+                (Some(now_in), came_from)
+            }
+            None => (None, with_parent(&serde_json::json!([]), &change.from_row_id)),
+        };
+        if let Some(source) = source.as_deref().filter(|source| *source != change.to_row_id) {
+            sqlx::query("DELETE FROM many_to_many_assignments WHERE table_id = $1 AND row_id = $2 AND field_id = $3 AND item_id = $4")
+                .bind(table_id)
+                .bind(source)
+                .bind(field_id)
+                .bind(&change.item_id)
+                .execute(&mut *transaction)
+                .await?;
+        }
+        let position = position_between(&mut transaction, table_id, &change.to_row_id, field_id, &change.item_id, &change.after_id, &change.before_id).await?;
+        // Already under the new parent (another entry): one entry, with both histories.
+        sqlx::query(
+            "INSERT INTO many_to_many_assignments (table_id, row_id, field_id, item_id, position, when_created, moved_hlc, came_from)
+             VALUES ($1, $2, $3, $4, $5, clock_timestamp(), $6, $7)
+             ON CONFLICT (table_id, row_id, field_id, item_id) DO UPDATE
+               SET position = EXCLUDED.position,
+                   moved_hlc = GREATEST(many_to_many_assignments.moved_hlc, EXCLUDED.moved_hlc),
+                   came_from = many_to_many_assignments.came_from
+                     || (SELECT COALESCE(jsonb_agg(parent), '[]'::jsonb) FROM jsonb_array_elements(EXCLUDED.came_from) parent
+                          WHERE NOT many_to_many_assignments.came_from @> jsonb_build_array(parent))",
+        )
+        .bind(table_id)
+        .bind(&change.to_row_id)
+        .bind(field_id)
+        .bind(&change.item_id)
+        .bind(&position)
+        .bind(&change.hlc)
+        .bind(&came_from)
+        .execute(&mut *transaction)
+        .await?;
+
+        let mut lists = Vec::new();
+        if let Some(source) = source.filter(|source| *source != change.to_row_id) {
+            lists.push((source.clone(), sync_many_to_many_jsonb(&mut transaction, table_id, &source, field_id).await?));
+        }
+        lists.push((change.to_row_id.clone(), sync_many_to_many_jsonb(&mut transaction, table_id, &change.to_row_id, field_id).await?));
+        transaction.commit().await?;
+        Ok(MoveOutcome { applied: true, lists })
+    }
+
+    /// Writes a cell (full name or a custom value) unless a later edit of it is stored.
+    pub(super) async fn write_cell_at(&self, table_id: &str, row_id: &str, col_id: &str, value: serde_json::Value, hlc: &str) -> Result<CellWrite> {
+        self.ensure_user_table(table_id).await?;
+        let tname = user_table_ident(table_id);
+        let is_full_name = col_id == "full_name";
+        let (insert_columns, insert_value, set_value) = if is_full_name {
+            ("full_name", "$3::jsonb #>> '{}'", format!("full_name = COALESCE(EXCLUDED.full_name, '')"))
+        } else {
+            ("custom_vals", "jsonb_build_object($2::text, $3::jsonb)", format!("custom_vals = {tname}.custom_vals || jsonb_build_object($2::text, $3::jsonb)"))
+        };
+        let value = if is_full_name && !value.is_string() { serde_json::Value::String(String::new()) } else { value };
+        let result = sqlx::query(&format!(
+            "INSERT INTO {tname} (id, {insert_columns}, who_created, who_last_modified, cell_hlc)
+             VALUES ($1, {insert_value}, $4, $4, jsonb_build_object($2::text, $5::text))
+             ON CONFLICT (id) DO UPDATE
+               SET {set_value},
+                   cell_hlc = {tname}.cell_hlc || jsonb_build_object($2::text, $5::text),
+                   when_last_modified = NOW(),
+                   who_last_modified = COALESCE(EXCLUDED.who_last_modified, {tname}.who_last_modified),
+                   modify_count = {tname}.modify_count + 1
+             WHERE {tname}.when_deleted IS NULL
+               AND COALESCE({tname}.cell_hlc ->> $2::text, '') COLLATE \"C\" < $5::text COLLATE \"C\"",
+        ))
+        .bind(row_id)
+        .bind(col_id)
+        .bind(&value)
+        .bind(actor_id())
+        .bind(hlc)
+        .execute(&self.pool)
+        .await?;
+        if result.rows_affected() > 0 {
+            return Ok(CellWrite::Written);
+        }
+        // Not written: the row was deleted, or a later edit of the cell is stored.
+        let current: Option<(bool, serde_json::Value)> = sqlx::query_as(&format!(
+            "SELECT when_deleted IS NOT NULL,
+                    CASE WHEN $2::text = 'full_name' THEN to_jsonb(full_name) ELSE COALESCE(custom_vals -> $2::text, 'null'::jsonb) END
+               FROM {tname} WHERE id = $1"
+        ))
+        .bind(row_id)
+        .bind(col_id)
+        .fetch_optional(&self.pool)
+        .await?;
+        match current {
+            Some((false, current)) => Ok(CellWrite::Older { current }),
+            _ => Err(crate::store::RowDeleted { table_id: table_id.to_string(), row_id: row_id.to_string() }.into()),
+        }
+    }
+
+    /// Adds the children in `item_ids` a node does not have yet (at the end); never removes any: a list
+    /// sent whole (e.g. picked in a cell) must not drop children added meanwhile elsewhere.
+    pub(super) async fn add_children(&self, table_id: &str, row_id: &str, item_ids: &[String]) -> Result<()> {
+        let scope = node_scope(table_id);
+        let mut children: Vec<String> = sqlx::query_scalar(
+            "SELECT item_id FROM many_to_many_assignments WHERE table_id = $1 AND row_id = $2 AND field_id = $3
+              ORDER BY position NULLS LAST, when_created",
+        )
+        .bind(scope)
+        .bind(row_id)
+        .bind(TREE_FIELD)
+        .fetch_all(&self.pool)
+        .await?;
+        for item_id in item_ids {
+            if children.contains(item_id) {
+                continue;
+            }
+            let last = children.last().cloned().unwrap_or_default();
+            // After the last child: an empty anchor would put it first.
+            let after_id = if last.is_empty() { String::new() } else { last };
+            self.place_many_to_many_item(table_id, row_id, TREE_FIELD, item_id, &after_id, "").await?;
+            children.push(item_id.clone());
+        }
+        Ok(())
+    }
+}

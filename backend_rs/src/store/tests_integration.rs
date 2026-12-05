@@ -43,7 +43,18 @@ fn load_env() {
     dotenvy::dotenv().ok();
 }
 
+/// Tests isolate themselves with a session-level `SET search_path`, which a transaction-mode pooler (Neon's
+/// `-pooler` endpoint) does not keep: each transaction may run on another server connection, in another
+/// schema (tables "missing", rows written elsewhere). Tests use the direct endpoint instead.
+fn direct_connection(url: String) -> String {
+    url.replacen("-pooler.", ".", 1)
+}
+
 fn all_db_urls() -> Vec<String> {
+    configured_db_urls().into_iter().map(direct_connection).collect()
+}
+
+fn configured_db_urls() -> Vec<String> {
     load_env();
     if let Ok(Some(entries)) = crate::db_config::load() {
         if !entries.is_empty() {
@@ -95,7 +106,7 @@ fn unique_test_schema() -> String {
 /// When this value is dropped the schema is deleted (`DROP SCHEMA … CASCADE`),
 /// cleaning up all tables and records created during the test regardless of
 /// whether the test passed or panicked.
-struct TestStore {
+pub(super) struct TestStore {
     inner: Arc<dyn DataStore>,
     pg_url: String,
     schema: String,
@@ -109,23 +120,23 @@ impl Deref for TestStore {
 }
 
 /// Shared pool used exclusively for background schema-drop tasks.
-/// A cap of 3 connections means at most 3 DROP SCHEMA statements run at once,
-/// keeping the total well under PgBouncer's session-mode limit even when many
-/// tests finish simultaneously.
-static DROP_POOL: tokio::sync::OnceCell<sqlx::PgPool> = tokio::sync::OnceCell::const_new();
+/// One small pool per database (a test schema is dropped where it was made). A cap of 3 connections means
+/// at most 3 DROP SCHEMA statements run at once per database, keeping the total well under PgBouncer's
+/// session-mode limit even when many tests finish simultaneously.
+static DROP_POOLS: std::sync::Mutex<Vec<(String, sqlx::PgPool)>> = std::sync::Mutex::new(Vec::new());
 
-async fn drop_pool(url: &str) -> sqlx::PgPool {
-    DROP_POOL
-        .get_or_init(|| async {
-            sqlx::postgres::PgPoolOptions::new()
-                .max_connections(3)
-                .acquire_timeout(std::time::Duration::from_secs(30))
-                .connect(url)
-                .await
-                .expect("drop pool: failed to connect")
-        })
-        .await
-        .clone()
+fn drop_pool(url: &str) -> sqlx::PgPool {
+    let mut pools = DROP_POOLS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some((_, pool)) = pools.iter().find(|(pool_url, _)| pool_url == url) {
+        return pool.clone();
+    }
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(3)
+        .acquire_timeout(std::time::Duration::from_secs(30))
+        .connect_lazy(url)
+        .expect("drop pool: invalid database url");
+    pools.push((url.to_string(), pool.clone()));
+    pool
 }
 
 impl Drop for TestStore {
@@ -135,7 +146,7 @@ impl Drop for TestStore {
         // Drop is synchronous; schedule cleanup as a fire-and-forget background task.
         // All tasks share a single capped pool to avoid saturating PgBouncer.
         tokio::spawn(async move {
-            let pool = drop_pool(&url).await;
+            let pool = drop_pool(&url);
             let _ = sqlx::query(&format!("DROP SCHEMA IF EXISTS \"{schema}\" CASCADE"))
                 .execute(&pool)
                 .await;
@@ -144,6 +155,16 @@ impl Drop for TestStore {
 }
 
 impl TestStore {
+    /// Drops the schema now (`Drop` only schedules it, and the test's runtime often ends before it runs).
+    pub(super) async fn drop_schema_now(&self) {
+        let started = std::time::Instant::now();
+        let result = sqlx::query(&format!("DROP SCHEMA IF EXISTS \"{}\" CASCADE", self.schema)).execute(&drop_pool(&self.pg_url)).await;
+        match result {
+            Ok(_) => eprintln!("dropped {} in {} ms", self.schema, started.elapsed().as_millis()),
+            Err(error) => eprintln!("could not drop {}: {error}", self.schema),
+        }
+    }
+
     /// Open a single-connection pool scoped to this test's schema.
     ///
     /// Use this for direct SQL verification queries (e.g. ops_log checks)
@@ -194,6 +215,46 @@ async fn make_test_store() -> Option<TestStore> {
     })
 }
 
+/// Every configured Postgres (Supabase and Neon), each in its own `_test_` schema, written in parallel like
+/// the server writes them. The schemas are dropped with the returned guards. None: no database configured.
+pub(super) async fn make_multi_test_store() -> Option<(Arc<dyn DataStore>, Vec<TestStore>)> {
+    global_test_init().await;
+    let started = std::time::Instant::now();
+    let urls: Vec<String> = all_db_urls().into_iter().filter(|url| url.starts_with("postgres")).collect();
+    // In parallel: each database is far away and ensure_schema is many round trips.
+    let opened = futures::future::join_all(urls.iter().enumerate().map(|(index, url)| open_test_store(index, url))).await;
+    // Configured but not usable is a failure, not a skip (a skipped test looks like a passing one).
+    let guards: Vec<TestStore> = opened.into_iter().collect::<Option<_>>().expect("every configured database opens (error above)");
+    if guards.is_empty() {
+        return None;
+    }
+    eprintln!("multi test store: {} databases ready in {} ms", guards.len(), started.elapsed().as_millis());
+    let stores = guards.iter().map(|guard| guard.inner.clone()).collect();
+    let names = (0..guards.len()).map(|index| format!("db{index}")).collect();
+    Some((Arc::new(super::multi_db::MultiStore::new_named(stores, names, None)), guards))
+}
+
+/// One database of the multi store, in its own fresh `_test_` schema.
+async fn open_test_store(index: usize, url: &str) -> Option<TestStore> {
+    let started = std::time::Instant::now();
+    let schema = unique_test_schema();
+    // A few connections: scenarios run concurrently against one schema (ensure_schema is the slow part).
+    let store = match super::pg::PgStore::connect_with_schema(&format!("test_db{index}"), url, &schema, 4).await {
+        Ok(store) => Arc::new(store) as Arc<dyn DataStore>,
+        Err(e) => {
+            eprintln!("Failed to open test store {index} (schema={schema}): {e}");
+            return None;
+        }
+    };
+    let opened_ms = started.elapsed().as_millis();
+    if let Err(e) = store.ensure_schema().await {
+        eprintln!("ensure_schema failed (store {index}, schema={schema}): {e}");
+        return None;
+    }
+    eprintln!("test store {index}: opened in {opened_ms} ms, schema ready in {} ms", started.elapsed().as_millis());
+    Some(TestStore { inner: store, pg_url: url.to_string(), schema })
+}
+
 /// Create a `TestStore` for this test, or skip the test if no DB is configured.
 ///
 /// Each call produces a fresh isolated schema so tests run in parallel without
@@ -213,7 +274,7 @@ macro_rules! setup {
 /// Fetch a single row from a table by its id.
 /// Returns `None` if the row does not exist; the caller decides whether to
 /// panic (`.expect("…")`) or handle the absence differently.
-async fn fetch_row(
+pub(super) async fn fetch_row(
     store: &dyn DataStore,
     table_id: &str,
     row_id: &str,
@@ -2503,4 +2564,52 @@ async fn integration_views_of_classes_with_child_classes() {
     let row = fetch_row(&**store, milestones, milestone).await.expect("milestone");
     assert_eq!(row["parent_child"], serde_json::json!([sub_milestone, task]));
     println!("views of classes test: {} ms", started.elapsed().as_millis());
+}
+
+/// Read-only: how many `_test_` schemas each database still holds (left by crashed or killed test runs).
+///   cargo test count_leftover_test_schemas -- --ignored --nocapture
+#[tokio::test]
+#[ignore]
+async fn count_leftover_test_schemas() {
+    global_test_init().await;
+    for url in all_db_urls().into_iter().filter(|url| url.starts_with("postgres")) {
+        let host = url.rsplit('@').next().unwrap_or_default().split(['/', '?']).next().unwrap_or_default().to_string();
+        let pool = sqlx::postgres::PgPoolOptions::new().max_connections(1).connect(&url).await.expect("connects");
+        let (count, oldest): (i64, Option<String>) = sqlx::query_as(
+            r"SELECT COUNT(*), MIN(nspname) FROM pg_namespace WHERE nspname LIKE '\_test\_%'",
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("counts schemas");
+        eprintln!("{host}: {count} leftover test schemas (first: {oldest:?})");
+    }
+}
+
+/// Read-only: test data that reached a database's real (`public`) schema — e.g. through a transaction-mode
+/// pooler that dropped the test's `search_path`. Lists the sync tests' tables and the nodes in them.
+///   cargo test list_test_data_in_public_schema -- --ignored --nocapture
+#[tokio::test]
+#[ignore]
+async fn list_test_data_in_public_schema() {
+    global_test_init().await;
+    for url in all_db_urls().into_iter().filter(|url| url.starts_with("postgres")) {
+        let host = url.rsplit('@').next().unwrap_or_default().split(['/', '?']).next().unwrap_or_default().to_string();
+        let pool = sqlx::postgres::PgPoolOptions::new().max_connections(1).connect(&url).await.expect("connects");
+        let tables: Vec<String> = sqlx::query_scalar(r"SELECT id FROM public.tables WHERE id LIKE 'sync\_%' OR id = 'outline' ORDER BY id")
+            .fetch_all(&pool)
+            .await
+            .unwrap_or_else(|error| vec![format!("(query failed: {error})")]);
+        let node_ids: Vec<String> = sqlx::query_scalar(
+            r"SELECT DISTINCT row_id FROM public.many_to_many_assignments WHERE field_id = 'classes' AND item_id IN (
+                SELECT id FROM public.tables WHERE id LIKE 'sync\_%' OR id = 'outline')
+              UNION SELECT DISTINCT item_id FROM public.many_to_many_assignments WHERE table_id = 'nodes' AND field_id = 'parent_child'
+                AND row_id IN (SELECT row_id FROM public.many_to_many_assignments WHERE field_id = 'classes' AND item_id IN (
+                  SELECT id FROM public.tables WHERE id LIKE 'sync\_%' OR id = 'outline'))",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap_or_else(|error| vec![format!("(query failed: {error})")]);
+        eprintln!("{host}: {} test tables in public: {tables:?}", tables.len());
+        eprintln!("{host}: {} nodes classed under them: {node_ids:?}", node_ids.len());
+    }
 }

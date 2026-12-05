@@ -9,6 +9,11 @@ use fractional_index::FractionalIndex;
 use sqlx::{postgres::PgPoolOptions, PgPool, Postgres, QueryBuilder, Row};
 
 use super::DataStore;
+use crate::store::{CellWrite, MoveOutcome, RelationMove};
+
+/// Concurrent edits: later edit of a cell wins, atomic moves of nodes (see merge.rs).
+mod merge;
+pub use merge::server_hlc;
 use crate::{
     custom_column::CustomColumn,
     flag::CellFlag,
@@ -447,6 +452,14 @@ impl PgStore {
                 .await
                 .map_err(|e| anyhow::anyhow!("ensure_user_table position {what}({table_id}): {e}"))?;
         }
+
+        // When each cell was last edited ({column id: hybrid logical clock}): the later edit wins (merge.rs).
+        sqlx::query(&format!(
+            "ALTER TABLE {tname} ADD COLUMN IF NOT EXISTS cell_hlc JSONB NOT NULL DEFAULT '{{}}'::jsonb"
+        ))
+        .execute(&self.pool)
+        .await
+        .map_err(|e| anyhow::anyhow!("ensure_user_table cell_hlc column({table_id}): {e}"))?;
 
         sqlx::query(&format!(
             "ALTER TABLE {tname} ADD COLUMN IF NOT EXISTS when_deleted TIMESTAMPTZ"
@@ -1712,23 +1725,11 @@ impl DataStore for PgStore {
         validate_field_id(field_id)?;
         self.ensure_many_to_many_field(table_id, field_id).await?;
         let mut transaction = self.pool.begin().await?;
+        merge::lock_tree(&mut transaction, table_id, field_id).await?;
         lock_relation_list(&mut transaction, table_id, row_id, field_id).await?;
         validate_many_to_many_items(&mut transaction, table_id, field_id, &[item_id.to_string()]).await?;
-        let items = positioned_relation_items(&mut transaction, table_id, row_id, field_id).await?;
-        let others: Vec<&(String, String)> = items.iter().filter(|(id, _)| id != item_id).collect();
-        let index_of = |id: &str| (!id.is_empty()).then(|| others.iter().position(|(other, _)| other == id)).flatten();
-        let slot = match (index_of(after_id), index_of(before_id)) {
-            (Some(after), _) => after + 1,
-            (None, Some(before)) => before,
-            (None, None) if after_id.is_empty() => 0,
-            (None, None) => others.len(),
-        };
-        let key_at = |index: usize| others.get(index).and_then(|(_, key)| FractionalIndex::from_string(key).ok());
-        let lower = slot.checked_sub(1).and_then(key_at);
-        let upper = key_at(slot);
-        let position = FractionalIndex::new(lower.as_ref(), upper.as_ref())
-            .ok_or_else(|| anyhow::anyhow!("cannot order {item_id} between its neighbours in {field_id} of {row_id}"))?
-            .to_string();
+        merge::check_tree_place(&mut transaction, table_id, field_id, row_id, item_id).await?;
+        let position = merge::position_between(&mut transaction, table_id, row_id, field_id, item_id, after_id, before_id).await?;
         sqlx::query(
             "INSERT INTO many_to_many_assignments (table_id, row_id, field_id, item_id, position, when_created)
              VALUES ($1, $2, $3, $4, $5, clock_timestamp())
@@ -2161,6 +2162,22 @@ impl DataStore for PgStore {
         col_id: &str,
         value: serde_json::Value,
     ) -> Result<()> {
+        // No timestamp from a device (REST, imports, AI fill): the edit is made now.
+        self.patch_cell_at(table_id, row_id, col_id, value, &merge::server_hlc()).await.map(|_| ())
+    }
+
+    async fn move_relation_item(&self, change: &RelationMove) -> Result<MoveOutcome> {
+        self.move_relation_item_in_tx(change).await
+    }
+
+    async fn patch_cell_at(
+        &self,
+        table_id: &str,
+        row_id: &str,
+        col_id: &str,
+        value: serde_json::Value,
+        hlc: &str,
+    ) -> Result<CellWrite> {
         // The `tables` registry table is patched directly.
         if table_id == "tables" {
             let sql = match col_id {
@@ -2192,33 +2209,38 @@ impl DataStore for PgStore {
                     .bind(ids)
                     .execute(&self.pool)
                     .await?;
-                    return Ok(());
+                    return Ok(CellWrite::Written);
                 }
-                _ => return Ok(()),
+                _ => return Ok(CellWrite::Written),
             };
             sqlx::query(sql)
                 .bind(row_id)
                 .bind(value.as_str().unwrap_or(""))
                 .execute(&self.pool)
                 .await?;
-            return Ok(());
+            return Ok(CellWrite::Written);
         }
         let table_id = node_scope(table_id);
         if RELATION_FIELDS.contains(&col_id) {
             let values = value.as_array().ok_or_else(|| {
-                anyhow::anyhow!("{col_id} cell value must be an array of row ids")
+                crate::store::Refusal(format!("{col_id} cell value must be a list of node ids"))
             })?;
             let item_ids = values
                 .iter()
                 .map(|item| {
                     item.as_str()
                         .map(str::to_owned)
-                        .ok_or_else(|| anyhow::anyhow!("{col_id} cell values must be row ids"))
+                        .ok_or_else(|| anyhow::Error::from(crate::store::Refusal(format!("{col_id} cell values must be node ids"))))
                 })
                 .collect::<Result<Vec<_>>>()?;
-            return self
-                .set_many_to_many_assignments(table_id, row_id, col_id, &item_ids)
-                .await;
+            // Children are only added: a list sent whole must not drop children added meanwhile elsewhere
+            // (removing goes one child at a time: remove_relation_item / move_relation_item).
+            if col_id == "parent_child" {
+                self.add_children(table_id, row_id, &item_ids).await?;
+            } else {
+                self.set_many_to_many_assignments(table_id, row_id, col_id, &item_ids).await?;
+            }
+            return Ok(CellWrite::Written);
         }
         if col_id == ROW_POSITION_COL {
             self.ensure_user_table(table_id).await?;
@@ -2234,47 +2256,9 @@ impl DataStore for PgStore {
             .bind(actor_id())
             .execute(&self.pool)
             .await?;
-            return ensure_row_written(result, table_id, row_id);
+            return ensure_row_written(result, table_id, row_id).map(|()| CellWrite::Written);
         }
-        if col_id == "full_name" {
-            self.ensure_user_table(table_id).await?;
-            let tname = user_table_ident(table_id);
-            let result = sqlx::query(&format!(
-                "INSERT INTO {tname} (id, full_name, who_created, who_last_modified)
-                 VALUES ($1, $2, $3, $3)
-                 ON CONFLICT (id) DO UPDATE
-                   SET full_name = EXCLUDED.full_name,
-                       when_last_modified = NOW(),
-                       who_last_modified = COALESCE(EXCLUDED.who_last_modified, {tname}.who_last_modified),
-                       modify_count = {tname}.modify_count + 1
-                 WHERE {tname}.when_deleted IS NULL",
-            ))
-            .bind(row_id)
-            .bind(value.as_str().unwrap_or(""))
-            .bind(actor_id())
-            .execute(&self.pool)
-            .await?;
-            return ensure_row_written(result, table_id, row_id);
-        }
-        self.ensure_user_table(table_id).await?;
-        let tname = user_table_ident(table_id);
-        let result = sqlx::query(&format!(
-            "INSERT INTO {tname} (id, custom_vals, who_created, who_last_modified)
-             VALUES ($1, jsonb_build_object($2::text, $3::jsonb), $4, $4)
-             ON CONFLICT (id) DO UPDATE
-               SET custom_vals = {tname}.custom_vals || jsonb_build_object($2::text, $3::jsonb),
-                   when_last_modified = NOW(),
-                   who_last_modified = COALESCE(EXCLUDED.who_last_modified, {tname}.who_last_modified),
-                   modify_count = {tname}.modify_count + 1
-             WHERE {tname}.when_deleted IS NULL",
-        ))
-        .bind(row_id)
-        .bind(col_id)
-        .bind(value)
-        .bind(actor_id())
-        .execute(&self.pool)
-        .await?;
-        ensure_row_written(result, table_id, row_id)
+        self.write_cell_at(table_id, row_id, col_id, value, hlc).await
     }
 
     async fn upsert_user(&self, id: &str, email: Option<&str>) -> Result<()> {

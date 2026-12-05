@@ -35,6 +35,8 @@ message OpResult {
   bool   ok       = 2;
   string error    = 3;    // non-empty when ok=false
   bytes  response = 4;    // JSON-encoded entity returned by the op
+  // The server's clock (ms since epoch): the client's hybrid logical clock never runs behind it.
+  uint64 server_time_ms = 5;
 }
 
 // ── Client operations ──────────────────────────────────────────────────────────
@@ -42,6 +44,9 @@ message OpResult {
 message ClientOp {
   string op_id = 1; // nanoid — dedup key; echoed back in OpResult/OpAck
   uint64 seq   = 2; // monotonic client sequence (crash-safe ordering)
+  // When the user did it: hybrid logical clock "<ms, 13 digits>-<counter, 5 digits>-<device>", compared as a
+  // string. The later edit of a cell (or move of a node) wins, whatever order the ops arrive in.
+  string hlc   = 3;
 
   oneof payload {
     UpsertFlagOp         upsert_flag         = 10;
@@ -66,6 +71,7 @@ message ClientOp {
     PlaceRowOp           place_row           = 76;
     SetMatrixCellOp      set_matrix_cell     = 77;
     SetNodeGrantOp       set_node_grant      = 80;
+    MoveRelationItemOp   move_relation_item  = 81;
   }
 }
 
@@ -100,6 +106,10 @@ message SetMatrixCellOp      { string table_id = 1; string row_id = 2; string co
 // first when after_id is empty, last otherwise.
 message PlaceRelationItemOp  { string table_id = 1; string row_id = 2; string field_id = 3; string item_id = 4; string after_id = 5; string before_id = 6; }
 message RemoveRelationItemOp { string table_id = 1; string row_id = 2; string field_id = 3; string item_id = 4; }
+// Move one item from one list to another (e.g. a node to another parent), atomically. The item's entry keeps
+// its identity: of concurrent moves of it, the later (by hlc) wins; a move that would put a node inside itself
+// is refused. row_id = the new parent; from_row_id = the parent it is moved from.
+message MoveRelationItemOp   { string table_id = 1; string row_id = 2; string field_id = 3; string item_id = 4; string after_id = 5; string before_id = 6; string from_row_id = 7; }
 // Sharing: give `principal` ("public", "user:<id>", "email:<address>") `level` (view, comment, edit, admin,
 // owner) on a node and everything under it; an empty level removes the grant. A whole table is the node
 // (table_id "tables", row_id = the table's id).
