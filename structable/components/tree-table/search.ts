@@ -107,8 +107,24 @@ function firstMatch(row: DataRow, columns: Column[], input: GlobalSearchInput): 
   return null;
 }
 
-function matchDetail(match: { col: Column; value: unknown }): string {
-  return `${match.col.label}: ${truncateText(searchText(match.value))}`;
+function matchDetail(match: { col: Column; value: unknown }, needle: string): string {
+  return `${match.col.label}: ${excerptAround(searchText(match.value), needle)}`;
+}
+
+/** Characters of context kept before a match that is far into the text. */
+const EXCERPT_LEAD = 32;
+
+/**
+ * The text cut to `max` characters so that the match stays visible: a match far into a long note shows with
+ * a little context before it ("…context match context…"), not cut off at the end.
+ */
+export function excerptAround(text: string, needle: string, max = 96): string {
+  const compact = text.replace(/\s+/g, ' ').trim();
+  const at = needle ? compact.toLowerCase().indexOf(needle) : -1;
+  if (at < 0 || at + needle.length <= max - 3) return truncateText(compact, max);
+  const start = Math.max(0, at - EXCERPT_LEAD);
+  const excerpt = compact.slice(start, start + max - 6);
+  return `...${excerpt}${start + excerpt.length < compact.length ? '...' : ''}`;
 }
 
 /** Row-name search looks only at Full Name, even when that column is hidden. */
@@ -130,7 +146,7 @@ function displayedRowResults(input: GlobalSearchInput): GlobalSearchResult[] {
       rowId,
       columnId: match.col.id,
       title: rowTitle(row),
-      detail: matchDetail(match),
+      detail: matchDetail(match, input.needle),
     });
   });
   return results;
@@ -150,7 +166,7 @@ function allRowResults(input: GlobalSearchInput): GlobalSearchResult[] {
       rowId,
       columnId: match?.col.id ?? null,
       title: rowTitle(row),
-      detail: match ? matchDetail(match) : 'All rows',
+      detail: match ? matchDetail(match, input.needle) : 'All rows',
     });
     if (results.length >= MAX_ROW_RESULTS) break;
   }

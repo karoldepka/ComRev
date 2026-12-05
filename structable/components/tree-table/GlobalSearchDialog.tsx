@@ -14,6 +14,7 @@ import {
 } from '../ui/command';
 import type { AllRowSearchState } from '../../hooks/useAllRowSearch';
 import { SEARCH_SCOPES, type GlobalSearchResult, type SearchScope } from './search';
+import MatchText from './MatchText';
 
 type ResultGroup = { kind: GlobalSearchResult['kind']; heading: string };
 const COLUMN_GROUP: ResultGroup = { kind: 'column', heading: 'Columns' };
@@ -46,6 +47,7 @@ type Props = {
 
 export default function GlobalSearchDialog({ query, onQueryChange, scope, onScopeChange, results, allRowSearch, isSettling, onActivate, onClose, restoreFocus, continueTyping = false }: Props) {
   const hasTerm = query.trim().length > 0;
+  const needle = query.trim().toLowerCase();
   const placeholder = SEARCH_SCOPES.find((option) => option.scope === scope)?.placeholder;
   const [rowsFirst, setRowsFirst] = useState(localStore.getSearchRowsFirst);
   const resultGroups = rowsFirst ? [...ROW_GROUPS, COLUMN_GROUP] : [COLUMN_GROUP, ...ROW_GROUPS];
@@ -122,8 +124,8 @@ export default function GlobalSearchDialog({ query, onQueryChange, scope, onScop
               <CommandGroup key={kind} heading={heading}>
                 {groupResults.map((result) => (
                   <CommandItem key={result.id} value={result.id} onSelect={() => onActivate(result)}>
-                    <span className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap font-semibold">{result.title}</span>
-                    <span className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-xs text-app-muted">{result.detail}</span>
+                    <span className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap font-semibold"><MatchText text={result.title} needle={needle} /></span>
+                    <span className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-xs text-app-muted"><MatchText text={result.detail} needle={needle} /></span>
                   </CommandItem>
                 ))}
               </CommandGroup>

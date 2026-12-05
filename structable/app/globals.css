@@ -884,6 +884,14 @@
     @apply ml-auto flex gap-1 border-l border-app-border pl-2;
   }
 
+  /* Why a search result matched: the matched text, tinted with the primary colour (follows the theme). */
+  .search-match {
+    background: color-mix(in srgb, var(--color-primary) 24%, transparent);
+    color: inherit;
+    border-radius: 3px;
+    padding: 0 1px;
+  }
+
   .search-scope-option {
     @apply cursor-pointer rounded-full border border-transparent px-2.5 py-0.5 text-xs text-app-muted;
     transition: background 0.15s, color 0.15s, border-color 0.15s;
