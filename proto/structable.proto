@@ -98,7 +98,9 @@ message RestoreRowOp         { string table_id = 1; string row_id = 2; }
 // A row's place in the table's manual order (top level): after after_id (if gone: before before_id).
 // The server computes the position key, so a move is always one small op.
 message PlaceRowOp           { string table_id = 1; string row_id = 2; string after_id = 3; string before_id = 4; }
-message PatchCellOp          { string table_id = 1; string row_id = 2; string col_id = 3; string value_json = 4; }
+// base_json: the cell's value when the edit started (empty: unknown). With it, concurrent edits of one text
+// cell are merged word by word (sync_core text_merge) instead of the later replacing the whole text.
+message PatchCellOp          { string table_id = 1; string row_id = 2; string col_id = 3; string value_json = 4; string base_json = 5; }
 // Matrix column cell: value of row `row_id` at instance `instance_id` of matrix column `col_id`; null value_json deletes it.
 message SetMatrixCellOp      { string table_id = 1; string row_id = 2; string col_id = 3; string instance_id = 4; string value_json = 5; }
 // One item of an ordered relation list (e.g. a child in parent_child), never the whole list, so concurrent

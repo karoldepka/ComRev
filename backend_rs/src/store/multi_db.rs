@@ -1354,6 +1354,7 @@ impl DataStore for MultiStore {
         row_id: &str,
         col_id: &str,
         value: serde_json::Value,
+        base: Option<&serde_json::Value>,
         hlc: &str,
     ) -> Result<crate::store::CellWrite> {
         // Borrowed: each store's write takes its own copy.
@@ -1361,8 +1362,8 @@ impl DataStore for MultiStore {
         fan_out!(
             self,
             "row.patch",
-            serde_json::json!({"table_id": table_id, "row_id": row_id, "col_id": col_id, "value": value, "hlc": hlc}),
-            patch_cell_at(table_id, row_id, col_id, value.clone(), hlc)
+            serde_json::json!({"table_id": table_id, "row_id": row_id, "col_id": col_id, "value": value, "base": base, "hlc": hlc}),
+            patch_cell_at(table_id, row_id, col_id, value.clone(), base, hlc)
         )
     }
 

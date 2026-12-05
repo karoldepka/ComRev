@@ -49,7 +49,7 @@ export const syncclient_set_on_error: (a: number, b: any) => void;
 export const syncclient_set_on_queue_change: (a: number, b: any) => void;
 export const syncclient_subscribe: (a: number, b: any) => any;
 export const syncclient_trigger_flush: (a: number) => void;
-export const syncclient_upsert_cell_value: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => any;
+export const syncclient_upsert_cell_value: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => any;
 export const syncclient_upsert_flag: (a: number, b: number, c: number, d: number, e: number) => any;
 export const syncclient_upsert_remark: (a: number, b: any, c: number, d: number, e: number, f: number, g: number, h: number) => any;
 export const __wbg_intounderlyingbytesource_free: (a: number, b: number) => void;
@@ -70,7 +70,7 @@ export const wasm_bindgen__convert__closures_____invoke__h0531559c0ca93e11: (a: 
 export const wasm_bindgen__convert__closures_____invoke__hab0dd23d867ed9a1: (a: number, b: number, c: any) => void;
 export const wasm_bindgen__convert__closures_____invoke__h2e3ef0f039c1fe19: (a: number, b: number, c: any) => void;
 export const wasm_bindgen__convert__closures_____invoke__hb03734a26f0dbfa7: (a: number, b: number, c: any) => void;
-export const wasm_bindgen__convert__closures_____invoke__h58ad550fea657aac: (a: number, b: number, c: any) => void;
+export const wasm_bindgen__convert__closures_____invoke__h8494fa8eb6e96caf: (a: number, b: number, c: any) => void;
 export const wasm_bindgen__convert__closures_____invoke__h1d8ad3d6f57141da: (a: number, b: number) => void;
 export const __wbindgen_malloc: (a: number, b: number) => number;
 export const __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;

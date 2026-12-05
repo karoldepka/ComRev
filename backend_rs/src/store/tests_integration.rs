@@ -2826,3 +2826,25 @@ async fn drop_leftover_test_schemas() {
         eprintln!("{host}: done in {} s ({} failed)", started.elapsed().as_secs(), failed.into_inner());
     }
 }
+
+/// Manual check of text-cell merging in the running app: writes a cell as "another device" would (no base,
+/// now), straight into every configured database, while the app has the same cell open in its editor.
+///   CELL_TABLE=… CELL_ROW=… CELL_COLUMN=full_name CELL_VALUE=… cargo test write_cell_as_another_device -- --ignored
+#[tokio::test]
+#[ignore]
+async fn write_cell_as_another_device() {
+    global_test_init().await;
+    let setting = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name} is required"));
+    let mut stores = Vec::new();
+    for (index, url) in all_db_urls().into_iter().filter(|url| url.starts_with("postgres")).enumerate() {
+        stores.push(super::open(&format!("manual_db{index}"), &url).await.expect("opens"));
+    }
+    let names = (0..stores.len()).map(|index| format!("db{index}")).collect();
+    let store = super::multi_db::MultiStore::new_named(stores, names, None);
+    let value = serde_json::Value::String(setting("CELL_VALUE"));
+    let written = store
+        .patch_cell_at(&setting("CELL_TABLE"), &setting("CELL_ROW"), &setting("CELL_COLUMN"), value, None, &super::pg::server_hlc())
+        .await
+        .expect("writes");
+    eprintln!("written: {written:?}");
+}

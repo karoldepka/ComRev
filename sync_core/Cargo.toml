@@ -50,6 +50,9 @@ nanoid                = "0.4"
 getrandom             = { version = "0.2", features = ["js"] }
 structable_logger     = { path = "../structable_logger" }
 
+# Word-level diff for merging concurrent edits of one text cell (src/text_merge.rs)
+similar               = "3"
+
 # CRDTs (see src/crdt.rs; feature `crdt`)
 loro                  = { version = "1.20", optional = true }
 

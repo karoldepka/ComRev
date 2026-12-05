@@ -150,9 +150,10 @@ export class SyncClient {
     subscribe(on_event: Function): Function;
     trigger_flush(): void;
     /**
-     * Write one cell; queued (repeated edits of the same cell collapse to the latest value).
+     * Write one cell; queued (repeated edits of the same cell collapse to the latest value). `base_json`: the
+     * cell's value when the user started editing, so concurrent edits of a text merge instead of one losing.
      */
-    upsert_cell_value(table_id: string, row_id: string, col_id: string, value_json: string): Promise<any>;
+    upsert_cell_value(table_id: string, row_id: string, col_id: string, value_json: string, base_json?: string | null): Promise<any>;
     upsert_flag(key: string, color: string): Promise<any>;
     /**
      * Returns Promise<string> — the remark id (either the provided existing_id or a new nanoid).
@@ -212,7 +213,7 @@ export interface InitOutput {
     readonly syncclient_set_on_queue_change: (a: number, b: any) => void;
     readonly syncclient_subscribe: (a: number, b: any) => any;
     readonly syncclient_trigger_flush: (a: number) => void;
-    readonly syncclient_upsert_cell_value: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => any;
+    readonly syncclient_upsert_cell_value: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => any;
     readonly syncclient_upsert_flag: (a: number, b: number, c: number, d: number, e: number) => any;
     readonly syncclient_upsert_remark: (a: number, b: any, c: number, d: number, e: number, f: number, g: number, h: number) => any;
     readonly __wbg_intounderlyingbytesource_free: (a: number, b: number) => void;
@@ -233,7 +234,7 @@ export interface InitOutput {
     readonly wasm_bindgen__convert__closures_____invoke__hab0dd23d867ed9a1: (a: number, b: number, c: any) => void;
     readonly wasm_bindgen__convert__closures_____invoke__h2e3ef0f039c1fe19: (a: number, b: number, c: any) => void;
     readonly wasm_bindgen__convert__closures_____invoke__hb03734a26f0dbfa7: (a: number, b: number, c: any) => void;
-    readonly wasm_bindgen__convert__closures_____invoke__h58ad550fea657aac: (a: number, b: number, c: any) => void;
+    readonly wasm_bindgen__convert__closures_____invoke__h8494fa8eb6e96caf: (a: number, b: number, c: any) => void;
     readonly wasm_bindgen__convert__closures_____invoke__h1d8ad3d6f57141da: (a: number, b: number) => void;
     readonly __wbindgen_malloc: (a: number, b: number) => number;
     readonly __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;

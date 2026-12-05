@@ -1982,7 +1982,8 @@ export default function TreeTable({
       .catch((err: unknown) => handleCellWriteError(rowId, err));
   }, [api, tableId, flashCell, recordChange, handleCellWriteError]);
 
-  const persistCellValue = useCallback((rowId: string, colId: string, value: unknown) => {
+  /** `base`: the value when editing started (text edits merge with edits made meanwhile elsewhere). */
+  const persistCellValue = useCallback((rowId: string, colId: string, value: unknown, base?: unknown) => {
     if (!api) return;
     const matrixCell = allLeafColumns.find((candidate) => candidate.id === colId)?.matrix;
     if (matrixCell) {
@@ -2000,13 +2001,13 @@ export default function TreeTable({
       applyChildEdits(api, tableId, edits).catch((err: unknown) => handleCellWriteError(rowId, err));
       return;
     }
-    api.upsertCellValue(rowId, colId, value, tableId).catch((err: unknown) => handleCellWriteError(rowId, err));
+    api.upsertCellValue(rowId, colId, value, tableId, base).catch((err: unknown) => handleCellWriteError(rowId, err));
   }, [recordChange, api, tableId, flashCell, handleCellWriteError, allLeafColumns, persistMatrixValue]);
 
   /** User edit: also keeps the cursor on the edited cell. */
-  const saveCellValue = useCallback((rowIndex: number, rowId: string, colId: string, value: unknown) => {
+  const saveCellValue = useCallback((rowIndex: number, rowId: string, colId: string, value: unknown, base?: unknown) => {
     restoreEditCursor(rowIndex, colId);
-    persistCellValue(rowId, colId, value);
+    persistCellValue(rowId, colId, value, base);
   }, [restoreEditCursor, persistCellValue]);
 
   /** Saves the open editor's text; false when it cannot be saved (not a number in a number column) and stays open. */
@@ -2054,7 +2055,8 @@ export default function TreeTable({
       return true;
     }
     setEditingCell(null);
-    saveCellValue(rowIndex, rowId, colId, committed);
+    // Text: sent with what it was when editing started, so an edit made meanwhile elsewhere merges with it.
+    saveCellValue(rowIndex, rowId, colId, committed, value);
     return true;
   }, [editingCell, saveCellValue, restoreEditCursor, allLeafColumns]);
 

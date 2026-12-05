@@ -17,6 +17,9 @@ pub mod access;
 /// Hybrid logical clock: which of two edits of the same thing came later.
 pub mod hlc;
 
+/// Concurrent edits of one text cell merged word by word (both kept unless they change the same words).
+pub mod text_merge;
+
 /// CRDT spike (Loro): the outline as a movable tree, cell text as collaborative text.
 #[cfg(feature = "crdt")]
 pub mod crdt;
@@ -331,6 +334,8 @@ impl QueuedOp {
                 row_id: self.data["row_id"].as_str().unwrap_or("").to_string(),
                 col_id: self.data["col_id"].as_str().unwrap_or("").to_string(),
                 value_json: self.data["value"].to_string(),
+                // Absent (an op from before bases, or a write with no known start): plain later-edit-wins.
+                base_json: self.data.get("base").map(|base| base.to_string()).unwrap_or_default(),
             })),
             _ => None,
         }?;
@@ -972,6 +977,8 @@ async fn enqueue(inner: Rc<RefCell<Inner>>, kind: &str, data: serde_json::Value)
         let mut g = inner.borrow_mut();
         // Replace any existing op with same logical id (idempotent re-enqueue)
         let logical_id = format!("{kind}:{}", dedup_val(&data, &op_id));
+        let mut data = data;
+        keep_edit_base(&g, &logical_id, &mut data);
         g.queue.retain(|q| q.op_id != logical_id);
 
         let seq = g.next_seq;
@@ -1022,6 +1029,21 @@ async fn enqueue(inner: Rc<RefCell<Inner>>, kind: &str, data: serde_json::Value)
     // Kick off flush
     do_flush(Rc::clone(&inner)).await;
     op.op_id
+}
+
+/// A cell edited again before its earlier edit was sent: the two collapse into one op, which must still say
+/// what the text was when the user started (the earlier edit's base), so the server merges against that. If
+/// the earlier edit is already on its way, the server will have it: the new edit started from its value.
+fn keep_edit_base(inner: &Inner, logical_id: &str, data: &mut serde_json::Value) {
+    if data.get("base").is_none() {
+        return;
+    }
+    let Some(earlier) = inner.queue.iter().find(|queued| queued.op_id == logical_id) else { return };
+    let in_flight = inner.flushing && inner.queue.first().is_some_and(|first| first.op_id == logical_id);
+    let base = if in_flight { earlier.data.get("value") } else { earlier.data.get("base") };
+    if let Some(base) = base {
+        data["base"] = base.clone();
+    }
 }
 
 // ── Public SyncClient ──────────────────────────────────────────────────────────
@@ -1814,23 +1836,24 @@ impl SyncClient {
         })
     }
 
-    /// Write one cell; queued (repeated edits of the same cell collapse to the latest value).
+    /// Write one cell; queued (repeated edits of the same cell collapse to the latest value). `base_json`: the
+    /// cell's value when the user started editing, so concurrent edits of a text merge instead of one losing.
     pub fn upsert_cell_value(
         &self,
         table_id: String,
         row_id: String,
         col_id: String,
         value_json: String,
+        base_json: Option<String>,
     ) -> js_sys::Promise {
         let inner = Rc::clone(&self.inner);
         future_to_promise(async move {
             let value = serde_json::from_str::<serde_json::Value>(&value_json).unwrap_or_default();
-            enqueue(
-                inner,
-                "patch_cell",
-                serde_json::json!({ "table_id": table_id, "row_id": row_id, "col_id": col_id, "value": value }),
-            )
-            .await;
+            let mut data = serde_json::json!({ "table_id": table_id, "row_id": row_id, "col_id": col_id, "value": value });
+            if let Some(base) = base_json.and_then(|base| serde_json::from_str::<serde_json::Value>(&base).ok()) {
+                data["base"] = base;
+            }
+            enqueue(inner, "patch_cell", data).await;
             Ok(JsValue::UNDEFINED)
         })
     }

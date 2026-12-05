@@ -229,8 +229,21 @@ impl PgStore {
     }
 
     /// Writes a cell (full name or a custom value) unless a later edit of it is stored.
-    pub(super) async fn write_cell_at(&self, table_id: &str, row_id: &str, col_id: &str, value: serde_json::Value, hlc: &str) -> Result<CellWrite> {
+    pub(super) async fn write_cell_at(
+        &self,
+        table_id: &str,
+        row_id: &str,
+        col_id: &str,
+        value: serde_json::Value,
+        base: Option<&serde_json::Value>,
+        hlc: &str,
+    ) -> Result<CellWrite> {
         self.ensure_user_table(table_id).await?;
+        if let (Some(base), Some(edited)) = (base.and_then(serde_json::Value::as_str), value.as_str()) {
+            if let Some(write) = self.merge_text_cell(table_id, row_id, col_id, base, edited, hlc).await? {
+                return Ok(write);
+            }
+        }
         let tname = user_table_ident(table_id);
         let is_full_name = col_id == "full_name";
         let (insert_columns, insert_value, set_value) = if is_full_name {
@@ -275,6 +288,66 @@ impl PgStore {
             Some((false, current)) => Ok(CellWrite::Older { current }),
             _ => Err(crate::store::RowDeleted { table_id: table_id.to_string(), row_id: row_id.to_string() }.into()),
         }
+    }
+
+    /// A text cell edit that knows its base (the text when the user started): if the stored text changed
+    /// since, both edits are merged word by word (sync_core text_merge; where both changed the same words, the
+    /// later by `hlc` wins there). The row is locked meanwhile, so concurrent merges see each other. None: not
+    /// a text cell here (no row yet, or not text): written the usual way.
+    async fn merge_text_cell(&self, table_id: &str, row_id: &str, col_id: &str, base: &str, edited: &str, hlc: &str) -> Result<Option<CellWrite>> {
+        let tname = user_table_ident(table_id);
+        let is_full_name = col_id == "full_name";
+        let mut transaction = self.pool.begin().await?;
+        let stored: Option<(bool, serde_json::Value, Option<String>)> = sqlx::query_as(&format!(
+            "SELECT when_deleted IS NOT NULL,
+                    CASE WHEN $2::text = 'full_name' THEN to_jsonb(full_name) ELSE COALESCE(custom_vals -> $2::text, 'null'::jsonb) END,
+                    cell_hlc ->> $2::text
+               FROM {tname} WHERE id = $1 FOR UPDATE"
+        ))
+        .bind(row_id)
+        .bind(col_id)
+        .fetch_optional(&mut *transaction)
+        .await?;
+        let Some((deleted, stored_value, stored_hlc)) = stored else { return Ok(None) };
+        if deleted {
+            return Err(crate::store::RowDeleted { table_id: table_id.to_string(), row_id: row_id.to_string() }.into());
+        }
+        let stored_text = match &stored_value {
+            serde_json::Value::String(text) => text.as_str(),
+            serde_json::Value::Null => "",
+            _ => return Ok(None),
+        };
+        let stored_hlc = stored_hlc.unwrap_or_default();
+        let merged = sync_core::text_merge::merge(base, stored_text, edited, hlc > stored_hlc.as_str());
+        if merged != stored_text {
+            let set_value = if is_full_name {
+                "full_name = $3::jsonb #>> '{}'".to_string()
+            } else {
+                "custom_vals = custom_vals || jsonb_build_object($2::text, $3::jsonb)".to_string()
+            };
+            // The cell now holds the later of the two edits (a merged older edit never moves it back).
+            sqlx::query(&format!(
+                "UPDATE {tname}
+                    SET {set_value},
+                        cell_hlc = cell_hlc || jsonb_build_object($2::text, GREATEST(COALESCE(cell_hlc ->> $2::text, '') COLLATE \"C\", $5::text COLLATE \"C\")),
+                        when_last_modified = NOW(),
+                        who_last_modified = COALESCE($4, who_last_modified),
+                        modify_count = modify_count + 1
+                  WHERE id = $1"
+            ))
+            .bind(row_id)
+            .bind(col_id)
+            .bind(serde_json::Value::String(merged.clone()))
+            .bind(actor_id())
+            .bind(hlc)
+            .execute(&mut *transaction)
+            .await?;
+        }
+        transaction.commit().await?;
+        if merged != stored_text && merged != edited {
+            tracing::info!(table_id, row_id, col_id, "text cell: concurrent edits merged");
+        }
+        Ok(Some(if merged == edited { CellWrite::Written } else { CellWrite::Merged { value: serde_json::Value::String(merged) } }))
     }
 
     /// Adds the children in `item_ids` a node does not have yet (at the end); never removes any: a list

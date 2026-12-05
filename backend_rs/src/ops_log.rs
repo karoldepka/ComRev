@@ -401,6 +401,7 @@ async fn replay_op(store: &Arc<dyn DataStore>, op: &PendingOp) -> anyhow::Result
                     str(p, "row_id")?,
                     str(p, "col_id")?,
                     p["value"].clone(),
+                    p.get("base").filter(|base| !base.is_null()),
                     &hlc,
                 )
                 .await?;

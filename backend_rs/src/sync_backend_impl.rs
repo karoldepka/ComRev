@@ -12,7 +12,7 @@ use sync_core::{
 
 use crate::data_row::AppState;
 use crate::store::{CellWrite, MissingReference, Refusal, RelationMove, RowDeleted};
-use sync_core::service::refused;
+use sync_core::service::{refused, CellWriteResult};
 
 #[async_trait]
 impl SyncBackend for AppState {
@@ -190,12 +190,15 @@ impl SyncBackend for AppState {
             .map_err(refusal_of)
     }
 
-    async fn patch_cell(&self, op: PatchCellOp, hlc: &str) -> anyhow::Result<Option<String>> {
+    async fn patch_cell(&self, op: PatchCellOp, hlc: &str) -> anyhow::Result<CellWriteResult> {
         let value = json_value(&op.value_json)?;
-        let written = self.store.patch_cell_at(&op.table_id, &op.row_id, &op.col_id, value, hlc).await.map_err(refusal_of)?;
+        // No base (or an unreadable one): the plain rule, the later edit wins.
+        let base = (!op.base_json.is_empty()).then(|| serde_json::from_str::<serde_json::Value>(&op.base_json).ok()).flatten();
+        let written = self.store.patch_cell_at(&op.table_id, &op.row_id, &op.col_id, value, base.as_ref(), hlc).await.map_err(refusal_of)?;
         Ok(match written {
-            CellWrite::Written => None,
-            CellWrite::Older { current } => Some(current.to_string()),
+            CellWrite::Written => CellWriteResult::Written,
+            CellWrite::Merged { value } => CellWriteResult::Merged(value.to_string()),
+            CellWrite::Older { current } => CellWriteResult::NotApplied(current.to_string()),
         })
     }
 

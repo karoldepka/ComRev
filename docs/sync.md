@@ -143,8 +143,12 @@ Costs and limits found:
 - **Queries**: Postgres stays the indexed, queryable copy (per-column indexes), written from the CRDT state
   by the server; the CRDT updates go into the ops log.
 
-Proposed order: (1) rich-text cells as Loro text (the clearest win: no lost words), (2) the outline tree,
-(3) divergence repair by exchanging updates between the databases. Row fields other than text keep the
+Decision (2026-12-05): text cells merge with a word-level three-way merge on the server
+(`sync_core/src/text_merge.rs`), not Loro: our editor is our own contentEditable (Loro's editor bindings are
+for ProseMirror), the merge costs 3 KB of WASM instead of 1 MB, and an edit that carries its base (the text
+when editing started) is also what a CRDT needs later, so the protocol does not change if we move to one.
+Next CRDT candidates: the outline tree (only where one-parent placement fits) and divergence repair by
+exchanging updates between the databases. Row fields other than text keep the
 per-cell later-edit-wins rule (`cell_hlc`), which is already what a CRDT register would do.
 
 ## 6. Where we are (2026-12-05)
@@ -161,6 +165,7 @@ per-cell later-edit-wins rule (`cell_hlc`), which is already what a CRDT registe
 | Ops log + crash replay + divergence repair on the server | done |
 | HLC timestamps on ops (`sync_core/src/hlc.rs`; server clamps clocks > 5 min ahead, devices observe the server's time) | done (`tx_id`: **todo**) |
 | Per-cell last-writer-wins by HLC (`cell_hlc` per row; a stale edit is not applied and the winning value is broadcast) | done |
+| Text cells: concurrent edits merge word by word (an edit carries its base, the text when editing started; `sync_core/src/text_merge.rs`, merged in the row lock in Postgres; the same words changed on both: later wins there; both inserted at one place: both kept) | done |
 | Move = one op (`move_relation_item`): atomic, later move of the same node wins (entry keeps `moved_hlc` + `came_from` lineage); moves into its own subtree or into a deleted node refused | done |
 | Whole children lists (`parent_child` cell) only add; the UI sends per-child removes / places | done |
 | Refusals (deleted node, cycle, invalid JSON, missing reference) answered at once as `ok:false`, not retried | done |

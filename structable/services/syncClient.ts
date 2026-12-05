@@ -145,7 +145,7 @@ interface WasmSyncClient {
   delete_row(tableId: string, rowId: string): Promise<void>;
   restore_row(tableId: string, rowId: string): Promise<void>;
   place_row(tableId: string, rowId: string, afterId: string, beforeId: string): Promise<void>;
-  upsert_cell_value(tableId: string, rowId: string, colId: string, valueJson: string): Promise<void>;
+  upsert_cell_value(tableId: string, rowId: string, colId: string, valueJson: string, baseJson?: string): Promise<void>;
   set_matrix_cell(tableId: string, rowId: string, colId: string, instanceId: string, valueJson: string): Promise<void>;
   set_node_grant(tableId: string, rowId: string, principal: string, level: string): Promise<void>;
   set_column_frozen(tableId: string, columnId: string, isFrozen: boolean): Promise<string>;
@@ -510,8 +510,12 @@ export class SyncClient {
   async deleteRow(tableId: string, rowId: string): Promise<void> {
     await this.inner.delete_row(tableId, rowId);
   }
-  async upsertCellValue(rowId: string, colId: string, value: unknown, tableId: string): Promise<void> {
-    await this.inner.upsert_cell_value(tableId, rowId, colId, JSON.stringify(value));
+  /**
+   * One cell; queued. `base`: the cell's value when the user started editing it: a text edited meanwhile on
+   * another device then gets both edits merged (word by word) instead of one replacing the other.
+   */
+  async upsertCellValue(rowId: string, colId: string, value: unknown, tableId: string, base?: unknown): Promise<void> {
+    await this.inner.upsert_cell_value(tableId, rowId, colId, JSON.stringify(value), base === undefined ? undefined : JSON.stringify(base));
   }
   /** One matrix cell (row × instance); queued. Null deletes it. */
   async setMatrixCell(tableId: string, rowId: string, colId: string, instanceId: string, value: unknown): Promise<void> {

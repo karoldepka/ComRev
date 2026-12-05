@@ -64,7 +64,18 @@ impl Scenario {
     }
 
     fn cell(&self, node: &str, column: &str, value: serde_json::Value) -> Payload {
-        Payload::PatchCell(PatchCellOp { table_id: self.table.clone(), row_id: self.id(node), col_id: column.into(), value_json: value.to_string() })
+        Payload::PatchCell(PatchCellOp { table_id: self.table.clone(), row_id: self.id(node), col_id: column.into(), value_json: value.to_string(), base_json: String::new() })
+    }
+
+    /// A text edit that says what the text was when the user started (so it merges with edits made meanwhile).
+    fn edit_text(&self, node: &str, column: &str, base: &str, text: &str) -> Payload {
+        Payload::PatchCell(PatchCellOp {
+            table_id: self.table.clone(),
+            row_id: self.id(node),
+            col_id: column.into(),
+            value_json: serde_json::json!(text).to_string(),
+            base_json: serde_json::json!(base).to_string(),
+        })
     }
 
     fn delete(&self, node: &str) -> Payload {
@@ -189,6 +200,9 @@ async fn sync_corner_cases() {
         ("move_into_own_subtree", |store| Box::pin(a_move_into_its_own_subtree_is_refused(store))),
         ("move_into_deleted_node", |store| Box::pin(a_move_into_a_node_deleted_elsewhere_is_refused_and_the_node_stays(store))),
         ("adding_a_parent_keeps_the_others", |store| Box::pin(adding_a_parent_keeps_the_others(store))),
+        ("two_edits_of_one_note_both_kept", |store| Box::pin(two_edits_of_one_note_are_both_kept(store))),
+        ("same_words_changed_later_wins", |store| Box::pin(the_same_words_changed_on_two_devices_later_wins(store))),
+        ("names_merge_too", |store| Box::pin(concurrent_renames_of_different_words_merge(store))),
     ];
     let count = scenarios.len();
     let limit = Arc::new(tokio::sync::Semaphore::new(CONCURRENT_SCENARIOS));
@@ -299,7 +313,7 @@ async fn edit_of_a_node_deleted_elsewhere_is_refused_at_once(store: Arc<dyn Data
 async fn a_value_that_is_not_json_is_refused_at_once(store: Arc<dyn DataStore>) {
     let h = Scenario::new(store.clone(), "a_value_that_is_not_json_is_refused_at_once", &["plan"]).await;
     let op = ClientOp {
-        payload: Some(Payload::PatchCell(PatchCellOp { table_id: h.table.clone(), row_id: h.id("plan"), col_id: "notes".into(), value_json: "{oops".into() })),
+        payload: Some(Payload::PatchCell(PatchCellOp { table_id: h.table.clone(), row_id: h.id("plan"), col_id: "notes".into(), value_json: "{oops".into(), base_json: String::new() })),
         ..Device::new("laptop").op(0, h.rename("plan", ""))
     };
     let result = h.send(op).await;
@@ -415,4 +429,47 @@ async fn adding_a_parent_keeps_the_others(store: Arc<dyn DataStore>) {
     // Moving x out of p2 leaves its place in p1 alone.
     assert!(h.applied(laptop.op(0, h.move_into("x", "p2", "y"))).await);
     assert_eq!(h.parents("x", &nodes).await, vec!["p1", "y"]);
+}
+
+// ── Text cells: concurrent edits merge ────────────────────────────────────────
+
+/// The phone, offline, added to a note while the laptop edited its start: both edits are in the note,
+/// whichever reaches the server first, and every screen is told the merged text.
+async fn two_edits_of_one_note_are_both_kept(store: Arc<dyn DataStore>) {
+    for phone_first in [false, true] {
+        let mut h = Scenario::new(store.clone(), "two_edits_of_one_note_are_both_kept", &["plan"]).await;
+        let (mut phone, mut laptop) = (Device::new("phone"), Device::new("laptop"));
+        assert!(h.applied(laptop.op(120_000, h.cell("plan", "notes", serde_json::json!("Buy milk")))).await);
+        let offline = phone.op(60_000, h.edit_text("plan", "notes", "Buy milk", "Buy milk and eggs"));
+        let online = laptop.op(10_000, h.edit_text("plan", "notes", "Buy milk", "Today: buy milk"));
+        let (first, second) = if phone_first { (offline, online) } else { (online, offline) };
+        assert!(h.applied(first).await);
+        assert!(h.applied(second).await, "merged counts as applied");
+        assert_eq!(h.row("plan").await["notes"], "Today: buy milk and eggs", "phone_first={phone_first}");
+        assert_eq!(h.last_cell_event("plan", "notes").as_deref(), Some("\"Today: buy milk and eggs\""));
+    }
+}
+
+async fn the_same_words_changed_on_two_devices_later_wins(store: Arc<dyn DataStore>) {
+    for later_arrives_last in [false, true] {
+        let h = Scenario::new(store.clone(), "the_same_words_changed_on_two_devices_later_wins", &["pet"]).await;
+        let (mut phone, mut laptop) = (Device::new("phone"), Device::new("laptop"));
+        assert!(h.applied(laptop.op(120_000, h.cell("pet", "notes", serde_json::json!("my cat sleeps")))).await);
+        let earlier = phone.op(60_000, h.edit_text("pet", "notes", "my cat sleeps", "my dog sleeps"));
+        let later = laptop.op(10_000, h.edit_text("pet", "notes", "my cat sleeps", "my bird sleeps"));
+        let (first, second) = if later_arrives_last { (earlier, later) } else { (later, earlier) };
+        h.applied(first).await;
+        h.applied(second).await;
+        assert_eq!(h.row("pet").await["notes"], "my bird sleeps", "later_arrives_last={later_arrives_last}");
+    }
+}
+
+async fn concurrent_renames_of_different_words_merge(store: Arc<dyn DataStore>) {
+    let h = Scenario::new(store.clone(), "concurrent_renames_of_different_words_merge", &["report"]).await;
+    let (mut phone, mut laptop) = (Device::new("phone"), Device::new("laptop"));
+    assert!(h.applied(laptop.op(120_000, h.rename("report", "Quarterly report"))).await);
+    let offline = phone.op(60_000, h.edit_text("report", "full_name", "Quarterly report", "Quarterly report (draft)"));
+    assert!(h.applied(laptop.op(10_000, h.edit_text("report", "full_name", "Quarterly report", "Q3 report"))).await);
+    assert!(h.applied(offline).await);
+    assert_eq!(h.row("report").await["full_name"], "Q3 report (draft)");
 }

@@ -2163,7 +2163,7 @@ impl DataStore for PgStore {
         value: serde_json::Value,
     ) -> Result<()> {
         // No timestamp from a device (REST, imports, AI fill): the edit is made now.
-        self.patch_cell_at(table_id, row_id, col_id, value, &merge::server_hlc()).await.map(|_| ())
+        self.patch_cell_at(table_id, row_id, col_id, value, None, &merge::server_hlc()).await.map(|_| ())
     }
 
     async fn move_relation_item(&self, change: &RelationMove) -> Result<MoveOutcome> {
@@ -2176,6 +2176,7 @@ impl DataStore for PgStore {
         row_id: &str,
         col_id: &str,
         value: serde_json::Value,
+        base: Option<&serde_json::Value>,
         hlc: &str,
     ) -> Result<CellWrite> {
         // The `tables` registry table is patched directly.
@@ -2258,7 +2259,7 @@ impl DataStore for PgStore {
             .await?;
             return ensure_row_written(result, table_id, row_id).map(|()| CellWrite::Written);
         }
-        self.write_cell_at(table_id, row_id, col_id, value, hlc).await
+        self.write_cell_at(table_id, row_id, col_id, value, base, hlc).await
     }
 
     async fn upsert_user(&self, id: &str, email: Option<&str>) -> Result<()> {

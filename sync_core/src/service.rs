@@ -34,6 +34,18 @@ pub fn make_channel() -> EventTx {
 // Implement this for your application state. All methods take and return proto
 // types so the service layer is free of any domain-model coupling.
 
+/// What a cell write did (see SyncBackend::patch_cell); the values are JSON.
+#[derive(Debug, Clone, PartialEq)]
+pub enum CellWriteResult {
+    /// Stored as sent.
+    Written,
+    /// The cell was edited meanwhile elsewhere: both edits merged into this.
+    Merged(String),
+    /// An older edit than the one stored: not written; the stored value.
+    NotApplied(String),
+}
+
+
 #[async_trait]
 pub trait SyncBackend: Send + std::marker::Sync + 'static {
     // ── Reads ─────────────────────────────────────────────────────────────────
@@ -70,9 +82,9 @@ pub trait SyncBackend: Send + std::marker::Sync + 'static {
     async fn place_row(&self, op: PlaceRowOp) -> anyhow::Result<String>;
     /// Undo a soft delete; returns the restored row as JSON.
     async fn restore_row(&self, table_id: &str, row_id: &str) -> anyhow::Result<serde_json::Value>;
-    /// Writes one cell unless a later edit of it (by `hlc`) is stored already. Ok(None): written;
-    /// Ok(Some(value_json)): an older edit, not written: the cell's current value.
-    async fn patch_cell(&self, op: PatchCellOp, hlc: &str) -> anyhow::Result<Option<String>>;
+    /// Writes one cell unless a later edit of it (by `hlc`) is stored already; with a base (the value the edit
+    /// started from) a text cell edited meanwhile elsewhere gets both edits merged.
+    async fn patch_cell(&self, op: PatchCellOp, hlc: &str) -> anyhow::Result<CellWriteResult>;
     /// Moves an item between lists (see MoveRelationItemOp). Returns whether it applied (false: a later move
     /// of the item was applied already) and the resulting lists it touched (to correct every screen).
     async fn move_relation_item(&self, op: MoveRelationItemOp, hlc: &str) -> anyhow::Result<(bool, Vec<ManyToManyValue>)>;
@@ -461,12 +473,14 @@ impl<B: SyncBackend> SyncServiceImpl<B> {
                 require_table_id(p.table_id.clone(), "PatchCell").map_err(refused_status)?;
                 let (table_id, row_id, col_id) = (p.table_id.clone(), p.row_id.clone(), p.col_id.clone());
                 let sent_value = p.value_json.clone();
-                // An older edit than the one stored is not written; everyone (the sender too, whose screen
-                // shows its own value) gets the value that won.
-                let stored_value = self.backend.patch_cell(p, hlc).await?;
-                let applied = stored_value.is_none();
-                let value = stored_value.unwrap_or(sent_value);
-                let resp = serde_json::to_vec(&serde_json::json!({ "applied": applied }))?;
+                // Everyone (the sender too, whose screen shows its own value) gets what is stored now: the sent
+                // value, both edits merged, or (an older edit, not written) the value that won.
+                let (applied, merged, value) = match self.backend.patch_cell(p, hlc).await? {
+                    CellWriteResult::Written => (true, false, sent_value),
+                    CellWriteResult::Merged(value) => (true, true, value),
+                    CellWriteResult::NotApplied(value) => (false, false, value),
+                };
+                let resp = serde_json::to_vec(&serde_json::json!({ "applied": applied, "merged": merged }))?;
                 Ok((vec![cell_value_event(table_id, row_id, col_id, value)], resp))
             }
             OpPayload::MoveRelationItem(p) => {
@@ -769,7 +783,7 @@ mod tests {
         async fn restore_row(&self, _: &str, row_id: &str) -> anyhow::Result<serde_json::Value> {
             Ok(serde_json::json!({ "id": row_id }))
         }
-        async fn patch_cell(&self, _: PatchCellOp, _: &str) -> anyhow::Result<Option<String>> { Ok(None) }
+        async fn patch_cell(&self, _: PatchCellOp, _: &str) -> anyhow::Result<CellWriteResult> { Ok(CellWriteResult::Written) }
         async fn move_relation_item(&self, _: MoveRelationItemOp, _: &str) -> anyhow::Result<(bool, Vec<ManyToManyValue>)> { Ok((true, vec![])) }
         async fn set_matrix_cell(&self, _: SetMatrixCellOp) -> anyhow::Result<()> { Ok(()) }
         async fn place_relation_item(&self, op: PlaceRelationItemOp) -> anyhow::Result<ManyToManyValue> {
@@ -803,7 +817,7 @@ mod tests {
     }
 
     fn patch(table_id: &str, row_id: &str) -> OpPayload {
-        OpPayload::PatchCell(PatchCellOp { table_id: table_id.into(), row_id: row_id.into(), col_id: "c".into(), value_json: "1".into() })
+        OpPayload::PatchCell(PatchCellOp { table_id: table_id.into(), row_id: row_id.into(), col_id: "c".into(), value_json: "1".into(), base_json: String::new() })
     }
 
     fn create_row(table_id: &str) -> OpPayload {
@@ -933,7 +947,7 @@ mod tests {
     async fn dispatch_patch_cell_broadcasts_cell_value() {
         let svc = SyncServiceImpl { backend: Arc::new(DummyBackend) };
         let op = OpPayload::PatchCell(PatchCellOp {
-            table_id: "t1".into(), row_id: "r1".into(), col_id: "when_done".into(), value_json: "null".into(),
+            table_id: "t1".into(), row_id: "r1".into(), col_id: "when_done".into(), value_json: "null".into(), base_json: String::new(),
         });
         let (ev, _) = svc.dispatch("patch_cell:t1:r1:when_done".into(), op, "").await.unwrap();
         assert!(matches!(ev[0].payload, Some(server_event::Payload::CellValue(_))));

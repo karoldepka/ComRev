@@ -141,6 +141,8 @@ pub enum CellWrite {
     Written,
     /// A later edit of the cell is stored: not written. The cell's current value.
     Older { current: serde_json::Value },
+    /// The text was edited meanwhile elsewhere (since the edit's base): both edits merged into `value`.
+    Merged { value: serde_json::Value },
 }
 
 /// One item moved from one relation list to another (a node to another parent). See `move_relation_item`.
@@ -415,16 +417,18 @@ pub trait DataStore: Send + Sync {
 
     /// Writes one cell unless a later edit of it (by hybrid logical clock `hlc`) is stored already: the
     /// later edit of a cell wins whatever order edits arrive in. Children (`parent_child`) are only added
-    /// (a node's other children are never dropped). Default: written unconditionally.
+    /// (a node's other children are never dropped). With `base` (the value the edit started from), a text
+    /// edited meanwhile elsewhere gets both edits merged word by word. Default: written unconditionally.
     async fn patch_cell_at(
         &self,
         table_id: &str,
         row_id: &str,
         col_id: &str,
         value: serde_json::Value,
+        base: Option<&serde_json::Value>,
         hlc: &str,
     ) -> Result<CellWrite> {
-        let _ = hlc;
+        let _ = (hlc, base);
         self.patch_row_value(table_id, row_id, col_id, value).await.map(|()| CellWrite::Written)
     }
 
