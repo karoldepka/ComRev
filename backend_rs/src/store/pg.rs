@@ -2812,7 +2812,7 @@ impl DataStore for PgStore {
         // when_last_modified (keeping that timestamp, not NOW()); fields the incoming row lacks are left alone.
         // when_created converges on the earliest value either store has, so stores page the same rows alike.
         let newer = "(i.when_last_modified IS NOT NULL AND (t.when_last_modified IS NULL OR i.when_last_modified > t.when_last_modified))";
-        let count: i64 = sqlx::query_scalar(&format!(
+        let took: Vec<String> = sqlx::query_scalar(&format!(
             "WITH incoming AS (
                SELECT DISTINCT ON (row_id)
                  COALESCE(r->>'id', r->>'github_id')        AS row_id,
@@ -2848,7 +2848,7 @@ impl DataStore for PgStore {
                                            ELSE COALESCE(t.who_created, i.who_created) END
                FROM incoming AS i
                WHERE t.id = i.row_id AND ({newer} OR i.when_created < t.when_created)
-               RETURNING 1
+               RETURNING t.id
              ),
              inserted AS (
                INSERT INTO {tname} (id, full_name, custom_vals, classes, parent_child, {ROW_POSITION_COL},
@@ -2858,16 +2858,18 @@ impl DataStore for PgStore {
                FROM incoming AS i
                WHERE NOT EXISTS (SELECT 1 FROM {tname} AS t WHERE t.id = i.row_id)
                ON CONFLICT (id) DO NOTHING
-               RETURNING 1
+               RETURNING id
              )
-             SELECT (SELECT COUNT(*) FROM updated) + (SELECT COUNT(*) FROM inserted)",
+             SELECT id FROM updated UNION ALL SELECT id FROM inserted",
         ))
-        .bind(json_array)
-        .fetch_one(&self.pool)
+        .bind(&json_array)
+        .fetch_all(&self.pool)
         .await?;
-
+        let count = took.len();
+        let incoming_ids: Vec<String> = rows.iter().filter_map(|row| row["id"].as_str().map(str::to_owned)).collect();
+        merge::reconcile_relation_assignments(&self.pool, table_id, &incoming_ids).await?;
         tracing::info!(table_id, upserted = count, "reconcile_rows_batch");
-        Ok(count as usize)
+        Ok(count)
     }
 
     // ── Ops log ───────────────────────────────────────────────────────────────

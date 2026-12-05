@@ -303,3 +303,45 @@ impl PgStore {
         Ok(())
     }
 }
+
+/// A row's relation lists (classes, children) are its assignments; the JSONB on the row is their cache. A repair
+/// that copied a row from the other store set the cache only, so the row was there but in no view (no class).
+/// For the repaired rows, every item this store's own cached list names gets its missing assignment (only
+/// added: trusting this store's row, never the other's, an item removed here is not brought back), then the
+/// changed rows' caches are rebuilt from the assignments (their order).
+pub(super) async fn reconcile_relation_assignments(pool: &sqlx::PgPool, table_id: &str, row_ids: &[String]) -> Result<()> {
+    if row_ids.is_empty() {
+        return Ok(());
+    }
+    let scope = node_scope(table_id);
+    let tname = user_table_ident(table_id);
+    let mut transaction = pool.begin().await?;
+    let repaired: Vec<(String, String)> = sqlx::query_as(&format!(
+        "INSERT INTO many_to_many_assignments (table_id, row_id, field_id, item_id, position, when_created)
+         SELECT $1, t.id, field, item.value, NULL, clock_timestamp() + item.ordinality * interval '1 microsecond'
+         FROM {tname} AS t
+         CROSS JOIN unnest(ARRAY['classes', 'parent_child']) AS field
+         CROSS JOIN LATERAL jsonb_array_elements_text(
+           CASE field WHEN 'classes' THEN t.classes ELSE t.parent_child END
+         ) WITH ORDINALITY AS item(value, ordinality)
+         WHERE t.id = ANY($2)
+           AND (field = 'classes' OR EXISTS (SELECT 1 FROM {tname} AS child WHERE child.id = item.value))
+         ON CONFLICT (table_id, row_id, field_id, item_id) DO NOTHING
+         RETURNING row_id, field_id"
+    ))
+    .bind(scope)
+    .bind(row_ids)
+    .fetch_all(&mut *transaction)
+    .await?;
+    let mut changed: Vec<(String, String)> = repaired;
+    changed.sort();
+    changed.dedup();
+    for (row_id, field_id) in &changed {
+        sync_many_to_many_jsonb(&mut transaction, scope, row_id, field_id).await?;
+    }
+    transaction.commit().await?;
+    if !changed.is_empty() {
+        tracing::warn!(table_id, repaired = ?changed, "reconcile: relation assignments were missing for listed items; added");
+    }
+    Ok(())
+}

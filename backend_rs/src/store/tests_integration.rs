@@ -2613,3 +2613,98 @@ async fn list_test_data_in_public_schema() {
         eprintln!("{host}: {} nodes classed under them: {node_ids:?}", node_ids.len());
     }
 }
+
+/// Read-only diagnosis of a transaction-mode pooler whose shared server connections kept a test's
+/// `search_path`: what the pooled connections now use, and production writes that landed in test schemas.
+///   cargo test diagnose_pooled_search_path -- --ignored --nocapture
+#[tokio::test]
+#[ignore]
+async fn diagnose_pooled_search_path() {
+    global_test_init().await;
+    for url in configured_db_urls().into_iter().filter(|url| url.contains("-pooler.")) {
+        let pool = sqlx::postgres::PgPoolOptions::new().max_connections(40).connect(&url).await.expect("connects");
+        // Concurrent open transactions each hold a different server connection of the pooler.
+        let paths = futures::future::join_all((0..40).map(|_| {
+            let pool = pool.clone();
+            async move {
+                let mut transaction = pool.begin().await.ok()?;
+                let path: String = sqlx::query_scalar("SHOW search_path").fetch_one(&mut *transaction).await.ok()?;
+                let _ = sqlx::query("SELECT pg_sleep(1.5)").execute(&mut *transaction).await;
+                transaction.rollback().await.ok()?;
+                Some(path)
+            }
+        }))
+        .await;
+        let mut counts = std::collections::BTreeMap::<String, usize>::new();
+        for path in paths.into_iter().map(|path| path.unwrap_or_else(|| "(failed)".into())) {
+            *counts.entry(path).or_default() += 1;
+        }
+        eprintln!("pooled search_path values over 40 server connections: {counts:?}");
+    }
+    let names = ["Alpha", "Beta", "Gamma", "Plan", "Step one", "Step two", "Detail", "Review"];
+    for url in all_db_urls().into_iter().filter(|url| url.starts_with("postgres")) {
+        let host = url.rsplit('@').next().unwrap_or_default().split(['/', '?']).next().unwrap_or_default().to_string();
+        let pool = sqlx::postgres::PgPoolOptions::new().max_connections(1).connect(&url).await.expect("connects");
+        let rows: Vec<(String, Option<String>, serde_json::Value, bool)> = sqlx::query_as(
+            "SELECT id, full_name, COALESCE(parent_child::jsonb, '[]'::jsonb), when_deleted IS NOT NULL FROM public.nodes WHERE full_name = ANY($1) ORDER BY when_created",
+        )
+        .bind(&names[..])
+        .fetch_all(&pool)
+        .await
+        .unwrap_or_else(|error| { eprintln!("{host}: nodes query failed: {error}"); vec![] });
+        eprintln!("{host}: outline nodes in public:");
+        for (id, name, children, deleted) in rows {
+            eprintln!("    {id} {name:?} children={children} deleted={deleted}");
+        }
+        let schemas: Vec<String> = sqlx::query_scalar(r"SELECT nspname FROM pg_namespace WHERE nspname LIKE '\_test\_%' ORDER BY nspname")
+            .fetch_all(&pool)
+            .await
+            .unwrap_or_default();
+        let mut diverted = 0;
+        for schema in &schemas {
+            let recent: Vec<(String, Option<String>)> = sqlx::query_as(&format!(
+                "SELECT id, full_name FROM \"{schema}\".nodes WHERE when_created > now() - interval '2 days' AND length(id) = 21"
+            ))
+            .fetch_all(&pool)
+            .await
+            .unwrap_or_default();
+            if !recent.is_empty() {
+                diverted += recent.len();
+                eprintln!("{host}: {schema}: {} recent nanoid nodes (production writes?): {:?}", recent.len(), recent.iter().take(8).collect::<Vec<_>>());
+            }
+        }
+        eprintln!("{host}: {} test schemas, {diverted} recent nanoid nodes inside them", schemas.len());
+    }
+}
+
+/// Puts back the default `search_path` on a transaction-mode pooler's shared server connections that kept a
+/// test's (session settings only; no data is touched). Holds many transactions at once so each lands on its
+/// own server connection.
+///   cargo test reset_pooled_search_path -- --ignored --nocapture
+#[tokio::test]
+#[ignore]
+async fn reset_pooled_search_path() {
+    global_test_init().await;
+    const CONNECTIONS: usize = 80;
+    for url in configured_db_urls().into_iter().filter(|url| url.contains("-pooler.")) {
+        let pool = sqlx::postgres::PgPoolOptions::new().max_connections(CONNECTIONS as u32).connect(&url).await.expect("connects");
+        let outcomes = futures::future::join_all((0..CONNECTIONS).map(|_| {
+            let pool = pool.clone();
+            async move {
+                let mut transaction = pool.begin().await.ok()?;
+                let path: String = sqlx::query_scalar("SHOW search_path").fetch_one(&mut *transaction).await.ok()?;
+                if path.contains("_test_") {
+                    // A session-level SET inside a transaction stays once it commits.
+                    sqlx::query("SET search_path TO DEFAULT").execute(&mut *transaction).await.ok()?;
+                }
+                let _ = sqlx::query("SELECT pg_sleep(2)").execute(&mut *transaction).await;
+                transaction.commit().await.ok()?;
+                Some(path)
+            }
+        }))
+        .await;
+        let reset: Vec<String> = outcomes.iter().flatten().filter(|path| path.contains("_test_")).cloned().collect();
+        let failed = outcomes.iter().filter(|outcome| outcome.is_none()).count();
+        eprintln!("reset {} pooled connections from test search paths {reset:?} ({failed} attempts failed)", reset.len());
+    }
+}
