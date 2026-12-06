@@ -1,7 +1,7 @@
 import { rowVal } from '../../utils/rowVal';
 import { plainText } from '../../utils/richText';
 import type { DataRow } from '../../types/table';
-import { FULL_NAME_COL_ID, type Column, type TreeRow } from './columns';
+import { FULL_NAME_COL_ID, rowClassIds, type Column, type TreeRow } from './columns';
 
 const MAX_COLUMN_RESULTS = 8;
 const MAX_ROW_RESULTS = 16;
@@ -20,6 +20,8 @@ export type GlobalSearchResult =
       kind: 'displayed-row';
       rowIndex: number;
       rowId: string;
+      /** The row's classes (their icons show before its name, as on every link to an item). */
+      classIds: string[];
       columnId: string;
       title: string;
       detail: string;
@@ -28,6 +30,7 @@ export type GlobalSearchResult =
       id: string;
       kind: 'all-row';
       rowId: string;
+      classIds: string[];
       columnId: string | null;
       title: string;
       detail: string;
@@ -144,6 +147,7 @@ function displayedRowResults(input: GlobalSearchInput): GlobalSearchResult[] {
       kind: 'displayed-row',
       rowIndex,
       rowId,
+      classIds: rowClassIds(row),
       columnId: match.col.id,
       title: rowTitle(row),
       detail: matchDetail(match, input.needle),
@@ -164,6 +168,7 @@ function allRowResults(input: GlobalSearchInput): GlobalSearchResult[] {
       id: `all:${rowId}:${match?.col.id ?? ''}`,
       kind: 'all-row',
       rowId,
+      classIds: rowClassIds(row),
       columnId: match?.col.id ?? null,
       title: rowTitle(row),
       detail: match ? matchDetail(match, input.needle) : 'All rows',

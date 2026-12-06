@@ -2,7 +2,7 @@
 
 import React from 'react';
 import * as Popover from '@radix-ui/react-popover';
-import { SlidersHorizontal, Trash2 } from 'lucide-react';
+import { History, SlidersHorizontal, Trash2 } from 'lucide-react';
 import JobsIndicator from '../JobsIndicator';
 import type { useJobs } from '../../hooks/useJobs';
 import { MAX_CELL_LINES_OPTIONS } from './cellLines';
@@ -37,6 +37,8 @@ type Props = {
   doneFilter: DoneFilter;
   onDoneFilterChange: (filter: DoneFilter) => void;
   onOpenRecycleBin: () => void;
+  /** Who changed what in this table (and everywhere). */
+  onOpenHistory: () => void;
   /** All classes, and the ones this view allows as children of its nodes (none offered when not a node view). */
   classes: RowClass[];
   childClassIds: string[];
@@ -95,6 +97,9 @@ export default function TableFooter(props: Props) {
       <ViewSettings {...props} />
       <button type="button" className="view-settings-button" aria-label="Recycle bin" title="Recycle bin: deleted nodes" onClick={props.onOpenRecycleBin}>
         <Trash2 size={14} aria-hidden />
+      </button>
+      <button type="button" className="view-settings-button" aria-label="History" title="History: who changed what, and when" onClick={props.onOpenHistory}>
+        <History size={14} aria-hidden />
       </button>
       {hiddenRowCount > 0 && (
         <span className="text-[0.81rem] text-app-muted md:ml-4">

@@ -2,22 +2,157 @@ use crate::store::{DataStore, PendingOp};
 use serde_json::Value;
 use std::sync::Arc;
 
-/// Insert a pending ops log entry (applied_at = NULL). Idempotent: ON CONFLICT DO NOTHING.
+/// What an edit touched, for the history views: the table (view) it was made in, the node and column of a
+/// cell, and every node involved (the edited node, a moved node and both its parents, a remark's targets…).
+#[derive(Debug, Default, PartialEq)]
+pub struct EditTargets {
+    pub table_id: Option<String>,
+    pub row_id: Option<String>,
+    pub column_id: Option<String>,
+    pub node_ids: Vec<String>,
+}
+
+/// Node ids an import lists at most (the payload keeps them all).
+const MAX_LISTED_NODES: usize = 1000;
+
+fn text_field(payload: &Value, key: &str) -> Option<String> {
+    payload.get(key).and_then(Value::as_str).filter(|text| !text.is_empty()).map(str::to_owned)
+}
+
+fn text_list(value: Option<&Value>) -> impl Iterator<Item = String> + '_ {
+    value.and_then(Value::as_array).into_iter().flatten().filter_map(|item| item.as_str().map(str::to_owned))
+}
+
+/// The targets of op `op` from its logged payload (see `MultiStore`'s `fan_out!` payloads).
+pub fn edit_targets(op: &str, payload: &Value) -> EditTargets {
+    let field = |key: &str| text_field(payload, key);
+    let mut targets = EditTargets {
+        table_id: match op {
+            "table.create" | "table.patch" | "table.delete" => field("id"),
+            _ => field("table_id"),
+        },
+        row_id: field("row_id").or_else(|| field("to_row_id")),
+        column_id: field("col_id").or_else(|| field("column_id")).or_else(|| field("field_id")),
+        node_ids: Vec::new(),
+    };
+    let mut nodes: Vec<String> = ["row_id", "item_id", "from_row_id", "to_row_id"].iter().filter_map(|key| field(key)).collect();
+    nodes.extend(text_list(payload.get("item_ids")));
+    if op == "remark.upsert" {
+        let remark_targets = payload.get("targets").and_then(Value::as_array).cloned().unwrap_or_default();
+        nodes.extend(remark_targets.iter().filter_map(|target| text_field(target, "row_id")));
+        // One target: the remark is about that cell (or node).
+        if let [only] = remark_targets.as_slice() {
+            targets.row_id = text_field(only, "row_id");
+            targets.column_id = text_field(only, "column_id");
+        }
+    }
+    if op.starts_with("rows.batch") {
+        let rows = payload.get("rows").and_then(Value::as_array).into_iter().flatten();
+        nodes.extend(rows.filter_map(|row| text_field(row, "id")).take(MAX_LISTED_NODES));
+    }
+    let mut seen = std::collections::HashSet::new();
+    nodes.retain(|id| seen.insert(id.clone()));
+    targets.node_ids = nodes;
+    targets
+}
+
+/// Insert a pending ops log entry (applied_at = NULL), with who made it (the signed-in user) and what it
+/// touched (`edit_targets`). Idempotent: ON CONFLICT DO NOTHING.
 pub async fn begin(pool: &sqlx::PgPool, id: &str, op: &str, payload: Value, tx_id: Option<&str>) {
+    let targets = edit_targets(op, &payload);
+    let who = crate::auth::current_actor().map(|actor| actor.user_id);
     let result = sqlx::query(
-        "INSERT INTO operations_log (id, op, payload, tx_id, applied_at)
-         VALUES ($1, $2, $3, $4, NULL)
+        "INSERT INTO operations_log (id, op, payload, tx_id, applied_at, who_created, table_id, row_id, column_id, node_ids, targets_filled)
+         VALUES ($1, $2, $3, $4, NULL, $5, $6, $7, $8, $9, true)
          ON CONFLICT (id) DO NOTHING",
     )
     .bind(id)
     .bind(op)
     .bind(payload)
     .bind(tx_id)
+    .bind(who)
+    .bind(targets.table_id)
+    .bind(targets.row_id)
+    .bind(targets.column_id)
+    .bind(targets.node_ids)
     .execute(pool)
     .await;
 
     if let Err(e) = result {
         tracing::warn!("ops_log begin failed for op={op} id={id}: {e}");
+    }
+}
+
+/// Entries per backfill batch.
+const BACKFILL_BATCH: i64 = 200;
+/// Tries per batch before the backfill stops (it resumes at the next start).
+const BACKFILL_TRIES: u32 = 3;
+
+/// Fills in what each entry logged before targets were recorded touched (`edit_targets`), so the history views
+/// list old edits too (their author stays unknown). In batches, in the background; each entry once.
+pub async fn backfill_edit_targets(pool: sqlx::PgPool) {
+    let started = std::time::Instant::now();
+    let mut filled = 0;
+    let mut failures = 0;
+    loop {
+        // An import's payload holds whole rows: only their ids are needed.
+        let batch: Vec<(String, String, Value)> = match sqlx::query_as(
+            "SELECT id, op,
+                    CASE WHEN op LIKE 'rows.batch%'
+                         THEN jsonb_build_object('table_id', payload->'table_id', 'rows',
+                                (SELECT COALESCE(jsonb_agg(jsonb_build_object('id', row_value->'id')), '[]'::jsonb)
+                                   FROM jsonb_array_elements(COALESCE(payload->'rows', '[]'::jsonb)) AS row_value))
+                         ELSE payload END
+               FROM operations_log WHERE NOT targets_filled ORDER BY seq LIMIT $1",
+        )
+        .bind(BACKFILL_BATCH)
+        .fetch_all(&pool)
+        .await
+        {
+            Ok(batch) => batch,
+            Err(e) => {
+                failures += 1;
+                tracing::warn!("ops_log backfill: reading entries failed (try {failures}/{BACKFILL_TRIES}) after {filled} filled: {e}");
+                if failures >= BACKFILL_TRIES {
+                    return;
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(5 * u64::from(failures))).await;
+                continue;
+            }
+        };
+        if batch.is_empty() {
+            break;
+        }
+        let targets: Vec<Value> = batch
+            .iter()
+            .map(|(id, op, payload)| {
+                let targets = edit_targets(op, payload);
+                serde_json::json!({
+                    "id": id, "table_id": targets.table_id, "row_id": targets.row_id,
+                    "column_id": targets.column_id, "node_ids": targets.node_ids,
+                })
+            })
+            .collect();
+        let updated = sqlx::query(
+            "UPDATE operations_log AS o
+                SET table_id = t.table_id, row_id = t.row_id, column_id = t.column_id,
+                    node_ids = ARRAY(SELECT jsonb_array_elements_text(t.node_ids)), targets_filled = true
+               FROM jsonb_to_recordset($1) AS t(id text, table_id text, row_id text, column_id text, node_ids jsonb)
+              WHERE o.id = t.id",
+        )
+        .bind(Value::Array(targets))
+        .execute(&pool)
+        .await;
+        match updated {
+            Ok(result) => filled += result.rows_affected(),
+            Err(e) => {
+                tracing::warn!("ops_log backfill: writing targets failed after {filled} filled: {e}");
+                return;
+            }
+        }
+    }
+    if filled > 0 {
+        tracing::info!("ops_log backfill: targets of {filled} older entries filled in {}ms", started.elapsed().as_millis());
     }
 }
 
@@ -491,5 +626,40 @@ mod stale_tests {
         assert!(is_stale(&check));
         assert!(is_stale(&fk));
         assert!(!is_stale(&transient), "a network error is retried");
+    }
+}
+
+#[cfg(test)]
+mod edit_target_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_cell_edit_targets_its_cell() {
+        let targets = edit_targets("row.patch", &json!({"table_id": "t1", "row_id": "n1", "col_id": "note", "value": "x"}));
+        assert_eq!(targets, EditTargets { table_id: Some("t1".into()), row_id: Some("n1".into()), column_id: Some("note".into()), node_ids: vec!["n1".into()] });
+    }
+
+    #[test]
+    fn a_move_targets_the_node_and_both_parents() {
+        let payload = json!({"table_id": "t1", "field_id": "parent_child", "item_id": "a", "from_row_id": "c", "to_row_id": "b", "hlc": "1"});
+        let targets = edit_targets("many_to_many.move", &payload);
+        assert_eq!(targets.row_id.as_deref(), Some("b"));
+        assert_eq!(targets.node_ids, vec!["a", "c", "b"]);
+    }
+
+    #[test]
+    fn a_remark_on_one_cell_targets_that_cell() {
+        let payload = json!({"id": "r1", "body": "hi", "targets": [{"row_id": "n1", "column_id": "status"}]});
+        let targets = edit_targets("remark.upsert", &payload);
+        assert_eq!((targets.row_id.as_deref(), targets.column_id.as_deref()), (Some("n1"), Some("status")));
+        assert_eq!(targets.node_ids, vec!["n1"]);
+    }
+
+    #[test]
+    fn a_table_edit_targets_the_table_and_an_import_its_rows() {
+        assert_eq!(edit_targets("table.patch", &json!({"id": "t1", "title": "T"})).table_id.as_deref(), Some("t1"));
+        let import = edit_targets("rows.batch_upsert", &json!({"table_id": "t1", "rows": [{"id": "a"}, {"id": "b"}, {"id": "a"}]}));
+        assert_eq!(import.node_ids, vec!["a", "b"]);
     }
 }

@@ -10,6 +10,7 @@ mod file;
 mod flag;
 mod hidden_column;
 mod hidden_row;
+mod history;
 mod ops_log;
 mod remark;
 mod row_class;
@@ -243,6 +244,8 @@ async fn main() -> anyhow::Result<()> {
             axum::routing::post(ai_fill_classes_stream::stream_handler),
         )
         .route("/sharing", get(sharing::node_sharing))
+        .route("/history", get(history::everywhere))
+        .route("/tables/:table_id/history", get(history::for_table))
         .route("/NUKE__USER_DATA", delete(nuke_user_data_handler))
         .route("/NUKE__DB", delete(nuke_db))
         .with_state(state.clone())

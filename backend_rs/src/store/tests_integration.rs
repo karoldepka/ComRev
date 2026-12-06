@@ -107,7 +107,7 @@ fn unique_test_schema() -> String {
 /// cleaning up all tables and records created during the test regardless of
 /// whether the test passed or panicked.
 pub(super) struct TestStore {
-    inner: Arc<dyn DataStore>,
+    pub(super) inner: Arc<dyn DataStore>,
     pg_url: String,
     schema: String,
 }
@@ -2847,4 +2847,103 @@ async fn write_cell_as_another_device() {
         .await
         .expect("writes");
     eprintln!("written: {written:?}");
+}
+
+/// Read-only: how each database holds the manual-order key of a few rows of view CELL_TABLE (default "mcon")
+/// whose key differs between them — the column, a stray `position` custom value, and the edit times.
+///
+///   cargo test inspect_row_positions -- --ignored --nocapture
+#[tokio::test]
+#[ignore]
+async fn inspect_row_positions() {
+    global_test_init().await;
+    let table_id = std::env::var("CELL_TABLE").unwrap_or_else(|_| "mcon".into());
+    let mut pools = Vec::new();
+    for url in all_db_urls().into_iter().filter(|url| url.starts_with("postgres")) {
+        let host = url.rsplit('@').next().unwrap_or_default().split(['/', '?']).next().unwrap_or_default().to_string();
+        pools.push((host, sqlx::postgres::PgPoolOptions::new().max_connections(1).connect(&url).await.expect("connects")));
+    }
+    let Some((_, first)) = pools.first() else { return };
+    let keys = |pool: &sqlx::PgPool| {
+        let (pool, table_id) = (pool.clone(), table_id.clone());
+        async move {
+            let keys: Vec<(String, Option<String>)> = sqlx::query_as(
+                "SELECT n.id, n.position FROM public.nodes n JOIN public.many_to_many_assignments a
+                    ON a.table_id = 'nodes' AND a.row_id = n.id AND a.field_id = 'classes' AND a.item_id = $1
+                  WHERE n.when_deleted IS NULL",
+            )
+            .bind(&table_id)
+            .fetch_all(&pool)
+            .await
+            .expect("keys");
+            keys.into_iter().collect::<std::collections::HashMap<_, _>>()
+        }
+    };
+    let first_keys = keys(first).await;
+    let Some((_, second)) = pools.get(1) else { return };
+    let second_keys = keys(second).await;
+    let differing: Vec<String> = first_keys.iter().filter(|(id, key)| second_keys.get(*id) != Some(key)).map(|(id, _)| id.clone()).collect();
+    let (first_null, second_null) = (first_keys.values().filter(|key| key.is_none()).count(), second_keys.values().filter(|key| key.is_none()).count());
+    eprintln!(
+        "{table_id}: {} rows in the first database ({first_null} without a key), {} in the second ({second_null} without); {} differ",
+        first_keys.len(), second_keys.len(), differing.len()
+    );
+    let ids: Vec<String> = differing.into_iter().take(3).collect();
+    for (host, pool) in &pools {
+        let rows: Vec<(String, Option<String>, Option<serde_json::Value>, bool, chrono::DateTime<chrono::Utc>)> = sqlx::query_as(
+            "SELECT id, position, custom_vals -> 'position', custom_vals ? 'position', when_last_modified
+               FROM public.nodes WHERE id = ANY($1) ORDER BY id",
+        )
+        .bind(&ids)
+        .fetch_all(pool)
+        .await
+        .expect("rows");
+        for row in rows {
+            eprintln!("{host}: {row:?}");
+        }
+    }
+}
+
+/// Read-only: the search_path of many server connections behind every configured URL as the app uses it
+/// (poolers can hand a session's `SET search_path` on to the next client).
+///
+///   cargo test survey_search_paths -- --ignored --nocapture
+#[tokio::test]
+#[ignore]
+async fn survey_search_paths() {
+    global_test_init().await;
+    for url in configured_db_urls().into_iter().filter(|url| url.starts_with("postgres")) {
+        let host = url.rsplit('@').next().unwrap_or_default().split(['/', '?']).next().unwrap_or_default().to_string();
+        let pool = sqlx::postgres::PgPoolOptions::new().max_connections(30).connect(&url).await.expect("connects");
+        let paths = futures::future::join_all((0..30).map(|_| {
+            let pool = pool.clone();
+            async move {
+                let mut transaction = pool.begin().await.ok()?;
+                let path: String = sqlx::query_scalar("SHOW search_path").fetch_one(&mut *transaction).await.ok()?;
+                let _ = sqlx::query("SELECT pg_sleep(1)").execute(&mut *transaction).await;
+                transaction.rollback().await.ok()?;
+                Some(path)
+            }
+        }))
+        .await;
+        let mut counts = std::collections::BTreeMap::<String, usize>::new();
+        for path in paths.into_iter().map(|path| path.unwrap_or_else(|| "(failed)".into())) {
+            *counts.entry(path).or_default() += 1;
+        }
+        eprintln!("{host}: {counts:?}");
+        let schemas: Vec<String> = sqlx::query_scalar("SELECT nspname::text FROM pg_namespace WHERE left(nspname, 6) = '_test_' ORDER BY 1")
+            .fetch_all(&pool)
+            .await
+            .expect("schemas");
+        eprintln!("{host}: {} _test_ schemas: {schemas:?}", schemas.len());
+        let stray: Vec<(String, i64)> = sqlx::query_as(
+            "SELECT key, COUNT(*) FROM public.nodes, jsonb_object_keys(custom_vals) AS key
+              WHERE key IN ('position', 'when_deleted', 'cell_hlc', 'id', 'classes', 'parent_child', 'full_name', 'when_created', 'when_last_modified')
+              GROUP BY key ORDER BY key",
+        )
+        .fetch_all(&pool)
+        .await
+        .expect("stray keys");
+        eprintln!("{host}: built-in fields stored as custom values: {stray:?}");
+    }
 }

@@ -145,6 +145,57 @@ pub enum CellWrite {
     Merged { value: serde_json::Value },
 }
 
+/// How a store holds a row, for comparing stores (`row_sync_states`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct RowSyncState {
+    /// When the row was deleted; None: live.
+    pub when_deleted: Option<chrono::DateTime<chrono::Utc>>,
+    /// When each cell was last edited (hybrid logical clock), by column id; cells never edited have none.
+    pub cell_clocks: std::collections::HashMap<String, String>,
+}
+
+/// Which edits a history lists (newest first). With `row_id`: that node's edits (with `column_id`: that
+/// cell's), whatever table they were made in; else the edits made in `table_ids` (None: in every table).
+#[derive(Debug, Clone, Default)]
+pub struct HistoryQuery {
+    pub table_ids: Option<Vec<String>>,
+    pub row_id: Option<String>,
+    pub column_id: Option<String>,
+    /// Only this user's edits.
+    pub who: Option<String>,
+    /// Only edits made before this time (the next, older page).
+    pub before: Option<chrono::DateTime<chrono::Utc>>,
+    pub limit: i64,
+}
+
+/// One edit as logged: what was done (`op`, `payload`), by whom, when, and what it touched.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, sqlx::FromRow)]
+pub struct HistoryEntry {
+    pub id: String,
+    pub op: String,
+    pub when: chrono::DateTime<chrono::Utc>,
+    pub who: Option<String>,
+    pub table_id: Option<String>,
+    pub row_id: Option<String>,
+    pub column_id: Option<String>,
+    pub node_ids: Vec<String>,
+    pub payload: serde_json::Value,
+}
+
+/// A node as a history names it: its current name and classes (for its link and class icons).
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
+pub struct NodeSummary {
+    pub full_name: String,
+    pub classes: Vec<String>,
+}
+
+/// A page of history with the nodes its entries touch, as they are now.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct HistoryPage {
+    pub entries: Vec<HistoryEntry>,
+    pub nodes: std::collections::HashMap<String, NodeSummary>,
+}
+
 /// One item moved from one relation list to another (a node to another parent). See `move_relation_item`.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct RelationMove {
@@ -469,6 +520,12 @@ pub trait DataStore: Send + Sync {
     /// Tables in which `principals` can see the whole table or at least one node.
     async fn readable_table_ids(&self, principals: &[String]) -> Result<Vec<String>>;
 
+    /// Applied edits matching `query`, newest first (the edit history views).
+    async fn edit_history(&self, query: &HistoryQuery) -> Result<HistoryPage> {
+        let _ = query;
+        anyhow::bail!("this store keeps no edit history")
+    }
+
     // ── Ops log ──────────────────────────────────────────────────────────────
     // Both methods are fire-and-forget; errors are logged internally.
     // `id` is a nanoid shared across all stores for a single logical operation.
@@ -510,9 +567,21 @@ pub trait DataStore: Send + Sync {
     /// `when_last_modified` is strictly newer than the stored one, and preserves the incoming
     /// timestamp rather than bumping it to NOW().
     async fn reconcile_rows_batch(&self, table_id: &str, rows: &[serde_json::Value]) -> Result<usize>;
+
+    /// For comparing stores: of `row_ids`, the rows this store has (deleted ones too), each with whether it is
+    /// deleted and its cells' edit clocks. Default: none known (stores then repair rows whole, by edit time).
+    async fn row_sync_states(
+        &self,
+        table_id: &str,
+        row_ids: &[String],
+    ) -> Result<std::collections::HashMap<String, RowSyncState>> {
+        let _ = (table_id, row_ids);
+        Ok(std::collections::HashMap::new())
+    }
 }
 
 pub mod multi_db;
+mod row_repair;
 
 /// Open a Postgres store scoped to an isolated schema.
 ///

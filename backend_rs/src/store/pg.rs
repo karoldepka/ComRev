@@ -12,6 +12,7 @@ use super::DataStore;
 use crate::store::{CellWrite, MoveOutcome, RelationMove};
 
 /// Concurrent edits: later edit of a cell wins, atomic moves of nodes (see merge.rs).
+mod history;
 mod merge;
 pub use merge::server_hlc;
 use crate::{
@@ -105,6 +106,15 @@ const TABLES_REGISTRY_ID: &str = "tables";
 
 /// Built-in row column holding the manual order key (fractional index; NULL = not yet ordered).
 const ROW_POSITION_COL: &str = "position";
+
+/// Fields a row has as columns (or computes), never as custom values: a write leaves them out of `custom_vals`,
+/// and a read lets no custom value stand in for them (copies stored by older imports and repairs masked the
+/// real value, e.g. a stale `position` hid a row's place in the manual order).
+const BUILT_IN_FIELDS_SQL: &str = concat!(
+    "ARRAY['id', 'table_id', 'full_name', 'classes', 'parent_child', 'position', ",
+    "'who_created', 'when_created', 'who_last_modified', 'when_last_modified', 'modify_count', ",
+    "'user_ids_can_read', 'when_deleted', 'cell_hlc']::text[]"
+);
 
 /// Row fields stored as many-to-many relations; a cell write replaces the whole id list.
 const RELATION_FIELDS: [&str; 2] = ["classes", "parent_child"];
@@ -598,6 +608,13 @@ impl PgStore {
             anyhow::anyhow!("ensure_many_to_many_field index({table_id}.{field_id}): {e}")
         })?;
         self.ensured_m2m_fields.write().unwrap().insert(cache_key);
+        Ok(())
+    }
+
+    /// After the schema: the node store, then (in the background) the targets of older ops-log entries.
+    async fn finish_schema(&self) -> Result<()> {
+        self.ensure_node_store().await?;
+        tokio::spawn(crate::ops_log::backfill_edit_targets(self.pool.clone()));
         Ok(())
     }
 
@@ -1119,7 +1136,7 @@ impl DataStore for PgStore {
                 applied = applied.len(),
                 "PgStore: schema is current, skipping DDL"
             );
-            return self.ensure_node_store().await;
+            return self.finish_schema().await;
         }
 
         tracing::info!(
@@ -1165,7 +1182,7 @@ impl DataStore for PgStore {
             ms = t0.elapsed().as_millis(),
             "PgStore: schema applied"
         );
-        self.ensure_node_store().await
+        self.finish_schema().await
     }
 
     async fn nuke_user_data(&self) -> Result<()> {
@@ -2431,7 +2448,7 @@ impl DataStore for PgStore {
                'user_ids_can_read', user_ids_can_read, \
                'classes', COALESCE(classes, '[]'::jsonb), \
                'position', position, \
-               'parent_child', COALESCE(parent_child, '[]'::jsonb)) || (custom_vals - 'classes' - 'parent_child' - 'full_name')"
+               'parent_child', COALESCE(parent_child, '[]'::jsonb)) || (custom_vals - {BUILT_IN_FIELDS_SQL})"
         );
         let inserted: Option<serde_json::Value> = sqlx::query_scalar(&format!(
             "INSERT INTO {tname} (id, full_name, who_created, when_created, when_last_modified)
@@ -2547,12 +2564,46 @@ impl DataStore for PgStore {
         self.ensure_user_table(table_id).await?;
         let tname = user_table_ident(table_id);
         sqlx::query(&format!(
-            "UPDATE {tname} SET when_deleted = NULL WHERE id = $1 AND when_deleted IS NOT NULL"
+            "UPDATE {tname} SET when_deleted = NULL, when_last_modified = NOW() WHERE id = $1 AND when_deleted IS NOT NULL"
         ))
         .bind(row_id)
         .execute(&self.pool)
         .await?;
         Ok(())
+    }
+
+    async fn edit_history(&self, query: &crate::store::HistoryQuery) -> Result<crate::store::HistoryPage> {
+        self.read_edit_history(query).await
+    }
+
+    async fn row_sync_states(
+        &self,
+        table_id: &str,
+        row_ids: &[String],
+    ) -> Result<std::collections::HashMap<String, crate::store::RowSyncState>> {
+        if row_ids.is_empty() || table_id == TABLES_REGISTRY_ID {
+            return Ok(std::collections::HashMap::new());
+        }
+        self.ensure_user_table(table_id).await?;
+        let tname = user_table_ident(table_id);
+        let rows: Vec<(String, Option<chrono::DateTime<chrono::Utc>>, serde_json::Value)> = sqlx::query_as(&format!(
+            "SELECT id, when_deleted, cell_hlc FROM {tname} WHERE id = ANY($1)"
+        ))
+        .bind(row_ids)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|(id, when_deleted, clocks)| {
+                let cell_clocks = clocks
+                    .as_object()
+                    .map(|clocks| {
+                        clocks.iter().filter_map(|(column, clock)| Some((column.clone(), clock.as_str()?.to_owned()))).collect()
+                    })
+                    .unwrap_or_default();
+                (id, crate::store::RowSyncState { when_deleted, cell_clocks })
+            })
+            .collect())
     }
 
     async fn list_data_rows(&self, table_id: &str, params: &RowQuery) -> Result<PagedResponse> {
@@ -2664,7 +2715,7 @@ impl DataStore for PgStore {
                        'position', position,\
                        'parent_child', COALESCE(parent_child, '[]'::jsonb),\
                        'when_deleted', when_deleted\
-                     ) || (custom_vals - 'classes' - 'parent_child' - 'full_name')) AS row FROM {tname} WHERE ",
+                     ) || (custom_vals - {BUILT_IN_FIELDS_SQL})) AS row FROM {tname} WHERE ",
                 ));
                 qb.push(visibility);
                 push_view_filter(&mut qb, table_id);
@@ -2753,7 +2804,7 @@ impl DataStore for PgStore {
                SELECT DISTINCT ON (row_id)
                  COALESCE(r->>'id', r->>'github_id') AS row_id,
                  COALESCE(NULLIF(r->>'full_name', ''), NULLIF(r->>'title', ''), NULLIF(r->>'name', ''), COALESCE(r->>'id', r->>'github_id')) AS full_name,
-                 r - 'classes' - 'full_name' AS custom_vals
+                 r - {BUILT_IN_FIELDS_SQL} AS custom_vals
                FROM jsonb_array_elements($1::jsonb) AS r
                WHERE COALESCE(r->>'id', r->>'github_id') IS NOT NULL
                ORDER BY row_id
@@ -2817,8 +2868,8 @@ impl DataStore for PgStore {
             "WITH incoming AS (
                SELECT DISTINCT ON (row_id)
                  COALESCE(r->>'id', r->>'github_id')        AS row_id,
-                 COALESCE(NULLIF(r->>'full_name', ''), NULLIF(r->>'title', ''), NULLIF(r->>'name', ''),
-                          COALESCE(r->>'id', r->>'github_id')) AS full_name,
+                 -- None when the row does not carry a name (a partial repair row): the stored name stays.
+                 COALESCE(NULLIF(r->>'full_name', ''), NULLIF(r->>'title', ''), NULLIF(r->>'name', '')) AS full_name,
                  (r->>'when_created')::timestamptz           AS when_created,
                  r->>'who_created'                           AS who_created,
                  (r->>'when_last_modified')::timestamptz     AS when_last_modified,
@@ -2828,8 +2879,7 @@ impl DataStore for PgStore {
                  NULLIF(r->>'{ROW_POSITION_COL}', '')        AS position,
                  r ? '{ROW_POSITION_COL}'                    AS has_position,
                  -- Physical columns and relation fields are not custom values.
-                 r - ARRAY['id', 'full_name', 'classes', 'parent_child', '{ROW_POSITION_COL}', 'who_created', 'when_created',
-                           'who_last_modified', 'when_last_modified', 'modify_count', 'user_ids_can_read'] AS custom_vals
+                 r - {BUILT_IN_FIELDS_SQL} AS custom_vals
                FROM jsonb_array_elements($1::jsonb) AS r
                WHERE COALESCE(r->>'id', r->>'github_id') IS NOT NULL
                ORDER BY row_id
@@ -2854,7 +2904,7 @@ impl DataStore for PgStore {
              inserted AS (
                INSERT INTO {tname} (id, full_name, custom_vals, classes, parent_child, {ROW_POSITION_COL},
                                     when_created, who_created, when_last_modified, who_last_modified)
-               SELECT row_id, full_name, custom_vals, COALESCE(classes, '[]'::jsonb), COALESCE(parent_child, '[]'::jsonb),
+               SELECT row_id, COALESCE(full_name, row_id), custom_vals, COALESCE(classes, '[]'::jsonb), COALESCE(parent_child, '[]'::jsonb),
                       position, COALESCE(when_created, NOW()), who_created, when_last_modified, who_last_modified
                FROM incoming AS i
                WHERE NOT EXISTS (SELECT 1 FROM {tname} AS t WHERE t.id = i.row_id)

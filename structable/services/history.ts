@@ -1,0 +1,172 @@
+import { backendFetch, REST_BASE } from './apiBase';
+import { readThrough } from './offlineReads';
+import { principalLabel } from './sharing';
+import { plainText } from '../utils/richText';
+
+/**
+ * What a history covers: a whole table, one node (with everything done to it), one cell of a node, or (no
+ * table) every table the reader can see. `who`: only that person's edits.
+ */
+export type HistoryScope = { tableId?: string; rowId?: string; columnId?: string; who?: string };
+
+/** One stored edit, as the server logged it (operations_log): who did what, when, to which items. */
+export type HistoryEntry = {
+  id: string;
+  op: string;
+  when: string;
+  /** User id; null for edits made signed out or by the server itself. */
+  who: string | null;
+  who_email: string | null;
+  table_id: string | null;
+  row_id: string | null;
+  column_id: string | null;
+  /** Every node the edit touched (the edited node, a moved node, its old and new parent…). */
+  node_ids: string[];
+  payload: Record<string, unknown>;
+};
+
+/** A node as the history names it, as it is now. */
+export type HistoryNode = { full_name: string; classes: string[] };
+
+export type HistoryPage = {
+  /** Newest first. */
+  entries: HistoryEntry[];
+  /** The nodes the entries touch, by id. */
+  nodes: Record<string, HistoryNode>;
+  /** Pass as `before` for the next (older) page; null: no older edits. */
+  next_before: string | null;
+};
+
+/** REST path of a history page (also the key of its offline copy). */
+export function historyPath(scope: HistoryScope, before?: string): string {
+  const params = new URLSearchParams();
+  if (scope.tableId && scope.rowId) params.set('row_id', scope.rowId);
+  if (scope.tableId && scope.rowId && scope.columnId) params.set('column_id', scope.columnId);
+  if (scope.who) params.set('who', scope.who);
+  if (before) params.set('before', before);
+  return scope.tableId ? `/tables/${encodeURIComponent(scope.tableId)}/history?${params}` : `/history?${params}`;
+}
+
+/** A page of edits, newest first (offline: the copy last read). */
+export async function fetchHistory(scope: HistoryScope, before?: string): Promise<HistoryPage> {
+  const path = historyPath(scope, before);
+  return readThrough(path, async () => {
+    const response = await backendFetch(`${REST_BASE}${path}`);
+    if (!response.ok) throw new Error(`Could not read the history (${response.status}): ${await response.text()}`);
+    return response.json() as Promise<HistoryPage>;
+  });
+}
+
+const VALUE_CHARS = 80;
+
+/** Marks a node mention in a description (`describeEdit`): rendered as a link to it (`descriptionParts`). */
+const NODE_MARK = '\u0000';
+const nodeMention = (id: string) => `${NODE_MARK}${id}${NODE_MARK}`;
+
+/** A description as text and node mentions, in order. */
+export type DescriptionPart = { text: string } | { nodeId: string };
+
+export function descriptionParts(description: string): DescriptionPart[] {
+  return description.split(NODE_MARK)
+    .map((piece, index) => (index % 2 === 1 ? { nodeId: piece } : { text: piece }))
+    .filter((part) => !('text' in part) || part.text !== '');
+}
+
+/** A cell value in words, short (lists of nodes as mentions of them). */
+export function valueText(value: unknown, nodes: Record<string, HistoryNode>): string {
+  if (value === null || value === undefined || value === '') return 'empty';
+  if (typeof value === 'boolean') return value ? 'yes' : 'no';
+  if (Array.isArray(value)) {
+    if (value.length === 0) return 'empty';
+    return value.map((item) => (nodes[String(item)] ? nodeMention(String(item)) : valueText(item, nodes))).join(', ');
+  }
+  const text = typeof value === 'string' ? plainText(value).trim() : JSON.stringify(value);
+  const short = text.length > VALUE_CHARS ? `${text.slice(0, VALUE_CHARS - 1)}…` : text;
+  return `“${short}”`;
+}
+
+type Words = { node: (id: unknown) => string; column: (id: unknown) => string; value: (value: unknown) => string };
+
+/** Fields every node has, in words (other columns are named by the table). */
+const FIELD_WORDS: Record<string, string> = { full_name: 'the name', parent_child: 'the children', classes: 'the classes' };
+
+const RELATION_WORDS: Record<string, { add: string; remove: string }> = {
+  parent_child: { add: 'under', remove: 'from under' },
+  classes: { add: 'to the classes of', remove: 'from the classes of' },
+};
+
+function describeRelation(op: string, p: Record<string, unknown>, words: Words): string {
+  const field = String(p.field_id ?? '');
+  const relation = RELATION_WORDS[field] ?? { add: `to ${words.column(field)} of`, remove: `from ${words.column(field)} of` };
+  const items = Array.isArray(p.item_ids) ? p.item_ids.map(words.node).join(', ') : words.node(p.item_id);
+  switch (op) {
+    case 'many_to_many.move':
+      return p.from_row_id ? `Moved ${words.node(p.item_id)} from under ${words.node(p.from_row_id)} to under ${words.node(p.to_row_id)}`
+        : `Moved ${words.node(p.item_id)} under ${words.node(p.to_row_id)}`;
+    case 'many_to_many.remove':
+    case 'many_to_many.remove_item':
+      return `Removed ${items} ${relation.remove} ${words.node(p.row_id)}`;
+    case 'many_to_many.set':
+      return `Set ${words.column(field)} of ${words.node(p.row_id)} to ${items || 'nothing'}`;
+    default:
+      return `Put ${items} ${relation.add} ${words.node(p.row_id)}`;
+  }
+}
+
+/**
+ * One edit in plain words; nodes are mentions (see `descriptionParts`), shown as links with their names.
+ * `columnTitle` names a column by id.
+ */
+export function describeEdit(entry: HistoryEntry, nodes: Record<string, HistoryNode>, columnTitle: (columnId: string) => string): string {
+  const p = entry.payload ?? {};
+  const words: Words = {
+    node: (id) => (id ? nodeMention(String(id)) : 'the top level'),
+    column: (id) => FIELD_WORDS[String(id)] ?? columnTitle(String(id)),
+    value: (value) => valueText(value, nodes),
+  };
+  switch (entry.op) {
+    case 'row.patch':
+      return p.col_id === 'full_name' ? `Renamed ${words.node(p.row_id)} to ${words.value(p.value)}`
+        : `Set ${words.column(p.col_id)} of ${words.node(p.row_id)} to ${words.value(p.value)}`;
+    case 'matrix_cell.set':
+      return `Set ${words.column(p.col_id)} of ${words.node(p.row_id)} to ${words.value(p.value)}`;
+    case 'row.create':
+      return `Created ${p.title ? words.value(p.title) : 'a node'}`;
+    case 'row.delete':
+      return `Deleted ${words.node(p.row_id)}`;
+    case 'row.restore':
+      return `Restored ${words.node(p.row_id)}`;
+    case 'row.place':
+      return `Reordered ${words.node(p.row_id)}`;
+    case 'node_grant.set':
+      return p.level ? `Shared ${words.node(p.row_id)} with ${principalLabel(String(p.principal ?? ''))} (${p.level})`
+        : `Stopped sharing ${words.node(p.row_id)} with ${principalLabel(String(p.principal ?? ''))}`;
+    case 'remark.upsert':
+      return `Wrote a ${p.kind === 'comment' ? 'comment' : 'note'}: ${words.value(p.body)}`;
+    case 'remark.delete':
+      return 'Deleted a note or comment';
+    case 'rows.batch_upsert':
+      return `Imported ${typeof p.row_count === 'number' ? p.row_count : 'some'} nodes`;
+    case 'table.create':
+      return `Created the table ${words.value(p.title)}`;
+    case 'table.patch':
+      return `Changed the table's details`;
+    case 'custom_column.upsert':
+      return `Changed the column ${words.value(p.title ?? columnTitle(String(p.id ?? '')))}`;
+    case 'custom_column.set_title':
+      return `Renamed a column to ${words.value(p.title)}`;
+    case 'custom_column.delete':
+      return 'Deleted a column';
+    case 'custom_column.freeze':
+      return `${p.is_frozen ? 'Froze' : 'Unfroze'} the column ${words.column(p.column_id)}`;
+    default:
+      if (entry.op.startsWith('many_to_many.')) return describeRelation(entry.op, p, words);
+      return entry.op.replace(/[._]/g, ' ');
+  }
+}
+
+/** Who made an edit, in words. Edits logged before authors were recorded (or by the server) have none. */
+export function editorLabel(entry: HistoryEntry): string {
+  if (entry.who_email) return entry.who_email;
+  return entry.who ? 'A person (no email known)' : 'Author not recorded';
+}

@@ -234,6 +234,15 @@ pub const POSTGRES_SCHEMA: &[&str] = &[
     "ALTER TABLE operations_log ADD COLUMN IF NOT EXISTS seq BIGINT GENERATED ALWAYS AS IDENTITY;",
     "CREATE INDEX IF NOT EXISTS idx_ops_log_created ON operations_log (when_created DESC);",
     "CREATE INDEX IF NOT EXISTS idx_ops_log_op ON operations_log (op);",
+    // Edit history: what each edit touched (from its payload, see ops_log::edit_targets), for the history views.
+    "ALTER TABLE operations_log ADD COLUMN IF NOT EXISTS table_id TEXT, ADD COLUMN IF NOT EXISTS row_id TEXT, ADD COLUMN IF NOT EXISTS column_id TEXT, ADD COLUMN IF NOT EXISTS node_ids TEXT[] NOT NULL DEFAULT '{}';",
+    "CREATE INDEX IF NOT EXISTS idx_ops_log_table_history ON operations_log (table_id, when_created DESC);",
+    "CREATE INDEX IF NOT EXISTS idx_ops_log_cell_history ON operations_log (row_id, column_id, when_created DESC);",
+    "CREATE INDEX IF NOT EXISTS idx_ops_log_node_history ON operations_log USING GIN (node_ids);",
+    "CREATE INDEX IF NOT EXISTS idx_ops_log_user_history ON operations_log (who_created, when_created DESC);",
+    // Entries logged before the targets were recorded get them filled in at start (ops_log::backfill_edit_targets).
+    "ALTER TABLE operations_log ADD COLUMN IF NOT EXISTS targets_filled BOOLEAN NOT NULL DEFAULT false;",
+    "CREATE INDEX IF NOT EXISTS idx_ops_log_targets_unfilled ON operations_log (seq) WHERE NOT targets_filled;",
     r#"
     CREATE TABLE IF NOT EXISTS tables (
       id TEXT PRIMARY KEY,

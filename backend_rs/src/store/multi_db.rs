@@ -24,40 +24,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+use super::row_repair::{self, Side};
 use super::DataStore;
 use crate::types::{PagedResponse, RowQuery};
-
-/// Fields that are metadata/bookkeeping and should be skipped in cell comparisons.
-const CELL_META_FIELDS: &[&str] = &[
-    "id", "table_id", "when_created", "when_last_modified",
-    "who_created", "who_last_modified", "modify_count", "user_ids_can_read",
-];
-
-/// Return the names of fields whose values differ between two row JSON objects,
-/// ignoring metadata fields.
-fn differing_cells(a: &serde_json::Value, b: &serde_json::Value) -> Vec<String> {
-    let mut diffs = Vec::new();
-    if let (Some(a_obj), Some(b_obj)) = (a.as_object(), b.as_object()) {
-        let all_keys: HashSet<&String> = a_obj.keys().chain(b_obj.keys()).collect();
-        for key in all_keys {
-            if CELL_META_FIELDS.contains(&key.as_str()) {
-                continue;
-            }
-            if a_obj.get(key) != b_obj.get(key) {
-                diffs.push(key.clone());
-            }
-        }
-    }
-    diffs
-}
-
-/// Parse `when_last_modified` from a row JSON value.
-fn row_when_modified(row: &serde_json::Value) -> Option<chrono::DateTime<chrono::Utc>> {
-    row["when_last_modified"]
-        .as_str()?
-        .parse::<chrono::DateTime<chrono::Utc>>()
-        .ok()
-}
 
 pub struct MultiStore {
     stores: Vec<Arc<dyn DataStore>>,
@@ -402,6 +371,67 @@ async fn repair_missing(
     }
 }
 
+/// One store's answer to a paged read: the store's index, its name and the page's rows by id.
+struct PageRows<'a> {
+    index: usize,
+    name: &'a str,
+    rows: &'a HashMap<String, serde_json::Value>,
+}
+
+/// Compares two stores' answers to one paged read and repairs both: rows one lacks are copied into it (or,
+/// held deleted there, deleted in the other), rows both have are brought to the same cells (`row_repair`).
+async fn repair_page(
+    method: &str,
+    event_tx: &Option<crate::sync_service::EventTx>,
+    repair: &PagedRepair,
+    first: &PageRows<'_>,
+    other: &PageRows<'_>,
+) {
+    repair_absent_rows(method, event_tx, repair, first, other).await;
+    repair_absent_rows(method, event_tx, repair, other, first).await;
+    let Some((stores, _, table_id)) = repair else { return };
+    let (Some(first_store), Some(other_store)) = (stores.get(first.index), stores.get(other.index)) else { return };
+    let first = Side { store: first_store, name: first.name, rows: first.rows };
+    let other = Side { store: other_store, name: other.name, rows: other.rows };
+    row_repair::repair_common_rows(method, table_id, &first, &other).await;
+}
+
+/// Rows `from`'s page has and `into`'s store really lacks (not only paged elsewhere there): copied into it,
+/// or, where `into`'s store holds them deleted, deleted in `from`'s store too.
+async fn repair_absent_rows(
+    method: &str,
+    event_tx: &Option<crate::sync_service::EventTx>,
+    repair: &PagedRepair,
+    from: &PageRows<'_>,
+    into: &PageRows<'_>,
+) {
+    let absent: Vec<&String> = from.rows.keys().filter(|id| !into.rows.contains_key(*id)).collect();
+    if absent.is_empty() {
+        return;
+    }
+    let absent = confirm_missing(repair, into.index, absent).await;
+    if absent.is_empty() {
+        return;
+    }
+    let Some((stores, _, table_id)) = repair else {
+        report_missing(event_tx, method, "id", from.name, into.name, &absent);
+        return;
+    };
+    let (Some(source), Some(sink)) = (stores.get(from.index), stores.get(into.index)) else { return };
+    let live = Side { store: source, name: from.name, rows: from.rows };
+    let lacking = Side { store: sink, name: into.name, rows: into.rows };
+    let missing = row_repair::settle_deletes(method, table_id, &live, &lacking, absent).await;
+    if missing.is_empty() {
+        return;
+    }
+    report_missing(event_tx, method, "id", from.name, into.name, &missing);
+    let rows: Vec<serde_json::Value> = missing.iter().filter_map(|id| from.rows.get(id).cloned()).collect();
+    tracing::info!("REPAIR [{method}]: copying {} row(s) store[{}] → store[{}]", rows.len(), from.name, into.name);
+    if let Err(e) = sink.reconcile_rows_batch(table_id, &rows).await {
+        tracing::error!("REPAIR [{method}]: copy into store[{}] failed: {e}", into.name);
+    }
+}
+
 impl MultiStore {
     /// Fan a list read: return on first-success, broadcast store errors immediately,
     /// check divergence against remaining stores in a background task.
@@ -570,13 +600,8 @@ impl MultiStore {
 
         let event_tx = self.event_tx.clone();
         let first_total = first_data.total;
-        // Build id→row map so we can upsert missing rows into the other store.
-        let first_rows: std::collections::HashMap<String, serde_json::Value> = first_data
-            .data
-            .iter()
-            .map(|r| (paged_item_id(r), r.clone()))
-            .collect();
-        let first_ids: HashSet<String> = first_rows.keys().cloned().collect();
+        let first_rows: HashMap<String, serde_json::Value> =
+            first_data.data.iter().map(|r| (paged_item_id(r), r.clone())).collect();
 
         tokio::spawn(async move {
             while let Some((other_idx, name, result)) = unordered.next().await {
@@ -592,110 +617,9 @@ impl MultiStore {
                         }
                         let other_rows: HashMap<String, serde_json::Value> =
                             page.data.iter().map(|r| (paged_item_id(r), r.clone())).collect();
-                        let other_ids: HashSet<String> = other_rows.keys().cloned().collect();
-
-                        let in_both: Vec<&String> = first_ids.intersection(&other_ids).collect();
-                        let only_in_first =
-                            confirm_missing(&repair, other_idx, first_ids.difference(&other_ids).collect()).await;
-                        let only_in_other =
-                            confirm_missing(&repair, first_idx, other_ids.difference(&first_ids).collect()).await;
-
-                        // ── Rows only in first store → transplant to other store ──────────
-                        if !only_in_first.is_empty() {
-                            report_missing(&event_tx, method, "id", &first_name, &name, &only_in_first);
-
-                            if let Some((ref stores, ref store_names, ref table_id)) = repair {
-                                if let Some(sink) = stores.get(other_idx) {
-                                    let rows: Vec<serde_json::Value> = only_in_first
-                                        .iter()
-                                        .filter_map(|id| first_rows.get(id).cloned())
-                                        .collect();
-                                    let sink_name = store_names.get(other_idx).map(String::as_str).unwrap_or("?");
-                                    tracing::info!("REPAIR [{method}]: transplanting {} row(s) store[{first_name}] → store[{sink_name}]", rows.len());
-                                    if let Err(e) = sink.reconcile_rows_batch(table_id, &rows).await {
-                                        tracing::error!("REPAIR [{method}]: reconcile into store[{sink_name}] failed: {e}");
-                                    }
-                                }
-                            }
-                        }
-
-                        // ── Rows only in other store → transplant to first store ──────────
-                        if !only_in_other.is_empty() {
-                            report_missing(&event_tx, method, "id", &name, &first_name, &only_in_other);
-
-                            if let Some((ref stores, ref store_names, ref table_id)) = repair {
-                                if let Some(sink) = stores.get(first_idx) {
-                                    let rows: Vec<serde_json::Value> = only_in_other
-                                        .iter()
-                                        .filter_map(|id| other_rows.get(id).cloned())
-                                        .collect();
-                                    let other_name = store_names.get(other_idx).map(String::as_str).unwrap_or("?");
-                                    let sink_name = store_names.get(first_idx).map(String::as_str).unwrap_or("?");
-                                    tracing::info!("REPAIR [{method}]: transplanting {} row(s) store[{other_name}] → store[{sink_name}]", rows.len());
-                                    if let Err(e) = sink.reconcile_rows_batch(table_id, &rows).await {
-                                        tracing::error!("REPAIR [{method}]: reconcile into store[{sink_name}] failed: {e}");
-                                    }
-                                }
-                            }
-                        }
-
-                        // ── Rows in both stores → cell-by-cell comparison ─────────────────
-                        // For each common row, compare every cell. Use the version from the
-                        // store whose row has the later `when_last_modified` timestamp.
-                        if let Some((ref stores, ref store_names, ref table_id)) = repair {
-                            let mut to_first: Vec<serde_json::Value> = Vec::new();
-                            let mut to_other: Vec<serde_json::Value> = Vec::new();
-
-                            for id in &in_both {
-                                let Some(row_a) = first_rows.get(*id) else { continue };
-                                let Some(row_b) = other_rows.get(*id) else { continue };
-
-                                let diffs = differing_cells(row_a, row_b);
-                                if diffs.is_empty() {
-                                    continue;
-                                }
-
-                                let ts_a = row_when_modified(row_a);
-                                let ts_b = row_when_modified(row_b);
-
-                                // Determine winner by timestamp; skip if we can't compare.
-                                let (winner, winner_name, loser_vec) = match (ts_a, ts_b) {
-                                    (Some(a), Some(b)) if a > b => (row_a, first_name.as_str(), &mut to_other),
-                                    (Some(a), Some(b)) if b > a => (row_b, name.as_str(),       &mut to_first),
-                                    _ => {
-                                        tracing::warn!(
-                                            "DATA DIVERGENCE [{method}]: row {id:?} differs in cells {diffs:?} but timestamps are equal or missing — skipping repair"
-                                        );
-                                        continue;
-                                    }
-                                };
-
-                                tracing::warn!(
-                                    "DATA DIVERGENCE [{method}]: row {id:?} differs in {} cell(s): {diffs:?} — store[{winner_name}] wins (newer when_last_modified)",
-                                    diffs.len(),
-                                );
-                                loser_vec.push(winner.clone());
-                            }
-
-                            if !to_other.is_empty() {
-                                if let Some(sink) = stores.get(other_idx) {
-                                    let sink_name = store_names.get(other_idx).map(String::as_str).unwrap_or("?");
-                                    tracing::info!("REPAIR [{method}]: reconciling {} cell-diverged row(s) store[{first_name}] → store[{sink_name}]", to_other.len());
-                                    if let Err(e) = sink.reconcile_rows_batch(table_id, &to_other).await {
-                                        tracing::error!("REPAIR [{method}]: reconcile into store[{sink_name}] failed: {e}");
-                                    }
-                                }
-                            }
-                            if !to_first.is_empty() {
-                                if let Some(sink) = stores.get(first_idx) {
-                                    let sink_name = store_names.get(first_idx).map(String::as_str).unwrap_or("?");
-                                    tracing::info!("REPAIR [{method}]: reconciling {} cell-diverged row(s) store[{name}] → store[{sink_name}]", to_first.len());
-                                    if let Err(e) = sink.reconcile_rows_batch(table_id, &to_first).await {
-                                        tracing::error!("REPAIR [{method}]: reconcile into store[{sink_name}] failed: {e}");
-                                    }
-                                }
-                            }
-                        }
+                        let first = PageRows { index: first_idx, name: &first_name, rows: &first_rows };
+                        let other = PageRows { index: other_idx, name: &name, rows: &other_rows };
+                        repair_page(method, &event_tx, &repair, &first, &other).await;
                     }
                     Err(e) => {
                         let msg = format!("{method}: store[{name}] background check failed: {e}");
@@ -1319,6 +1243,10 @@ impl DataStore for MultiStore {
     async fn upsert_user(&self, id: &str, email: Option<&str>) -> Result<()> {
         fan_out!(self, "user.upsert", serde_json::json!({"id": id, "email": email}), upsert_user(id, email))
     }
+    async fn edit_history(&self, query: &crate::store::HistoryQuery) -> Result<crate::store::HistoryPage> {
+        self.first_answer("edit_history", |store| async move { store.edit_history(query).await }).await
+    }
+
     async fn user_emails(&self, user_ids: &[String]) -> Result<HashMap<String, String>> {
         self.first_answer("user_emails", |store| async move { store.user_emails(user_ids).await }).await
     }

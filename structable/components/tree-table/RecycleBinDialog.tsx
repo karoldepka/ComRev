@@ -6,12 +6,16 @@ import type { DataRow } from '../../types/table';
 import { childIdsOf } from '../../services/rowTree';
 import { nodesToRestore } from '../../services/nodeDeletion';
 import { rowTitle } from './search';
+import ClassBadgeIcon from './ClassBadgeIcon';
+import type { ClassBadge } from './classBadges';
 
 type Props = {
   /** Deleted rows of the table, newest deletion first; null while loading. */
   deletedRows: DataRow[] | null;
   error: string | null;
   onRestore: (rowIds: string[]) => void;
+  /** A node's class icons (shown before its name, as wherever an item is named). */
+  badgesOf: (row: DataRow) => ClassBadge[];
   onClose: () => void;
 };
 
@@ -32,7 +36,7 @@ function deletedAgo(row: DataRow): string {
  * The table's recycle bin: deleted nodes (top of each deleted subtree), newest first. Restoring a node brings
  * back the deleted nodes under it too, in their places.
  */
-export default function RecycleBinDialog({ deletedRows, error, onRestore, onClose }: Props) {
+export default function RecycleBinDialog({ deletedRows, error, onRestore, badgesOf, onClose }: Props) {
   const [checked, setChecked] = useState<Set<string>>(new Set());
 
   // Show each deleted subtree once, by its top node; nodes under it come back with it.
@@ -74,7 +78,10 @@ export default function RecycleBinDialog({ deletedRows, error, onRestore, onClos
                 <li key={rowId}>
                   <label className="recycle-bin-item">
                     <input type="checkbox" checked={checked.has(rowId)} onChange={() => toggle(rowId)} />
-                    <span className="recycle-bin-title">{rowTitle(row) || 'Untitled'}</span>
+                    <span className="recycle-bin-title">
+                      {badgesOf(row).slice(0, 2).map((badge) => <ClassBadgeIcon key={badge.id} badge={badge} />)}
+                      <span className="item-link-title">{rowTitle(row) || 'Untitled'}</span>
+                    </span>
                     {under > 0 && <span className="recycle-bin-meta">+{under} under it</span>}
                     <span className="recycle-bin-meta">{deletedAgo(row)}</span>
                   </label>

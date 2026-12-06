@@ -3,6 +3,8 @@
 import { ChevronRight, Home } from 'lucide-react';
 import { useLayoutEffect, useRef } from 'react';
 import type { DataRow } from '../../types/table';
+import ClassBadgeIcon from './ClassBadgeIcon';
+import type { ClassBadge } from './classBadges';
 import { rowTitle } from './search';
 import { SHORTCUT_HINTS } from './outliner';
 
@@ -11,28 +13,40 @@ type Props = {
   zoomPath: DataRow[] | null;
   /** Top-down path, inside the view, to the selected node (last = that node); empty when none is selected. */
   selectedPath: DataRow[];
+  /** A node's class icons (shown before its name, as on every link to an item). */
+  badgesOf: (row: DataRow) => ClassBadge[];
   /** Zooms to a node (null: the whole table). */
   onNavigate: (rowId: string | null) => void;
 };
 
+/** Class icons shown before a crumb's name (as ItemLink shows). */
+const MAX_BADGES = 2;
+
 const rowIdOf = (row: DataRow) => String(row['id'] ?? '');
 
-function Crumb({ row, className, current, onNavigate }: {
+function Crumb({ row, className, badges, current, onNavigate }: {
   row: DataRow;
   className: string;
+  badges: ClassBadge[];
   current?: 'page' | 'location';
   onNavigate?: (rowId: string) => void;
 }) {
   const title = rowTitle(row) || 'Untitled';
+  const label = (
+    <>
+      {badges.slice(0, MAX_BADGES).map((badge) => <ClassBadgeIcon key={badge.id} badge={badge} />)}
+      <span className="item-link-title">{title}</span>
+    </>
+  );
   return (
     <span className="node-breadcrumb-step">
       <ChevronRight size={14} aria-hidden className="node-breadcrumb-separator" />
       {onNavigate ? (
         <button type="button" className={className} aria-current={current} title={`Zoom into “${title}”`} onClick={() => onNavigate(rowIdOf(row))}>
-          {title}
+          {label}
         </button>
       ) : (
-        <span className={className} aria-current={current}>{title}</span>
+        <span className={className} aria-current={current}>{label}</span>
       )}
     </span>
   );
@@ -42,7 +56,7 @@ function Crumb({ row, className, current, onNavigate }: {
  * Where you are: virtual root (whole table) › ancestors › zoomed node (the page title) › the path to the
  * selected node (it last, highlighted). Always shown, so the table never jumps; every crumb zooms to its node.
  */
-export default function NodeBreadcrumb({ zoomPath, selectedPath, onNavigate }: Props) {
+export default function NodeBreadcrumb({ zoomPath, selectedPath, badgesOf, onNavigate }: Props) {
   const navRef = useRef<HTMLElement>(null);
   const zoomed = zoomPath?.[zoomPath.length - 1];
   const selected = selectedPath[selectedPath.length - 1];
@@ -71,12 +85,13 @@ export default function NodeBreadcrumb({ zoomPath, selectedPath, onNavigate }: P
         </span>
       )}
       {zoomPath?.map((row) => (row === zoomed
-        ? <Crumb key={rowIdOf(row)} row={row} className="node-breadcrumb-current" current="page" />
-        : <Crumb key={rowIdOf(row)} row={row} className="node-breadcrumb-item" onNavigate={onNavigate} />))}
+        ? <Crumb key={rowIdOf(row)} row={row} badges={badgesOf(row)} className="node-breadcrumb-current" current="page" />
+        : <Crumb key={rowIdOf(row)} row={row} badges={badgesOf(row)} className="node-breadcrumb-item" onNavigate={onNavigate} />))}
       {selectedPath.map((row) => (
         <Crumb
           key={`selected/${rowIdOf(row)}`}
           row={row}
+          badges={badgesOf(row)}
           className={row === selected ? 'node-breadcrumb-item node-breadcrumb-selected' : 'node-breadcrumb-item'}
           current={row === selected ? 'location' : undefined}
           onNavigate={onNavigate}

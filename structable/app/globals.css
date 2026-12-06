@@ -885,6 +885,12 @@
   }
 
   /* Why a search result matched: the matched text, tinted with the primary colour (follows the theme). */
+  /* A row in the search results: class icons + name, in the item-link colour (see .item-link). */
+  .search-result-title {
+    @apply inline-flex min-w-0 items-center gap-1 overflow-hidden whitespace-nowrap font-semibold;
+    color: var(--color-secondary);
+  }
+
   .search-match {
     background: color-mix(in srgb, var(--color-primary) 24%, transparent);
     color: inherit;
@@ -1271,9 +1277,19 @@
   }
 
   /* A link to an item with its class icons (ItemLink): in lists, toasts, the top bar. */
+  /* A link to an item (node, class, table row), everywhere alike (breadcrumbs too): class icons + name, in the
+     secondary colour, with a soft highlight on hover. */
   .item-link {
-    @apply inline-flex min-w-0 max-w-full items-center gap-1 align-bottom no-underline hover:underline;
-    color: inherit;
+    @apply inline-flex min-w-0 max-w-full items-center gap-1 align-bottom no-underline;
+    padding: 0 4px;
+    border-radius: 5px;
+    color: var(--color-secondary);
+    transition: background-color 150ms ease;
+  }
+
+  .item-link:hover,
+  .item-link:focus-visible {
+    background: var(--highlight);
   }
 
   .item-link-title {
@@ -2443,6 +2459,9 @@ tr.row-done .row-object-button {
 }
 
 .recycle-bin-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   flex: 1;
   min-width: 0;
   overflow: hidden;
@@ -2454,6 +2473,97 @@ tr.row-done .row-object-button {
   flex: none;
   color: var(--text-muted);
   font-size: 0.75rem;
+}
+
+/* History: who changed what and when (cell, node, table, everywhere). Scrolls within the dialog. */
+.history-dialog {
+  width: min(44rem, calc(100vw - 32px));
+}
+
+.history-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0 8px;
+}
+
+.history-switch {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  overflow: hidden;
+}
+
+.history-switch button {
+  padding: 2px 10px;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  transition: background-color 150ms ease, color 150ms ease;
+}
+
+.history-switch button[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--color-primary) 16%, transparent);
+  color: var(--app-fg);
+}
+
+.history-person-filter {
+  padding: 2px 8px;
+  border-radius: 5px;
+  font-size: 0.8rem;
+  background: color-mix(in srgb, var(--color-secondary) 14%, transparent);
+}
+
+.history-list {
+  max-height: min(60vh, 32rem);
+  overflow-y: auto;
+  margin: 4px 0 8px;
+}
+
+.history-list ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.history-day {
+  position: sticky;
+  top: 0;
+  margin: 0;
+  padding: 6px 0 2px;
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.history-item {
+  display: grid;
+  grid-template-columns: 3.2rem 1fr auto;
+  gap: 8px;
+  align-items: baseline;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.85rem;
+}
+
+.history-time,
+.history-who {
+  color: var(--text-muted);
+  font-size: 0.75rem;
+}
+
+.history-what {
+  overflow-wrap: anywhere;
+}
+
+button.history-who:hover {
+  color: var(--color-primary);
+  text-decoration: underline;
+}
+
+.history-older {
+  margin-top: 8px;
 }
 
 .recycle-bin-restore {
@@ -2741,6 +2851,7 @@ tr.row-done .row-object-button {
 
 .node-breadcrumb-item {
   display: inline-flex;
+  gap: 4px;
   align-items: center;
   max-width: 16em;
   min-height: 28px;
@@ -2759,6 +2870,9 @@ tr.row-done .row-object-button {
 
 /* The zoomed node reads as the page title. */
 .node-breadcrumb-current {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   overflow: hidden;
   text-overflow: ellipsis;
   max-width: 28em;

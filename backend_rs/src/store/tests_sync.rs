@@ -22,6 +22,9 @@ const CHILDREN: &str = "parent_child";
 /// Scenarios running at once (each holds a database connection while it applies an op).
 const CONCURRENT_SCENARIOS: usize = 4;
 
+/// Each database on its own, for scenarios that make them diverge on purpose (set before scenarios run).
+static DATABASES: std::sync::OnceLock<Vec<Arc<dyn DataStore>>> = std::sync::OnceLock::new();
+
 /// One scenario: its own table (open for editing to everyone; access is tested elsewhere) in the shared store.
 /// Node ids are global (all tables share one node store), so a scenario's node "plan" is `plan_<suffix>`.
 struct Scenario {
@@ -120,6 +123,28 @@ impl Scenario {
         serde_json::from_slice::<serde_json::Value>(&result.response).ok().and_then(|response| response["applied"].as_bool()).unwrap_or(true)
     }
 
+    /// `applied`, sent by signed-in user `user_id` (as the server's auth check marks a request).
+    async fn applied_as(&self, user_id: &str, op: ClientOp) -> bool {
+        let mut request = tonic::Request::new(op);
+        request.extensions_mut().insert(crate::auth::Actor { user_id: user_id.to_string(), email: None });
+        let result = self.service.apply_op(request).await.expect("apply_op answered").into_inner();
+        assert!(result.ok, "op refused: {}", result.error);
+        true
+    }
+
+    /// The edits of this scenario's table, of node `node`, or of its cell `column` (by `who`), newest first.
+    async fn history(&self, node: Option<&str>, column: Option<&str>, who: Option<&str>) -> super::HistoryPage {
+        let query = super::HistoryQuery {
+            table_ids: Some(vec![self.table.clone()]),
+            row_id: node.map(|node| self.id(node)),
+            column_id: column.map(str::to_owned),
+            who: who.map(|who| self.id(who)),
+            limit: 50,
+            ..Default::default()
+        };
+        self.store.edit_history(&query).await.expect("history read")
+    }
+
     async fn row(&self, node: &str) -> serde_json::Value {
         fetch_row(self.store.as_ref(), &self.table, &self.id(node)).await.unwrap_or_else(|| panic!("node {node} not listed"))
     }
@@ -185,6 +210,7 @@ type ScenarioFuture = std::pin::Pin<Box<dyn std::future::Future<Output = ()> + S
 #[tokio::test]
 async fn sync_corner_cases() {
     let Some((store, databases)) = make_multi_test_store().await else { return };
+    let _ = DATABASES.set(databases.iter().map(|database| database.inner.clone()).collect());
     let started = std::time::Instant::now();
     let scenarios: Vec<(&str, fn(Arc<dyn DataStore>) -> ScenarioFuture)> = vec![
         ("later_edit_wins_when_the_earlier_arrives_last", |store| Box::pin(later_edit_of_a_cell_wins_when_the_earlier_arrives_last(store))),
@@ -203,6 +229,8 @@ async fn sync_corner_cases() {
         ("two_edits_of_one_note_both_kept", |store| Box::pin(two_edits_of_one_note_are_both_kept(store))),
         ("same_words_changed_later_wins", |store| Box::pin(the_same_words_changed_on_two_devices_later_wins(store))),
         ("names_merge_too", |store| Box::pin(concurrent_renames_of_different_words_merge(store))),
+        ("diverged_databases_converge", |store| Box::pin(databases_that_diverged_converge_on_the_next_read(store))),
+        ("history", |store| Box::pin(every_edit_is_in_the_history_with_who_and_when(store))),
     ];
     let count = scenarios.len();
     let limit = Arc::new(tokio::sync::Semaphore::new(CONCURRENT_SCENARIOS));
@@ -472,4 +500,91 @@ async fn concurrent_renames_of_different_words_merge(store: Arc<dyn DataStore>) 
     assert!(h.applied(laptop.op(10_000, h.edit_text("report", "full_name", "Quarterly report", "Q3 report"))).await);
     assert!(h.applied(offline).await);
     assert_eq!(h.row("report").await["full_name"], "Q3 report (draft)");
+}
+
+// ── Databases that diverged ───────────────────────────────────────────────────
+
+/// Edits that reached one database only (the other was unreachable) are repaired on the next read, cell by
+/// cell: different cells edited in each both stay, the later edit of one cell wins (even when the other
+/// database's row changed last), and a delete one database missed is carried over.
+async fn databases_that_diverged_converge_on_the_next_read(store: Arc<dyn DataStore>) {
+    let databases = DATABASES.get().expect("databases set before the scenarios");
+    let [first, second] = &databases[..] else {
+        eprintln!("diverged databases: needs two databases, skipped");
+        return;
+    };
+    let h = Scenario::new(store, "databases_that_diverged_converge_on_the_next_read", &["task", "gone"]).await;
+    let (task, gone) = (h.id("task"), h.id("gone"));
+    let (mut phone, mut laptop) = (Device::new("phone"), Device::new("laptop"));
+    let write = |database: &Arc<dyn DataStore>, column: &str, value: &str, hlc: String| {
+        let (database, table, task, column, value) = (database.clone(), h.table.clone(), task.clone(), column.to_string(), value.to_string());
+        async move {
+            let written = database.patch_cell_at(&table, &task, &column, serde_json::json!(value), None, &hlc).await.unwrap();
+            assert_eq!(written, super::CellWrite::Written, "{column} written");
+        }
+    };
+    // The phone edited the note offline a minute ago (its clock then), and renamed the node now.
+    let offline_note_clock = phone.clock.tick(now_ms() - 60_000);
+    let rename_clock = phone.clock.tick(now_ms());
+    // The laptop's edits reach the second database only; then the phone's the first only, the offline note
+    // last, so the first database's row is the one changed last although its note is the earlier edit.
+    write(second, "status", "done", laptop.clock.tick(now_ms())).await;
+    write(second, "note", "laptop note (later)", laptop.clock.tick(now_ms())).await;
+    write(first, "full_name", "Renamed on the phone", rename_clock).await;
+    write(first, "note", "phone note (offline, earlier)", offline_note_clock).await;
+    second.delete_row(&h.table, &gone).await.unwrap();
+
+    // A read through both databases compares them and repairs in the background.
+    let _ = fetch_row(h.store.as_ref(), &h.table, &task).await;
+    let started = std::time::Instant::now();
+    let expected = [("full_name", "Renamed on the phone"), ("status", "done"), ("note", "laptop note (later)")];
+    loop {
+        let mut converged = true;
+        for database in [first, second] {
+            let row = fetch_row(database.as_ref(), &h.table, &task).await.expect("task listed");
+            converged &= expected.iter().all(|(column, value)| row[*column] == serde_json::json!(value));
+            converged &= fetch_row(database.as_ref(), &h.table, &gone).await.is_none();
+        }
+        if converged {
+            eprintln!("[diverged] converged in {} ms", started.elapsed().as_millis());
+            break;
+        }
+        if started.elapsed() > std::time::Duration::from_secs(60) {
+            let rows = [fetch_row(first.as_ref(), &h.table, &task).await, fetch_row(second.as_ref(), &h.table, &task).await];
+            panic!("databases did not converge in 60 s: {rows:?}");
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    }
+}
+
+// ── History ───────────────────────────────────────────────────────────────────
+
+/// Every edit is stored with who made it and what it touched: a cell's, a node's, a table's and a person's
+/// history list them, newest first.
+async fn every_edit_is_in_the_history_with_who_and_when(store: Arc<dyn DataStore>) {
+    let h = Scenario::new(store, "every_edit_is_in_the_history_with_who_and_when", &["plan", "step"]).await;
+    let (ana, bo) = (h.id("ana"), h.id("bo"));
+    let mut laptop = Device::new("laptop");
+    h.applied_as(&ana, laptop.op(0, h.rename("plan", "Plan B"))).await;
+    h.applied_as(&ana, laptop.op(0, h.cell("plan", "status", serde_json::json!("doing")))).await;
+    h.applied_as(&bo, laptop.op(0, h.cell("plan", "status", serde_json::json!("done")))).await;
+    h.applied_as(&bo, laptop.op(0, h.move_into("step", "", "plan"))).await;
+
+    let cell = h.history(Some("plan"), Some("status"), None).await;
+    let edits: Vec<_> = cell.entries.iter().map(|entry| (entry.who.clone(), entry.payload["value"].clone())).collect();
+    assert_eq!(edits, vec![(Some(bo.clone()), serde_json::json!("done")), (Some(ana.clone()), serde_json::json!("doing"))], "the cell's edits, newest first");
+
+    let node = h.history(Some("plan"), None, None).await;
+    let ops: Vec<&str> = node.entries.iter().map(|entry| entry.op.as_str()).collect();
+    assert_eq!(&ops[..4], ["many_to_many.move", "row.patch", "row.patch", "row.patch"], "the node's edits (with the move into it)");
+    assert_eq!(node.nodes.get(&h.id("plan")).map(|plan| plan.full_name.as_str()), Some("Plan B"), "the nodes touched, as they are now");
+
+    let moved = h.history(Some("step"), None, None).await;
+    assert_eq!(moved.entries.first().map(|entry| entry.op.as_str()), Some("many_to_many.move"), "a move is in the moved node's history");
+
+    let by_bo = h.history(None, None, Some("bo")).await;
+    assert_eq!(by_bo.entries.len(), 2, "one person's edits in the table");
+    let table = h.history(None, None, None).await;
+    assert!(table.entries.len() >= 4, "the table's edits");
+    assert!(table.entries.windows(2).all(|pair| pair[0].when >= pair[1].when), "newest first");
 }

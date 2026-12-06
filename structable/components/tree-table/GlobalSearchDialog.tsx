@@ -15,6 +15,8 @@ import {
 import type { AllRowSearchState } from '../../hooks/useAllRowSearch';
 import { SEARCH_SCOPES, type GlobalSearchResult, type SearchScope } from './search';
 import MatchText from './MatchText';
+import ClassBadgeIcon from './ClassBadgeIcon';
+import type { ClassBadge } from './classBadges';
 
 type ResultGroup = { kind: GlobalSearchResult['kind']; heading: string };
 const COLUMN_GROUP: ResultGroup = { kind: 'column', heading: 'Columns' };
@@ -38,6 +40,8 @@ type Props = {
   /** Query typed but not yet debounced into `results`; avoids flashing "No matches". */
   isSettling: boolean;
   onActivate: (result: GlobalSearchResult) => void;
+  /** Class icons of a row with these classes (shown before its name, as on every link to an item). */
+  badgesFor: (classIds: string[]) => ClassBadge[];
   onClose: () => void;
   /** Focus where the user was (e.g. the table) once it has closed, instead of the button that opened it. */
   restoreFocus: () => void;
@@ -45,7 +49,7 @@ type Props = {
   continueTyping?: boolean;
 };
 
-export default function GlobalSearchDialog({ query, onQueryChange, scope, onScopeChange, results, allRowSearch, isSettling, onActivate, onClose, restoreFocus, continueTyping = false }: Props) {
+export default function GlobalSearchDialog({ query, onQueryChange, scope, onScopeChange, results, allRowSearch, isSettling, onActivate, badgesFor, onClose, restoreFocus, continueTyping = false }: Props) {
   const hasTerm = query.trim().length > 0;
   const needle = query.trim().toLowerCase();
   const placeholder = SEARCH_SCOPES.find((option) => option.scope === scope)?.placeholder;
@@ -124,7 +128,10 @@ export default function GlobalSearchDialog({ query, onQueryChange, scope, onScop
               <CommandGroup key={kind} heading={heading}>
                 {groupResults.map((result) => (
                   <CommandItem key={result.id} value={result.id} onSelect={() => onActivate(result)}>
-                    <span className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap font-semibold"><MatchText text={result.title} needle={needle} /></span>
+                    <span className="search-result-title">
+                      {'classIds' in result && badgesFor(result.classIds).slice(0, 2).map((badge) => <ClassBadgeIcon key={badge.id} badge={badge} />)}
+                      <span className="item-link-title"><MatchText text={result.title} needle={needle} /></span>
+                    </span>
                     <span className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-xs text-app-muted"><MatchText text={result.detail} needle={needle} /></span>
                   </CommandItem>
                 ))}

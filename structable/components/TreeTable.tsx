@@ -109,6 +109,8 @@ import AddNodeButton from './tree-table/AddNodeButton';
 import RowBulletButton from './tree-table/RowBulletButton';
 import TimerChip from './tree-table/TimerChip';
 import RecycleBinDialog from './tree-table/RecycleBinDialog';
+import HistoryDialog from './tree-table/HistoryDialog';
+import type { HistoryScope } from '../services/history';
 import { useNodeDeletion, type PendingDeletion } from './tree-table/useNodeDeletion';
 import { doneFilterPredicate, isDone, useNodeCompletion, type DoneFilter } from './tree-table/useNodeCompletion';
 import NodePropertiesDialog, { type NodeProperties } from './tree-table/NodePropertiesDialog';
@@ -490,6 +492,8 @@ export default function TreeTable({
   /** "Move under…" picker; allRows = every row of the table (null while loading). */
   /** Nodes being shared (Share dialog). */
   const [shareRowIds, setShareRowIds] = useState<string[] | null>(null);
+  /** The open history: of the table, a node, or a cell (with its subject in words). */
+  const [historyView, setHistoryView] = useState<{ scope: HistoryScope; subject: string } | null>(null);
   const [shortcutsHelpOpen, setShortcutsHelpOpen] = useState(false);
   /**
    * The node picker (searchable, whole table): `move` the nodes `rowIds` into the picked node, or `add-child`:
@@ -1010,8 +1014,9 @@ export default function TreeTable({
     return seconds > 0 ? `${formatDuration(seconds)} tracked` : undefined;
   };
 
-  const rowClassBadges = (row: DataRow): ClassBadge[] =>
-    rowClassIds(row).map((classId) => classBadgeById.get(classId)).filter((badge): badge is ClassBadge => !!badge);
+  const classIdsBadges = (classIds: string[]): ClassBadge[] =>
+    classIds.map((classId) => classBadgeById.get(classId)).filter((badge): badge is ClassBadge => !!badge);
+  const rowClassBadges = (row: DataRow): ClassBadge[] => classIdsBadges(rowClassIds(row));
 
   const treePickerItems = useMemo((): PickerItem[] => {
     const classMap = new Map(rowClasses.map((cls) => [cls.id, cls]));
@@ -1511,6 +1516,18 @@ export default function TreeTable({
     focusTableCell(returnFocusKey);
   };
 
+  /** A column's name, for words shown to the user (history). */
+  const columnTitle = (columnId: string): string =>
+    (columnId === 'full_name' ? 'the name' : allLeafColumns.find((column) => column.id === columnId)?.label || 'a column');
+
+  /** Opens the history of the table, of node `rowId`, or of its cell in column `columnId`. */
+  const openHistory = (rowId?: string, columnId?: string) => {
+    const row = rowId ? rowsRef.current.find((candidate) => String(candidate['id'] ?? '') === rowId) : undefined;
+    const node = `“${(row && rowTitle(row)) || 'Untitled'}”`;
+    const subject = !rowId ? 'this table' : columnId ? `${columnTitle(columnId)} of ${node}` : node;
+    setHistoryView({ scope: { tableId, rowId, columnId }, subject });
+  };
+
   /** Outliner entries of a row's Alt+Enter menu. */
   const outlinerMenuActions = (rowId: string, anchor: { top: number; left: number }) => {
     const rowIndex = cursorPos && treeRows[cursorPos.row]?.rowId === rowId
@@ -1529,6 +1546,7 @@ export default function TreeTable({
       { id: 'node-move-into', label: 'Move into…', run: takeFocus(() => openMoveRows(rowWithSelection(rowId), anchor)) },
       { id: 'node-add-existing-child', label: 'Add existing node as child…', run: takeFocus(() => openMoveRows([rowId], anchor, 'add-child')) },
       { id: 'node-share', label: 'Share…', run: takeFocus(() => setShareRowIds(rowWithSelection(rowId))) },
+      { id: 'node-history', label: 'History of this node…', run: takeFocus(() => openHistory(rowId)) },
       { id: 'node-pin-toggle', label: pinLabel(rowId), run: () => togglePinned(rowId) },
       { id: 'node-copy', label: 'Copy', run: () => copyNodes(rowWithSelection(rowId), 'copy') },
       { id: 'node-cut', label: 'Cut', run: () => copyNodes(rowWithSelection(rowId), 'cut') },
@@ -3152,6 +3170,7 @@ export default function TreeTable({
           allRowSearch={allRowSearch}
           isSettling={isGlobalSearchSettling}
           onActivate={activateGlobalSearchResult}
+          badgesFor={classIdsBadges}
           onClose={closeGlobalSearch}
           restoreFocus={() => wrapperRef.current?.focus({ preventScroll: true })}
           continueTyping={searchOpenedByTyping}
@@ -3160,6 +3179,7 @@ export default function TreeTable({
       <NodeBreadcrumb
         zoomPath={zoomRowId ? zoomPath : null}
         selectedPath={selectedPath}
+        badgesOf={rowClassBadges}
         onNavigate={(rowId) => rowId !== zoomRowId && zoomTo(rowId)}
       />
       {rows.length === 0 && columns.length === 0 ? (
@@ -3830,6 +3850,7 @@ export default function TreeTable({
         childClassIds={childClassIds}
         onChildClassIdsChange={onChildClassIdsChange && ((ids) => { onChildClassIdsChange(ids); setRetryKey((key) => key + 1); })}
         onOpenRecycleBin={deletion.openBin}
+        onOpenHistory={() => openHistory()}
         doneFilter={doneFilter}
         onDoneFilterChange={setDoneFilter}
         total={total}
@@ -3882,6 +3903,11 @@ export default function TreeTable({
             ? () => openRowAsTable(cellMenu.targets[0].rowId)
             : undefined}
           rowActions={[
+            ...(cellMenu.targets.length === 1 ? [{
+              id: 'cell-history',
+              label: 'History of this cell…',
+              run: () => { menuActionTakesFocusRef.current = true; openHistory(cellMenu.targets[0].rowId, cellMenu.targets[0].colId); },
+            }] : []),
             ...outlinerMenuActions(cellMenu.targets[0].rowId, cellMenu.anchor),
             ...objectActions.map((action) => ({
               id: action.id,
@@ -4017,6 +4043,9 @@ export default function TreeTable({
           >
             Share…<MenuShortcut keys={SHORTCUT_HINTS.share} />
           </button>
+          <button type="button" onClick={() => { setRowMenu(null); openHistory(rowMenu.rowId); }}>
+            History…
+          </button>
           <button
             type="button"
             onClick={() => { setRowMenu(null); togglePinned(rowMenu.rowId); }}
@@ -4082,11 +4111,21 @@ export default function TreeTable({
           onCancel={() => setPendingDeleteCol(null)}
         />
       )}
+      {historyView && (
+        <HistoryDialog
+          scope={historyView.scope}
+          subject={historyView.subject}
+          columnTitle={columnTitle}
+          badgesFor={classIdsBadges}
+          onClose={() => { setHistoryView(null); focusTableCell(); }}
+        />
+      )}
       {deletion.bin && (
         <RecycleBinDialog
           deletedRows={deletion.bin.rows}
           error={deletion.bin.error}
           onRestore={deletion.restoreFromBin}
+          badgesOf={rowClassBadges}
           onClose={() => { deletion.closeBin(); focusTableCell(); }}
         />
       )}
