@@ -110,7 +110,7 @@ const ROW_POSITION_COL: &str = "position";
 /// Fields a row has as columns (or computes), never as custom values: a write leaves them out of `custom_vals`,
 /// and a read lets no custom value stand in for them (copies stored by older imports and repairs masked the
 /// real value, e.g. a stale `position` hid a row's place in the manual order).
-const BUILT_IN_FIELDS_SQL: &str = concat!(
+pub(super) const BUILT_IN_FIELDS_SQL: &str = concat!(
     "ARRAY['id', 'table_id', 'full_name', 'classes', 'parent_child', 'position', ",
     "'who_created', 'when_created', 'who_last_modified', 'when_last_modified', 'modify_count', ",
     "'user_ids_can_read', 'when_deleted', 'cell_hlc']::text[]"

@@ -1,3 +1,4 @@
+import { BehaviorSubject } from 'rxjs';
 import { CLASS_ICON_COLUMN_ID } from '../../services/hardcodedClasses';
 import type { DataRow, RowClass } from '../../types/table';
 import { PARENT_CHILD_FIELD_ID, relationshipIds } from './columns';
@@ -6,6 +7,13 @@ import { PARENT_CHILD_FIELD_ID, relationshipIds } from './columns';
 export type ClassBadge = { id: string; name: string; color: string; icon: string | null };
 
 export const DEFAULT_CLASS_COLOR = '#6366f1';
+
+/** Every class's badge as the open table last built them: for parts outside the table (the top bar's pins). */
+export const knownClassBadges$ = new BehaviorSubject<ReadonlyMap<string, ClassBadge>>(new Map());
+
+/** Badges of these classes (unknown ones left out). */
+export const badgesOfClasses = (badgeById: ReadonlyMap<string, ClassBadge>, classIds: string[]): ClassBadge[] =>
+  classIds.map((classId) => badgeById.get(classId)).filter((badge): badge is ClassBadge => !!badge);
 const SUPERCLASSES_FIELD_ID = 'superclasses';
 
 /**

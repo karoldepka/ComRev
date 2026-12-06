@@ -12,12 +12,14 @@ export type ToolbarPin = {
   rowId: string;
   /** The node's name when last seen: shown while its table is not loaded. */
   title: string;
-  /** Its classes' icons when last seen (same reason). */
+  /** Its classes when last seen: their icons show before the name, in any table. */
+  classIds?: string[];
+  /** Its classes' icons when last seen: shown while the classes are not loaded. */
   badges?: ClassBadge[];
 };
 
 /** How a pinned node looks: what its chip shows. */
-export type PinLook = Pick<ToolbarPin, 'title' | 'badges'>;
+export type PinLook = Pick<ToolbarPin, 'title' | 'classIds' | 'badges'>;
 
 const STORAGE_KEY = 'structable.toolbarPins';
 
@@ -61,7 +63,9 @@ export function unpin(tableId: string, rowId: string): void {
 }
 
 const sameLook = (pin: ToolbarPin, look: PinLook): boolean =>
-  pin.title === look.title && JSON.stringify(pin.badges ?? []) === JSON.stringify(look.badges ?? []);
+  pin.title === look.title
+  && JSON.stringify(pin.classIds ?? []) === JSON.stringify(look.classIds ?? [])
+  && JSON.stringify(pin.badges ?? []) === JSON.stringify(look.badges ?? []);
 
 /** Keeps the pins' names and class icons current with the nodes as `tableId` shows them (`lookOf` undefined = not loaded). */
 export function refreshPins(tableId: string, lookOf: (rowId: string) => PinLook | undefined): void {

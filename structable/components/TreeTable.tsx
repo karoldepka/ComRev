@@ -116,7 +116,7 @@ import { doneFilterPredicate, isDone, useNodeCompletion, type DoneFilter } from 
 import NodePropertiesDialog, { type NodeProperties } from './tree-table/NodePropertiesDialog';
 import { useTimeTracking } from './tree-table/useTimeTracking';
 import { formatDuration } from '../services/timeTracking';
-import { buildClassBadges, DEFAULT_CLASS_COLOR, type ClassBadge } from './tree-table/classBadges';
+import { badgesOfClasses, buildClassBadges, DEFAULT_CLASS_COLOR, knownClassBadges$, type ClassBadge } from './tree-table/classBadges';
 import { useRowReorderDrag } from './tree-table/useRowReorderDrag';
 import { DndContext, DragOverlay } from '@dnd-kit/core';
 import OutlinerToolbar from './tree-table/OutlinerToolbar';
@@ -1014,8 +1014,9 @@ export default function TreeTable({
     return seconds > 0 ? `${formatDuration(seconds)} tracked` : undefined;
   };
 
-  const classIdsBadges = (classIds: string[]): ClassBadge[] =>
-    classIds.map((classId) => classBadgeById.get(classId)).filter((badge): badge is ClassBadge => !!badge);
+  // Parts outside the table (the top bar's pins) show class icons as they are now.
+  useEffect(() => { if (classBadgeById.size > 0) knownClassBadges$.next(classBadgeById); }, [classBadgeById]);
+  const classIdsBadges = (classIds: string[]): ClassBadge[] => badgesOfClasses(classBadgeById, classIds);
   const rowClassBadges = (row: DataRow): ClassBadge[] => classIdsBadges(rowClassIds(row));
 
   const treePickerItems = useMemo((): PickerItem[] => {
@@ -2666,7 +2667,7 @@ export default function TreeTable({
   // ── Top bar pins: nodes one click away from any table ─────────────────────
   const toolbarPins = useBehaviorSubject(toolbarPins$, []);
   const pinLabel = (rowId: string) => (isPinned(toolbarPins, tableId, rowId) ? 'Unpin from top bar' : 'Pin to top bar');
-  const pinLook = (row: DataRow): PinLook => ({ title: rowTitle(row), badges: rowClassBadges(row) });
+  const pinLook = (row: DataRow): PinLook => ({ title: rowTitle(row), classIds: rowClassIds(row), badges: rowClassBadges(row) });
   const togglePinned = (rowId: string) => {
     const row = rowsRef.current.find((candidate) => String(candidate['id'] ?? '') === rowId);
     togglePin({ tableId, rowId, ...(row ? pinLook(row) : { title: '' }) });

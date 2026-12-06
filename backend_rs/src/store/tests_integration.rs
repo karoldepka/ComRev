@@ -2827,6 +2827,61 @@ async fn drop_leftover_test_schemas() {
     }
 }
 
+/// Removes copies of built-in fields (position, when_deleted, id…) stored as custom values by older imports and
+/// repairs (live tables only); reads ignore them already. Dry run unless APPLY=1. Edit times stay as they are (not an edit).
+///   APPLY=1 cargo test remove_built_in_custom_values -- --ignored --nocapture
+#[tokio::test]
+#[ignore]
+async fn remove_built_in_custom_values() {
+    global_test_init().await;
+    let apply = std::env::var("APPLY").as_deref() == Ok("1");
+    let built_in = super::pg::BUILT_IN_FIELDS_SQL;
+    for url in configured_db_urls().into_iter().filter(|url| url.starts_with("postgres")) {
+        let started = std::time::Instant::now();
+        let host = url.rsplit('@').next().unwrap_or_default().split(['/', '?']).next().unwrap_or_default().to_string();
+        let pool = sqlx::postgres::PgPoolOptions::new().max_connections(1).connect(&url).await.expect("connects");
+        let tables: Vec<String> = sqlx::query_scalar(
+            "SELECT table_name::text FROM information_schema.columns
+              WHERE table_schema = 'public' AND column_name = 'custom_vals' AND data_type = 'jsonb' ORDER BY 1",
+        )
+        .fetch_all(&pool)
+        .await
+        .expect("lists tables");
+        // `migrated_t_*`: tables as they were before moving into the node store, kept as they are.
+        for table in tables.into_iter().filter(|table| !table.starts_with("migrated_")) {
+            let stray: Vec<(String, i64)> = sqlx::query_as(&format!(
+                "SELECT key, COUNT(*) FROM public.\"{table}\", jsonb_object_keys(custom_vals) AS key
+                  WHERE key = ANY({built_in}) GROUP BY key ORDER BY key"
+            ))
+            .fetch_all(&pool)
+            .await
+            .expect("counts stray keys");
+            if stray.is_empty() {
+                continue;
+            }
+            eprintln!("{host}: {table}: {stray:?}");
+            if !apply {
+                continue;
+            }
+            let mut transaction = pool.begin().await.expect("begins");
+            // The edit-time trigger would stamp every cleaned row as edited now; off for this transaction only
+            // (the table lock makes concurrent writers wait, so none skips it).
+            sqlx::query(&format!("ALTER TABLE public.\"{table}\" DISABLE TRIGGER USER")).execute(&mut *transaction).await.expect("disables triggers");
+            let cleaned = sqlx::query(&format!(
+                "UPDATE public.\"{table}\" SET custom_vals = custom_vals - {built_in} WHERE custom_vals ?| {built_in}"
+            ))
+            .execute(&mut *transaction)
+            .await
+            .expect("removes stray keys")
+            .rows_affected();
+            sqlx::query(&format!("ALTER TABLE public.\"{table}\" ENABLE TRIGGER USER")).execute(&mut *transaction).await.expect("enables triggers");
+            transaction.commit().await.expect("commits");
+            eprintln!("{host}: {table}: cleaned {cleaned} rows");
+        }
+        eprintln!("{host}: done in {} ms{}", started.elapsed().as_millis(), if apply { "" } else { " (dry run: APPLY=1 to remove)" });
+    }
+}
+
 /// Manual check of text-cell merging in the running app: writes a cell as "another device" would (no base,
 /// now), straight into every configured database, while the app has the same cell open in its editor.
 ///   CELL_TABLE=… CELL_ROW=… CELL_COLUMN=full_name CELL_VALUE=… cargo test write_cell_as_another_device -- --ignored
