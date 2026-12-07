@@ -61,7 +61,8 @@ export function searchText(value: unknown): string {
 }
 
 export function rowTitle(row: DataRow): string {
-  const title = rowVal(row, FULL_NAME_COL_ID) ?? rowVal(row, 'fullName') ?? rowVal(row, 'name') ?? rowVal(row, 'title') ?? rowVal(row, 'id');
+  // Never the id: ids are not shown by default (only in the address and the advanced properties).
+  const title = rowVal(row, FULL_NAME_COL_ID) ?? rowVal(row, 'fullName') ?? rowVal(row, 'name') ?? rowVal(row, 'title');
   const text = searchText(title).trim();
   return text || 'Untitled row';
 }

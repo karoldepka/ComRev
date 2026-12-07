@@ -2904,7 +2904,7 @@ impl DataStore for PgStore {
              inserted AS (
                INSERT INTO {tname} (id, full_name, custom_vals, classes, parent_child, {ROW_POSITION_COL},
                                     when_created, who_created, when_last_modified, who_last_modified)
-               SELECT row_id, COALESCE(full_name, row_id), custom_vals, COALESCE(classes, '[]'::jsonb), COALESCE(parent_child, '[]'::jsonb),
+               SELECT row_id, COALESCE(full_name, ''), custom_vals, COALESCE(classes, '[]'::jsonb), COALESCE(parent_child, '[]'::jsonb),
                       position, COALESCE(when_created, NOW()), who_created, when_last_modified, who_last_modified
                FROM incoming AS i
                WHERE NOT EXISTS (SELECT 1 FROM {tname} AS t WHERE t.id = i.row_id)
