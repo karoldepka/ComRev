@@ -117,6 +117,18 @@ pub(super) fn plan_row(a: &Value, b: &Value, clocks_a: &HashMap<String, String>,
     plan
 }
 
+/// `row` (from a page read) with its clocked cells as read together with their clocks: the page may predate a
+/// write that landed since, and a stale value next to a fresh clock would look like that later edit.
+fn with_fresh_cells(row: &Value, state: Option<&RowSyncState>) -> Value {
+    let mut row = row.clone();
+    if let (Some(fields), Some(state)) = (row.as_object_mut(), state) {
+        for (column, value) in &state.cell_values {
+            fields.insert(column.clone(), value.clone());
+        }
+    }
+    row
+}
+
 /// A store, its name (for logs) and the rows of one page it returned, by id.
 pub(super) struct Side<'a> {
     pub store: &'a Arc<dyn DataStore>,
@@ -185,7 +197,8 @@ pub(super) async fn repair_common_rows(method: &str, table_id: &str, a: &Side<'_
     };
     let (mut cells_into_a, mut cells_into_b, mut rows_into_a, mut rows_into_b) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for id in &differing {
-        let plan = plan_row(&a.rows[id], &b.rows[id], &clocks(&states_a, id), &clocks(&states_b, id));
+        let (row_a, row_b) = (with_fresh_cells(&a.rows[id], states_a.get(id)), with_fresh_cells(&b.rows[id], states_b.get(id)));
+        let plan = plan_row(&row_a, &row_b, &clocks(&states_a, id), &clocks(&states_b, id));
         cells_into_a.extend(plan.cells_into_a);
         cells_into_b.extend(plan.cells_into_b);
         rows_into_a.extend(plan.row_into_a);
@@ -320,6 +333,20 @@ mod tests {
         assert_eq!(deleted_elsewhere(&live, at("2026-12-05T11:00:00Z")), DeletedElsewhere::Delete);
         assert_eq!(deleted_elsewhere(&live, at("2026-12-05T09:00:00Z")), DeletedElsewhere::Restore);
         assert_eq!(deleted_elsewhere(&json!({"id": "n1"}), at("2026-12-05T09:00:00Z")), DeletedElsewhere::Delete);
+    }
+
+    #[test]
+    fn a_write_landing_after_the_page_read_is_not_undone() {
+        // The page caught store b before a cell was cleared there; the clocks, read after, already show the clear.
+        let page_a = json!({"id": "n1", "note": null, "when_last_modified": "2026-12-05T09:00:00Z"});
+        let page_b = json!({"id": "n1", "note": "old", "when_last_modified": "2026-12-05T12:00:00Z"});
+        let state = |value: Value| RowSyncState {
+            when_deleted: None,
+            cell_clocks: clocks(&[("note", "0005")]),
+            cell_values: [("note".to_string(), value)].into(),
+        };
+        let (a, b) = (with_fresh_cells(&page_a, Some(&state(Value::Null))), with_fresh_cells(&page_b, Some(&state(Value::Null))));
+        assert_eq!(plan_row(&a, &b, &clocks(&[("note", "0005")]), &clocks(&[("note", "0005")])), RowPlan::default());
     }
 
     #[test]

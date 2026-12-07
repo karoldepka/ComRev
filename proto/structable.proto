@@ -157,9 +157,11 @@ message HiddenColEvent { EventKind kind = 1; HiddenCol data = 3; }
 message CustomColEvent { EventKind kind = 1; CustomCol data = 4; }
 message RowClassEvent  { EventKind kind = 1; RowClass data = 2; }
 message ManyToManyEvent { EventKind kind = 1; ManyToManyValue data = 2; }
-message CellValueEvent  { string table_id = 1; string row_id = 2; string col_id = 3; string value_json = 4; }
+// hlc: the device clock of the edit that set the value (empty when unknown): a device holding a later edit of the
+// cell keeps showing that one.
+message CellValueEvent  { string table_id = 1; string row_id = 2; string col_id = 3; string value_json = 4; string hlc = 5; }
 message RowDeletedEvent { string table_id = 1; string row_id = 2; }
-message MatrixCellEvent { string table_id = 1; string row_id = 2; string col_id = 3; string instance_id = 4; string value_json = 5; }
+message MatrixCellEvent { string table_id = 1; string row_id = 2; string col_id = 3; string instance_id = 4; string value_json = 5; string hlc = 6; }
 message RowCreatedEvent { string table_id = 1; string row_id = 2; string row_json = 3; }
 message NodeGrantEvent  { string table_id = 1; string row_id = 2; string principal = 3; string level = 4; }
 

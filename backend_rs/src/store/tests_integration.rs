@@ -333,6 +333,25 @@ async fn integration_create_and_read_row() {
     assert!(page.total >= 1);
 }
 
+/// A repair compares cells by clock: each clocked cell comes with its value, read in the same statement.
+#[tokio::test]
+async fn integration_sync_states_carry_each_clocked_cell_with_its_value() {
+    let Some((store, databases)) = make_multi_test_store().await else { return };
+    let (table_id, row_id) = ("sync_state_rows", "row_sync_state");
+    store.create_row(table_id, row_id, Some("Before"), None).await.expect("create_row failed");
+    store.patch_cell_at(table_id, row_id, "full_name", serde_json::json!("Renamed"), None, "1796640000000-00000-dev1").await.expect("rename failed");
+    store.patch_cell_at(table_id, row_id, "note", serde_json::json!("kept"), None, "1796640000001-00000-dev1").await.expect("note failed");
+    store.patch_cell_at(table_id, row_id, "note", serde_json::Value::Null, None, "1796640000002-00000-dev1").await.expect("clear failed");
+
+    for database in &databases {
+        let states = database.inner.row_sync_states(table_id, &[row_id.to_string()]).await.expect("row_sync_states failed");
+        let state = &states[row_id];
+        assert_eq!(state.cell_clocks["note"], "1796640000002-00000-dev1");
+        assert_eq!(state.cell_values["full_name"], serde_json::json!("Renamed"));
+        assert_eq!(state.cell_values["note"], serde_json::Value::Null);
+    }
+}
+
 #[tokio::test]
 async fn integration_create_row_stores_full_name_as_physical_column() {
     let store = setup!();

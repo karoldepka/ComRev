@@ -9,13 +9,13 @@
 // Once loaded it is a singleton; safe to call from multiple components.
 
 import { BehaviorSubject, NEVER, Observable, Subject } from 'rxjs';
-import { takeUntil } from 'rxjs/operators';
+import { filter, takeUntil } from 'rxjs/operators';
 import logger from '../utils/logger';
 import { backendFetch, HAS_BACKEND, REST_BASE } from './apiBase';
 import { cachedRead, peekRead, readThrough, type ReadCopy } from './offlineReads';
 import { supabase } from './auth';
 import { reloadIfStreamLeaked, startSharedServerEvents } from './sharedEventStream';
-import { overlayColumns, overlayFlags, overlayGrants, overlayHiddenColumns, overlayHiddenRows, overlayRemarks, overlayRows, overlayTables } from './queuedOverlay';
+import { olderThanQueued, overlayColumns, overlayFlags, overlayGrants, overlayHiddenColumns, overlayHiddenRows, overlayRemarks, overlayRows, overlayTables } from './queuedOverlay';
 import { fetchLiveNodeSharing, sharingPath, type NodeSharing } from './sharing';
 import type { ApiCustomColumn, ApiFlag, ApiHiddenColumn, ApiHiddenRow, ApiRemark, PagedResponse } from '../types/table';
 
@@ -43,7 +43,8 @@ export type CustomColData = {
 };
 export type RowClassData = { id: string; table_id: string; name: string; color: string };
 export type ManyToManyData = { table_id: string; row_id: string; field_id: string; item_ids: string[] };
-export type CellValueData  = { table_id: string; row_id: string; col_id: string; value: unknown };
+/** `hlc`: the device clock of the edit that set the value (empty when unknown). */
+export type CellValueData  = { table_id: string; row_id: string; col_id: string; value: unknown; hlc?: string };
 export type RowDeletedData = { table_id: string; row_id: string };
 /** A row created through the sync queue (any client); `row` is the stored row. */
 export type RowCreatedData = { table_id: string; row_id: string; row: Record<string, unknown> | null };
@@ -54,6 +55,8 @@ export type QueuedChange = {
   /** Generic wording from sync_core (ids, not names); see describeQueuedChange for the readable one. */
   description: string;
   enqueued_at: number;
+  /** When it was done (the device's hybrid logical clock): of two edits of a cell, the later wins. */
+  hlc?: string;
   kind: string;
   data: Record<string, unknown>;
   /** Failed attempts to send it so far, and why the last one failed. */
@@ -262,7 +265,15 @@ export class SyncClient {
         serverEvents$.next(JSON.parse(json) as ServerEvent);
       });
     }
-    const events$ = HAS_BACKEND ? serverEvents$.asObservable() : NEVER;
+    // A value older than this device's queued edit of the same cell (e.g. our own previous edit coming back while
+    // the next one waits) is not shown: the screen keeps the later edit, which wins on the server too.
+    const events$ = HAS_BACKEND
+      ? serverEvents$.pipe(filter((event) => {
+          const older = client !== null && olderThanQueued(event, client.lastQueue);
+          if (older) logger.debug({ event }, 'sync event older than a queued edit of the same cell: not shown');
+          return !older;
+        }))
+      : NEVER;
 
     client = new SyncClient(inner, events$, queueLength$);
     // Queued changes go out as the signed-in user: the token is in place before the first flush (init).

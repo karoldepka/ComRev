@@ -77,6 +77,28 @@ export function childRelation(parentIds: string[]): RowRelation {
   return { parentIds: [...new Set(parentIds)].filter(Boolean) };
 }
 
+/** `ids` (a parent's children) with `id` placed as `relation` says: after a sibling, else before one, else last. */
+export function childListWith(ids: string[], relation: RowRelation, id: string): string[] {
+  if (relation.afterSiblingId) return insertIdAfter(ids, relation.afterSiblingId, id);
+  const before = relation.beforeSiblingId ? ids.indexOf(relation.beforeSiblingId) : -1;
+  if (before < 0) return appendUniqueId(ids, id);
+  const withoutId = ids.filter((candidate) => candidate !== id);
+  const at = withoutId.indexOf(relation.beforeSiblingId!);
+  return [...withoutId.slice(0, at), id, ...withoutId.slice(at)];
+}
+
+/**
+ * Where a node added from `treeRows[index]` with Enter goes: on the line right below it, as in Workflowy (the
+ * first child of an expanded node with children, else its next sibling).
+ */
+export function relationBelow(treeRows: TreeRow[], index: number): RowRelation {
+  const treeRow = treeRows[index];
+  if (treeRow.hasChildren && treeRow.isExpanded) {
+    return { parentIds: [treeRow.rowId], afterSiblingId: null, beforeSiblingId: treeRow.childIds[0] ?? null };
+  }
+  return siblingRelation(treeRows, index);
+}
+
 /** Right after `treeRows[index]` under the same parent (and before its next sibling). */
 export function siblingRelation(treeRows: TreeRow[], index: number): RowRelation {
   const treeRow = treeRows[index];

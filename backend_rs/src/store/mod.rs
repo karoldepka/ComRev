@@ -152,6 +152,9 @@ pub struct RowSyncState {
     pub when_deleted: Option<chrono::DateTime<chrono::Utc>>,
     /// When each cell was last edited (hybrid logical clock), by column id; cells never edited have none.
     pub cell_clocks: std::collections::HashMap<String, String>,
+    /// The value of each cell that has a clock, read with the clocks (a page read earlier may be older: a
+    /// write landing in between must not make a stale value look like the later edit).
+    pub cell_values: std::collections::HashMap<String, serde_json::Value>,
 }
 
 /// Which edits a history lists (newest first). With `row_id`: that node's edits (with `column_id`: that

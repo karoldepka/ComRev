@@ -1352,6 +1352,7 @@ impl SyncClient {
                     "id": op.op_id,
                     "description": describe_op(&op.kind, &op.data),
                     "enqueued_at": op.enqueued_at,
+                    "hlc": op.hlc,
                     "kind": op.kind,
                     "data": op.data,
                     "retries": op.retries,
@@ -2135,6 +2136,7 @@ impl serde::Serialize for ServerEvent {
                         "instance_id": v.instance_id,
                         "value":       serde_json::from_str::<serde_json::Value>(&v.value_json)
                                            .unwrap_or(serde_json::Value::Null),
+                        "hlc":         v.hlc,
                     }),
                 )?;
             }
@@ -2147,6 +2149,7 @@ impl serde::Serialize for ServerEvent {
                         "col_id":   v.col_id,
                         "value":    serde_json::from_str::<serde_json::Value>(&v.value_json)
                                         .unwrap_or(serde_json::Value::Null),
+                        "hlc":      v.hlc,
                     }),
                 )?;
             }

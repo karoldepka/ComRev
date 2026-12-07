@@ -12,6 +12,7 @@ import {
   planIndent,
   planOutdent,
   ROOT_RELATION,
+  relationBelow,
   siblingRelation,
   type OutlinerCommand,
   type RowRelation,
@@ -204,8 +205,13 @@ export function useOutliner(deps: Deps) {
     run(command, rowIndex, visibleLeafColumns[cursorPos?.col ?? -1]?.id ?? FULL_NAME_COL_ID, true, null);
   };
 
-  /** Save the name being typed and start a new node right below it (Enter in outliner style). */
-  const addSiblingFromEditor = () => runFromEditor({ type: 'add', kind: 'sibling', viaDialog: false });
+  /** Save the name being typed and start a new node on the line right below it (Enter in outliner style). */
+  const addBelowFromEditor = () => {
+    if (!editingCell) return;
+    const { rowIndex } = editingCell;
+    commitEditorText();
+    addNode(treeRows[rowIndex] ? relationBelow(treeRows, rowIndex) : viewRootRelation, false);
+  };
 
   /** Grid (not editing) key handler; true when the key was an outliner command. */
   const handleGridKey = (e: KeyboardEvent): boolean => {
@@ -287,7 +293,9 @@ export function useOutliner(deps: Deps) {
     runOnRow,
     handleGridKey,
     handleEditorKey,
-    addSiblingFromEditor,
+    addBelowFromEditor,
+    /** Start typing in the name of the displayed row `rowIndex` (caret at the end). */
+    editNameAt: startEditingName,
     // Always offered on touch screens (CSS hides it for mouse users): adding works with nothing selected too.
     toolbar: { visible: true, enabled: toolbarEnabled, editing: Boolean(editingCell), onAction: onToolbarAction },
   };

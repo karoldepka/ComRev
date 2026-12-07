@@ -326,6 +326,8 @@ pub async fn with_actor<F: std::future::Future>(actor: Option<Actor>, work: F) -
 
 /// One edit as its device made it: its writes are logged under ids made from its clock.
 struct EditLog {
+    /// The device clock of the edit, as sent.
+    clock: String,
     base: String,
     writes: std::sync::atomic::AtomicU32,
 }
@@ -341,7 +343,13 @@ pub async fn with_edit_clock<F: std::future::Future>(device_hlc: &str, work: F) 
         return work.await;
     }
     let base = device_hlc.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
-    CURRENT_EDIT.scope(EditLog { base, writes: std::sync::atomic::AtomicU32::new(0) }, work).await
+    CURRENT_EDIT.scope(EditLog { clock: device_hlc.to_string(), base, writes: std::sync::atomic::AtomicU32::new(0) }, work).await
+}
+
+/// The device clock of the edit being applied (empty outside one): events carry it, so a device holding a later
+/// edit of the same cell does not show an older value coming back.
+pub fn current_edit_clock() -> String {
+    CURRENT_EDIT.try_with(|edit| edit.clock.clone()).unwrap_or_default()
 }
 
 /// The operations-log id of the current edit's next write (its first: the clock; then `__2`, `__3`…);
@@ -719,6 +727,7 @@ pub fn cell_value_event(table_id: impl Into<String>, row_id: impl Into<String>, 
         row_id: row_id.into(),
         col_id: col_id.into(),
         value_json: value_json.into(),
+        hlc: current_edit_clock(),
     }))}
 }
 pub fn row_deleted_event(table_id: impl Into<String>, row_id: impl Into<String>) -> ServerEvent {
@@ -734,6 +743,7 @@ pub fn matrix_cell_event(op: &SetMatrixCellOp) -> ServerEvent {
         col_id: op.col_id.clone(),
         instance_id: op.instance_id.clone(),
         value_json: op.value_json.clone(),
+        hlc: current_edit_clock(),
     }))}
 }
 pub fn row_created_event(table_id: impl Into<String>, row_id: impl Into<String>, row_json: impl Into<String>) -> ServerEvent {
@@ -948,6 +958,17 @@ mod tests {
         assert_eq!(ids().await, first);
         assert_eq!(next_edit_log_id(), None);
         assert_eq!(with_edit_clock("", async { next_edit_log_id() }).await, None);
+    }
+
+    #[tokio::test]
+    async fn a_cell_event_carries_the_clock_of_its_edit() {
+        let clock_of = |event: ServerEvent| match event.payload {
+            Some(server_event::Payload::CellValue(cell)) => cell.hlc,
+            _ => panic!("not a cell event"),
+        };
+        let event = with_edit_clock("1796640074140-00000-I3S5qbFf", async { cell_value_event("t", "r", "c", "1") }).await;
+        assert_eq!(clock_of(event), "1796640074140-00000-I3S5qbFf");
+        assert_eq!(clock_of(cell_value_event("t", "r", "c", "1")), "");
     }
 
     #[tokio::test]

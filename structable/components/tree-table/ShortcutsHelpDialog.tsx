@@ -45,6 +45,9 @@ export const SHORTCUT_SECTIONS: Section[] = [
       { keys: SHORTCUT_HINTS.copy, action: 'Copy the nodes' },
       { keys: SHORTCUT_HINTS.cut, action: 'Cut the nodes' },
       { keys: SHORTCUT_HINTS.pasteInside, action: 'Paste inside the node (copied nodes, or lines of text as an indented outline)' },
+      { keys: 'Ctrl+C / X / V in other columns', action: 'Copy, cut, paste the cell values (to and from spreadsheets; see Settings)' },
+      { keys: 'Backspace in other columns', action: 'Clear the selected cells' },
+      { keys: 'Ctrl+D', action: 'Fill down: the top selected value into the selected cells below it' },
     ],
   },
   {

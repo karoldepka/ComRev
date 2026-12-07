@@ -2586,22 +2586,34 @@ impl DataStore for PgStore {
         }
         self.ensure_user_table(table_id).await?;
         let tname = user_table_ident(table_id);
-        let rows: Vec<(String, Option<chrono::DateTime<chrono::Utc>>, serde_json::Value)> = sqlx::query_as(&format!(
-            "SELECT id, when_deleted, cell_hlc FROM {tname} WHERE id = ANY($1)"
+        type SyncRow = (String, Option<chrono::DateTime<chrono::Utc>>, serde_json::Value, serde_json::Value, Option<String>);
+        let rows: Vec<SyncRow> = sqlx::query_as(&format!(
+            "SELECT id, when_deleted, cell_hlc, custom_vals, full_name FROM {tname} WHERE id = ANY($1)"
         ))
         .bind(row_ids)
         .fetch_all(&self.pool)
         .await?;
         Ok(rows
             .into_iter()
-            .map(|(id, when_deleted, clocks)| {
-                let cell_clocks = clocks
+            .map(|(id, when_deleted, clocks, custom_vals, full_name)| {
+                let cell_clocks: std::collections::HashMap<String, String> = clocks
                     .as_object()
                     .map(|clocks| {
                         clocks.iter().filter_map(|(column, clock)| Some((column.clone(), clock.as_str()?.to_owned()))).collect()
                     })
                     .unwrap_or_default();
-                (id, crate::store::RowSyncState { when_deleted, cell_clocks })
+                let cell_values = cell_clocks
+                    .keys()
+                    .map(|column| {
+                        let value = if column == "full_name" {
+                            serde_json::Value::String(full_name.clone().unwrap_or_default())
+                        } else {
+                            custom_vals.get(column).cloned().unwrap_or(serde_json::Value::Null)
+                        };
+                        (column.clone(), value)
+                    })
+                    .collect();
+                (id, crate::store::RowSyncState { when_deleted, cell_clocks, cell_values })
             })
             .collect())
     }

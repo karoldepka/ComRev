@@ -78,8 +78,6 @@ import {
   columnLabel,
   rowClassIds,
   relationshipIds,
-  appendUniqueId,
-  insertIdAfter,
   deriveColumns,
   isColumnReadOnly,
   columnTypesForDataType,
@@ -101,7 +99,7 @@ import {
   isNumericColumn,
   isNumericCell,
 } from './tree-table/columns';
-import { childRelation, ROOT_RELATION, SHORTCUT_HINTS, siblingTreeRows, type RowRelation } from './tree-table/outliner';
+import { childListWith, childRelation, ROOT_RELATION, SHORTCUT_HINTS, siblingTreeRows, type RowRelation } from './tree-table/outliner';
 import { useOutliner } from './tree-table/useOutliner';
 import { useNodeZoom } from './tree-table/useNodeZoom';
 import NodeBreadcrumb from './tree-table/NodeBreadcrumb';
@@ -127,6 +125,8 @@ import { isPinned, refreshPins, togglePin, toolbarPins$, type PinLook } from '..
 import { settings$ } from '../services/settings';
 import { createUndoHistory } from '../services/undoHistory';
 import { placeAsIn } from '../services/childPlace';
+import { parseTsv, toTsv } from '../services/tsv';
+import { cellCopyText, parseCellText } from './tree-table/cellText';
 import { useBehaviorSubject } from '../hooks/useBehaviorSubject';
 import FileCell from './FileCell';
 import { actionsForClass, type ObjectAction } from '../services/objectActions';
@@ -1721,8 +1721,31 @@ export default function TreeTable({
         return;
       }
       e.preventDefault();
+      const block = selectedCellBlock();
+      if (block && actsOnValues(block)) {
+        copyValues(block, e.code === 'KeyX');
+        return;
+      }
       copyNodes(rowWithSelection(cursorRowId), e.code === 'KeyX' ? 'cut' : 'copy');
       return;
+    }
+
+    // Spreadsheet-like value cells: Backspace clears them, Ctrl/Cmd+D fills the top value down.
+    if (e.key === 'Backspace' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+      const block = selectedCellBlock();
+      if (block && actsOnValues(block)) {
+        e.preventDefault();
+        clearValues(block);
+        return;
+      }
+    }
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.code === 'KeyD') {
+      const block = selectedCellBlock();
+      if (block && settings$.value.valueCells === 'sheet') {
+        e.preventDefault();
+        fillDown(block);
+        return;
+      }
     }
 
     const plainEnter = e.key === 'Enter' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey;
@@ -2483,6 +2506,30 @@ export default function TreeTable({
     });
   }, [api, tableId, undoHistory, removeLocalRow, recordChange]);
 
+  /** Remove a node with no name and nothing under it (Backspace in its empty name, outliner style): undoable. */
+  const removeEmptyNode = (rowId: string) => {
+    const row = rowsRef.current.find((candidate) => String(candidate['id'] ?? '') === rowId);
+    if (!api || !row) return;
+    const label = 'Remove an empty node';
+    const remove = () => {
+      removeLocalRow(rowId);
+      api.deleteRow(tableId, rowId).catch((err: unknown) => logger.error({ err, rowId }, 'remove empty node: could not queue the delete'));
+      recordChange(label);
+    };
+    remove();
+    undoHistory.push({
+      label,
+      undo: () => {
+        removedRowIdsRef.current.delete(rowId);
+        api.restoreRow(tableId, rowId).catch((err: unknown) => logger.error({ err, rowId }, 'undo remove: could not queue the restore'));
+        setRows((prev) => (prev.some((candidate) => String(candidate['id'] ?? '') === rowId) ? prev : [...prev, row]));
+        setTotal((count) => count + 1);
+        recordChange(`Undo: ${label}`);
+      },
+      redo: remove,
+    });
+  };
+
   /**
    * Place the displayed row `pathKey` at index `to` among its siblings (manual order; `to` counts the final order).
    * Shared by Alt+↑/↓, the row menu, the touch toolbar and drag-and-drop.
@@ -2786,12 +2833,168 @@ export default function TreeTable({
     const fromSystem = clipboardFromHtml(data.getData('text/html'));
     const local = appClipboard$.value;
     const text = data.getData('text/plain');
+    // Into value cells: the values (from a spreadsheet, or copied here), as a spreadsheet pastes them.
+    const block = selectedCellBlock();
+    if (!fromSystem && block && actsOnValues(block)) {
+      pasteValues(text, block);
+      return;
+    }
     const localStillCopied = local && (!text || sameClipboardText(text, clipboardTitles(local, rowTitle).join('\n')));
     const clipboard = fromSystem ?? (localStillCopied ? local : null);
     const outline = clipboard ? null : outlineClipboard(text, tableId);
     if (clipboard) pasteInsideChecked(cursorRowId, clipboard);
     else if (outline) pasteInsideChecked(cursorRowId, outline);
     else toast.info('Nothing to paste: copy nodes (Ctrl+C) or a list of lines first.');
+  };
+
+  /**
+   * Typing a name, outliner style (Settings): ↑ / ↓ on the first / last line carry on in the name above / below,
+   * Backspace in an empty name (nothing under the node) removes the node and carries on in the name above.
+   */
+  const outlinerNameKey = (e: React.KeyboardEvent<HTMLDivElement>): boolean => {
+    if (!editingCell || editingCell.colId !== FULL_NAME_COL_ID || settings$.value.nameEditing !== 'outliner') return false;
+    if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return false;
+    const editor = e.currentTarget;
+    const { rowIndex, rowId } = editingCell;
+    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      const up = e.key === 'ArrowUp';
+      const target = rowIndex + (up ? -1 : 1);
+      if (target < 0 || target >= treeRows.length || !caretOnEdgeLine(editor, up ? 'first' : 'last')) return false;
+      e.preventDefault();
+      if (commitEdit()) outliner.editNameAt(target);
+      return true;
+    }
+    if (e.key === 'Backspace' && (editor.textContent ?? '') === '') {
+      const treeRow = treeRows[rowIndex];
+      if (!treeRow || childIdsOf(treeRow.row).length > 0 || isLockedRow(rowId)) return false;
+      e.preventDefault();
+      cancelEdit();
+      removeEmptyNode(rowId);
+      if (rowIndex > 0) outliner.editNameAt(rowIndex - 1);
+      return true;
+    }
+    return false;
+  };
+
+  // ── Value cells like a spreadsheet's (Settings: "Cells outside the name column") ──
+  /** The selected cells (else the cursor's) as a block: displayed rows × columns, in display order. */
+  const selectedCellBlock = (): { rowIndexes: number[]; columns: Column[] } | null => {
+    const cursorKey = cursorPos ? cellKey(cursorPos.row, selectableColumns[cursorPos.col]?.id ?? '') : null;
+    const keys = selectedKeys.filter((key) => key.startsWith('cell:'));
+    const cells = (keys.length > 0 ? keys : cursorKey ? [cursorKey] : [])
+      .map((key) => ({ rowIndex: rowIndexOfKey(key), columnIndex: selectableColumns.findIndex((col) => col.id === key.split(':').slice(2).join(':')) }))
+      .filter(({ rowIndex, columnIndex }) => rowIndex >= 0 && rowIndex < treeRows.length && columnIndex >= 0);
+    if (cells.length === 0) return null;
+    const rowIndexes = [...new Set(cells.map((cell) => cell.rowIndex))].sort((a, b) => a - b);
+    const columnIndexes = [...new Set(cells.map((cell) => cell.columnIndex))].sort((a, b) => a - b);
+    const columns = columnIndexes.map((index) => selectableColumns[index]).filter((col) => col.id !== ROW_NUM_COL_ID && col.id !== ADD_COL_VIRTUAL_ID);
+    return columns.length > 0 ? { rowIndexes, columns } : null;
+  };
+
+  /** Copy / paste / clear act on the values here (a block reaching beyond the name column), not on the nodes. */
+  const actsOnValues = (block: { columns: Column[] }) =>
+    settings$.value.valueCells === 'sheet' && block.columns.some((col) => col.id !== FULL_NAME_COL_ID);
+
+  const nameOfNode = (id: string) => {
+    const row = rowsRef.current.find((candidate) => String(candidate['id'] ?? '') === id);
+    return row ? rowTitle(row) : undefined;
+  };
+
+  /** Each cell of the block that can be written: its node, column and value now. */
+  const writableCells = (block: { rowIndexes: number[]; columns: Column[] }) => block.rowIndexes.flatMap((rowIndex) => {
+    const treeRow = treeRows[rowIndex];
+    return block.columns
+      .filter((col) => isCellEditable(col.id, treeRow.rowId) && parseCellText(col, '').ok)
+      .map((col) => ({ rowId: treeRow.rowId, col, value: rowVal(treeRow.row, col.id, col.sourcePath) }));
+  });
+
+  const cellsLabel = (count: number) => (count === 1 ? '1 cell' : `${count} cells`);
+
+  /** The block's values as tab-separated text (what spreadsheets read); cut also clears them. */
+  const copyValues = (block: { rowIndexes: number[]; columns: Column[] }, cut: boolean) => {
+    const grid = block.rowIndexes.map((rowIndex) =>
+      block.columns.map((col) => cellCopyText(rowVal(treeRows[rowIndex].row, col.id, col.sourcePath), nameOfNode)));
+    const count = block.rowIndexes.length * block.columns.length;
+    navigator.clipboard?.writeText(toTsv(grid))
+      .then(() => toast.success(`${cut ? 'Cut' : 'Copied'} ${cellsLabel(count)}.`, { id: 'app-clipboard', duration: 1500 }))
+      .catch((error: unknown) => {
+        logger.warn({ error: String(error) }, 'clipboard: could not copy the cell values');
+        toast.error(`Could not copy the values: ${errMsg(error)}`);
+      });
+    if (cut) clearValues(block);
+  };
+
+  /** Empty the block's cells (those that can be written). */
+  const clearValues = (block: { rowIndexes: number[]; columns: Column[] }) => {
+    const cells = writableCells(block).filter(({ value }) => value !== null && value !== undefined && value !== '');
+    if (cells.length === 0) return;
+    undoHistory.group(`Clear ${cellsLabel(cells.length)}`, () => {
+      for (const { rowId, col } of cells) persistCellValue(rowId, col.id, col.id === FULL_NAME_COL_ID ? '' : null);
+    });
+  };
+
+  /** Each column's top value into the cells below it in the block. */
+  const fillDown = (block: { rowIndexes: number[]; columns: Column[] }) => {
+    if (block.rowIndexes.length < 2) {
+      toast.info('Select the cells to fill: the top one is copied into those below it.', { id: 'fill-down' });
+      return;
+    }
+    const [top, ...below] = block.rowIndexes;
+    const cells = writableCells({ rowIndexes: below, columns: block.columns });
+    undoHistory.group(`Fill down ${cellsLabel(cells.length)}`, () => {
+      for (const { rowId, col } of cells) {
+        persistCellValue(rowId, col.id, rowVal(treeRows[top].row, col.id, col.sourcePath) ?? null);
+      }
+    });
+  };
+
+  /**
+   * Paste tab-separated text (a range from a spreadsheet) as a spreadsheet does: one value fills every selected
+   * cell; a block goes right and down from the selection's top-left cell. Cells that cannot take a value are
+   * left as they are, and said so.
+   */
+  const pasteValues = (text: string, block: { rowIndexes: number[]; columns: Column[] }) => {
+    const pasted = parseTsv(text);
+    if (pasted.length === 0) {
+      toast.info('Nothing to paste.');
+      return;
+    }
+    const startColumn = selectableColumns.indexOf(block.columns[0]);
+    const fillSelection = pasted.length === 1 && pasted[0].length === 1 && block.rowIndexes.length * block.columns.length > 1;
+    const targets = fillSelection
+      ? block.rowIndexes.flatMap((rowIndex) => block.columns.map((col) => ({ rowIndex, col, text: pasted[0][0] })))
+      : pasted.flatMap((cells, rowOffset) => cells.map((cellText, columnOffset) => ({
+        rowIndex: block.rowIndexes[0] + rowOffset, col: selectableColumns[startColumn + columnOffset], text: cellText,
+      })));
+    const isOutside = (rowIndex: number, col: Column | undefined) => !col || col.id === ADD_COL_VIRTUAL_ID || rowIndex >= treeRows.length;
+    const outside = targets.filter(({ rowIndex, col }) => isOutside(rowIndex, col)).length;
+    const refused: string[] = [];
+    let written = 0;
+    undoHistory.group(`Paste ${cellsLabel(targets.length - outside)}`, () => {
+      for (const { rowIndex, col, text: cellText } of targets) {
+        if (isOutside(rowIndex, col) || col.id === ROW_NUM_COL_ID) continue;
+        const rowId = treeRows[rowIndex].rowId;
+        if (!isCellEditable(col.id, rowId)) {
+          refused.push(`${col.label} cannot be edited`);
+          continue;
+        }
+        const parsed = parseCellText(col, cellText);
+        if (!parsed.ok) {
+          refused.push(parsed.reason);
+          continue;
+        }
+        persistCellValue(rowId, col.id, parsed.value);
+        written += 1;
+      }
+    });
+    logger.info({ written, refused: refused.length, outside }, 'pasted values');
+    if (refused.length > 0 || outside > 0) {
+      const notes = [
+        refused.length > 0 ? `${cellsLabel(refused.length)} left as they were (${refused[0]})` : '',
+        outside > 0 ? `${cellsLabel(outside)} fell outside the table` : '',
+      ].filter(Boolean).join('; ');
+      toast.info(`Pasted ${cellsLabel(written)}; ${notes}.`, { duration: 6000 });
+    }
   };
 
   // ── Top bar pins: nodes one click away from any table ─────────────────────
@@ -3074,9 +3277,7 @@ export default function TreeTable({
           const rowId = String(row['id'] ?? '');
           if (!parentIds.has(rowId)) return row;
           const existingIds = relationshipIds(row, PARENT_CHILD_FIELD_ID);
-          const nextIds = relation.afterSiblingId
-            ? insertIdAfter(existingIds, relation.afterSiblingId, payload.id)
-            : appendUniqueId(existingIds, payload.id);
+          const nextIds = childListWith(existingIds, relation, payload.id);
           return {
             ...row,
             [PARENT_CHILD_FIELD_ID]: nextIds,
@@ -3102,9 +3303,7 @@ export default function TreeTable({
       relation.parentIds.forEach((parentId) => {
         const parent = rows.find((row) => String(row['id'] ?? '') === parentId);
         const existingIds = relationshipIds(parent, PARENT_CHILD_FIELD_ID);
-        const nextChildren = relation.afterSiblingId
-          ? insertIdAfter(existingIds, relation.afterSiblingId, payload.id)
-          : appendUniqueId(existingIds, payload.id);
+        const nextChildren = childListWith(existingIds, relation, payload.id);
         applyChildEdits(api, tableId, childEditsForItem(payload.id, new Map([[parentId, nextChildren]]), () => existingIds))
           .catch((err: unknown) => toast.error(`Failed to attach child row: ${errMsg(err)}`));
       });
@@ -3854,10 +4053,11 @@ export default function TreeTable({
                                 onBlur={commitEdit}
                                 onKeyDown={(e) => {
                                   if (outliner.handleEditorKey(e)) return;
+                                  if (outlinerNameKey(e)) return;
                                   if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey
-                                    && editingCell.colId === FULL_NAME_COL_ID && settings$.value.enterInName === 'new-node') {
+                                    && editingCell.colId === FULL_NAME_COL_ID && settings$.value.nameEditing === 'outliner') {
                                     e.preventDefault();
-                                    outliner.addSiblingFromEditor();
+                                    outliner.addBelowFromEditor();
                                     return;
                                   }
                                   if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (commitEdit()) wrapperRef.current?.focus({ preventScroll: true }); }
@@ -4459,6 +4659,20 @@ export default function TreeTable({
       })()}
     </>
   );
+}
+
+/** The caret is on the first / last line of the text being edited (an empty text has one line). */
+function caretOnEdgeLine(editor: HTMLElement, edge: 'first' | 'last'): boolean {
+  const selection = window.getSelection();
+  if (!selection || selection.rangeCount === 0 || !selection.isCollapsed) return false;
+  const caret = selection.getRangeAt(0).getClientRects()[0];
+  const end = document.createRange();
+  end.selectNodeContents(editor);
+  end.collapse(edge === 'first');
+  const edgeRect = end.getClientRects()[0];
+  if (!caret || !edgeRect) return true;
+  const lineHeight = parseFloat(getComputedStyle(editor).lineHeight) || 20;
+  return edge === 'first' ? Math.abs(caret.top - edgeRect.top) < lineHeight / 2 : Math.abs(caret.bottom - edgeRect.bottom) < lineHeight / 2;
 }
 
 /** A command's shortcut, shown at the right edge of a menu item. */

@@ -6,8 +6,13 @@ import logger from '../utils/logger';
  * can differ: a phone may want tap sounds, a laptop not), live across its tabs, offline too.
  */
 export type Settings = {
-  /** Enter while typing a node's name: save (the cursor stays on it) or save and start a new node below (as in outliners). */
-  enterInName: 'save' | 'new-node';
+  /**
+   * Typing a node's name like in a sheet (Enter saves, arrows move the caret) or like in an outliner: Enter starts
+   * a new node below, ↑ / ↓ go on in the name above / below, Backspace in an empty name removes the node.
+   */
+  nameEditing: 'sheet' | 'outliner';
+  /** Cells outside the name column like a spreadsheet's: Ctrl+C / X / V copy their values, Backspace clears them, Ctrl+D fills down. */
+  valueCells: 'sheet' | 'nodes';
   /** Rows glide when moved, fold when collapsed, the sync status fades; off: changes show at once. */
   animations: boolean;
   /** After Ctrl+Z / Ctrl+Y, a short message says what was undone or redone. */
@@ -17,7 +22,8 @@ export type Settings = {
 };
 
 export const DEFAULT_SETTINGS: Settings = {
-  enterInName: 'save',
+  nameEditing: 'sheet',
+  valueCells: 'sheet',
   animations: true,
   undoMessages: true,
   tapSound: false,

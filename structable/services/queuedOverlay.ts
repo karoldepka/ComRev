@@ -1,7 +1,7 @@
 import type { ApiCustomColumn, ApiFlag, ApiHiddenColumn, ApiHiddenRow, ApiRemark, ApiTable, DataRow, PagedResponse } from '../types/table';
 import { withDirectGrant, type AccessLevel, type NodeSharing } from './sharing';
 import { moveRowInList, POSITION_FIELD } from './rowOrder';
-import type { QueuedChange } from './syncClient';
+import type { QueuedChange, ServerEvent } from './syncClient';
 
 /**
  * Reads + the device's queued (not yet synced) changes. A queued change is newer than anything the server
@@ -60,6 +60,24 @@ function applyToRow(row: DataRow, change: QueuedChange): DataRow {
     default:
       return row;
   }
+}
+
+/**
+ * Whether a server event sets a cell to a value older than this device's queued edit of that cell (by edit clock).
+ * Such a value is our own previous edit coming back (or another device's older one): the queued edit wins.
+ */
+export function olderThanQueued(event: ServerEvent, queue: QueuedChange[]): boolean {
+  const cell = 'cell_value' in event ? { ...event.cell_value, kind: 'patch_cell', instance_id: undefined }
+    : 'matrix_cell' in event ? { ...event.matrix_cell, kind: 'set_matrix_cell' }
+    : null;
+  if (!cell) return false;
+  const clock = cell.hlc ?? '';
+  return queue.some((change) => change.kind === cell.kind
+    && text(change.data?.['table_id']) === cell.table_id
+    && text(change.data?.['row_id']) === cell.row_id
+    && text(change.data?.['col_id']) === cell.col_id
+    && (cell.instance_id === undefined || text(change.data?.['instance_id']) === cell.instance_id)
+    && (change.hlc ?? '') > clock);
 }
 
 /** A row created on this device and not yet synced, as a read would return it. */

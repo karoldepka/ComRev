@@ -34,14 +34,29 @@ function Toggle({ name, label }: { name: 'animations' | 'undoMessages' | 'tapSou
   );
 }
 
-const ENTER_CHOICES: { value: Settings['enterInName']; label: string }[] = [
-  { value: 'save', label: 'Save (stay on the cell)' },
-  { value: 'new-node', label: 'Save, new node below (outliners)' },
+const NAME_EDITING_CHOICES: { value: Settings['nameEditing']; label: string }[] = [
+  { value: 'sheet', label: 'Like a sheet' },
+  { value: 'outliner', label: 'Like an outliner' },
 ];
+
+const VALUE_CELL_CHOICES: { value: Settings['valueCells']; label: string }[] = [
+  { value: 'sheet', label: 'Like a spreadsheet' },
+  { value: 'nodes', label: 'Act on the nodes' },
+];
+
+function Choice<K extends 'nameEditing' | 'valueCells'>({ name, label, choices }: {
+  name: K; label: string; choices: { value: Settings[K]; label: string }[];
+}) {
+  const settings = useBehaviorSubject(settings$, DEFAULT_SETTINGS);
+  return (
+    <select aria-label={label} value={settings[name]} onChange={(event) => updateSetting(name, event.target.value as Settings[K])}>
+      {choices.map((choice) => <option key={choice.value} value={choice.value}>{choice.label}</option>)}
+    </select>
+  );
+}
 
 /** Preferences for behaviour that suits some people and distracts others; kept on this device. */
 export default function SettingsDialog({ onClose }: { onClose: () => void }) {
-  const settings = useBehaviorSubject(settings$, DEFAULT_SETTINGS);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
@@ -57,16 +72,16 @@ export default function SettingsDialog({ onClose }: { onClose: () => void }) {
         <p className="dialog-context">For this device; changes apply at once.</p>
         <div className="settings-list">
           <Setting
-            label="Enter while typing a node's name"
-            description="Enter saves what you typed. Outliner style: it also starts a new node right below, ready to type (Ctrl+Enter does that in either case)."
+            label="Typing a node's name"
+            description="Like a sheet: Enter saves, the arrow keys move within the text. Like an outliner: Enter saves and starts a new node below, ↑ / ↓ carry on typing in the node above / below, Backspace in an empty name removes it."
           >
-            <select
-              aria-label="Enter while typing a node's name"
-              value={settings.enterInName}
-              onChange={(event) => updateSetting('enterInName', event.target.value as Settings['enterInName'])}
-            >
-              {ENTER_CHOICES.map((choice) => <option key={choice.value} value={choice.value}>{choice.label}</option>)}
-            </select>
+            <Choice name="nameEditing" label="Typing a node's name" choices={NAME_EDITING_CHOICES} />
+          </Setting>
+          <Setting
+            label="Cells outside the name column"
+            description="Like a spreadsheet: Ctrl+C / Ctrl+X / Ctrl+V copy and paste their values (to and from Google Sheets, Excel…), Backspace clears them, Ctrl+D fills down. Act on the nodes: Ctrl+C / X / V copy and paste whole nodes there too."
+          >
+            <Choice name="valueCells" label="Cells outside the name column" choices={VALUE_CELL_CHOICES} />
           </Setting>
           <Setting
             label="Animations"
