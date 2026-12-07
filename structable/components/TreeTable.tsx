@@ -48,7 +48,7 @@ import RowClassEditor from './RowClassEditor';
 import ItemPicker, { type PickerItem } from './ItemPicker';
 import { useReferenceRows } from '../hooks/useReferenceRows';
 import { instancesFor } from './tree-table/classInstances';
-import { expandMatrixColumns, isMatrixTypes, withMatrixValue, type MatrixCell } from './tree-table/matrix';
+import { expandMatrixColumns, isMatrixTypes, matrixValueOf, withMatrixValue, type MatrixCell } from './tree-table/matrix';
 import { isTriangularTypes, parseTriangular, triangularEditText } from './tree-table/triangular';
 import TriangularCell from './TriangularCell';
 import { outlineClipboard } from '../services/outlineText';
@@ -124,6 +124,9 @@ import ShareDialog from './ShareDialog';
 import ShortcutsHelpDialog from './tree-table/ShortcutsHelpDialog';
 import ItemLink from './ItemLink';
 import { isPinned, refreshPins, togglePin, toolbarPins$, type PinLook } from '../services/toolbarPins';
+import { settings$ } from '../services/settings';
+import { createUndoHistory } from '../services/undoHistory';
+import { placeAsIn } from '../services/childPlace';
 import { useBehaviorSubject } from '../hooks/useBehaviorSubject';
 import FileCell from './FileCell';
 import { actionsForClass, type ObjectAction } from '../services/objectActions';
@@ -190,6 +193,18 @@ export default function TreeTable({
     const id = nanoid();
     setPendingChanges((prev) => [{ id, description, timestamp: Date.now() }, ...prev].slice(0, 50));
   }, []);
+
+  /** Ctrl+Z / Ctrl+Y: the user's own edits in this table, taken back and made again (as new, synced edits). */
+  const undoHistory = useRef(createUndoHistory()).current;
+  const undoOrRedo = useCallback((direction: 'undo' | 'redo') => {
+    const label = direction === 'undo' ? undoHistory.undo() : undoHistory.redo();
+    if (!label) {
+      toast.info(direction === 'undo' ? 'Nothing to undo.' : 'Nothing to redo.', { id: 'undo-message', duration: 2000 });
+      return;
+    }
+    logger.info({ direction, label }, 'undo history');
+    if (settings$.value.undoMessages) toast(`${direction === 'undo' ? 'Undone' : 'Redone'}: ${label}`, { id: 'undo-message', duration: 2500 });
+  }, [undoHistory]);
 
 
   // ── Inline cell editing ────────────────────────────────────────────────────
@@ -263,7 +278,10 @@ export default function TreeTable({
     setTimeout(() => setFlashedCells((prev) => { const next = new Set(prev); next.delete(key); return next; }), 600);
   }, []);
 
-  /** Fade a deleted row out locally (own delete, another client's delete, or a 410 on edit). Idempotent. */
+  /**
+   * Fade a deleted row out locally (own delete, another client's delete, or a 410 on edit). Idempotent while it
+   * fades; once gone it can be removed again (a read made before the delete reached the server may bring it back).
+   */
   const removedRowIdsRef = useRef(new Set<string>());
   const removeLocalRow = useCallback((rowId: string) => {
     if (removedRowIdsRef.current.has(rowId)) return;
@@ -273,6 +291,7 @@ export default function TreeTable({
       setRows((prev) => prev.filter((r) => String(r['id'] ?? '') !== rowId));
       setTotal((t) => Math.max(0, t - 1));
       setDeletingRows((prev) => { const next = new Set(prev); next.delete(rowId); return next; });
+      removedRowIdsRef.current.delete(rowId);
     }, 330);
   }, []);
 
@@ -1722,10 +1741,10 @@ export default function TreeTable({
       return;
     }
 
-    // Ctrl/Cmd+Z: undo (deleting nodes is what can be undone so far).
-    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.code === 'KeyZ') {
+    // Ctrl/Cmd+Z: undo; Ctrl/Cmd+Y or Ctrl/Cmd+Shift+Z: redo.
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.code === 'KeyZ' || (e.code === 'KeyY' && !e.shiftKey))) {
       e.preventDefault();
-      if (!deletion.undoLastDeletion()) toast.info('Nothing to undo (so far, deleting nodes can be undone).');
+      undoOrRedo(e.code === 'KeyY' || e.shiftKey ? 'redo' : 'undo');
       return;
     }
 
@@ -2001,15 +2020,31 @@ export default function TreeTable({
       .catch((err: unknown) => handleCellWriteError(rowId, err));
   }, [api, tableId, flashCell, recordChange, handleCellWriteError]);
 
+  /** The latest persistCellValue (undo steps outlive the render that recorded them). */
+  const persistCellValueRef = useRef<(rowId: string, colId: string, value: unknown, base?: unknown) => void>(() => {});
+
+  /** Undo step for a cell edit: the value before comes back (merged, like any text edit, with edits made since). */
+  const pushCellUndo = useCallback((rowId: string, colId: string, before: unknown, after: unknown, row: DataRow | undefined) => {
+    if (JSON.stringify(before ?? null) === JSON.stringify(after ?? null)) return;
+    const title = row ? `"${rowTitle(row) || 'Untitled'}"` : 'a node';
+    const column = allLeafColumns.find((candidate) => candidate.id === colId)?.label ?? 'a cell';
+    undoHistory.push({
+      label: colId === FULL_NAME_COL_ID ? `Rename ${title}` : `Edit ${column} of ${title}`,
+      undo: () => persistCellValueRef.current(rowId, colId, before ?? null, after),
+      redo: () => persistCellValueRef.current(rowId, colId, after, before ?? null),
+    });
+  }, [allLeafColumns, undoHistory]);
+
   /** `base`: the value when editing started (text edits merge with edits made meanwhile elsewhere). */
   const persistCellValue = useCallback((rowId: string, colId: string, value: unknown, base?: unknown) => {
     if (!api) return;
     const matrixCell = allLeafColumns.find((candidate) => candidate.id === colId)?.matrix;
+    const previousRow = rowsRef.current.find((row) => String(row['id'] ?? '') === rowId);
+    pushCellUndo(rowId, colId, matrixCell ? matrixValueOf(previousRow, matrixCell) : previousRow?.[colId], value, previousRow);
     if (matrixCell) {
       persistMatrixValue(rowId, colId, matrixCell, value);
       return;
     }
-    const previousRow = rowsRef.current.find((row) => String(row['id'] ?? '') === rowId);
     setRows((prev) => prev.map((row) => String(row['id'] ?? '') === rowId ? { ...row, [colId]: value } : row));
     flashCell(rowId, colId);
     recordChange(`Edit cell [${colId}]`);
@@ -2021,7 +2056,8 @@ export default function TreeTable({
       return;
     }
     api.upsertCellValue(rowId, colId, value, tableId, base).catch((err: unknown) => handleCellWriteError(rowId, err));
-  }, [recordChange, api, tableId, flashCell, handleCellWriteError, allLeafColumns, persistMatrixValue]);
+  }, [recordChange, api, tableId, flashCell, handleCellWriteError, allLeafColumns, persistMatrixValue, pushCellUndo]);
+  persistCellValueRef.current = persistCellValue;
 
   /** User edit: also keeps the cursor on the edited cell. */
   const saveCellValue = useCallback((rowIndex: number, rowId: string, colId: string, value: unknown, base?: unknown) => {
@@ -2365,6 +2401,88 @@ export default function TreeTable({
     wrapperRef.current?.focus({ preventScroll: true });
   }, 0), [allColumnsForSelection, cursorPos, selectKey]);
 
+  const putCursorOnRowRef = useRef(putCursorOnRow);
+  putCursorOnRowRef.current = putCursorOnRow;
+
+  /**
+   * Put `itemId` where it was in `target` (the children lists of the parents a move involved), everything else as
+   * it is now (see placeAsIn): undo / redo of moves, indents and reorders.
+   */
+  const placeNodeAsIn = (description: string, itemId: string, target: Map<string, string[]>) => {
+    if (!api) return;
+    const rowsNow = rowsRef.current;
+    const listOf = (parentId: string) => relationshipIds(rowsNow.find((row) => String(row['id'] ?? '') === parentId), PARENT_CHILD_FIELD_ID);
+    const lists = placeAsIn(itemId, target, listOf);
+    setRows((prev) => prev.map((row) => {
+      const childIds = lists.get(String(row['id'] ?? ''));
+      return childIds ? { ...row, [PARENT_CHILD_FIELD_ID]: childIds } : row;
+    }));
+    const parentId = [...lists].find(([, childIds]) => childIds.includes(itemId))?.[0];
+    if (parentId) setCollapsedRowIds((prev) => { const next = new Set(prev); next.delete(parentId); return next; });
+    recordChange(description);
+    // Said in full: the item goes where `lists` has it and leaves the other parents involved, whatever this
+    // device's copy of their lists shows (it can lag behind edits still on their way).
+    const edits = childEditsForItem(itemId, lists, (listParentId) => (lists.get(listParentId)?.includes(itemId) ? [] : [itemId]));
+    applyChildEdits(api, tableId, edits).catch((err: unknown) => toast.error(`Failed to ${description.toLowerCase()}: ${errMsg(err)}`));
+    putCursorOnRowRef.current(itemId, parentId);
+  };
+  const placeNodeAsInRef = useRef(placeNodeAsIn);
+  placeNodeAsInRef.current = placeNodeAsIn;
+
+  /** The children lists of these parents in `rowList`. */
+  const childListsIn = (rowList: DataRow[], parentIds: Iterable<string>) => new Map([...parentIds].map((parentId) => [
+    parentId, relationshipIds(rowList.find((row) => String(row['id'] ?? '') === parentId), PARENT_CHILD_FIELD_ID),
+  ]));
+
+  /** Undo step for a node's move: back as in `before` (its parents' children lists then), again as in `after`. */
+  const pushMoveUndo = useCallback((label: string, itemId: string, before: Map<string, string[]>, after: Map<string, string[]>) => {
+    undoHistory.push({
+      label,
+      undo: () => placeNodeAsInRef.current(`Undo: ${label}`, itemId, before),
+      redo: () => placeNodeAsInRef.current(label, itemId, after),
+    });
+  }, [undoHistory]);
+
+  /** Undo step for a top-level node placed between others (manual order). */
+  const pushTopLevelPlaceUndo = (label: string, rowId: string, before: [string, string], after: [string, string]) => {
+    const place = (description: string, [afterId, beforeId]: [string, string]) => {
+      placeTopLevelRow(rowId, afterId, beforeId);
+      setRows((prev) => moveRowInList(prev, rowId, afterId, beforeId));
+      recordChange(description);
+      putCursorOnRowRef.current(rowId);
+    };
+    undoHistory.push({ label, undo: () => place(`Undo: ${label}`, before), redo: () => place(label, after) });
+  };
+
+  /** Undo step for nodes just added: undo deletes them (into the recycle bin), redo brings them back. */
+  const pushCreatedUndo = useCallback((label: string, rowIds: string[]) => {
+    const snapshots = new Map<string, DataRow>();
+    undoHistory.push({
+      label,
+      undo: () => {
+        for (const rowId of rowIds) {
+          const row = rowsRef.current.find((candidate) => String(candidate['id'] ?? '') === rowId);
+          if (row) snapshots.set(rowId, row);
+          removeLocalRow(rowId);
+          api?.deleteRow(tableId, rowId).catch((err: unknown) => logger.error({ err, rowId }, 'undo add: could not queue the delete'));
+        }
+        recordChange(`Undo: ${label}`);
+      },
+      redo: () => {
+        for (const rowId of rowIds) {
+          removedRowIdsRef.current.delete(rowId);
+          api?.restoreRow(tableId, rowId).catch((err: unknown) => logger.error({ err, rowId }, 'redo add: could not queue the restore'));
+        }
+        setRows((prev) => {
+          const present = new Set(prev.map((row) => String(row['id'] ?? '')));
+          return [...prev, ...rowIds.filter((rowId) => !present.has(rowId)).map((rowId) => snapshots.get(rowId)).filter((row): row is DataRow => !!row)];
+        });
+        setTotal((count) => count + rowIds.length);
+        recordChange(label);
+      },
+    });
+  }, [api, tableId, undoHistory, removeLocalRow, recordChange]);
+
   /**
    * Place the displayed row `pathKey` at index `to` among its siblings (manual order; `to` counts the final order).
    * Shared by Alt+↑/↓, the row menu, the touch toolbar and drag-and-drop.
@@ -2384,6 +2502,8 @@ export default function TreeTable({
       const childIds = planChildPlace(relationshipIds(parentRow, PARENT_CHILD_FIELD_ID), siblings.map((s) => s.rowId), rowId, to);
       if (!parentRow || !childIds) return;
       setRows((prev) => prev.map((row) => String(row['id'] ?? '') === parentId ? { ...row, [PARENT_CHILD_FIELD_ID]: childIds } : row));
+      pushMoveUndo(`Reorder "${rowTitle(treeRow.row) || 'Untitled'}"`, rowId,
+        new Map([[parentId, relationshipIds(parentRow, PARENT_CHILD_FIELD_ID)]]), new Map([[parentId, childIds]]));
       recordChange('Reorder row');
       applyChildEdits(api, tableId, childEditsForItem(rowId, new Map([[parentId, childIds]]), () => relationshipIds(parentRow, PARENT_CHILD_FIELD_ID)))
         .catch((err: unknown) => toast.error(`Failed to reorder row: ${errMsg(err)}`));
@@ -2396,6 +2516,9 @@ export default function TreeTable({
     if (to < 0 || to > others.length || siblings.indexOf(treeRow) === to) return;
     const afterId = others[to - 1]?.rowId ?? '';
     const beforeId = others[to]?.rowId ?? '';
+    const was = siblings.indexOf(treeRow);
+    pushTopLevelPlaceUndo(`Reorder "${rowTitle(treeRow.row) || 'Untitled'}"`, rowId,
+      [siblings[was - 1]?.rowId ?? '', siblings[was + 1]?.rowId ?? ''], [afterId, beforeId]);
     recordChange('Reorder row');
     placeTopLevelRow(rowId, afterId, beforeId);
     if (isManualOrder) {
@@ -2416,7 +2539,7 @@ export default function TreeTable({
   const rowDrag = useRowReorderDrag(treeRows, moveRowTo, (rowId, parentId) => moveRowsIntoRef.current([rowId], parentId, rowsRef.current));
 
   const completion = useNodeCompletion({
-    api, tableId, rows, setRows, customColumns, setCustomColumns, recordChange, onWriteError: handleCellWriteError,
+    api, tableId, rows, setRows, customColumns, setCustomColumns, recordChange, onWriteError: handleCellWriteError, undoHistory,
   });
 
   /** The row and, when it is part of the selection, every selected row (menus act on the whole selection). */
@@ -2495,7 +2618,11 @@ export default function TreeTable({
       return row ? `"${rowTitle(row)}"` : id;
     };
     const what = moves.length === 1 ? titleOf(moves[0].rowId) : `${moves.length} nodes`;
-    recordChange(`Move ${what} into ${newParentId ? titleOf(newParentId) : 'top level'}`);
+    const label = `Move ${what} into ${newParentId ? titleOf(newParentId) : 'the top level'}`;
+    undoHistory.group(label, () => {
+      for (const move of moves) pushMoveUndo(label, move.rowId, childListsIn(move.before, move.changes.keys()), move.changes);
+    });
+    recordChange(label);
     setRows((prev) => prev.map((row) => (allChanges.has(idOf(row)) ? { ...row, [PARENT_CHILD_FIELD_ID]: allChanges.get(idOf(row)) } : row)));
     if (newParentId) setCollapsedRowIds((prev) => { const next = new Set(prev); next.delete(newParentId); return next; });
     // One move after another, each against the lists as they were just before it (keeps the order).
@@ -2505,7 +2632,7 @@ export default function TreeTable({
     ).catch((err: unknown) => toast.error(`Failed to move: ${errMsg(err)}`));
     putCursorOnRow(moves[0].rowId, newParentId ?? undefined);
     return true;
-  }, [api, recordChange, tableId, putCursorOnRow]);
+  }, [api, recordChange, tableId, putCursorOnRow, undoHistory, pushMoveUndo]);
   moveRowsIntoRef.current = moveRowsInto;
 
   /** Put the existing node `childId` under `parentId` as its last child too (one queued item; it stays where it was). */
@@ -2525,8 +2652,9 @@ export default function TreeTable({
       .catch((error: unknown) => logger.error({ error: String(error), parentId, childId }, 'add existing child: could not queue it'));
     setCollapsedRowIds((prev) => { const next = new Set(prev); next.delete(parentId); return next; });
     recordChange(`Add "${rowTitle(child)}" under "${rowTitle(parent)}"`);
+    pushMoveUndo(`Add "${rowTitle(child)}" under "${rowTitle(parent)}"`, childId, new Map([[parentId, children]]), new Map([[parentId, [...children, childId]]]));
     putCursorOnRow(childId, parentId);
-  }, [api, tableId, recordChange, putCursorOnRow]);
+  }, [api, tableId, recordChange, putCursorOnRow, pushMoveUndo]);
 
   // ── App clipboard: copy or cut nodes, paste them inside another node ──────
   const appClipboard = useAppClipboard();
@@ -2604,9 +2732,11 @@ export default function TreeTable({
       afterId = rootId;
     }
     setCollapsedRowIds((prev) => { const next = new Set(prev); next.delete(targetId); return next; });
-    recordChange(`Paste ${copy.rows.length === 1 ? 'a node' : `${copy.rows.length} nodes`} inside "${rowTitle(target)}"`);
+    const pasted = `Paste ${copy.rows.length === 1 ? 'a node' : `${copy.rows.length} nodes`} inside "${rowTitle(target)}"`;
+    recordChange(pasted);
+    pushCreatedUndo(pasted, copy.rows.map((row) => String(row['id'] ?? '')));
     putCursorOnRow(copy.rootIds[0], targetId);
-  }, [api, tableId, moveRowsInto, allLeafColumns, recordChange, putCursorOnRow]);
+  }, [api, tableId, moveRowsInto, allLeafColumns, recordChange, putCursorOnRow, pushCreatedUndo]);
 
   /**
    * Paste, but first warn when the target already has a pasted node (the same node, or a child of the same
@@ -2905,6 +3035,7 @@ export default function TreeTable({
     removeLocalRow,
     forgetRemoved: (rowId) => { removedRowIdsRef.current.delete(rowId); },
     recordChange,
+    undoHistory,
   });
 
   const openAddChildDialog = useCallback((parentId: string) => {
@@ -2956,6 +3087,7 @@ export default function TreeTable({
     setTotal((t) => t + 1);
     const titleSuffix = payload.title ? ` "${payload.title}"` : '';
     recordChange(relation?.parentIds.length ? `Add related row${titleSuffix}` : `Add row${titleSuffix}`);
+    pushCreatedUndo(payload.title ? `Add "${payload.title}"` : 'Add a node', [payload.id]);
     api.createRow(tableId, payload.id, newRowValues);
     // A top-level sibling lands right below its neighbour in the manual order (queued after the create).
     if (!relation?.parentIds.length && relation?.afterSiblingId) {
@@ -2977,7 +3109,7 @@ export default function TreeTable({
           .catch((err: unknown) => toast.error(`Failed to attach child row: ${errMsg(err)}`));
       });
     }
-  }, [api, recordChange, rows, tableId, placeTopLevelRow, newNodeClassIds]);
+  }, [api, recordChange, rows, tableId, placeTopLevelRow, newNodeClassIds, pushCreatedUndo]);
 
   /** Adds the row from the Add-row dialog; returns where it went (for focusing it). */
   const handleAddRowConfirm = useCallback((payload: AddRowPayload): RowRelation | null => {
@@ -3003,6 +3135,8 @@ export default function TreeTable({
     rows,
     setRows,
     recordChange,
+    pushMoveUndo,
+    undoOrRedo,
     expandRows: (rowIds) => setCollapsedRowIds((prev) => {
       const next = new Set(prev);
       rowIds.forEach((rowId) => next.delete(rowId));
@@ -3720,6 +3854,12 @@ export default function TreeTable({
                                 onBlur={commitEdit}
                                 onKeyDown={(e) => {
                                   if (outliner.handleEditorKey(e)) return;
+                                  if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey
+                                    && editingCell.colId === FULL_NAME_COL_ID && settings$.value.enterInName === 'new-node') {
+                                    e.preventDefault();
+                                    outliner.addSiblingFromEditor();
+                                    return;
+                                  }
                                   if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (commitEdit()) wrapperRef.current?.focus({ preventScroll: true }); }
                                   if (e.key === 'Escape') { e.preventDefault(); cancelEdit(); wrapperRef.current?.focus({ preventScroll: true }); }
                                 }}

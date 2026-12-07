@@ -1,3 +1,5 @@
+import { motionAllowed } from '../services/settings';
+
 /**
  * Folding animation of tree rows (Workflowy-like): collapsing, the children slide up under their parent and
  * vanish behind its bottom edge while the rows below follow; expanding, they slide out from under it.
@@ -29,8 +31,7 @@ const rowKey = (tr: HTMLTableRowElement) => tr.dataset.pathKey;
 export const keyedRows = (tbody: HTMLTableSectionElement) =>
   Array.from(tbody.rows).filter((tr) => rowKey(tr) !== undefined && !tr.classList.contains(GHOST_CLASS));
 
-const prefersReducedMotion = () =>
-  typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+const prefersReducedMotion = () => !motionAllowed();
 
 /** The part of the screen where `element` can be seen (its scrolling ancestor, within the window). */
 function visibleRange(element: Element): Range {

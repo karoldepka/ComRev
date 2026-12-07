@@ -35,6 +35,9 @@ type Deps = {
   rows: DataRow[];
   setRows: Dispatch<SetStateAction<DataRow[]>>;
   recordChange: (description: string) => void;
+  /** Undo step for a move of `itemId`: back as in `before` (its parents' children lists then), again as in `after`. */
+  pushMoveUndo: (label: string, itemId: string, before: Map<string, string[]>, after: Map<string, string[]>) => void;
+  undoOrRedo: (direction: 'undo' | 'redo') => void;
   expandRows: (rowIds: string[]) => void;
   visibleLeafColumns: Column[];
   cursorPos: CursorPos | null;
@@ -135,6 +138,9 @@ export function useOutliner(deps: Deps) {
     }), edit));
     if (edit.newParentId) deps.expandRows([edit.newParentId]);
     deps.recordChange(description);
+    const title = String(deps.rows.find((row) => String(row['id'] ?? '') === edit.rowId)?.[FULL_NAME_COL_ID] ?? '') || 'Untitled';
+    const before = new Map([...edit.childLists.keys()].map((parentId) => [parentId, childIdsOf(parentId)]));
+    deps.pushMoveUndo(`${description.replace(/ row$/, '')} "${title}"`, edit.rowId, before, edit.childLists);
     pendingFocusRef.current = focus;
     applyMove(api, tableId, edit.rowId, edit.childLists, deps.rows)
       .catch((err: unknown) => toast.error(`Failed to ${description.toLowerCase()}: ${errMsg(err)}`));
@@ -198,6 +204,9 @@ export function useOutliner(deps: Deps) {
     run(command, rowIndex, visibleLeafColumns[cursorPos?.col ?? -1]?.id ?? FULL_NAME_COL_ID, true, null);
   };
 
+  /** Save the name being typed and start a new node right below it (Enter in outliner style). */
+  const addSiblingFromEditor = () => runFromEditor({ type: 'add', kind: 'sibling', viaDialog: false });
+
   /** Grid (not editing) key handler; true when the key was an outliner command. */
   const handleGridKey = (e: KeyboardEvent): boolean => {
     const command = outlinerCommand(e, false);
@@ -228,6 +237,8 @@ export function useOutliner(deps: Deps) {
     outdent: availability.outdent,
     'move-up': availability.moveUp,
     'move-down': availability.moveDown,
+    undo: true,
+    redo: true,
     edit: availability.row && deps.isCellEditable(FULL_NAME_COL_ID, toolbarRowId),
   };
 
@@ -264,6 +275,8 @@ export function useOutliner(deps: Deps) {
         deps.zoomIntoRow(toolbarRowId);
         return;
       }
+      case 'undo':
+      case 'redo': return deps.undoOrRedo(action);
       case 'edit': return startEditingName(toolbarRowIndex);
       case 'done': if (editing) commitEditorText(); return;
     }
@@ -274,6 +287,7 @@ export function useOutliner(deps: Deps) {
     runOnRow,
     handleGridKey,
     handleEditorKey,
+    addSiblingFromEditor,
     // Always offered on touch screens (CSS hides it for mouse users): adding works with nothing selected too.
     toolbar: { visible: true, enabled: toolbarEnabled, editing: Boolean(editingCell), onAction: onToolbarAction },
   };

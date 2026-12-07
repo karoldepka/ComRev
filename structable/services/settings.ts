@@ -1,0 +1,65 @@
+import { BehaviorSubject } from 'rxjs';
+import logger from '../utils/logger';
+
+/**
+ * Preferences for behaviour that helps some people and distracts others. Kept on this device (each device
+ * can differ: a phone may want tap sounds, a laptop not), live across its tabs, offline too.
+ */
+export type Settings = {
+  /** Enter while typing a node's name: save (the cursor stays on it) or save and start a new node below (as in outliners). */
+  enterInName: 'save' | 'new-node';
+  /** Rows glide when moved, fold when collapsed, the sync status fades; off: changes show at once. */
+  animations: boolean;
+  /** After Ctrl+Z / Ctrl+Y, a short message says what was undone or redone. */
+  undoMessages: boolean;
+  /** A soft click when an item is tapped or clicked. */
+  tapSound: boolean;
+};
+
+export const DEFAULT_SETTINGS: Settings = {
+  enterInName: 'save',
+  animations: true,
+  undoMessages: true,
+  tapSound: false,
+};
+
+const STORAGE_KEY = 'structable.settings';
+
+function load(): Settings {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const saved: unknown = raw ? JSON.parse(raw) : {};
+    return { ...DEFAULT_SETTINGS, ...(saved && typeof saved === 'object' ? saved as Partial<Settings> : {}) };
+  } catch (error) {
+    logger.warn({ error: String(error) }, 'settings: could not read the saved settings; using the defaults');
+    return DEFAULT_SETTINGS;
+  }
+}
+
+export const settings$ = new BehaviorSubject<Settings>(typeof window === 'undefined' ? DEFAULT_SETTINGS : load());
+
+export function updateSetting<K extends keyof Settings>(key: K, value: Settings[K]): void {
+  const next = { ...settings$.value, [key]: value };
+  settings$.next(next);
+  logger.info({ key, value }, 'setting changed');
+  try {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+  } catch (error) {
+    logger.warn({ error: String(error) }, 'settings: could not save (kept for this tab only)');
+  }
+}
+
+/** Whether things may move on screen: the Animations setting and the system's "reduce motion". */
+export function motionAllowed(): boolean {
+  if (typeof window === 'undefined') return false;
+  return settings$.value.animations && !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+if (typeof window !== 'undefined') {
+  // Another tab changed a setting: follow it.
+  window.addEventListener('storage', (event) => {
+    if (event.key === STORAGE_KEY) settings$.next(load());
+  });
+  // CSS transitions and animations follow the setting too (`html.no-animations`).
+  settings$.subscribe((settings) => document.documentElement.classList.toggle('no-animations', !settings.animations));
+}

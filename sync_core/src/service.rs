@@ -198,6 +198,7 @@ impl<B: SyncBackend> SyncGrpc for SyncServiceImpl<B> {
         let actor = request.extensions().get::<Actor>().cloned();
         let op = request.into_inner();
         let op_id = op.op_id.clone();
+        let device_hlc = op.hlc.clone();
         let server_time_ms = now_ms();
         // When it was done: the device's clock, unless it has none or runs too far ahead (see hlc.rs).
         let hlc = crate::hlc::effective(&op.hlc, server_time_ms);
@@ -212,7 +213,7 @@ impl<B: SyncBackend> SyncGrpc for SyncServiceImpl<B> {
             }
             Ok::<_, anyhow::Error>(applied)
         };
-        match with_actor(actor, work).await {
+        match with_actor(actor, with_edit_clock(&device_hlc, work)).await {
             Ok((events, response)) => {
                 for event in events {
                     let _ = self.backend.event_tx().send(event);
@@ -321,6 +322,37 @@ pub fn current_actor() -> Option<Actor> {
 /// Runs `work` as `actor` (see current_actor).
 pub async fn with_actor<F: std::future::Future>(actor: Option<Actor>, work: F) -> F::Output {
     CURRENT_ACTOR.scope(actor, work).await
+}
+
+/// One edit as its device made it: its writes are logged under ids made from its clock.
+struct EditLog {
+    base: String,
+    writes: std::sync::atomic::AtomicU32,
+}
+
+tokio::task_local! {
+    static CURRENT_EDIT: EditLog;
+}
+
+/// Runs `work` as the edit the device stamped `device_hlc` (unique per edit and device, the same when the edit is
+/// sent again: a retry, another tab): its writes are logged once (see next_edit_log_id).
+pub async fn with_edit_clock<F: std::future::Future>(device_hlc: &str, work: F) -> F::Output {
+    if device_hlc.is_empty() {
+        return work.await;
+    }
+    let base = device_hlc.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+    CURRENT_EDIT.scope(EditLog { base, writes: std::sync::atomic::AtomicU32::new(0) }, work).await
+}
+
+/// The operations-log id of the current edit's next write (its first: the clock; then `__2`, `__3`…);
+/// None outside an edit sent with a clock.
+pub fn next_edit_log_id() -> Option<String> {
+    CURRENT_EDIT
+        .try_with(|edit| match edit.writes.fetch_add(1, std::sync::atomic::Ordering::Relaxed) {
+            0 => edit.base.clone(),
+            done => format!("{}__{}", edit.base, done + 1),
+        })
+        .ok()
 }
 
 // ── Dispatch ──────────────────────────────────────────────────────────────────
@@ -907,6 +939,16 @@ mod tests {
     }
 
     // ── dispatch (tokio async tests) ──────────────────────────────────────────
+
+    #[tokio::test]
+    async fn an_edit_sent_again_is_logged_under_the_same_ids() {
+        let ids = || with_edit_clock("1796640074140-00000-I3S5qbFf", async { (next_edit_log_id(), next_edit_log_id()) });
+        let first = ids().await;
+        assert_eq!(first, (Some("1796640074140_00000_I3S5qbFf".into()), Some("1796640074140_00000_I3S5qbFf__2".into())));
+        assert_eq!(ids().await, first);
+        assert_eq!(next_edit_log_id(), None);
+        assert_eq!(with_edit_clock("", async { next_edit_log_id() }).await, None);
+    }
 
     #[tokio::test]
     async fn dispatch_upsert_flag_broadcasts_flag_event() {

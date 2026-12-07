@@ -2,6 +2,7 @@ import { useAutoAnimate } from '@formkit/auto-animate/react';
 import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import { animateFold, snapshotRows, type FoldSnapshot, type RunningFold } from './rowFold';
 import { glideMovedRows, movedRows, rowTops, type RowTops } from './rowMove';
+import { motionAllowed } from '../services/settings';
 
 /** More rows appearing/disappearing at once than this is paging or filtering, not an edit: no animation. */
 const MAX_ANIMATED_ROW_CHANGES = 5;
@@ -72,7 +73,7 @@ export function useRowAnimations(rowKeys: readonly string[]) {
   }, [rememberRowTops]);
 
   const [tbodyRef, setAutoAnimateEnabled] = useAutoAnimate<HTMLTableSectionElement>((element, action, oldCoords, newCoords) => {
-    if (!animateRef.current || action === 'remove' || glidingRef.current.has(element)) return noAnimation(element);
+    if (!animateRef.current || action === 'remove' || glidingRef.current.has(element) || !motionAllowed()) return noAnimation(element);
     if (action === 'add') {
       return new KeyframeEffect(
         element,

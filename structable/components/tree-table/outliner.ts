@@ -55,6 +55,8 @@ export const SHORTCUT_HINTS = {
   expand: '= or Ctrl+Alt+→',
   collapseAll: 'Alt+- or Ctrl+Alt+Shift+←',
   expandAll: 'Alt+= or Ctrl+Alt+Shift+→',
+  undo: 'Ctrl+Z',
+  redo: 'Ctrl+Y or Ctrl+Shift+Z',
 } as const;
 
 /** The outliner command for a key press; `inEditor` = typing in a cell (text-editing keys stay text keys). */

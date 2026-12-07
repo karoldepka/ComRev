@@ -5,6 +5,7 @@
  */
 
 import { keyedRows } from './rowFold';
+import { motionAllowed } from '../services/settings';
 
 const DURATION_MS = 260;
 const EASING = 'cubic-bezier(0.2, 0, 0, 1)';
@@ -52,7 +53,7 @@ function indentPx(tbody: HTMLTableSectionElement): number {
 
 /** Glides the moved rows from where they were (at most a screen away). Returns the rows animated. */
 export function glideMovedRows(tbody: HTMLTableSectionElement, previous: RowTops, moved: Map<string, string>): HTMLTableRowElement[] {
-  if (moved.size === 0 || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return [];
+  if (moved.size === 0 || !motionAllowed()) return [];
   const maxDistance = window.innerHeight;
   const indent = indentPx(tbody);
   const animated: HTMLTableRowElement[] = [];

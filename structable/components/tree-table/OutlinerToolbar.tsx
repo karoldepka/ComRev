@@ -1,11 +1,11 @@
 'use client';
 
 import type { ComponentType, MouseEvent } from 'react';
-import { ArrowDown, ArrowUp, Bold, Check, CornerDownRight, Focus, IndentDecrease, IndentIncrease, Italic, Pencil, Plus, Underline } from 'lucide-react';
+import { ArrowDown, ArrowUp, Bold, Check, CornerDownRight, Focus, IndentDecrease, IndentIncrease, Italic, Pencil, Plus, Redo2, Underline, Undo2 } from 'lucide-react';
 import { SHORTCUT_HINTS } from './outliner';
 
 export type OutlinerToolbarAction =
-  | 'add-sibling' | 'add-child' | 'indent' | 'outdent' | 'move-up' | 'move-down' | 'zoom-in' | 'edit' | 'done';
+  | 'add-sibling' | 'add-child' | 'indent' | 'outdent' | 'move-up' | 'move-down' | 'zoom-in' | 'undo' | 'redo' | 'edit' | 'done';
 
 type Props = {
   /** Which actions apply to the current row (others render disabled). */
@@ -24,13 +24,15 @@ const BUTTONS: ButtonSpec[] = [
   { action: 'move-up', label: 'Move up', hint: SHORTCUT_HINTS.moveUp, Icon: ArrowUp },
   { action: 'move-down', label: 'Move down', hint: SHORTCUT_HINTS.moveDown, Icon: ArrowDown },
   { action: 'zoom-in', label: 'Zoom in', hint: SHORTCUT_HINTS.zoomIn, Icon: Focus },
+  { action: 'undo', label: 'Undo', hint: SHORTCUT_HINTS.undo, Icon: Undo2 },
+  { action: 'redo', label: 'Redo', hint: SHORTCUT_HINTS.redo, Icon: Redo2 },
 ];
 
 /** Keep focus (and the on-screen keyboard) where it is: tapping a button must not blur the cell editor. */
 const keepFocus = (e: MouseEvent) => e.preventDefault();
 
 /** Not needed mid-edit: while editing, their places go to formatting. */
-const HIDDEN_WHILE_EDITING = new Set<OutlinerToolbarAction>(['move-up', 'move-down', 'zoom-in']);
+const HIDDEN_WHILE_EDITING = new Set<OutlinerToolbarAction>(['move-up', 'move-down', 'zoom-in', 'undo', 'redo']);
 
 type FormatSpec = { command: 'bold' | 'italic' | 'underline'; label: string; hint: string; Icon: ComponentType<{ size?: number }> };
 

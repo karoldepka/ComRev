@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import { fetchDeletedRows, nodesToDelete, nodesToRestore } from '../../services/nodeDeletion';
 import { fetchAllRows } from '../../services/rowTree';
 import type { SyncClient } from '../../services/syncClient';
+import type { UndoHistory } from '../../services/undoHistory';
 import type { DataRow } from '../../types/table';
 import logger from '../../utils/logger';
 import { rowTitle } from './search';
@@ -21,6 +22,7 @@ type Deps = {
   /** Let a restored row be removed again later. */
   forgetRemoved: (rowId: string) => void;
   recordChange: (description: string) => void;
+  undoHistory: UndoHistory;
 };
 
 /** Nodes about to be deleted: `deleteIds` (roots + what is under them) is null while it is being worked out. */
@@ -41,7 +43,6 @@ function nodesLabel(titles: string[]): string {
  */
 export function useNodeDeletion(deps: Deps) {
   const [pending, setPending] = useState<PendingDeletion | null>(null);
-  const undoStackRef = useRef<UndoEntry[]>([]);
   const snapshotRef = useRef<Map<string, DataRow>>(new Map());
 
   const requestDelete = (rowIds: string[]) => {
@@ -97,7 +98,8 @@ export function useNodeDeletion(deps: Deps) {
     restore({ ids, rows, label: nodesLabel(titles) });
   };
 
-  const restore = (entry: UndoEntry) => {
+  /** Bring deleted nodes back (`announce`: say so; an undo says it its own way). */
+  const restore = (entry: UndoEntry, announce = true) => {
     const { api, tableId } = deps;
     if (!api) return;
     for (const rowId of entry.ids) {
@@ -110,36 +112,35 @@ export function useNodeDeletion(deps: Deps) {
     });
     deps.setTotal((total) => total + entry.ids.length);
     deps.recordChange(`Undo delete of ${entry.label}`);
-    toast.success(`Restored ${entry.label}`);
+    if (announce) toast.success(`Restored ${entry.label}`);
   };
 
-  /** Undo the last deletion of this session (Ctrl+Z / the toast's Undo). False when there is none. */
-  const undoLastDeletion = (): boolean => {
-    const entry = undoStackRef.current.pop();
-    if (!entry) return false;
-    restore(entry);
-    return true;
-  };
-
-  const confirm = () => {
+  /** Delete the nodes (soft: into the recycle bin; their parents keep listing them, so a restore puts them back). */
+  const remove = (ids: string[], label: string) => {
     const { api, tableId } = deps;
-    if (!api || !pending?.deleteIds) return;
-    const ids = pending.deleteIds;
-    const label = nodesLabel(pending.titles);
-    setPending(null);
+    if (!api) return;
     for (const rowId of ids) {
       deps.removeLocalRow(rowId);
       api.deleteRow(tableId, rowId).catch((err: unknown) => logger.error({ err, rowId }, 'delete row failed to queue'));
     }
     deps.recordChange(`Delete ${label}`);
+  };
+
+  const confirm = () => {
+    if (!deps.api || !pending?.deleteIds) return;
+    const ids = pending.deleteIds;
+    const label = nodesLabel(pending.titles);
+    setPending(null);
+    remove(ids, label);
     const entry: UndoEntry = { ids, rows: ids.map((rowId) => snapshotRef.current.get(rowId)).filter((row): row is DataRow => !!row), label };
-    undoStackRef.current.push(entry);
+    const step = { label: `Delete ${label}`, undo: () => restore(entry, false), redo: () => remove(ids, label) };
+    deps.undoHistory.push(step);
     toast(`Deleted ${label}${ids.length > pending.rootIds.length ? ` and ${ids.length - pending.rootIds.length} nodes under it` : ''}`, {
       duration: 10_000,
       action: {
         label: 'Undo',
         onClick: () => {
-          undoStackRef.current = undoStackRef.current.filter((candidate) => candidate !== entry);
+          deps.undoHistory.forget(step);
           restore(entry);
         },
       },
@@ -151,7 +152,6 @@ export function useNodeDeletion(deps: Deps) {
     requestDelete,
     confirm,
     cancel: () => setPending(null),
-    undoLastDeletion,
     nodesLabel,
     bin,
     openBin,

@@ -230,7 +230,7 @@ fn fan_write<T>(results: Vec<Result<T>>, method: &str) -> Result<T> {
 /// The same nanoid `op_id` is used across all stores for cross-DB correlation.
 macro_rules! fan_out {
     ($self:ident, $op:literal, $payload:expr, $method:ident ( $($arg:expr),* ) ) => {{
-        let op_id = nanoid::nanoid!();
+        let op_id = sync_core::service::next_edit_log_id().unwrap_or_else(|| nanoid::nanoid!());
         let payload = $payload;
         // Crash-recovery replay already owns a logged op; don't log the replayed write again.
         let log_op = !crate::ops_log::is_replaying();
@@ -1306,7 +1306,7 @@ impl DataStore for MultiStore {
         col_id: &str,
         value: serde_json::Value,
     ) -> Result<()> {
-        let op_id = nanoid::nanoid!();
+        let op_id = sync_core::service::next_edit_log_id().unwrap_or_else(|| nanoid::nanoid!());
         let payload = serde_json::json!({"table_id": table_id, "row_id": row_id, "col_id": col_id, "value": value});
         // Same rule as fan_out!: a replayed write already owns its logged op.
         let log_op = !crate::ops_log::is_replaying();

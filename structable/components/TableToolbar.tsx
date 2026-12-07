@@ -6,7 +6,9 @@ import { usePathname } from 'next/navigation';
 import { Search } from 'lucide-react';
 import type { ApiTable } from '../types/table';
 import NukeDbDialog from './NukeDbDialog';
+import SettingsDialog from './SettingsDialog';
 import ToolbarPins from './ToolbarPins';
+import { installTapSound } from '../services/tapSound';
 import { setSignInSkipped, signOut, useSession } from '../services/auth';
 import { toast } from 'sonner';
 
@@ -44,6 +46,8 @@ export default function TableToolbar({
   const session = useSession();
   const [nukeUserDataOpen, setNukeUserDataOpen] = useState(false);
   const [nukeOpen, setNukeOpen]         = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  useEffect(() => installTapSound(), []);
   const [editing, setEditing]       = useState(false);
   const [titleDraft, setTitleDraft] = useState(displayTitle);
 
@@ -131,6 +135,10 @@ export default function TableToolbar({
               <div className="menu-divider" />
             </>
           )}
+          <button type="button" onClick={() => { setMenuOpen(false); setSettingsOpen(true); }}>
+            Settings…
+          </button>
+          <div className="menu-divider" />
           <div className="table-dropdown-section-label">Table renderer</div>
           {TABLE_IMPLS.map(({ href, label }) => (
             <Link
@@ -283,6 +291,7 @@ export default function TableToolbar({
         onCancel={() => setNukeOpen(false)}
       />
     )}
+    {settingsOpen && <SettingsDialog onClose={() => setSettingsOpen(false)} />}
   </>
   );
 }

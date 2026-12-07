@@ -72,6 +72,12 @@ export function expandMatrixColumns(
 }
 
 /** The row with one matrix cell set (null removes it). */
+/** The value of one matrix cell (row × instance); undefined when unset. */
+export function matrixValueOf(row: DataRow | undefined, cell: MatrixCell): unknown {
+  const values = row?.[cell.columnId];
+  return values && typeof values === 'object' && !Array.isArray(values) ? (values as Record<string, unknown>)[cell.instanceId] : undefined;
+}
+
 export function withMatrixValue(row: DataRow, cell: MatrixCell, value: unknown): DataRow {
   const previous = row[cell.columnId];
   const values = { ...(previous && typeof previous === 'object' && !Array.isArray(previous) ? previous as Record<string, unknown> : {}) };

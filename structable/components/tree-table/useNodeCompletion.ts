@@ -3,6 +3,7 @@
 import type { Dispatch, SetStateAction } from 'react';
 import { toast } from 'sonner';
 import type { SyncClient } from '../../services/syncClient';
+import type { UndoHistory } from '../../services/undoHistory';
 import type { ApiCustomColumn, DataRow } from '../../types/table';
 import logger from '../../utils/logger';
 import { errMsg } from './dom';
@@ -62,10 +63,11 @@ type Deps = {
   setCustomColumns: Dispatch<SetStateAction<ApiCustomColumn[]>>;
   recordChange: (description: string) => void;
   onWriteError: (rowId: string, err: unknown) => void;
+  undoHistory: UndoHistory;
 };
 
 /** Mark nodes complete / not complete; the time they were completed is stored in `when_done`. */
-export function useNodeCompletion({ api, tableId, rows, setRows, customColumns, setCustomColumns, recordChange, onWriteError }: Deps) {
+export function useNodeCompletion({ api, tableId, rows, setRows, customColumns, setCustomColumns, recordChange, onWriteError, undoHistory }: Deps) {
   const rowById = (rowId: string) => rows.find((row) => String(row['id'] ?? '') === rowId);
 
   /** The "Done" column (a timestamp), created on the table the first time a node there is completed. */
@@ -104,11 +106,23 @@ export function useNodeCompletion({ api, tableId, rows, setRows, customColumns, 
     const markDone = !ids.every((rowId) => isDone(rowById(rowId)));
     const value = markDone ? new Date().toISOString() : null;
     if (markDone) ensureDoneColumn();
-    const idSet = new Set(ids);
-    setRows((prev) => prev.map((row) => (idSet.has(String(row['id'] ?? '')) ? { ...row, [WHEN_DONE_FIELD]: value } : row)));
     const what = ids.length === 1 ? 'node' : `${ids.length} nodes`;
-    recordChange(markDone ? `Mark ${what} complete` : `Mark ${what} not complete`);
-    for (const rowId of ids) {
+    const label = markDone ? `Mark ${what} complete` : `Mark ${what} not complete`;
+    const before = new Map(ids.map((rowId) => [rowId, rowById(rowId)?.[WHEN_DONE_FIELD] ?? null]));
+    const after = new Map(ids.map((rowId) => [rowId, value]));
+    setDone(after, label);
+    undoHistory.push({ label, undo: () => setDone(before, `Undo: ${label}`), redo: () => setDone(after, label) });
+  };
+
+  /** Store when each node was completed (null: not complete). */
+  const setDone = (values: Map<string, unknown>, description: string) => {
+    if (!api) return;
+    setRows((prev) => prev.map((row) => {
+      const rowId = String(row['id'] ?? '');
+      return values.has(rowId) ? { ...row, [WHEN_DONE_FIELD]: values.get(rowId) } : row;
+    }));
+    recordChange(description);
+    for (const [rowId, value] of values) {
       api.upsertCellValue(rowId, WHEN_DONE_FIELD, value, tableId).catch((err: unknown) => onWriteError(rowId, err));
     }
   };
