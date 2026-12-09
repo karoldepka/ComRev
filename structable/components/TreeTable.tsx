@@ -143,12 +143,14 @@ import { compileFormula } from '../services/formula';
 import type { FormulaFieldChoice } from './FormulaField';
 import MemoRow from './tree-table/MemoRow';
 import { columnCreateBody, newColumnFromPayload } from './tree-table/newColumn';
+import { formatPx, parseCssLength } from '../utils/cssLength';
 import { handleAutoClosePair } from './tree-table/autoClosePairs';
 import { addFileNow, clipboardImages, fileRefsOf, imagesMarkdown, resumePendingUploads, subscribePendingFiles } from '../services/fileStore';
 import { type GlobalSearchResult, type SearchScope, rowTitle, buildGlobalSearchResults, truncateText } from './tree-table/search';
 import {
   COLUMNS_SETUP_COLUMNS,
   VISIBLE_COL_ID,
+  WIDTH_COL_ID,
   applyColumnSetupCellEdit,
   fetchColumnsSetupData,
   peekColumnsSetupData,
@@ -2291,7 +2293,9 @@ export default function TreeTable({
       const leafTargets = descendants.filter((id) => relationshipIds(rowById.get(id), PARENT_CHILD_FIELD_ID).length === 0);
       const targetRowIds = leafTargets.length > 0 ? leafTargets : [rowId];
       const updatedIds = new Set([rowId, ...descendants]);
-      setRows((prev) => prev.map((row) => (updatedIds.has(String(row['id'] ?? '')) ? { ...row, [colId]: value } : row)));
+      const widthPx = colId === WIDTH_COL_ID ? parseCssLength(value) : undefined;
+      const shown = widthPx !== undefined ? formatPx(widthPx) : value;
+      setRows((prev) => prev.map((row) => (updatedIds.has(String(row['id'] ?? '')) ? { ...row, [colId]: shown } : row)));
       flashCell(rowId, colId);
       recordChange(`Edit column setup [${colId}]`);
       Promise.all(targetRowIds.map((targetId) => applyColumnSetupCellEdit(api, columnsSetupForTableId, targetId, colId, value, targetCustomColsRef.current)))

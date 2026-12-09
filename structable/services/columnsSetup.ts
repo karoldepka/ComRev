@@ -1,3 +1,4 @@
+import { formatPx, parseCssLength } from '../utils/cssLength';
 import {
   ADD_COL_VIRTUAL_COLUMN,
   ADD_COL_VIRTUAL_ID,
@@ -85,13 +86,13 @@ export const COLUMNS_SETUP_COLUMNS: ApiCustomColumn[] = [
   {
     id: WIDTH_COL_ID,
     title: 'Width',
-    description: 'Column width in pixels on this device',
+    description: 'Column width on this device: 300, 300 px, 20em, 12 rem, 40ch, 3in… (kept in px)',
     expression: null,
     position_before: null,
     position_after: FROZEN_COL_ID,
     read_only: false,
-    types: ['numeric'],
-    data_types: ['numeric'],
+    types: ['text'],
+    data_types: ['text'],
   },
   {
     id: TYPE_COL_ID,
@@ -244,7 +245,7 @@ export function buildColumnSetupRows(
             ? showAddColumn
             : !hiddenSet.has(col.id),
         [FROZEN_COL_ID]: Boolean(col.isFrozen),
-        [WIDTH_COL_ID]: isBuiltIn ? null : (widths[col.id] ?? defaultWidth),
+        [WIDTH_COL_ID]: isBuiltIn ? null : formatPx(widths[col.id] ?? defaultWidth),
         [TYPE_COL_ID]: columnTypeLabel(col),
         [EXPRESSION_COL_ID]: cc?.expression ?? col.formula ?? '',
         [DESCRIPTION_COL_ID]: cc?.description ?? '',
@@ -371,7 +372,7 @@ function matchesParams(row: DataRow, params: URLSearchParams): boolean {
   const widthMin = params.get(`${WIDTH_COL_ID}_min`);
   if (widthMin != null && widthMin.trim() !== '') {
     const minVal = Number(widthMin);
-    const cellVal = Number(row[WIDTH_COL_ID]);
+    const cellVal = parseCssLength(row[WIDTH_COL_ID]) ?? Number.NaN;
     if (Number.isFinite(minVal) && (!Number.isFinite(cellVal) || cellVal < minVal)) return false;
   }
 
@@ -453,9 +454,9 @@ export async function applyColumnSetupCellEdit(
   }
 
   if (colId === WIDTH_COL_ID) {
-    const parsed = typeof value === 'number' ? value : Number(value);
-    if (!Number.isFinite(parsed) || parsed <= 0) {
-      throw new Error('Width must be a positive number');
+    const parsed = parseCssLength(value);
+    if (parsed === undefined || parsed <= 0) {
+      throw new Error('Width must be a positive length, e.g. 300, 300 px, 20em, 12 rem, 40ch');
     }
     const clamped = Math.max(MIN_COLUMN_WIDTH, Math.min(MAX_COLUMN_WIDTH, Math.round(parsed)));
     const widths = localStore.getColumnWidths(targetTableId);
