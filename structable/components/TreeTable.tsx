@@ -142,6 +142,7 @@ import { actionsForClass, type ObjectAction } from '../services/objectActions';
 import { compileFormula } from '../services/formula';
 import type { FormulaFieldChoice } from './FormulaField';
 import MemoRow from './tree-table/MemoRow';
+import { handleAutoClosePair } from './tree-table/autoClosePairs';
 import { addFileNow, clipboardImages, fileRefsOf, imagesMarkdown, resumePendingUploads, subscribePendingFiles } from '../services/fileStore';
 import { type GlobalSearchResult, type SearchScope, rowTitle, buildGlobalSearchResults, truncateText } from './tree-table/search';
 import {
@@ -4268,6 +4269,7 @@ export default function TreeTable({
                     onKeyDown={(e) => {
                       if (outliner.handleEditorKey(e)) return;
                       if (outlinerNameKey(e)) return;
+                      if (settings$.value.closeBrackets && handleAutoClosePair(e)) return;
                       if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey
                         && editingCell.colId === FULL_NAME_COL_ID && settings$.value.nameEditing === 'outliner') {
                         e.preventDefault();

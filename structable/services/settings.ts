@@ -23,6 +23,8 @@ export type Settings = {
   ruleWarnings: boolean;
   /** Cell text written in Markdown (**bold**, `code`, [links](…), lists) shows formatted; off: as typed. */
   markdown: boolean;
+  /** Typing ( [ { in a cell also types the closing ) ] } after the caret. */
+  closeBrackets: boolean;
 };
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -33,6 +35,7 @@ export const DEFAULT_SETTINGS: Settings = {
   tapSound: false,
   ruleWarnings: false,
   markdown: true,
+  closeBrackets: true,
 };
 
 const STORAGE_KEY = 'structable.settings';

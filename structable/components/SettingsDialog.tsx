@@ -20,7 +20,7 @@ function Setting({ label, description, children }: { label: string; description:
   );
 }
 
-function Toggle({ name, label }: { name: 'animations' | 'undoMessages' | 'tapSound' | 'ruleWarnings' | 'markdown'; label: string }) {
+function Toggle({ name, label }: { name: 'animations' | 'undoMessages' | 'tapSound' | 'ruleWarnings' | 'markdown' | 'closeBrackets'; label: string }) {
   const settings = useBehaviorSubject(settings$, DEFAULT_SETTINGS);
   return (
     <input
@@ -102,6 +102,12 @@ const SETTINGS: SettingEntry[] = [
     description:
       'Text written in Markdown shows formatted: **bold**, *italic*, ~~struck~~, `code`, [links](https://…), lists, headings. Editing shows it as typed. Off: always as typed.',
     control: <Toggle name="markdown" label="Markdown" />,
+  },
+  {
+    label: 'Close brackets',
+    description:
+      'Typing ( [ or { in a cell also types the closing ) ] or } after the caret (around selected text: brackets it). Typing the closer next to one steps over it.',
+    control: <Toggle name="closeBrackets" label="Close brackets" />,
   },
 ];
 
