@@ -195,12 +195,24 @@ function ChildClassesSection({ classes, childClassIds, onChange }: {
   const toggle = (classId: string) => onChange(childClassIds.includes(classId)
     ? childClassIds.filter((id) => id !== classId)
     : [...childClassIds, classId]);
+  const [query, setQuery] = useState('');
   const sorted = [...classes].sort((a, b) => a.name.localeCompare(b.name));
+  const shown = sorted.filter((cls) => actionMatches(cls.name, query));
   return (
     <div className="view-settings-section">
       <span className="view-settings-heading">Children may be</span>
+      {classes.length > 5 && (
+        <SearchField
+          value={query}
+          onChange={setQuery}
+          placeholder="Find a class"
+          label="Find a class allowed as children"
+          onSubmit={() => { if (shown[0]) toggle(shown[0].id); }}
+        />
+      )}
       <ul className="view-settings-classes" aria-label="Classes allowed as children">
-        {sorted.map((cls) => (
+        {shown.length === 0 && <li className="view-settings-hint">No class matches “{query}”.</li>}
+        {shown.map((cls) => (
           <li key={cls.id}>
             <label className="view-settings-class">
               <input type="checkbox" checked={childClassIds.includes(cls.id)} onChange={() => toggle(cls.id)} />

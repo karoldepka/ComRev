@@ -2434,13 +2434,15 @@ export default function TreeTable({
     setHiddenColumns((prev) => prev.filter((c) => c !== id));
     api?.removeHiddenColumn(id);
   }, [api]);
+  // Only this table's columns: hidden-column prefs are shared by every table, and other tables keep theirs.
   const showAllColumns = useCallback(() => {
-    hiddenColumns.forEach((id) => api?.removeHiddenColumn(id));
-    setHiddenColumns([]);
+    const own = new Set(allLeafColumns.map((col) => col.id));
+    hiddenColumns.filter((id) => own.has(id)).forEach((id) => api?.removeHiddenColumn(id));
+    setHiddenColumns((prev) => prev.filter((id) => !own.has(id)));
     setOpenMenuColumn(null);
     setShowRowNumbers(true);
     setShowAddColumn(true);
-  }, [api, hiddenColumns]);
+  }, [api, hiddenColumns, allLeafColumns]);
   /** Only the tree column stays: every other column, '#' and the "+" column step aside (Show all brings them back). */
   const canHideAllExceptTree = visibleLeafColumns.length > 1 || showRowNumbers || showAddColumn;
   const hideAllExceptTree = useCallback(() => {
