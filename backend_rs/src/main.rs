@@ -140,7 +140,12 @@ async fn main() -> anyhow::Result<()> {
                 tracing::error!("sharing: could not give unowned tables to the configured owner: {e}");
             }
         }
-        _ => tracing::warn!("sharing: OWNER_EMAIL is not set; tables created before sharing have no owner who can restrict them"),
+        _ => {
+            tracing::warn!("sharing: OWNER_EMAIL is not set; tables created before sharing have no owner who can restrict them");
+            if let Err(e) = sharing::open_unowned_registry(&data_store).await {
+                tracing::error!("sharing: could not open the tables registry: {e}");
+            }
+        }
     }
 
     let state = AppState {

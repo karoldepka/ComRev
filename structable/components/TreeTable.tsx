@@ -5237,8 +5237,11 @@ export default function TreeTable({
         />
       )}
       {timeTracking.running && <TimerChip timer={timeTracking.running} onStop={timeTracking.stop} />}
-      {!showAddRowDialog && !isColumnsSetup && (
-        <AddNodeButton onClick={openAddNodeDialog} targetLabel={viewRootParentChoices[0]?.label ?? 'top level'} />
+      {!showAddRowDialog && addColAfter === null && (
+        <AddNodeButton
+          onClick={openAddNodeDialog}
+          label={isColumnsSetup ? 'Add column' : `Add node under ${viewRootParentChoices[0]?.label ?? 'top level'}`}
+        />
       )}
       {outliner.toolbar.visible && !showAddRowDialog && (
         <OutlinerToolbar

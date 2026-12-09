@@ -4,18 +4,18 @@ import { Plus } from 'lucide-react';
 
 type Props = {
   onClick: () => void;
-  /** Where the node goes by default (shown in the tooltip), e.g. the zoomed node's name or "top level". */
-  targetLabel: string;
+  /** What a click adds and where (the tooltip), e.g. "Add node under Projects" or "Add column". */
+  label: string;
 };
 
-/** Always-visible "add node" button (floats bottom-right; above the outliner toolbar on touch screens). */
-export default function AddNodeButton({ onClick, targetLabel }: Props) {
+/** Always-visible "add" button for the table's rows (floats bottom-right; above the outliner toolbar on touch screens). */
+export default function AddNodeButton({ onClick, label }: Props) {
   return (
     <button
       type="button"
       className="add-node-button"
-      aria-label={`Add node under ${targetLabel}`}
-      title={`Add node under ${targetLabel}`}
+      aria-label={label}
+      title={label}
       onClick={onClick}
     >
       <Plus size={24} aria-hidden />

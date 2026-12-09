@@ -13,7 +13,7 @@ use axum::{
 };
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use sync_core::access::{email_principal, AccessLevel};
+use sync_core::access::{email_principal, AccessLevel, PUBLIC_PRINCIPAL};
 use sync_core::service::{actor_principals, current_actor, describe_node, TABLES_REGISTRY};
 
 use crate::{data_row::AppState, error::db_err, store::DataStore};
@@ -157,21 +157,36 @@ pub async fn node_sharing(
 // ── Owner bootstrap ───────────────────────────────────────────────────────────
 
 /// Makes `owner_email` owner of every table without an owner (tables created before sharing, or by
-/// signed-out users), so someone can always manage access. Safe to run on every start.
+/// signed-out users), and of the tables registry itself (its columns are set up like any table's), so
+/// someone can always manage access. Safe to run on every start.
 pub async fn claim_unowned_tables(store: &Arc<dyn DataStore>, owner_email: &str) -> anyhow::Result<usize> {
     let started = std::time::Instant::now();
     let principal = email_principal(owner_email);
     let mut claimed = 0;
-    for table in store.list_tables().await? {
-        let grants = store.grants_up_tree(TABLES_REGISTRY, Some(&table.id)).await?;
-        let owned = grants.iter().any(|grant| grant.row_id == table.id && grant.level == AccessLevel::Owner.as_str());
+    let table_ids = store.list_tables().await?.into_iter().map(|table| table.id);
+    for table_id in std::iter::once(TABLES_REGISTRY.to_string()).chain(table_ids) {
+        let grants = store.grants_up_tree(TABLES_REGISTRY, Some(&table_id)).await?;
+        let owned = grants.iter().any(|grant| grant.row_id == table_id && grant.level == AccessLevel::Owner.as_str());
         if !owned {
-            store.set_node_grant(TABLES_REGISTRY, &table.id, &principal, Some(AccessLevel::Owner.as_str())).await?;
+            store.set_node_grant(TABLES_REGISTRY, &table_id, &principal, Some(AccessLevel::Owner.as_str())).await?;
             claimed += 1;
         }
     }
     tracing::info!("sharing: the configured owner now owns {claimed} previously unowned table(s) ({}ms)", started.elapsed().as_millis());
     Ok(claimed)
+}
+
+/// Without a configured owner, the tables registry is open to edit like a table created signed out
+/// (its columns are set up like any table's); a registry that already has grants is left as it is.
+pub async fn open_unowned_registry(store: &Arc<dyn DataStore>) -> anyhow::Result<()> {
+    let started = std::time::Instant::now();
+    let grants = store.grants_up_tree(TABLES_REGISTRY, Some(TABLES_REGISTRY)).await?;
+    if grants.iter().any(|grant| grant.row_id == TABLES_REGISTRY) {
+        return Ok(());
+    }
+    store.set_node_grant(TABLES_REGISTRY, TABLES_REGISTRY, PUBLIC_PRINCIPAL, Some(AccessLevel::Edit.as_str())).await?;
+    tracing::info!("sharing: the tables registry had no grants; everyone may now edit it ({}ms)", started.elapsed().as_millis());
+    Ok(())
 }
 
 #[cfg(test)]
