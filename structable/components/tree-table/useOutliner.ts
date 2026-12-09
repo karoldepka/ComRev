@@ -31,6 +31,8 @@ type CursorPos = { row: number; col: number };
 
 type Deps = {
   api: SyncClient | null;
+  /** Applies indent / outdent / move itself instead of moving nodes (e.g. the columns setup: columns and groups). */
+  applyTreeEditInstead: ((edit: TreeEdit, description: string) => void) | null;
   tableId: string;
   treeRows: TreeRow[];
   rows: DataRow[];
@@ -130,6 +132,11 @@ export function useOutliner(deps: Deps) {
 
   const applyTreeEdit = (edit: TreeEdit, description: string, focus: PendingFocus) => {
     const { api, tableId } = deps;
+    if (deps.applyTreeEditInstead) {
+      pendingFocusRef.current = focus;
+      deps.applyTreeEditInstead(edit, description);
+      return;
+    }
     if (!api) return;
     const updateRows = () => deps.setRows((prev) => placeAfterParent(prev.map((row) => {
       const id = String(row['id'] ?? '');

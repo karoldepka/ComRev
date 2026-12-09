@@ -125,7 +125,8 @@ export function overlayColumns(columns: ApiCustomColumn[], tableId: string, queu
   let result = columns;
   for (const change of queue) {
     const data = change.data ?? {};
-    if (change.kind === 'create_custom_col' && text(data['table_id']) === tableId && !result.some((column) => column.id === data['id'])) {
+    const forThisTable = text(data['table_id']) === tableId || text(data['view_id']) === tableId;
+    if (change.kind === 'create_custom_col' && forThisTable && !result.some((column) => column.id === data['id'])) {
       result = [...result, { ...(data as unknown as ApiCustomColumn), id: text(data['id']), title: text(data['title']) || null }];
     } else if (change.kind === 'delete_custom_col') {
       result = result.filter((column) => column.id !== data['id']);

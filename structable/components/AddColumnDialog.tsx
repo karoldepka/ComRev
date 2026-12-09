@@ -35,7 +35,12 @@ export type AddColumnPayload = {
   parentGroupId: string | null;
   /** Rating columns: how many stars (0..N). */
   ratingMax: number;
+  /** Where the column belongs: a class (an attribute, shown in every view of it) or only this view. */
+  ownerId: string;
 };
+
+/** A place a new column can belong to: a class of the view, or the view alone. */
+export type ColumnOwnerChoice = { id: string; label: string; isClass: boolean };
 
 /** 'reference': one row (many-to-one); 'reference_multi': several rows (many-to-many). */
 /** 'formula': calculated from other fields of the row (services/formula.ts); not editable. */
@@ -57,12 +62,15 @@ type Props = {
   classes: PickerItem[];
   /** Fields a formula can read: this table's columns, by name. */
   formulaFields: FormulaFieldChoice[];
+  /** Where the column can belong (the first is the default); one choice = no picker, only a note. */
+  ownerChoices: ColumnOwnerChoice[];
   onConfirm: (afterColId: string, payload: AddColumnPayload) => void;
   onClose: () => void;
 };
 
-export default function AddColumnDialog({ afterColId, existingNames, existingColumns, tables, currentTableId, classes, formulaFields, onConfirm, onClose }: Props) {
+export default function AddColumnDialog({ afterColId, existingNames, existingColumns, tables, currentTableId, classes, formulaFields, ownerChoices, onConfirm, onClose }: Props) {
   const [label, setLabel]           = useState('');
+  const [ownerId, setOwnerId]       = useState(ownerChoices[0]?.id ?? currentTableId);
   const [columnType, setColumnType] = useState<ColumnDataType>('text');
   const [refTableId, setRefTableId] = useState(currentTableId);
   const [refClassIds, setRefClassIds] = useState<string[]>([]);
@@ -101,7 +109,7 @@ export default function AddColumnDialog({ afterColId, existingNames, existingCol
     && !BUILTIN_IDS.has(column.id)
     && `${column.title ?? ''} ${column.id}`.toLowerCase().includes(groupSearch.trim().toLowerCase())
   ));
-  const canSubmit = label.trim().length > 0 && candidateId.length > 0 && !idError && (!isReference || !!refTableId) && formulaOk && (!isGroup || groupColumnIds.length > 0) && (columnType !== 'rating' || ratingMaxOk);
+  const canSubmit = label.trim().length > 0 && candidateId.length > 0 && !idError && (!isReference || !!refTableId) && formulaOk && (columnType !== 'rating' || ratingMaxOk);
 
   const handleSubmit = () => {
     if (!canSubmit) return;
@@ -117,6 +125,7 @@ export default function AddColumnDialog({ afterColId, existingNames, existingCol
       groupColumnIds: isGroup ? groupColumnIds : [],
       parentGroupId: !isGroup && parentGroupId ? parentGroupId : null,
       ratingMax: ratingMaxOk ? ratingMaxValue : DEFAULT_RATING_MAX,
+      ownerId,
     });
   };
 
@@ -173,6 +182,8 @@ export default function AddColumnDialog({ afterColId, existingNames, existingCol
           </select>
         </label>
 
+        <ColumnOwnerField choices={ownerChoices} value={ownerId} onChange={setOwnerId} />
+
         {columnType === 'rating' && (
           <label className="dialog-field">
             <span className="dialog-label">Stars (N)</span>
@@ -207,7 +218,7 @@ export default function AddColumnDialog({ afterColId, existingNames, existingCol
         {isGroup && (
           <div className="dialog-field">
             <span className="dialog-label">Columns in this group</span>
-            <span className="dialog-hint"> — select existing columns; groups cannot contain other groups</span>
+            <span className="dialog-hint"> — optional. Groups cannot contain other groups.</span>
             <input
               type="search"
               aria-label="Search columns to group"
@@ -352,5 +363,25 @@ export default function AddColumnDialog({ afterColId, existingNames, existingCol
       </div>
     </div>,
     document.body,
+  );
+}
+
+/** Where the new column belongs: a picker when the view offers a choice, else a note naming the class. */
+function ColumnOwnerField({ choices, value, onChange }: { choices: ColumnOwnerChoice[]; value: string; onChange: (id: string) => void }) {
+  if (choices.length === 0) return null;
+  if (choices.length === 1) {
+    return choices[0].isClass ? <p className="dialog-hint">Becomes an attribute of class “{choices[0].label}”, shown in every view of it.</p> : null;
+  }
+  return (
+    <label className="dialog-field">
+      <span className="dialog-label">Belongs to</span>
+      <select value={value} onChange={(event) => onChange(event.target.value)}>
+        {choices.map((choice) => (
+          <option key={choice.id} value={choice.id}>
+            {choice.isClass ? `Class “${choice.label}” (an attribute, in every view of it)` : choice.label}
+          </option>
+        ))}
+      </select>
+    </label>
   );
 }

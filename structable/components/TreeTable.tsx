@@ -22,7 +22,7 @@ import { placeCellEditor } from './tree-table/cellEditorPlacement';
 import type { MenuAnchor } from '../hooks/useClampedMenuPosition';
 import AnchoredMenu from './AnchoredMenu';
 import ContextMenu from './ContextMenu';
-import AddColumnDialog, { type AddColumnPayload } from './AddColumnDialog';
+import AddColumnDialog, { type AddColumnPayload, type ColumnOwnerChoice } from './AddColumnDialog';
 import AddRowDialog from './AddRowDialog';
 import type { AddRowPayload, ParentChoice } from './AddRowDialog';
 import ColumnDeleteConfirmDialog from './ColumnDeleteConfirmDialog';
@@ -81,6 +81,7 @@ import {
   columnLabel,
   rowClassIds,
   relationshipIds,
+  orderColumns,
   deriveColumns,
   isColumnReadOnly,
   columnTypesForDataType,
@@ -106,7 +107,7 @@ import {
   isNumericColumn,
   isNumericCell,
 } from './tree-table/columns';
-import { childListWith, childRelation, ROOT_RELATION, SHORTCUT_HINTS, siblingTreeRows, type RowRelation } from './tree-table/outliner';
+import { childListWith, childRelation, ROOT_RELATION, SHORTCUT_HINTS, siblingTreeRows, type RowRelation, type TreeEdit } from './tree-table/outliner';
 import { useOutliner } from './tree-table/useOutliner';
 import { useNodeZoom } from './tree-table/useNodeZoom';
 import NodeBreadcrumb from './tree-table/NodeBreadcrumb';
@@ -165,6 +166,8 @@ import {
   fetchColumnsSetupData,
   peekColumnsSetupData,
   setupDataWithColumn,
+  setupDataWithColumns,
+  columnOrderAfterMove,
   setupDataWithoutColumns,
   type ColumnsSetupData,
   isColumnSetupCellEditable,
@@ -220,6 +223,8 @@ type Props = {
   childClassIds?: string[];
   /** The view's classes: a new top-level node gets them (unless chosen otherwise when adding it). */
   viewClassIds?: string[];
+  /** Classes of the view whose columns are added here (named): a new column becomes an attribute of one of them. */
+  columnOwnerClasses?: { id: string; label: string }[];
   /** The table's name, for the browser tab (with the zoomed node's in front). */
   viewTitle?: string;
   onChildClassIdsChange?: (classIds: string[] | null) => void;
@@ -235,7 +240,7 @@ type Props = {
 };
 
 export default function TreeTable({
-  tableId, onRowClick, onOpenRowAsTable, onOpenClass, searchOpenRequest = 0, childClassIds = [], viewClassIds = [tableId],
+  tableId, onRowClick, onOpenRowAsTable, onOpenClass, searchOpenRequest = 0, childClassIds = [], viewClassIds = [tableId], columnOwnerClasses = [],
   onChildClassIdsChange, viewTitle, viewRules, onViewRuleChange, columnsSetupForTableId, onOpenColumnsSetup, onDeleteTable,
 }: Props) {
   const isColumnsSetup = Boolean(columnsSetupForTableId);
@@ -1010,18 +1015,7 @@ export default function TreeTable({
     const result = (tableId === TABLES_TABLE_ID || isColumnsSetup)
       ? userDataColumns.filter((col) => col.id !== CLASSES_COL_ID)
       : [...userDataColumns.filter((col) => col.id !== CLASSES_COL_ID), CLASSES_COLUMN];
-    let flat = result;
-    if (columnOrder.length > 0) {
-      const map = new Map(result.map((c) => [c.id, c]));
-      const ordered: Column[] = [];
-      const seen = new Set<string>();
-      for (const id of columnOrder) {
-        const col = map.get(id);
-        if (col) { ordered.push(col); seen.add(id); }
-      }
-      for (const col of result) { if (!seen.has(col.id)) ordered.push(col); }
-      flat = ordered;
-    }
+    let flat = orderColumns(result, columnOrder);
     // Columns placed left of the name column stay in view with it (frozen), so the tree never scrolls past them.
     const treeIndex = flat.findIndex((col) => col.id === FULL_NAME_COL_ID);
     if (treeIndex > 0) flat = flat.map((col, index) => (index < treeIndex ? { ...col, isFrozen: true, leftOfTree: true } : col));
@@ -2802,7 +2796,7 @@ export default function TreeTable({
    * it is now (see placeAsIn): undo / redo of moves, indents and reorders.
    */
   const placeNodeAsIn = (description: string, itemId: string, target: Map<string, string[]>) => {
-    if (!api) return;
+    if (!api || isColumnsSetup) return;
     const rowsNow = rowsRef.current;
     const listOf = (parentId: string) => relationshipIds(rowsNow.find((row) => String(row['id'] ?? '') === parentId), PARENT_CHILD_FIELD_ID);
     const lists = placeAsIn(itemId, target, listOf);
@@ -2904,8 +2898,10 @@ export default function TreeTable({
    * Place the displayed row `pathKey` at index `to` among its siblings (manual order; `to` counts the final order).
    * Shared by Alt+↑/↓, the row menu, the touch toolbar and drag-and-drop.
    */
+  /** The columns setup's own move (see applySetupTreeEdit, defined further down). */
+  const applySetupTreeEditRef = useRef<(edit: TreeEdit, description: string) => void>(() => {});
   const moveRowTo = useCallback((pathKey: string, to: number) => {
-    if (!api || isColumnsSetup) return;
+    if (!api) return;
     const treeRow = treeRows.find((candidate) => candidate.pathKey === pathKey);
     if (!treeRow) return;
     const { rowId } = treeRow;
@@ -2918,6 +2914,11 @@ export default function TreeTable({
       const parentRow = rows.find((candidate) => String(candidate['id'] ?? '') === parentId);
       const childIds = planChildPlace(relationshipIds(parentRow, PARENT_CHILD_FIELD_ID), siblings.map((s) => s.rowId), rowId, to);
       if (!parentRow || !childIds) return;
+      if (isColumnsSetup) {
+        applySetupTreeEditRef.current({ rowId, newParentId: parentId, childLists: new Map([[parentId, childIds]]), topLevelPlacement: null }, 'Reorder row');
+        keepCursorOn(rowId);
+        return;
+      }
       setRows((prev) => prev.map((row) => String(row['id'] ?? '') === parentId ? { ...row, [PARENT_CHILD_FIELD_ID]: childIds } : row));
       pushMoveUndo(`Reorder "${rowTitle(treeRow.row) || 'Untitled'}"`, rowId,
         new Map([[parentId, relationshipIds(parentRow, PARENT_CHILD_FIELD_ID)]]), new Map([[parentId, childIds]]));
@@ -2933,6 +2934,11 @@ export default function TreeTable({
     if (to < 0 || to > others.length || siblings.indexOf(treeRow) === to) return;
     const afterId = others[to - 1]?.rowId ?? '';
     const beforeId = others[to]?.rowId ?? '';
+    if (isColumnsSetup) {
+      applySetupTreeEditRef.current({ rowId, newParentId: null, childLists: new Map(), topLevelPlacement: { afterId, beforeId } }, 'Reorder row');
+      keepCursorOn(rowId);
+      return;
+    }
     const was = siblings.indexOf(treeRow);
     pushTopLevelPlaceUndo(`Reorder "${rowTitle(treeRow.row) || 'Untitled'}"`, rowId,
       [siblings[was - 1]?.rowId ?? '', siblings[was + 1]?.rowId ?? ''], [afterId, beforeId]);
@@ -2949,7 +2955,7 @@ export default function TreeTable({
       toast.info('Sorted by manual order');
     }
     keepCursorOn(rowId);
-  }, [api, rows, treeRows, isManualOrder, tableId, recordChange, putCursorOnRow, placeTopLevelRow]);
+  }, [api, rows, treeRows, isManualOrder, isColumnsSetup, tableId, recordChange, putCursorOnRow, placeTopLevelRow]);
 
   /** "Move into" for drag-into (the hook is set up before moveRowsInto is defined below). */
   const moveRowsIntoRef = useRef<(rowIds: string[], newParentId: string | null, allRows: DataRow[]) => boolean>(() => false);
@@ -3568,7 +3574,7 @@ export default function TreeTable({
     insertColumnAfter(id, positionAfter);
     pendingFocusColRef.current = id;
     recordChange(`Create column "${col.title ?? col.id}"`);
-    api.createCustomColumn(tableId, columnCreateBody(col), id).then(async () => {
+    api.createCustomColumn(payload.ownerId, { ...columnCreateBody(col), view_id: tableId }, id).then(async () => {
       const results = await Promise.allSettled(payload.groupColumnIds.map((columnId) => (
         api.patchColumn(tableId, columnId, { parent_ids: [id] })
       )));
@@ -3610,7 +3616,7 @@ export default function TreeTable({
     const col = newColumnFromPayload(id, afterColId || null, payload);
     recordChange(`Create column "${col.title ?? id}"`);
     if (setupDataRef.current) showViewRows(setupView(setupDataWithColumn(columnsSetupForTableId, setupDataRef.current, col)));
-    api.createCustomColumn(columnsSetupForTableId, columnCreateBody(col), id)
+    api.createCustomColumn(payload.ownerId, { ...columnCreateBody(col), view_id: columnsSetupForTableId }, id)
       .then(() => Promise.all(payload.groupColumnIds.map((columnId) => (
         api.patchColumn(columnsSetupForTableId, columnId, { parent_ids: [id] })
       ))))
@@ -3624,6 +3630,13 @@ export default function TreeTable({
         setRetryKey((key) => key + 1);
       });
   };
+  /** Where a new column can belong: each class of the view (an attribute), then the view alone if it is not a class's own. */
+  const columnOwnerChoices = useMemo<ColumnOwnerChoice[]>(() => {
+    const viewId = columnsSetupForTableId ?? tableId;
+    const classChoices = columnOwnerClasses.map((owner) => ({ ...owner, isClass: true }));
+    const viewOnly = columnOwnerClasses.some((owner) => owner.id === viewId) ? [] : [{ id: viewId, label: 'Only this view', isClass: false }];
+    return [...classChoices, ...viewOnly];
+  }, [columnOwnerClasses, columnsSetupForTableId, tableId]);
   const targetColumnChoices = useMemo<FormulaFieldChoice[]>(
     () => (isColumnsSetup
       ? setupAllRowsRef.current.map((row) => ({ id: String(row['id'] ?? ''), label: String(row[FULL_NAME_COL_ID] ?? row['id'] ?? '') }))
@@ -3766,6 +3779,63 @@ export default function TreeTable({
     undoHistory,
   });
 
+  /**
+   * Columns setup: indent / outdent put a column into / out of a group column (saved for everyone); moves change
+   * the order (this device's column order, like dragging a header). Shown at once.
+   */
+  const applySetupTreeEdit = (edit: TreeEdit, description: string) => {
+    const targetId = columnsSetupForTableId;
+    const setup = setupDataRef.current;
+    if (!api || !targetId || !setup) return;
+    const labelOf = (id: string) => String(setup.rows.find((row) => String(row['id'] ?? '') === id)?.[FULL_NAME_COL_ID] ?? id);
+    if (edit.rowId === ROW_NUM_COL_ID || edit.rowId === ADD_COL_VIRTUAL_ID) {
+      toast.info(`${labelOf(edit.rowId)} is a built-in control; it stays where it is.`, { id: 'setup-tree-edit' });
+      return;
+    }
+    const column = setup.customColumns.find((cc) => cc.id === edit.rowId);
+    const oldParentId = column?.parent_ids?.at(-1) ?? null;
+    const newParentId = edit.newParentId;
+    if (newParentId !== oldParentId) {
+      const parent = newParentId ? setup.customColumns.find((cc) => cc.id === newParentId) : null;
+      const refusal = !column
+        ? `"${labelOf(edit.rowId)}" is built in, so it cannot go into a group.`
+        : newParentId && !parent?.is_group
+          ? `Columns go only under a group column, and "${labelOf(newParentId)}" is not one (Add column → Group makes one).`
+          : newParentId && column.is_group
+            ? 'A group cannot go into another group.'
+            : null;
+      if (refusal) {
+        toast.info(refusal, { id: 'setup-tree-edit' });
+        return;
+      }
+    }
+    const topLevelIds = () => {
+      const ids = sortByPosition(setup.rows.filter((row) => row[POSITION_FIELD] !== undefined))
+        .map((row) => String(row['id'] ?? ''))
+        .filter((id) => id !== edit.rowId);
+      const placement = edit.topLevelPlacement;
+      const at = placement?.afterId ? ids.indexOf(placement.afterId) + 1 : placement?.beforeId ? ids.indexOf(placement.beforeId) : -1;
+      ids.splice(at >= 0 ? at : ids.length, 0, edit.rowId);
+      return ids;
+    };
+    const siblings = newParentId ? edit.childLists.get(newParentId) ?? [] : topLevelIds();
+    localStore.setColumnOrder(targetId, columnOrderAfterMove(setup.rows, edit.rowId, newParentId, siblings));
+    const parentIds = newParentId ? [newParentId] : [];
+    const customColumns = newParentId === oldParentId
+      ? setup.customColumns
+      : setup.customColumns.map((cc) => (cc.id === edit.rowId ? { ...cc, parent_ids: parentIds } : cc));
+    showViewRows(setupView(setupDataWithColumns(targetId, setup, customColumns)));
+    recordChange(`${description.replace(/ row$/, '')} column "${labelOf(edit.rowId)}"`);
+    if (newParentId === oldParentId) return;
+    api.patchColumn(targetId, edit.rowId, { parent_ids: parentIds }).catch((err: unknown) => {
+      logger.error({ err, columnId: edit.rowId, tableId: targetId }, 'columns setup: could not change the group of a column');
+      toast.error(`Could not move "${labelOf(edit.rowId)}" ${newParentId ? `into "${labelOf(newParentId)}"` : 'out of its group'}: ${errMsg(err)}`);
+      setRetryKey((key) => key + 1);
+    });
+  };
+
+  applySetupTreeEditRef.current = applySetupTreeEdit;
+
   /** Delete key / row menu: the nodes; in the columns setup, the columns of the table being set up. */
   const requestRowsDelete = (rowIds: string[]) => {
     if (!columnsSetupForTableId) {
@@ -3816,6 +3886,11 @@ export default function TreeTable({
   /** Create a row locally + on the server, attached under `relation` (null = root, appended). */
   const insertRow = useCallback((payload: AddRowPayload, relation: RowRelation | null) => {
     if (!api) return;
+    // Columns setup: a new row is a new column of the table being set up.
+    if (isColumnsSetup) {
+      openAddColumnDialog();
+      return;
+    }
     // Created now (the server keeps this time even if the request is sent later).
     const now = new Date().toISOString();
     const classIds = payload.classIds ?? newNodeClassIds(Boolean(relation?.parentIds.length));
@@ -3868,7 +3943,7 @@ export default function TreeTable({
           .catch((err: unknown) => toast.error(`Failed to attach child row: ${errMsg(err)}`));
       });
     }
-  }, [api, recordChange, rows, tableId, placeTopLevelRow, newNodeClassIds, pushCreatedUndo]);
+  }, [api, recordChange, rows, tableId, isColumnsSetup, openAddColumnDialog, placeTopLevelRow, newNodeClassIds, pushCreatedUndo]);
 
   /** Adds the row from the Add-row dialog; returns where it went (for focusing it). */
   const handleAddRowConfirm = useCallback((payload: AddRowPayload): RowRelation | null => {
@@ -3888,7 +3963,8 @@ export default function TreeTable({
   }, [addRowRelation, insertRow, rows, zoomRowId]);
 
   const outliner = useOutliner({
-    api,
+    api: isColumnsSetup ? null : api,
+    applyTreeEditInstead: isColumnsSetup ? applySetupTreeEdit : null,
     tableId,
     treeRows,
     rows,
@@ -5157,6 +5233,7 @@ export default function TreeTable({
           currentTableId={columnsSetupForTableId ?? tableId}
           classes={treePickerItems}
           formulaFields={isColumnsSetup ? targetColumnChoices : formulaFields}
+          ownerChoices={columnOwnerChoices}
           onConfirm={isColumnsSetup ? addTargetColumn : handleDialogConfirm}
           onClose={() => setAddColAfter(null)}
         />

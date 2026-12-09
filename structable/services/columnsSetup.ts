@@ -12,6 +12,8 @@ import {
   applyColumnGroups,
   columnsFromMetadata,
   deriveColumns,
+  orderColumns,
+  relationshipIds,
   type Column,
 } from '../components/tree-table/columns';
 import { expandMatrixColumns, isMatrixTypes } from '../components/tree-table/matrix';
@@ -25,7 +27,8 @@ import type { SyncClient } from './syncClient';
 import type { ApiCustomColumn, ApiHiddenColumn, DataRow, PagedResponse } from '../types/table';
 import logger from '../utils/logger';
 
-export const COLUMNS_SETUP_PREFIX = '__columns__:';
+export { COLUMNS_SETUP_PREFIX } from './virtualTables';
+import { COLUMNS_SETUP_PREFIX } from './virtualTables';
 export const VISIBLE_COL_ID = 'visible';
 export const FROZEN_COL_ID = 'is_frozen';
 export const WIDTH_COL_ID = 'width';
@@ -164,7 +167,7 @@ export type ColumnsSetupData = {
 function columnTypeLabel(col: Column): string {
   if (col.id === ROW_NUM_COL_ID || col.id === ADD_COL_VIRTUAL_ID || col.id === CLASSES_COL_ID) return 'built-in';
   if (col.formula) return 'formula';
-  if (col.subColumns?.length && !col.types?.length) return 'group';
+  if (col.isGroup || (col.subColumns?.length && !col.types?.length)) return 'group';
   return col.types?.length ? col.types.join(', ') : 'text';
 }
 
@@ -189,21 +192,7 @@ function resolveTargetColumnTree(
     ? userDataColumns.filter((col) => col.id !== CLASSES_COL_ID)
     : [...userDataColumns.filter((col) => col.id !== CLASSES_COL_ID), CLASSES_COLUMN];
 
-  const columnOrder = localStore.getColumnOrder(targetTableId);
-  let flat = result;
-  if (columnOrder.length > 0) {
-    const map = new Map(result.map((c) => [c.id, c]));
-    const ordered: Column[] = [];
-    const seen = new Set<string>();
-    for (const id of columnOrder) {
-      const col = map.get(id);
-      if (col) { ordered.push(col); seen.add(id); }
-    }
-    for (const col of result) {
-      if (!seen.has(col.id)) ordered.push(col);
-    }
-    flat = ordered;
-  }
+  let flat = orderColumns(result, localStore.getColumnOrder(targetTableId));
 
   const treeIndex = flat.findIndex((col) => col.id === FULL_NAME_COL_ID);
   if (treeIndex > 0) {
@@ -321,9 +310,32 @@ export function setupDataWithoutColumns(targetTableId: string, last: ColumnsSetu
 
 /** The setup as it is once `column` is added: shown at once, before the device queue and the server have it. */
 export function setupDataWithColumn(targetTableId: string, last: ColumnsSetupData, column: ApiCustomColumn): ColumnsSetupData {
-  const customColumns = [...last.customColumns.filter((cc) => cc.id !== column.id), column];
+  return setupDataWithColumns(targetTableId, last, [...last.customColumns.filter((cc) => cc.id !== column.id), column]);
+}
+
+/** The setup with these columns (and this device's column order, read again): shown at once after a change. */
+export function setupDataWithColumns(targetTableId: string, last: ColumnsSetupData, customColumns: ApiCustomColumn[]): ColumnsSetupData {
   const rows = buildColumnSetupRows(targetTableId, customColumns, last.hiddenColumns, undefined, last.referenceRows, last.classDataRows);
   return { ...last, customColumns, customColIds: new Set(customColumns.map((cc) => cc.id)), rows };
+}
+
+/**
+ * Column ids of the setup's tree in display order after `rowId` moves into `newSiblings` (its new parent's children,
+ * or the top-level rows): the device's column order to keep. Built-in controls (# and +) are not columns.
+ */
+export function columnOrderAfterMove(rows: DataRow[], rowId: string, parentId: string | null, newSiblings: string[]): string[] {
+  const byId = new Map(rows.map((row) => [String(row['id'] ?? ''), row]));
+  const childIds = (id: string) => (id === parentId ? newSiblings : relationshipIds(byId.get(id), PARENT_CHILD_FIELD_ID).filter((child) => child !== rowId));
+  const topLevel = parentId === null
+    ? newSiblings
+    : sortByPosition(rows.filter((row) => row[POSITION_FIELD] !== undefined)).map((row) => String(row['id'] ?? '')).filter((id) => id !== rowId);
+  const order: string[] = [];
+  const visit = (id: string) => {
+    if (id !== ROW_NUM_COL_ID && id !== ADD_COL_VIRTUAL_ID) order.push(id);
+    childIds(id).forEach(visit);
+  };
+  topLevel.forEach(visit);
+  return order;
 }
 
 /**

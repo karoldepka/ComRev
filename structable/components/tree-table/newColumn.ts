@@ -1,5 +1,5 @@
 import type { AddColumnPayload } from '../AddColumnDialog';
-import type { ApiCustomColumn } from '../../types/table';
+import type { ApiCustomColumn, ApiTable } from '../../types/table';
 import { columnTypesForDataType } from './columns';
 
 /** The column the Add column dialog describes, placed after `positionAfter` (null: first). */
@@ -40,4 +40,14 @@ export function columnCreateBody(col: ApiCustomColumn) {
     ref_table_id: col.ref_table_id,
     ref_class_ids: col.ref_class_ids ?? [],
   };
+}
+
+/**
+ * The classes a column added to view `tableId` can become an attribute of, named like their default views
+ * (a class's default view has the class's id). The tables registry is no class view: none.
+ */
+export function columnOwnerClasses(tables: ApiTable[], tableId: string): { id: string; label: string }[] {
+  if (tableId === 'tables') return [];
+  const view = tables.find((table) => table.id === tableId);
+  return (view?.class_ids ?? [tableId]).map((id) => ({ id, label: tables.find((table) => table.id === id)?.title || id }));
 }

@@ -27,6 +27,7 @@ use std::{
 use super::divergence_log::{item_details, item_label};
 use super::row_repair::{self, Side};
 use super::DataStore;
+use sync_core::access::{AccessLevel, EVERYONE_EDITS_EVERYTHING};
 use crate::types::{PagedResponse, RowQuery};
 
 pub struct MultiStore {
@@ -1184,6 +1185,14 @@ impl DataStore for MultiStore {
     // ── Rows ───────────────────────────────────────────────────────────────────
 
     async fn list_data_rows(&self, table_id: &str, params: &RowQuery) -> Result<PagedResponse> {
+        // Everything is readable while EVERYONE_EDITS_EVERYTHING: no sharing filter on the rows or tables.
+        let open_params;
+        let params = if EVERYONE_EDITS_EVERYTHING && params.readable_by.is_some() {
+            open_params = RowQuery { readable_by: None, ..params.clone() };
+            &open_params
+        } else {
+            params
+        };
         let timeout = fan_read_timeout(params.read_timeout_secs);
         let futs = self
             .stores
@@ -1280,9 +1289,15 @@ impl DataStore for MultiStore {
         self.first_answer("grants_up_tree", |store| async move { store.grants_up_tree(table_id, row_id).await }).await
     }
     async fn access_rank(&self, principals: &[String], table_id: &str, row_id: Option<&str>) -> Result<i32> {
-        self.first_answer("access_rank", |store| async move { store.access_rank(principals, table_id, row_id).await }).await
+        let rank = self.first_answer("access_rank", |store| async move { store.access_rank(principals, table_id, row_id).await }).await?;
+        Ok(if EVERYONE_EDITS_EVERYTHING { rank.max(AccessLevel::Edit.rank()) } else { rank })
     }
     async fn readable_table_ids(&self, principals: &[String]) -> Result<Vec<String>> {
+        if EVERYONE_EDITS_EVERYTHING {
+            let mut ids: Vec<String> = self.list_tables().await?.into_iter().map(|table| table.id).collect();
+            ids.push(sync_core::service::TABLES_REGISTRY.to_string());
+            return Ok(ids);
+        }
         self.first_answer("readable_table_ids", |store| async move { store.readable_table_ids(principals).await }).await
     }
     async fn restore_row(&self, table_id: &str, row_id: &str) -> Result<()> {

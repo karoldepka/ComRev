@@ -12,6 +12,7 @@ import { getSyncClient, peekSyncClient } from '../services/syncClient';
 import type { ApiTable } from '../types/table';
 import type { RuleScope } from '../services/validation';
 import { withViewRule } from '../services/viewRules';
+import { columnOwnerClasses } from './tree-table/newColumn';
 import logger from '../utils/logger';
 
 type Props = { tableId: string };
@@ -158,6 +159,7 @@ export default function TablePage({ tableId }: Props) {
             onOpenClass={openClassAsTable}
             childClassIds={childClassIds}
             viewClassIds={view?.class_ids ?? [tableId]}
+            columnOwnerClasses={columnOwnerClasses(tables, tableId)}
             viewTitle={view?.title || (tableId === 'tables' ? 'Tables' : tableId)}
             onChildClassIdsChange={handleChildClassIdsChange}
             viewRules={view?.view_options ?? undefined}

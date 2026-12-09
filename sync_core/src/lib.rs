@@ -246,6 +246,8 @@ impl QueuedOp {
                 data_types: json_string_array(&self.data, "data_types"),
                 ref_table_id: self.data["ref_table_id"].as_str().unwrap_or("").to_string(),
                 ref_class_ids: json_string_array(&self.data, "ref_class_ids"),
+                is_group: self.data["is_group"].as_bool().unwrap_or(false),
+                parent_ids: json_string_array(&self.data, "parent_ids"),
             })),
             "delete_custom_col" => Some(OpPayload::DeleteCustomCol(DeleteCustomColOp {
                 id: self.data["id"].as_str().unwrap_or("").to_string(),

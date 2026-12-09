@@ -250,6 +250,8 @@ impl SyncBackend for AppState {
             data_types: (!op.data_types.is_empty()).then(|| op.data_types),
             ref_table_id: (!op.ref_table_id.is_empty()).then(|| op.ref_table_id),
             ref_class_ids: op.ref_class_ids,
+            is_group: op.is_group,
+            parent_ids: op.parent_ids,
             ..Default::default()
         };
         let col = self

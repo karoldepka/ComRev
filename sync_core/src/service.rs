@@ -596,7 +596,15 @@ pub fn access_needs(payload: &OpPayload) -> Vec<AccessNeed> {
 pub async fn authorize<B: SyncBackend + ?Sized>(backend: &B, payload: &OpPayload) -> anyhow::Result<Vec<SetNodeGrantOp>> {
     let actor = current_actor();
     let principals = actor_principals(actor.as_ref());
-    for need in access_needs(payload) {
+    let needs = access_needs(payload);
+    let created_in = match payload {
+        OpPayload::CreateRow(p) => Some(p.table_id.as_str()),
+        _ => None,
+    };
+    if let Some(table_id) = needs.iter().map(|need| need.table_id.as_str()).chain(created_in).find(|id| id.starts_with(crate::access::VIRTUAL_TABLE_PREFIX)) {
+        return Err(refused(format!("not stored: {table_id} is made on the device (a change to it is never saved)")));
+    }
+    for need in needs {
         let has = backend.access_level(&principals, &need.table_id, need.row_id.as_deref()).await?;
         if has < need.level {
             return Err(refused(format!("not allowed: needs {} access to {} (you have {has})", need.level, describe_node(&need.table_id, need.row_id.as_deref()))));
@@ -1037,6 +1045,18 @@ mod tests {
         let svc = SyncServiceImpl { backend: Arc::new(DummyBackend) };
         let op = OpPayload::DeleteRow(DeleteRowOp { table_id: String::new(), row_id: "r1".into() });
         assert!(svc.dispatch("delete_row:r1".into(), op, "").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn changes_to_virtual_tables_are_refused() {
+        let create = OpPayload::CreateRow(CreateRowOp { table_id: "__columns__:t1".into(), row_id: "r1".into(), ..Default::default() });
+        let place = OpPayload::PlaceRelationItem(PlaceRelationItemOp {
+            table_id: "__columns__:t1".into(), row_id: "a".into(), field_id: "parent_child".into(), item_id: "b".into(), ..Default::default()
+        });
+        for op in [create, place] {
+            let error = authorize(&DummyBackend, &op).await.unwrap_err().to_string();
+            assert!(error.contains("made on the device"), "{error}");
+        }
     }
 
     #[tokio::test]

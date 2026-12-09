@@ -57,6 +57,13 @@ impl std::fmt::Display for AccessLevel {
 /// Anyone, signed in or not.
 pub const PUBLIC_PRINCIPAL: &str = "public";
 
+/// For now everyone may see and edit everything: grants are still kept (the Share dialog works), but no access
+/// check refuses anything below edit. Set to false to enforce sharing again.
+pub const EVERYONE_EDITS_EVERYTHING: bool = true;
+
+/// Tables the app makes on the device and never stores (the columns setup of table X is `__columns__:X`).
+pub const VIRTUAL_TABLE_PREFIX: &str = "__columns__:";
+
 pub fn user_principal(user_id: &str) -> String {
     format!("user:{user_id}")
 }

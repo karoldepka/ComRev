@@ -20,6 +20,7 @@ import { fetchLiveNodeSharing, sharingPath, type NodeSharing } from './sharing';
 import type { RuleScope } from './validation';
 import { viewRuleField } from './viewRules';
 import type { ApiCustomColumn, ApiFlag, ApiHiddenColumn, ApiHiddenRow, ApiRemark, PagedResponse } from '../types/table';
+import { isVirtualTableId } from './virtualTables';
 
 // ── Proto-aligned event types (mirrors structable.proto ServerEvent) ──────────
 
@@ -387,6 +388,8 @@ export class SyncClient {
     title?: string | null; description?: string | null; expression?: string | null; position_before?: string | null; position_after?: string | null;
     is_group?: boolean; parent_ids?: string[];
     types?: string[]; data_types?: string[]; ref_table_id?: string | null; ref_class_ids?: string[];
+    /** The view it was added from when it belongs to a class (that view shows it while queued). */
+    view_id?: string;
   }, id?: string): Promise<string> {
     return this.inner.create_custom_column(JSON.stringify({ ...payload, table_id: tableId, id: id ?? null }));
   }
@@ -518,17 +521,19 @@ export class SyncClient {
   // ── Row / cell operations ─────────────────────────────────────────────────────
 
   async createRow(tableId: string, rowId: string, values: Record<string, unknown> = {}): Promise<void> {
+    await refuseVirtualTable(tableId, 'add rows to');
     await this.inner.create_row(tableId, rowId, JSON.stringify(values));
   }
   /** Put a row in the manual order after `afterId` / before `beforeId` (queued; the server computes the key). */
   placeRow(tableId: string, rowId: string, afterId: string, beforeId: string): Promise<void> {
-    return this.inner.place_row(tableId, rowId, afterId, beforeId);
+    return refuseVirtualTable(tableId, 'place rows in') ?? this.inner.place_row(tableId, rowId, afterId, beforeId);
   }
   /** Undo a soft delete (queued); the row comes back where it was. */
   async restoreRow(tableId: string, rowId: string): Promise<void> {
     await this.inner.restore_row(tableId, rowId);
   }
   async deleteRow(tableId: string, rowId: string): Promise<void> {
+    await refuseVirtualTable(tableId, 'delete rows of');
     await this.inner.delete_row(tableId, rowId);
   }
   /**
@@ -536,6 +541,7 @@ export class SyncClient {
    * another device then gets both edits merged (word by word) instead of one replacing the other.
    */
   async upsertCellValue(rowId: string, colId: string, value: unknown, tableId: string, base?: unknown): Promise<void> {
+    await refuseVirtualTable(tableId, 'edit cells of');
     await this.inner.upsert_cell_value(tableId, rowId, colId, JSON.stringify(value), base === undefined ? undefined : JSON.stringify(base));
   }
   /** One matrix cell (row × instance); queued. Null deletes it. */
@@ -601,16 +607,16 @@ export class SyncClient {
 
   /** Put one item of a relation list (e.g. a child) after `afterId` (else before `beforeId`); queued. */
   placeRelationItem(tableId: string, rowId: string, fieldId: string, itemId: string, afterId: string, beforeId: string): Promise<void> {
-    return this.inner.place_relation_item(tableId, rowId, fieldId, itemId, afterId, beforeId);
+    return refuseVirtualTable(tableId, 'place') ?? this.inner.place_relation_item(tableId, rowId, fieldId, itemId, afterId, beforeId);
   }
   /** Remove one item from a relation list; queued. */
   removeRelationItem(tableId: string, rowId: string, fieldId: string, itemId: string): Promise<void> {
-    return this.inner.remove_relation_item(tableId, rowId, fieldId, itemId);
+    return refuseVirtualTable(tableId, 'remove') ?? this.inner.remove_relation_item(tableId, rowId, fieldId, itemId);
   }
 
   /** Moves an item from one row's list into another's (between neighbours) as one op. */
   moveRelationItem(tableId: string, fromRowId: string, rowId: string, fieldId: string, itemId: string, afterId: string, beforeId: string): Promise<void> {
-    return this.inner.move_relation_item(tableId, fromRowId, rowId, fieldId, itemId, afterId, beforeId);
+    return refuseVirtualTable(tableId, 'move') ?? this.inner.move_relation_item(tableId, fromRowId, rowId, fieldId, itemId, afterId, beforeId);
   }
   async setRowClasses(tableId: string, rowId: string, classIds: string[]): Promise<void> {
     await this.setManyToMany(tableId, rowId, 'classes', classIds);
@@ -647,3 +653,9 @@ export function peekSyncClient(): SyncClient | null {
 // ── React hook ────────────────────────────────────────────────────────────────
 
 export { Observable };
+
+/** A virtual table (e.g. the columns setup) is made on the device: a change to it must never be queued for the server. */
+function refuseVirtualTable(tableId: string, action: string): Promise<never> | null {
+  if (!isVirtualTableId(tableId)) return null;
+  return Promise.reject(new Error(`cannot ${action} items in ${tableId}: it is made on this device, not stored`));
+}

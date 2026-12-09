@@ -386,6 +386,17 @@ export function buildHeaderRows(cols: Column[], maxDepth: number, hidden: Set<st
   return rows.map((r) => r.filter((cell) => cell.colSpan > 0));
 }
 
+/** Columns in this device's order (ids listed first, in that order; the rest after, as they were), inside groups too. */
+export function orderColumns(columns: Column[], order: string[]): Column[] {
+  if (order.length === 0) return columns;
+  const rank = new Map(order.map((id, index) => [id, index]));
+  const rankOf = (column: Column) => rank.get(column.id) ?? Number.MAX_SAFE_INTEGER;
+  return columns
+    .map((column, index) => ({ column, index }))
+    .sort((a, b) => rankOf(a.column) - rankOf(b.column) || a.index - b.index)
+    .map(({ column }) => (column.subColumns?.length ? { ...column, subColumns: orderColumns(column.subColumns, order) } : column));
+}
+
 export function applyColumnGroups(flatCols: Column[], groups: ColumnGroup[]): Column[] {
   if (groups.length === 0) return flatCols;
   const groupByChild = new Map<string, ColumnGroup>();

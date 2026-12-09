@@ -84,7 +84,7 @@ message AddHiddenRowOp       { string id = 1; reserved 2; string row_id = 3; }
 message RemoveHiddenRowOp    { reserved 1; string row_id = 2; }
 message AddHiddenColumnOp    { string id = 1; string column_id = 2; }
 message RemoveHiddenColumnOp { string column_id = 1; }
-message CreateCustomColOp    { string id = 1; string title = 2; reserved 3; string expression = 4; string position_after = 5; string description = 6; string table_id = 7; string position_before = 8; repeated string types = 9; repeated string data_types = 10; string ref_table_id = 11; repeated string ref_class_ids = 12; }
+message CreateCustomColOp    { string id = 1; string title = 2; reserved 3; string expression = 4; string position_after = 5; string description = 6; string table_id = 7; string position_before = 8; repeated string types = 9; repeated string data_types = 10; string ref_table_id = 11; repeated string ref_class_ids = 12; bool is_group = 13; repeated string parent_ids = 14; }
 message DeleteCustomColOp    { string id = 1; }
 message CreateRowClassOp     { string id = 1; string table_id = 2; string name = 3; string color = 4; }
 message DeleteRowClassOp     { string id = 1; string table_id = 2; }

@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 import TableToolbar from './TableToolbar';
 import TreeTable from './TreeTable';
 import { columnsSetupTableId } from '../services/columnsSetup';
+import { columnOwnerClasses } from './tree-table/newColumn';
 import { getSyncClient, peekSyncClient } from '../services/syncClient';
 import type { ApiTable } from '../types/table';
 import logger from '../utils/logger';
@@ -48,6 +49,7 @@ export default function ColumnsSetupPage({ tableId }: { tableId: string }) {
           <TreeTable
             tableId={columnsSetupTableId(tableId)}
             columnsSetupForTableId={tableId}
+            columnOwnerClasses={columnOwnerClasses(tables, tableId)}
             viewTitle={viewTitle}
             searchOpenRequest={searchOpenRequest}
           />
