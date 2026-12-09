@@ -48,6 +48,8 @@ export type Column = {
   customColumnId?: string;
   readOnly?: boolean;
   isFrozen?: boolean;
+  /** Placed left of the name (tree) column: frozen with it, as long as it stays there. */
+  leftOfTree?: boolean;
   types?: string[];
   filterType?: ColType | null;
   sourcePath?: string[] | null;

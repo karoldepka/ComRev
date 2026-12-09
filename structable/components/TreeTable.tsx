@@ -917,6 +917,9 @@ export default function TreeTable({
       for (const col of result) { if (!seen.has(col.id)) ordered.push(col); }
       flat = ordered;
     }
+    // Columns placed left of the name column stay in view with it (frozen), so the tree never scrolls past them.
+    const treeIndex = flat.findIndex((col) => col.id === FULL_NAME_COL_ID);
+    if (treeIndex > 0) flat = flat.map((col, index) => (index < treeIndex ? { ...col, isFrozen: true, leftOfTree: true } : col));
     flat = [...flat.filter((col) => col.isFrozen), ...flat.filter((col) => !col.isFrozen)];
     return applyColumnGroups(flat, columnGroups);
   }, [rows, customColumns, columnOrder, columnGroups, tableId, referenceRows, classDataRows]);
@@ -948,6 +951,8 @@ export default function TreeTable({
     () => allLeafColumns.filter((c) => !hiddenSet.has(c.id)),
     [allLeafColumns, hiddenSet],
   );
+  /** The column with the tree's controls (indent, expand, node handle): the name column, wherever it is placed. */
+  const treeColumnId = visibleLeafColumns.find((col) => col.id === FULL_NAME_COL_ID)?.id ?? visibleLeafColumns[0]?.id;
   /**
    * Columns the cursor and selection move through: '#' (row numbers, when shown) first, then the data columns.
    * '#' behaves like any column (click, Shift/Ctrl-click, arrows, menus); selecting its cell means the whole row.
@@ -1116,7 +1121,7 @@ export default function TreeTable({
    * Columns keep the widths they are given ('#' just fits the largest row number). What is left of the screen
    * goes to one column only, the one without a width: the "+" column, or, while it is hidden, the tree column.
    */
-  const spareWidthColumnId = showAddColumn ? ADD_COL_VIRTUAL_ID : visibleLeafColumns[0]?.id;
+  const spareWidthColumnId = showAddColumn ? ADD_COL_VIRTUAL_ID : treeColumnId;
   const tableWidth = useMemo(() => {
     const columnsWidth = visibleLeafColumns.reduce(
       (sum, col) => sum + (deletingCols.has(col.id) ? 0 : columnWidths[col.id] ?? 120),
@@ -2437,7 +2442,6 @@ export default function TreeTable({
     setShowAddColumn(true);
   }, [api, hiddenColumns]);
   /** Only the tree column stays: every other column, '#' and the "+" column step aside (Show all brings them back). */
-  const treeColumnId = visibleLeafColumns[0]?.id;
   const canHideAllExceptTree = visibleLeafColumns.length > 1 || showRowNumbers || showAddColumn;
   const hideAllExceptTree = useCallback(() => {
     hideColumns(visibleLeafColumns.filter((col) => col.id !== treeColumnId).map((col) => col.id));
@@ -3748,14 +3752,14 @@ export default function TreeTable({
                         colSpan={colSpan}
                         rowSpan={rowSpan}
                         data-key={headerKey}
-                        draggable={isLeaf && !column.isFrozen}
+                        draggable={isLeaf && (!column.isFrozen || column.leftOfTree)}
                         onDragStart={(e) => {
                           dragColRef.current = column.id;
                           e.dataTransfer.effectAllowed = 'move';
                         }}
                         onDragOver={(e) => {
                           const from = dragColRef.current;
-                          if (!from || from === column.id || column.isFrozen) return;
+                          if (!from || from === column.id || (column.isFrozen && !column.leftOfTree && column.id !== FULL_NAME_COL_ID)) return;
                           e.preventDefault();
                           e.dataTransfer.dropEffect = 'move';
                           if (!isLeaf) {
@@ -3783,7 +3787,7 @@ export default function TreeTable({
                           dragColRef.current = null;
                           setDragOverCol(null);
                           setDragGroupTarget(null);
-                          if (!from || from === column.id || column.isFrozen) return;
+                          if (!from || from === column.id || (column.isFrozen && !column.leftOfTree && column.id !== FULL_NAME_COL_ID)) return;
                           if (!isLeaf) {
                             addToGroup(column.id, from);
                           } else {
@@ -3906,7 +3910,7 @@ export default function TreeTable({
                                   onHide={hideColumns}
                                   onMoveToLeftEdge={(colIds) => { moveColumnsToLeftEdge(colIds, allLeafColumns.map((c) => c.id)); setOpenMenuColumn(null); setMenuAnchor(null); }}
                                   onAddColClick={(colId) => { setAddColAfter(colId || null); setOpenMenuColumn(null); setMenuAnchor(null); }}
-                                  onToggleFrozen={column.id === CLASSES_COL_ID ? undefined : toggleColumnFrozen}
+                                  onToggleFrozen={column.id === CLASSES_COL_ID || column.leftOfTree ? undefined : toggleColumnFrozen}
                                   onDeleteCol={deleteCustomColumn}
                                   onUngroup={!isLeaf ? (groupId) => { removeColumnGroup(groupId); setOpenMenuColumn(null); setMenuAnchor(null); } : undefined}
                                   onValidationRule={isLeaf && onViewRuleChange ? (colId) => {
@@ -4017,7 +4021,7 @@ export default function TreeTable({
                       const bodyKey = cellKey(rowIndex, col.id);
                       const noteKey = `${rowId}:${col.id}`;
                       const isClassesColumn = col.id === CLASSES_COL_ID;
-                      const isTreeControlCell = colIdx === 0;
+                      const isTreeControlCell = col.id === treeColumnId;
                       const flagClassId = cellFlags[noteKey];
                       const flagClass = flagClassId ? rowClasses.find((c) => c.id === flagClassId) : undefined;
                       const flagStyle: React.CSSProperties | undefined = flagClass?.color
@@ -4309,7 +4313,7 @@ export default function TreeTable({
                       style={col.isFrozen ? { left: frozenLeftByColumn.get(col.id) ?? 0 } : undefined}
                       onClick={(e) => selectKey(addRowKey, e.metaKey || e.ctrlKey, e.shiftKey)}
                     >
-                      {colIdx === 0 ? '+ Add row' : ''}
+                      {col.id === treeColumnId ? '+ Add row' : ''}
                     </td>
                   );
                 })}
