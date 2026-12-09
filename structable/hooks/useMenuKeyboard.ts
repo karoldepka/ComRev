@@ -3,7 +3,7 @@
 import { useEffect, type KeyboardEvent, type RefObject } from 'react';
 
 /** Items the keys move between: enabled and not filtered out. */
-export const ITEM_SELECTOR = 'button:not(:disabled):not([hidden])';
+export const ITEM_SELECTOR = 'button:not(:disabled):not([hidden]), a[href]:not([hidden])';
 const TEXT_INPUT_SELECTOR = 'input, textarea, select, [contenteditable], [role="textbox"]';
 
 type Options = {

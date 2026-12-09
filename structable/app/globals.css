@@ -1355,7 +1355,7 @@
   }
 
   .table-dropdown {
-    @apply z-[200] min-w-44 rounded-md py-1;
+    @apply z-[200] max-h-[calc(100dvh-4rem)] min-w-44 overflow-y-auto overscroll-contain rounded-md py-1;
   }
 
   .cell-editor {

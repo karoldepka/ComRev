@@ -1,10 +1,12 @@
 'use client';
 
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useBehaviorSubject } from '../hooks/useBehaviorSubject';
 import { DEFAULT_SETTINGS, settings$, updateSetting, type Settings } from '../services/settings';
 import { previewTapSound } from '../services/tapSound';
+import SearchField from './SearchField';
+import { actionMatches } from './MenuFilter';
 
 function Setting({ label, description, children }: { label: string; description: string; children: ReactNode }) {
   return (
@@ -55,8 +57,58 @@ function Choice<K extends 'nameEditing' | 'valueCells'>({ name, label, choices }
   );
 }
 
+type SettingEntry = { label: string; description: string; control: ReactNode };
+
+/** Every setting, in the order shown; the search matches words of the label and the description. */
+const SETTINGS: SettingEntry[] = [
+  {
+    label: "Typing a node's name",
+    description:
+      'Like a sheet: Enter saves, the arrow keys move within the text. Like an outliner: Enter saves and starts a new node below, ↑ / ↓ carry on typing in the node above / below, Backspace in an empty name removes it.',
+    control: <Choice name="nameEditing" label="Typing a node's name" choices={NAME_EDITING_CHOICES} />,
+  },
+  {
+    label: 'Cells outside the name column',
+    description:
+      'Like a spreadsheet: Ctrl+C / Ctrl+X / Ctrl+V copy and paste their values (to and from Google Sheets, Excel…), Backspace clears them, Ctrl+D fills down. Act on the nodes: Ctrl+C / X / V copy and paste whole nodes there too.',
+    control: <Choice name="valueCells" label="Cells outside the name column" choices={VALUE_CELL_CHOICES} />,
+  },
+  {
+    label: 'Animations',
+    description:
+      'Moved rows glide to their new place, collapsing folds, the sync status fades. Off: every change shows at once. (Your system\'s “reduce motion” turns them off too.)',
+    control: <Toggle name="animations" label="Animations" />,
+  },
+  {
+    label: 'Say what was undone',
+    description:
+      'After Ctrl+Z or Ctrl+Y, a short message names what was undone or redone.',
+    control: <Toggle name="undoMessages" label="Say what was undone" />,
+  },
+  {
+    label: 'Tap sound',
+    description:
+      'A soft click when you tap or click an item (a row, a link to a node, a breadcrumb, a pin).',
+    control: <Toggle name="tapSound" label="Tap sound" />,
+  },
+  {
+    label: 'Warn when a value breaks a rule',
+    description:
+      'A short message when a value you save breaks a column\'s or row\'s validation rule. Off: the cell is only marked (the value is kept either way).',
+    control: <Toggle name="ruleWarnings" label="Warn when a value breaks a rule" />,
+  },
+  {
+    label: 'Markdown',
+    description:
+      'Text written in Markdown shows formatted: **bold**, *italic*, ~~struck~~, `code`, [links](https://…), lists, headings. Editing shows it as typed. Off: always as typed.',
+    control: <Toggle name="markdown" label="Markdown" />,
+  },
+];
+
 /** Preferences for behaviour that suits some people and distracts others; kept on this device. */
 export default function SettingsDialog({ onClose }: { onClose: () => void }) {
+  const [query, setQuery] = useState('');
+  const shown = SETTINGS.filter((setting) => actionMatches(setting.label, query, setting.description));
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
@@ -70,49 +122,12 @@ export default function SettingsDialog({ onClose }: { onClose: () => void }) {
       <div className="dialog settings-dialog" role="dialog" aria-modal="true" aria-label="Settings" onMouseDown={(e) => e.stopPropagation()}>
         <h2 className="dialog-title">Settings</h2>
         <p className="dialog-context">For this device; changes apply at once.</p>
+        <SearchField value={query} onChange={setQuery} placeholder="Find a setting" label="Find a setting" onEscape={onClose} autoFocus />
         <div className="settings-list">
-          <Setting
-            label="Typing a node's name"
-            description="Like a sheet: Enter saves, the arrow keys move within the text. Like an outliner: Enter saves and starts a new node below, ↑ / ↓ carry on typing in the node above / below, Backspace in an empty name removes it."
-          >
-            <Choice name="nameEditing" label="Typing a node's name" choices={NAME_EDITING_CHOICES} />
-          </Setting>
-          <Setting
-            label="Cells outside the name column"
-            description="Like a spreadsheet: Ctrl+C / Ctrl+X / Ctrl+V copy and paste their values (to and from Google Sheets, Excel…), Backspace clears them, Ctrl+D fills down. Act on the nodes: Ctrl+C / X / V copy and paste whole nodes there too."
-          >
-            <Choice name="valueCells" label="Cells outside the name column" choices={VALUE_CELL_CHOICES} />
-          </Setting>
-          <Setting
-            label="Animations"
-            description="Moved rows glide to their new place, collapsing folds, the sync status fades. Off: every change shows at once. (Your system's “reduce motion” turns them off too.)"
-          >
-            <Toggle name="animations" label="Animations" />
-          </Setting>
-          <Setting
-            label="Say what was undone"
-            description="After Ctrl+Z or Ctrl+Y, a short message names what was undone or redone."
-          >
-            <Toggle name="undoMessages" label="Say what was undone" />
-          </Setting>
-          <Setting
-            label="Tap sound"
-            description="A soft click when you tap or click an item (a row, a link to a node, a breadcrumb, a pin)."
-          >
-            <Toggle name="tapSound" label="Tap sound" />
-          </Setting>
-          <Setting
-            label="Warn when a value breaks a rule"
-            description="A short message when a value you save breaks a column's or row's validation rule. Off: the cell is only marked (the value is kept either way)."
-          >
-            <Toggle name="ruleWarnings" label="Warn when a value breaks a rule" />
-          </Setting>
-          <Setting
-            label="Markdown"
-            description="Text written in Markdown shows formatted: **bold**, *italic*, ~~struck~~, `code`, [links](https://…), lists, headings. Editing shows it as typed. Off: always as typed."
-          >
-            <Toggle name="markdown" label="Markdown" />
-          </Setting>
+          {shown.map((setting) => (
+            <Setting key={setting.label} label={setting.label} description={setting.description}>{setting.control}</Setting>
+          ))}
+          {shown.length === 0 && <p className="settings-description">No setting matches “{query}”.</p>}
         </div>
         <div className="dialog-actions">
           <button type="button" className="dialog-btn-secondary" onClick={onClose}>Close</button>

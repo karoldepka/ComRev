@@ -8,6 +8,7 @@ import type { ApiTable } from '../types/table';
 import NukeDbDialog from './NukeDbDialog';
 import SettingsDialog from './SettingsDialog';
 import ToolbarPins from './ToolbarPins';
+import { useMenuFilter } from './MenuFilter';
 import { installTapSound } from '../services/tapSound';
 import { setSignInSkipped, signOut, useSession } from '../services/auth';
 import { toast } from 'sonner';
@@ -58,6 +59,14 @@ export default function TableToolbar({
   const btnRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
 
+  const filter = useMenuFilter(menuRef, { enabled: menuOpen, resetKey: menuOpen, onClose: () => setMenuOpen(false) });
+  // Opened with a mouse or keyboard: typing goes straight into the search (touch: only when the box is tapped).
+  useEffect(() => {
+    if (!menuOpen || window.matchMedia('(pointer: coarse)').matches) return;
+    const timer = window.setTimeout(() => menuRef.current?.querySelector<HTMLInputElement>('.menu-search input')?.focus({ preventScroll: true }), 0);
+    return () => window.clearTimeout(timer);
+  }, [menuOpen]);
+
   const [dropdownStyle, setDropdownStyle] = useState<React.CSSProperties>({ display: 'none' });
   useLayoutEffect(() => {
     if (!menuOpen || !btnRef.current) { setDropdownStyle({ display: 'none' }); return; }
@@ -76,6 +85,8 @@ export default function TableToolbar({
     // Escape closes the menu (and nothing else: the table under it doesn't see it); focus goes back to ☰.
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
+      // Escape in the search clears it first (SearchField), then closes the menu.
+      if (e.target instanceof HTMLInputElement && e.target.closest('.menu-search') && e.target.value) return;
       e.preventDefault();
       e.stopPropagation();
       setMenuOpen(false);
@@ -111,6 +122,7 @@ export default function TableToolbar({
 
       {menuOpen && (
         <div ref={menuRef} className="table-dropdown" style={dropdownStyle}>
+          {filter.search}
           {session === null && (
             <>
               <div className="menu-section-label">Not signed in</div>
@@ -209,6 +221,7 @@ export default function TableToolbar({
               )}
             </>
           )}
+          {filter.footer}
         </div>
       )}
 

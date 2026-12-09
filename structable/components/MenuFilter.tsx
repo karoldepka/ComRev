@@ -48,8 +48,8 @@ function hideEmptySections(elements: HTMLElement[]): void {
 /**
  * Shows only the menu's actions matching `query` (section labels and dividers step aside while filtering);
  * less used actions (`data-rare`) show only when searching or when the menu is expanded ("More…").
- * Returns how many match and how many rare actions wait behind "More…". Works on the rendered buttons, so any
- * menu built from buttons can use it.
+ * Returns how many match and how many rare actions wait behind "More…". Works on the rendered buttons and links,
+ * so any menu built from them can use it.
  */
 function useMatchingActions(menuRef: RefObject<HTMLElement | null>, query: string, expanded: boolean): { matches: number; rare: number } {
   const [result, setResult] = useState({ matches: -1, rare: 0 });
@@ -61,7 +61,7 @@ function useMatchingActions(menuRef: RefObject<HTMLElement | null>, query: strin
     let rare = 0;
     const elements = (Array.from(menu.children) as HTMLElement[]).filter((element) => !isSearchPart(element));
     for (const element of elements) {
-      if (element.tagName === 'BUTTON') {
+      if (element.tagName === 'BUTTON' || element.tagName === 'A') {
         const tucked = element.dataset.rare === 'true' && !filtering && !expanded;
         const match = !tucked && (!filtering || actionMatches(actionName(element), query, element.dataset.keywords));
         element.hidden = !match;
@@ -95,7 +95,7 @@ export function useMenuFilter(menuRef: RefObject<HTMLElement | null>, { enabled 
   useEffect(() => { setQuery(''); setExpanded(false); }, [resetKey]);
   const { matches, rare } = useMatchingActions(menuRef, enabled ? query : '', expanded || !enabled);
   if (!enabled) return { search: null, footer: null };
-  const firstMatch = () => menuRef.current?.querySelector<HTMLButtonElement>(`:scope > ${ITEM_SELECTOR}`);
+  const firstMatch = () => menuRef.current?.querySelector<HTMLElement>(ITEM_SELECTOR.split(', ').map((item) => `:scope > ${item}`).join(', '));
   return {
     search: (
       <div className="menu-search" onClick={(e) => e.stopPropagation()}>
