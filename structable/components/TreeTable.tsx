@@ -2261,7 +2261,7 @@ export default function TreeTable({
       return;
     }
     if (columnsSetupForTableId) {
-      const descendants = colId === VISIBLE_COL_ID ? descendantIds(rowsRef.current, rowId) : [];
+      const descendants = colId === VISIBLE_COL_ID ? [...descendantIds(rowsRef.current, rowId)] : [];
       const rowById = new Map(rowsRef.current.map((r) => [String(r['id'] ?? ''), r]));
       const leafTargets = descendants.filter((id) => relationshipIds(rowById.get(id), PARENT_CHILD_FIELD_ID).length === 0);
       const targetRowIds = leafTargets.length > 0 ? leafTargets : [rowId];
