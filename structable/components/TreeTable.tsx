@@ -36,7 +36,7 @@ import CellContent from './CellContent';
 import NodeRemarkDot from './tree-table/NodeRemarkDot';
 import RatingStars from './RatingStars';
 import SyncIndicator, { type RefusedChange } from './SyncIndicator';
-import { rowVal } from '../utils/rowVal';
+import { hasValue, rowVal } from '../utils/rowVal';
 import { useAllRowSearch } from '../hooks/useAllRowSearch';
 import { useRowAnimations } from '../hooks/useRowAnimations';
 import { cachedTablePage, fetchTablePage, peekTablePage } from '../services/pagedRows';
@@ -608,7 +608,8 @@ export default function TreeTable({
   const [propertiesRowId, setPropertiesRowId] = useState<string | null>(null);
   /** The Add-row dialog lets the user pick the parent (view root or an ancestor) instead of a fixed relation. */
   const [addRowChoosesParent, setAddRowChoosesParent] = useState(false);
-  type PendingDelete = { colId: string; label: string; notes: number; comments: number; flags: number };
+  /** `values`: cells holding a value in the column (null while the whole table is being counted). */
+  type PendingDelete = { colId: string; label: string; notes: number; comments: number; flags: number; values: number | null };
   const [pendingDeleteCol, setPendingDeleteCol] = useState<PendingDelete | null>(null);
   /** Columns setup: the target table's columns waiting for the user's confirmation to be deleted. */
   const [pendingSetupDelete, setPendingSetupDelete] = useState<{ ids: string[]; labels: string[] } | null>(null);
@@ -3700,11 +3701,23 @@ export default function TreeTable({
     for (const key of Object.keys(cellFlags)) {
       if (key.endsWith(suffix) || key === `header:${colId}`) flagCount++;
     }
-    const label = allLeafColumns.find((c) => c.id === colId)?.label ?? colId;
+    const column = allLeafColumns.find((c) => c.id === colId);
+    const label = column?.label ?? colId;
     setOpenMenuColumn(null);
     setMenuAnchor(null);
-    setPendingDeleteCol({ colId, label, notes: noteIds.size, comments: commentIds.size, flags: flagCount });
-  }, [customColByColumnId, cellRemarks, cellFlags, allLeafColumns]);
+    setPendingDeleteCol({ colId, label, notes: noteIds.size, comments: commentIds.size, flags: flagCount, values: null });
+    // Values on every page, not only the loaded one (this device's copy when offline).
+    const countValues = (tableRows: DataRow[]) => tableRows.filter((row) => hasValue(rowVal(row, colId, column?.sourcePath))).length;
+    (api ? fetchAllRows(api, tableId) : Promise.resolve(rowsRef.current))
+      .catch((err: unknown) => {
+        logger.warn({ err, colId }, 'delete column: could not load the whole table; counting the loaded rows');
+        return rowsRef.current;
+      })
+      .then((tableRows) => {
+        const values = countValues(tableRows);
+        setPendingDeleteCol((current) => (current?.colId === colId ? { ...current, values } : current));
+      });
+  }, [api, tableId, customColByColumnId, cellRemarks, cellFlags, allLeafColumns]);
 
   const confirmDeleteCustomColumn = useCallback(() => {
     if (!pendingDeleteCol || !api) return;
@@ -5142,6 +5155,7 @@ export default function TreeTable({
       {pendingDeleteCol && (
         <ColumnDeleteConfirmDialog
           columnLabel={pendingDeleteCol.label}
+          valuesCount={pendingDeleteCol.values}
           notesCount={pendingDeleteCol.notes}
           commentsCount={pendingDeleteCol.comments}
           flagsCount={pendingDeleteCol.flags}

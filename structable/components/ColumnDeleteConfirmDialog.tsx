@@ -7,6 +7,8 @@ type Props = {
   columnLabel: string;
   /** How many columns go (default 1): the title and text say "columns" for more. */
   columnCount?: number;
+  /** Cells holding a value in the column: null while counting; left out when not known. */
+  valuesCount?: number | null;
   /** Remarks and flags that go with the column; left out when not known (the sentence is then omitted). */
   notesCount?: number;
   commentsCount?: number;
@@ -16,7 +18,7 @@ type Props = {
 };
 
 export default function ColumnDeleteConfirmDialog({
-  columnLabel, columnCount = 1, notesCount, commentsCount, flagsCount, onConfirm, onCancel,
+  columnLabel, columnCount = 1, valuesCount, notesCount, commentsCount, flagsCount, onConfirm, onCancel,
 }: Props) {
   const plural = columnCount > 1;
   useEffect(() => {
@@ -45,6 +47,11 @@ export default function ColumnDeleteConfirmDialog({
           {commentsCount !== undefined && notesCount !== undefined && flagsCount !== undefined && (
             <>
               {' '}This will also delete{' '}
+              {valuesCount !== undefined && (
+                <>
+                  <strong>{valuesCount === null ? 'its values (counting…)' : n(valuesCount, 'value', 'values')}</strong>,{' '}
+                </>
+              )}
               <strong>{n(commentsCount, 'comment', 'comments')}</strong>,{' '}
               <strong>{n(notesCount, 'note', 'notes')}</strong>, and{' '}
               <strong>{n(flagsCount, 'flag', 'flags')}</strong>.
