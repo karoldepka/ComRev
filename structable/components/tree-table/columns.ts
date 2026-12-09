@@ -27,6 +27,8 @@ export const ROW_NUM_COL_ID = '__row_num__';
 export const ROW_NUM_COLUMN: Column = { id: ROW_NUM_COL_ID, label: '#', readOnly: true };
 export const ROW_NUM_HEADER_KEY = `header:${ROW_NUM_COL_ID}:0`;
 export const ROW_NUM_COL_MIN_WIDTH = 40;
+/** Remark target column of a remark on a whole node (not on one of its cells); shown in the '#' cell. */
+export const NODE_REMARK_COLUMN_ID = '__node__';
 
 export const CLASSES_COL_ID = 'classes';
 export const FULL_NAME_COL_ID = 'full_name';

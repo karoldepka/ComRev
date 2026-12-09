@@ -78,6 +78,11 @@ export type ContextMenuProps = HeaderMenuProps | CellMenuProps;
 
 // ── Unified component ──────────────────────────────────────────────────────────
 
+/** Focus once the menu is shown: it opens hidden while it measures where it fits, and a hidden field can't take focus. */
+const focusWhenShown = (element: HTMLTextAreaElement | null) => {
+  if (element) requestAnimationFrame(() => element.focus({ preventScroll: true }));
+};
+
 export default function ContextMenu(props: ContextMenuProps) {
   const { anchor, cellFlags, cellRemarks, onFlagsChange, onSaveRemark, onClose, availableClasses } = props;
   const { ref: menuRef, style: menuStyle } = useClampedMenuPosition(anchor, props.kind === 'header' ? 'end' : 'start');
@@ -136,7 +141,7 @@ export default function ContextMenu(props: ContextMenuProps) {
     ) : (mode === 'note' || mode === 'comment') ? (
       <div className="menu-add-col" onClick={(e) => e.stopPropagation()}>
         <textarea
-          autoFocus
+          ref={focusWhenShown}
           rows={3}
           placeholder={mode === 'note' ? 'Note…' : 'Comment…'}
           value={draftText}
@@ -464,7 +469,7 @@ export default function ContextMenu(props: ContextMenuProps) {
         {(mode === 'note' || mode === 'comment') && (
           <div className="menu-add-col" onClick={(e) => e.stopPropagation()}>
             <textarea
-              autoFocus
+              ref={focusWhenShown}
               rows={3}
               placeholder={mode === 'note' ? 'Note…' : 'Comment…'}
               value={draftText}

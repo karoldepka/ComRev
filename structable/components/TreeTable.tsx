@@ -33,6 +33,7 @@ import AiFillDialog from './AiFillDialog';
 import AiFillClassesDialog from './AiFillClassesDialog';
 import { useJobs } from '../hooks/useJobs';
 import CellContent from './CellContent';
+import NodeRemarkDot from './tree-table/NodeRemarkDot';
 import RatingStars from './RatingStars';
 import SyncIndicator, { type RefusedChange } from './SyncIndicator';
 import { rowVal } from '../utils/rowVal';
@@ -65,6 +66,7 @@ import {
   ROW_NUM_COLUMN,
   ROW_NUM_HEADER_KEY,
   ROW_NUM_COL_MIN_WIDTH,
+  NODE_REMARK_COLUMN_ID,
   CLASSES_COL_ID,
   FULL_NAME_COL_ID,
   PARENT_CHILD_FIELD_ID,
@@ -572,7 +574,7 @@ export default function TreeTable({
   const [cellFlags, setCellFlags] = useState<Record<string, string>>({});
 
   // ── Cell menu state ────────────────────────────────────────────────────────
-  const [cellMenu, setCellMenu] = useState<{ anchor: { top: number; left: number }; targets: CellTarget[]; focusOnOpen?: boolean; returnFocusKey?: string | null } | null>(null);
+  const [cellMenu, setCellMenu] = useState<{ anchor: { top: number; left: number }; targets: CellTarget[]; focusOnOpen?: boolean; returnFocusKey?: string | null; remarkOnly?: boolean } | null>(null);
   const [cellMenuMode, setCellMenuMode] = useState<'menu' | 'note' | 'comment' | 'flag'>('menu');
   const [draftText, setDraftText] = useState('');
 
@@ -1583,6 +1585,24 @@ export default function TreeTable({
 
   /** Set by a menu action that moves focus itself (e.g. opens the new node's editor): closing must not steal it back. */
   const menuActionTakesFocusRef = useRef(false);
+
+  /** A note or comment on whole nodes (not one of their cells): the remark editor alone, closing on Back. */
+  const nodeRemark = (rowIds: string[], kind: 'note' | 'comment') => {
+    const existing = rowIds.length === 1 ? cellRemarks[`${rowIds[0]}:${NODE_REMARK_COLUMN_ID}`]?.find((r) => r.kind === kind) : undefined;
+    return {
+      label: `${existing ? 'Edit' : 'Add'} ${kind}${rowIds.length > 1 ? ` on ${rowIds.length} nodes` : ''}…`,
+      open: (anchor: { top: number; left: number }) => {
+        setRowMenu(null);
+        setCellMenu({ anchor: { top: anchor.top, left: anchor.left }, targets: rowIds.map((rowId) => ({ rowId, colId: NODE_REMARK_COLUMN_ID })), remarkOnly: true });
+        setCellMenuMode(kind);
+        setDraftText(existing?.body ?? '');
+      },
+    };
+  };
+  const nodeRemarkButtons = (rowIds: string[], anchor: { top: number; left: number }) => (['comment', 'note'] as const).map((kind) => {
+    const remark = nodeRemark(rowIds, kind);
+    return <button key={kind} type="button" onClick={() => remark.open(anchor)}>{remark.label}</button>;
+  });
 
   const closeCellMenu = () => {
     const returnFocusKey = cellMenu?.returnFocusKey;
@@ -3990,6 +4010,7 @@ export default function TreeTable({
                         }}
                       >
                         {rowIndex + 1}
+                        <NodeRemarkDot remarks={cellRemarks[`${rowId}:${NODE_REMARK_COLUMN_ID}`]} />
                       </td>
                     )}
                     {visibleLeafColumns.map((col: Column, colIdx: number) => {
@@ -4362,7 +4383,7 @@ export default function TreeTable({
           onFlagsChange={handleFlagsChange}
           onSaveRemark={saveRemark}
           setDraftText={setDraftText}
-          onSetMode={setCellMenuMode}
+          onSetMode={(mode) => (cellMenu.remarkOnly && mode === 'menu' ? closeCellMenu() : setCellMenuMode(mode))}
           onOpenTarget={
             tableId === TABLES_TABLE_ID
             && onRowClick
@@ -4439,6 +4460,7 @@ export default function TreeTable({
               >
                 Move {rowMenu.rowIds?.length} nodes into…<MenuShortcut keys={SHORTCUT_HINTS.moveInto} />
               </button>
+              {nodeRemarkButtons(rowMenu.rowIds ?? [rowMenu.rowId], rowMenu.anchor)}
               <button
                 type="button"
                 title={SHORTCUT_HINTS.share}
@@ -4578,6 +4600,7 @@ export default function TreeTable({
               {nodeRuleLabel(viewRules, rowMenu.rowId)}
             </button>
           )}
+          {nodeRemarkButtons([rowMenu.rowId], rowMenu.anchor)}
           <button type="button" onClick={() => { setRowMenu(null); setPropertiesRowId(rowMenu.rowId); }}>
             Properties
           </button>

@@ -1549,6 +1549,11 @@
     background: var(--warning);
   }
 
+  /* In the '#' cell: left of the (right-aligned) number, so the column still just fits the number. */
+  .node-remark-dot {
+    @apply absolute left-1 top-1/2 m-0 -translate-y-1/2;
+  }
+
   .rating-stars {
     @apply inline-flex gap-px whitespace-nowrap align-middle;
   }
