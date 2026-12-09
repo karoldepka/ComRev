@@ -345,11 +345,12 @@ export function columnsFromMetadata(customColumns: ApiCustomColumn[], _rowSample
 }
 
 export function getLeafColumns(cols: Column[]): Column[] {
-  return cols.flatMap((c) => (c.subColumns ? getLeafColumns(c.subColumns) : [c]));
+  // An empty group is a leaf (shown as an empty column, so columns can be dropped into it).
+  return cols.flatMap((c) => (c.subColumns?.length ? getLeafColumns(c.subColumns) : [c]));
 }
 
 export function getVisibleLeafColumns(col: Column, hidden: Set<string>): Column[] {
-  if (col.isGroup) return (col.subColumns ?? []).flatMap((child) => getVisibleLeafColumns(child, hidden));
+  if (col.isGroup && col.subColumns?.length) return col.subColumns.flatMap((child) => getVisibleLeafColumns(child, hidden));
   if (!col.subColumns?.length) return hidden.has(col.id) ? [] : [col];
   return col.subColumns.flatMap((ch) => getVisibleLeafColumns(ch, hidden));
 }
@@ -362,8 +363,8 @@ export function buildHeaderRows(cols: Column[], maxDepth: number, hidden: Set<st
   const rows: HeaderCell[][] = Array.from({ length: maxDepth }, () => []);
 
   function traverse(col: Column, depth: number): { colSpan: number; visible: boolean } {
-    if (col.isGroup) {
-      const childResults = (col.subColumns ?? []).map((ch) => traverse(ch, depth + 1));
+    if (col.isGroup && col.subColumns?.length) {
+      const childResults = col.subColumns.map((ch) => traverse(ch, depth + 1));
       const colSpan = childResults.reduce((sum, result) => sum + (result.visible ? result.colSpan : 0), 0);
       if (colSpan === 0) return { colSpan: 0, visible: false };
       rows[depth - 1].push({ column: col, colSpan, rowSpan: 1, depth });

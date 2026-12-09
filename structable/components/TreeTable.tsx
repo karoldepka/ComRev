@@ -2652,6 +2652,44 @@ export default function TreeTable({
     setOpenMenuColumn(null);
   }, [allLeafColumns, undoHistory, showColumns, setRowNumbersShown, setAddColumnShown]);
   /** A column reorder as an undo step: undo puts back the order before, redo runs the reorder again. */
+  /** The column is a group saved with the table (made as one, or holding columns): a drop puts columns into it. */
+  /** A drop on a group header, or on the middle of a column header, puts the dragged column into a group; the edges reorder. */
+  const dropsIntoGroup = (e: React.DragEvent, isLeaf: boolean) => {
+    if (!isLeaf) return true;
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const relX = (e.clientX - rect.left) / rect.width;
+    return relX > 0.3 && relX < 0.7;
+  };
+
+  const isSavedGroup = (columnId: string) => {
+    const column = customColumns.find((candidate) => candidate.id === columnId);
+    return Boolean(column && isGroupColumn(column, customColumns));
+  };
+
+  /** Header dropped on a saved group: the column joins that group (for everyone), shown at once. */
+  const moveColumnIntoGroup = (columnId: string, groupId: string) => {
+    if (!api) return;
+    const column = customColumns.find((candidate) => candidate.id === columnId);
+    const groupLabel = allColumnsForSelection.find((candidate) => candidate.id === groupId)?.label
+      ?? customColumns.find((candidate) => candidate.id === groupId)?.title ?? groupId;
+    const refusal = !column
+      ? `${columnNames([columnId])} is built in, so it cannot go into a group.`
+      : isGroupColumn(column, customColumns) ? 'A group cannot go into another group.' : null;
+    if (!column || refusal) {
+      toast.info(refusal ?? '', { id: 'column-into-group' });
+      return;
+    }
+    if (column.parent_ids?.at(-1) === groupId) return;
+    const previousParents = column.parent_ids ?? [];
+    setCustomColumns((prev) => prev.map((candidate) => (candidate.id === columnId ? { ...candidate, parent_ids: [groupId] } : candidate)));
+    recordChange(`Move ${columnNames([columnId])} into group "${groupLabel}"`);
+    api.patchColumn(tableId, columnId, { parent_ids: [groupId] }).catch((err: unknown) => {
+      logger.error({ err, columnId, groupId }, 'could not move a column into a group');
+      toast.error(`Could not move ${columnNames([columnId])} into "${groupLabel}": ${errMsg(err)}`);
+      setCustomColumns((prev) => prev.map((candidate) => (candidate.id === columnId ? { ...candidate, parent_ids: previousParents } : candidate)));
+    });
+  };
+
   const reorderUndoably = (label: string, reorder: () => void) => {
     const before = allLeafColumns.map((col) => col.id);
     reorder();
@@ -4661,19 +4699,12 @@ export default function TreeTable({
                           if (!from || from === column.id || (column.isFrozen && !column.leftOfTree && column.id !== FULL_NAME_COL_ID)) return;
                           e.preventDefault();
                           e.dataTransfer.dropEffect = 'move';
-                          if (!isLeaf) {
+                          if (dropsIntoGroup(e, isLeaf)) {
                             setDragGroupTarget(column.id);
                             setDragOverCol(null);
                           } else {
-                            const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-                            const relX = (e.clientX - rect.left) / rect.width;
-                            if (relX > 0.3 && relX < 0.7) {
-                              setDragGroupTarget(column.id);
-                              setDragOverCol(null);
-                            } else {
-                              setDragOverCol(column.id);
-                              setDragGroupTarget(null);
-                            }
+                            setDragOverCol(column.id);
+                            setDragGroupTarget(null);
                           }
                         }}
                         onDragLeave={() => {
@@ -4687,17 +4718,15 @@ export default function TreeTable({
                           setDragOverCol(null);
                           setDragGroupTarget(null);
                           if (!from || from === column.id || (column.isFrozen && !column.leftOfTree && column.id !== FULL_NAME_COL_ID)) return;
-                          if (!isLeaf) {
+                          if (!dropsIntoGroup(e, isLeaf)) {
+                            reorderUndoably(`Move ${columnNames([from])}`, () => reorderColumns(from, column.id, allLeafColumns.map((c) => c.id)));
+                          } else if (isSavedGroup(column.id)) {
+                            moveColumnIntoGroup(from, column.id);
+                          } else if (!isLeaf) {
                             addToGroup(column.id, from);
                           } else {
-                            const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-                            const relX = (e.clientX - rect.left) / rect.width;
-                            if (relX > 0.3 && relX < 0.7) {
-                              const fromLabel = allLeafColumns.find((c) => c.id === from)?.label ?? from;
-                              addColumnGroup(`${fromLabel} / ${column.label}`, [from, column.id]);
-                            } else {
-                              reorderUndoably(`Move ${columnNames([from])}`, () => reorderColumns(from, column.id, allLeafColumns.map((c) => c.id)));
-                            }
+                            const fromLabel = allLeafColumns.find((c) => c.id === from)?.label ?? from;
+                            addColumnGroup(`${fromLabel} / ${column.label}`, [from, column.id]);
                           }
                         }}
                         onDragEnd={() => { dragColRef.current = null; setDragOverCol(null); setDragGroupTarget(null); }}
