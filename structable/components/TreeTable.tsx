@@ -155,6 +155,8 @@ const MOVE_TO_TOP_LEVEL = '__top_level__';
 const MOVING_NAMES_SHOWN = 50;
 /** Full Name holds whole sentences: wide enough that most fit on one or two lines. */
 const FULL_NAME_DEFAULT_WIDTH = 300;
+/** The "+" column's width when the columns fill the screen (otherwise it takes the spare width). */
+const ADD_COL_MIN_WIDTH = 48;
 
 type Props = {
   tableId: string;
@@ -1107,6 +1109,19 @@ export default function TreeTable({
     const digits = String(Math.max(treeRows.length, 1)).length;
     return Math.max(ROW_NUM_COL_MIN_WIDTH, digits * 8 + 10);
   }, [treeRows.length]);
+
+  /**
+   * Columns keep the widths they are given ('#' just fits the largest row number). What is left of the screen
+   * goes to one column only, the one without a width: the "+" column, or, while it is hidden, the tree column.
+   */
+  const spareWidthColumnId = showAddColumn ? ADD_COL_VIRTUAL_ID : visibleLeafColumns[0]?.id;
+  const tableWidth = useMemo(() => {
+    const columnsWidth = visibleLeafColumns.reduce(
+      (sum, col) => sum + (deletingCols.has(col.id) ? 0 : columnWidths[col.id] ?? 120),
+      (showRowNumbers ? rowNumColWidth : 0) + (showAddColumn ? ADD_COL_MIN_WIDTH : 0),
+    );
+    return `max(${columnsWidth}px, 100%)`;
+  }, [visibleLeafColumns, deletingCols, columnWidths, showRowNumbers, rowNumColWidth, showAddColumn]);
 
   const frozenLeftByColumn = useMemo(() => {
     let left = showRowNumbers ? rowNumColWidth : 0;
@@ -3643,7 +3658,7 @@ export default function TreeTable({
         >
           {/* Receives Ctrl+V (see pasteFromClipboard): only an editable element gets the clipboard's HTML. */}
           <div ref={pasteCatcherRef} className="paste-catcher" contentEditable suppressContentEditableWarning tabIndex={-1} aria-hidden onPaste={pasteFromClipboard} />
-          <table className="tree-table">
+          <table className="tree-table" style={{ width: tableWidth }}>
             <colgroup>
               {showRowNumbers && (
                 <col key={ROW_NUM_COL_ID} style={{ width: `${rowNumColWidth}px`, minWidth: `${rowNumColWidth}px` }} />
@@ -3652,13 +3667,13 @@ export default function TreeTable({
                 <col
                   key={col.id}
                   style={{
-                    width: deletingCols.has(col.id) ? '0px' : `${columnWidths[col.id] ?? 120}px`,
+                    width: deletingCols.has(col.id) ? '0px' : col.id === spareWidthColumnId ? 'auto' : `${columnWidths[col.id] ?? 120}px`,
                     minWidth: deletingCols.has(col.id) ? '0px' : '8px',
                     transition: 'width 0.3s ease-out, min-width 0.3s ease-out',
                   }}
                 />
               ))}
-              {showAddColumn && <col key="__add-col__" style={{ width: '48px', minWidth: '48px' }} />}
+              {showAddColumn && <col key="__add-col__" />}
             </colgroup>
             <thead>
               {headerRows.map((row, rowIndex) => (
