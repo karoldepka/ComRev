@@ -459,6 +459,7 @@ export class SyncClient {
     return { flags, hiddenColumns, hiddenRows, remarks };
   }
   peekCustomColumns(tableId: string): ApiCustomColumn[] | undefined { return this.peekRead(this.customColumnsRead(tableId)); }
+  peekHiddenColumns(): ApiHiddenColumn[] | undefined { return this.peekRead(this.hiddenColumnsRead()); }
   private async cachedReadOf<T>(read: ReadSpec<T>): Promise<T | undefined> {
     return this.withChanges(await cachedRead<T>(read.path), read.overlay);
   }

@@ -142,6 +142,7 @@ import { actionsForClass, type ObjectAction } from '../services/objectActions';
 import { compileFormula } from '../services/formula';
 import type { FormulaFieldChoice } from './FormulaField';
 import MemoRow from './tree-table/MemoRow';
+import { columnCreateBody, newColumnFromPayload } from './tree-table/newColumn';
 import { handleAutoClosePair } from './tree-table/autoClosePairs';
 import { addFileNow, clipboardImages, fileRefsOf, imagesMarkdown, resumePendingUploads, subscribePendingFiles } from '../services/fileStore';
 import { type GlobalSearchResult, type SearchScope, rowTitle, buildGlobalSearchResults, truncateText } from './tree-table/search';
@@ -150,6 +151,9 @@ import {
   VISIBLE_COL_ID,
   applyColumnSetupCellEdit,
   fetchColumnsSetupData,
+  peekColumnsSetupData,
+  setupDataWithColumn,
+  type ColumnsSetupData,
   isColumnSetupCellEditable,
   queryColumnsSetupRows,
 } from '../services/columnsSetup';
@@ -223,6 +227,7 @@ export default function TreeTable({
 }: Props) {
   const isColumnsSetup = Boolean(columnsSetupForTableId);
   const setupAllRowsRef = useRef<DataRow[]>([]);
+  const setupDataRef = useRef<ColumnsSetupData | null>(null);
   const targetCustomColsRef = useRef<ApiCustomColumn[]>([]);
   const targetCustomColIdsRef = useRef<Set<string>>(new Set());
   // Ready at once when this tab has shown a table before (browser Back): the view paints from RAM copies.
@@ -732,8 +737,24 @@ export default function TreeTable({
     return params;
   };
   /** This view from this tab's RAM copies, synchronously (undefined when it was not shown before). */
+  const rememberSetup = (setup: ColumnsSetupData) => {
+    setupDataRef.current = setup;
+    setupAllRowsRef.current = setup.rows;
+    targetCustomColsRef.current = setup.customColumns;
+    targetCustomColIdsRef.current = setup.customColIds;
+  };
+  const setupView = (setup: ColumnsSetupData): ViewRows => {
+    rememberSetup(setup);
+    const params = pageQuery(customColumnsRef.current);
+    params.set('page', String(page));
+    params.set('per_page', String(perPage));
+    return pagedView(queryColumnsSetupRows(setup.rows, params));
+  };
   const peekViewRows = (client: SyncClient): ViewRows | undefined => {
-    if (isColumnsSetup) return undefined;
+    if (columnsSetupForTableId) {
+      const setup = peekColumnsSetupData(client, columnsSetupForTableId, setupDataRef.current);
+      return setup && setupView(setup);
+    }
     if (zoomRowId) {
       const allRows = peekAllRows(client, tableId);
       return (allRows && zoomedView(allRows, zoomRowId)) ?? undefined;
@@ -758,9 +779,7 @@ export default function TreeTable({
     if (!api) return;
     const rowsPromise = columnsSetupForTableId
       ? fetchColumnsSetupData(api, columnsSetupForTableId).then((setup) => {
-          setupAllRowsRef.current = setup.rows;
-          targetCustomColsRef.current = setup.customColumns;
-          targetCustomColIdsRef.current = setup.customColIds;
+          rememberSetup(setup);
           return setup.rows;
         })
       : fetchAllRows(api, tableId);
@@ -836,9 +855,7 @@ export default function TreeTable({
     if (!copy && !quiet) setZoomPath([]);
     const loadPage = columnsSetupForTableId
       ? fetchColumnsSetupData(api, columnsSetupForTableId).then((setup) => {
-          setupAllRowsRef.current = setup.rows;
-          targetCustomColsRef.current = setup.customColumns;
-          targetCustomColIdsRef.current = setup.customColIds;
+          rememberSetup(setup);
           const params = pageQuery(customColumnsRef.current);
           params.set('page', String(page));
           params.set('per_page', String(perPage));
@@ -1509,8 +1526,12 @@ export default function TreeTable({
     zoomTo(parentId);
   };
 
+  /** The + Add row line: a new node; in the columns setup, a new column of the table being set up. */
   const openAddNodeDialog = () => {
-    if (isColumnsSetup) return;
+    if (isColumnsSetup) {
+      openAddColumnDialog();
+      return;
+    }
     setAddRowRelation(null);
     setAddRowChoosesParent(true);
     setShowAddRowDialog(true);
@@ -2627,10 +2648,13 @@ export default function TreeTable({
     setAddColumnMenu(null);
   }, [hideColumns, visibleLeafColumns, treeColumnId, undoHistory, setRowNumbersShown, setAddColumnShown]);
   const openAddColumnDialog = useCallback(() => {
-    setAddColAfter(allLeafColumns[allLeafColumns.length - 1]?.id ?? '');
+    const targetColumns = targetCustomColsRef.current;
+    setAddColAfter(isColumnsSetup
+      ? targetColumns[targetColumns.length - 1]?.id ?? ''
+      : allLeafColumns[allLeafColumns.length - 1]?.id ?? '');
     setOpenMenuColumn(null);
     setMenuAnchor(null);
-  }, [allLeafColumns]);
+  }, [allLeafColumns, isColumnsSetup]);
   const openAddColumnMenuAt = (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
@@ -3502,25 +3526,7 @@ export default function TreeTable({
     setMenuAnchor(null);
     const id = payload.customId ?? nanoid();
     const positionAfter = afterColId || null;
-    const typeMetadata = columnTypesForDataType(payload.columnType, payload.matrixValueType);
-    const isGroup = payload.columnType === 'group';
-    const col: ApiCustomColumn = {
-      id,
-      title: payload.title.trim(),
-      description: payload.description,
-      expression: payload.expression,
-      position_before: null,
-      position_after: positionAfter,
-      read_only: isGroup,
-      readOnly: isGroup,
-      is_frozen: false,
-      is_group: isGroup,
-      parent_ids: isGroup ? [] : payload.parentGroupId ? [payload.parentGroupId] : [],
-      types: typeMetadata.types,
-      data_types: typeMetadata.data_types,
-      ref_table_id: payload.refTableId,
-      ref_class_ids: payload.refClassIds,
-    };
+    const col = newColumnFromPayload(id, positionAfter, payload);
     const previousParents = new Map(
       payload.groupColumnIds.map((columnId) => [
         columnId,
@@ -3536,19 +3542,7 @@ export default function TreeTable({
     insertColumnAfter(id, positionAfter);
     pendingFocusColRef.current = id;
     recordChange(`Create column "${col.title ?? col.id}"`);
-    api.createCustomColumn(tableId, {
-      title: col.title,
-      description: col.description,
-      expression: col.expression,
-      position_before: col.position_before,
-      position_after: col.position_after,
-      is_group: col.is_group,
-      parent_ids: col.parent_ids,
-      types: col.types,
-      data_types: col.data_types,
-      ref_table_id: col.ref_table_id,
-      ref_class_ids: col.ref_class_ids ?? [],
-    }, id).then(async () => {
+    api.createCustomColumn(tableId, columnCreateBody(col), id).then(async () => {
       const results = await Promise.allSettled(payload.groupColumnIds.map((columnId) => (
         api.patchColumn(tableId, columnId, { parent_ids: [id] })
       )));
@@ -3581,6 +3575,36 @@ export default function TreeTable({
           : candidate)));
     });
   }, [api, customColumns, recordChange, tableId, insertColumnAfter]);
+
+  /** Columns setup: the new column goes into the table being set up (after its last column); the list reloads. */
+  const addTargetColumn = (afterColId: string, payload: AddColumnPayload) => {
+    if (!api || !columnsSetupForTableId) return;
+    setAddColAfter(null);
+    const id = payload.customId ?? nanoid();
+    const col = newColumnFromPayload(id, afterColId || null, payload);
+    recordChange(`Create column "${col.title ?? id}"`);
+    if (setupDataRef.current) showViewRows(setupView(setupDataWithColumn(columnsSetupForTableId, setupDataRef.current, col)));
+    api.createCustomColumn(columnsSetupForTableId, columnCreateBody(col), id)
+      .then(() => Promise.all(payload.groupColumnIds.map((columnId) => (
+        api.patchColumn(columnsSetupForTableId, columnId, { parent_ids: [id] })
+      ))))
+      .then(() => {
+        quietRefreshRef.current = true;
+        setRetryKey((key) => key + 1);
+      })
+      .catch((err: unknown) => {
+        logger.error({ err, columnId: id, tableId: columnsSetupForTableId }, 'columns setup: create column failed');
+        toast.error(`Failed to create column "${col.title ?? id}": ${errMsg(err)}`);
+        setRetryKey((key) => key + 1);
+      });
+  };
+  const targetColumnChoices = useMemo<FormulaFieldChoice[]>(
+    () => (isColumnsSetup
+      ? setupAllRowsRef.current.map((row) => ({ id: String(row['id'] ?? ''), label: String(row[FULL_NAME_COL_ID] ?? row['id'] ?? '') }))
+      : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [isColumnsSetup, rows],
+  );
 
   const toggleColumnFrozenRef = useRef<(colId: string, isFrozen: boolean) => void>(() => {});
   const toggleColumnFrozen = useCallback((colId: string, isFrozen: boolean) => {
@@ -4703,7 +4727,7 @@ export default function TreeTable({
               {treeRows.map((treeRow: TreeRow, rowIndex: number) => (
                 <MemoRow key={treeRow.pathKey} deps={bodyRowDeps(treeRow, rowIndex)} render={() => renderBodyRow(treeRow, rowIndex)} />
               ))}
-              {!isColumnsSetup && (
+              {(
                 <tr
                   className="add-row-tr"
                   onDoubleClick={openAddNodeDialog}
@@ -4737,7 +4761,7 @@ export default function TreeTable({
                         style={col.isFrozen ? { left: frozenLeftByColumn.get(col.id) ?? 0 } : undefined}
                         onClick={(e) => selectKey(addRowKey, e.metaKey || e.ctrlKey, e.shiftKey)}
                       >
-                        {col.id === treeColumnId ? '+ Add row' : ''}
+                        {col.id === treeColumnId ? (isColumnsSetup ? '+ Add column' : '+ Add row') : ''}
                       </td>
                     );
                   })}
@@ -5055,13 +5079,13 @@ export default function TreeTable({
       {addColAfter !== null && (
         <AddColumnDialog
           afterColId={addColAfter}
-          existingNames={existingColNames}
-          existingColumns={customColumns}
+          existingNames={isColumnsSetup ? new Set(targetColumnChoices.map((choice) => choice.id)) : existingColNames}
+          existingColumns={isColumnsSetup ? targetCustomColsRef.current : customColumns}
           tables={referenceTargetTables}
-          currentTableId={tableId}
+          currentTableId={columnsSetupForTableId ?? tableId}
           classes={treePickerItems}
-          formulaFields={formulaFields}
-          onConfirm={handleDialogConfirm}
+          formulaFields={isColumnsSetup ? targetColumnChoices : formulaFields}
+          onConfirm={isColumnsSetup ? addTargetColumn : handleDialogConfirm}
           onClose={() => setAddColAfter(null)}
         />
       )}

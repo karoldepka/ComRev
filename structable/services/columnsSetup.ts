@@ -154,6 +154,10 @@ export type ColumnsSetupData = {
   customColumns: ApiCustomColumn[];
   customColIds: Set<string>;
   rows: DataRow[];
+  hiddenColumns: ApiHiddenColumn[];
+  /** Rows of the tables matrix columns refer to, and the classes (kept for `peekColumnsSetupData`). */
+  referenceRows: Map<string, DataRow[]>;
+  classDataRows: DataRow[];
 };
 
 function columnTypeLabel(col: Column): string {
@@ -303,7 +307,28 @@ export async function fetchColumnsSetupData(api: SyncClient, targetTableId: stri
 
   const customColIds = new Set(customColumns.map((cc) => cc.id));
   const rows = buildColumnSetupRows(targetTableId, customColumns, hiddenColumns, sampleRow, referenceRows, classDataRows);
-  return { customColumns, customColIds, rows };
+  return { customColumns, customColIds, rows, hiddenColumns, referenceRows, classDataRows };
+}
+
+/** The setup as it is once `column` is added: shown at once, before the device queue and the server have it. */
+export function setupDataWithColumn(targetTableId: string, last: ColumnsSetupData, column: ApiCustomColumn): ColumnsSetupData {
+  const customColumns = [...last.customColumns.filter((cc) => cc.id !== column.id), column];
+  const rows = buildColumnSetupRows(targetTableId, customColumns, last.hiddenColumns, undefined, last.referenceRows, last.classDataRows);
+  return { ...last, customColumns, customColIds: new Set(customColumns.map((cc) => cc.id)), rows };
+}
+
+/**
+ * The columns setup from this tab's copies (queued changes on top: a column just added shows at once), reusing
+ * the last answer's reference rows. Undefined when this tab has not read the target's columns yet.
+ */
+export function peekColumnsSetupData(api: SyncClient, targetTableId: string, last: ColumnsSetupData | null): ColumnsSetupData | undefined {
+  const customColumns = api.peekCustomColumns(targetTableId);
+  const hiddenColumns = api.peekHiddenColumns();
+  if (!customColumns || customColumns.length === 0 || !hiddenColumns) return undefined;
+  const referenceRows = last?.referenceRows ?? new Map<string, DataRow[]>();
+  const classDataRows = last?.classDataRows ?? [];
+  const rows = buildColumnSetupRows(targetTableId, customColumns, hiddenColumns, undefined, referenceRows, classDataRows);
+  return { customColumns, customColIds: new Set(customColumns.map((cc) => cc.id)), rows, hiddenColumns, referenceRows, classDataRows };
 }
 
 function parseBooleanFilter(value: string): boolean | null {
