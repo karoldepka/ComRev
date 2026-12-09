@@ -33,6 +33,43 @@ const timestampFormat = new Intl.DateTimeFormat(undefined, {
   timeZoneName: 'short',
 });
 
+const pad = (n: number) => String(n).padStart(2, '0');
+
+/**
+ * A date (and time) typed into a timestamp cell, as an ISO timestamp: "now", "today", "2026-12-09",
+ * "2026-12-09 14:03", "09.12.2026", "9.12.2026 14:03", or any ISO 8601 form. Times without a zone are local.
+ * Blank → null; anything else → undefined (not a date).
+ */
+export function parseTimestampInput(text: string, now = new Date()): string | null | undefined {
+  const typed = text.trim();
+  if (typed === '') return null;
+  const lower = typed.toLowerCase();
+  if (lower === 'now') return now.toISOString();
+  if (lower === 'today') return new Date(now.getFullYear(), now.getMonth(), now.getDate()).toISOString();
+  const dotted = /^(\d{1,2})\.(\d{1,2})\.(\d{4})(?:[,\s]+(\d{1,2}):(\d{2})(?::(\d{2}))?)?$/.exec(typed);
+  const isoLike = /^(\d{4})-(\d{2})-(\d{2})(?:[T\s](\d{1,2}):(\d{2})(?::(\d{2}))?)?$/.exec(typed);
+  const parts = dotted
+    ? { y: dotted[3], m: dotted[2], d: dotted[1], h: dotted[4], min: dotted[5], s: dotted[6] }
+    : isoLike
+      ? { y: isoLike[1], m: isoLike[2], d: isoLike[3], h: isoLike[4], min: isoLike[5], s: isoLike[6] }
+      : null;
+  if (parts) {
+    const date = new Date(Number(parts.y), Number(parts.m) - 1, Number(parts.d), Number(parts.h ?? 0), Number(parts.min ?? 0), Number(parts.s ?? 0));
+    const valid = date.getFullYear() === Number(parts.y) && date.getMonth() === Number(parts.m) - 1 && date.getDate() === Number(parts.d);
+    return valid ? date.toISOString() : undefined;
+  }
+  const parsed = ISO_TIMESTAMP.test(typed) ? new Date(typed) : null;
+  return parsed && !Number.isNaN(parsed.getTime()) ? parsed.toISOString() : undefined;
+}
+
+/** "2026-12-09 14:03" in local time: how a timestamp is offered for editing. */
+export function timestampEditText(value: unknown): string | undefined {
+  if (typeof value !== 'string' || !ISO_TIMESTAMP.test(value)) return undefined;
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return undefined;
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
 export function formatTimestamp(value: string): string {
   const d = new Date(value);
   return isNaN(d.getTime()) ? value : timestampFormat.format(d);

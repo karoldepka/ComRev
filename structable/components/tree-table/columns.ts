@@ -2,7 +2,7 @@ import type { ColumnGroup } from '../../hooks/useColumnPrefs';
 import type { ColumnDataType } from '../AddColumnDialog';
 import { matrixColumnTypes, type MatrixCell, type MatrixValueType } from './matrix';
 import { TRIANGULAR_TYPE } from './triangular';
-import { isRatingColumnType } from '../RatingStars';
+import { DEFAULT_RATING_MAX, isRatingColumnType, ratingTypes } from '../RatingStars';
 import type { ColType } from '../../utils/columnFilters';
 import logger from '../../utils/logger';
 import { formatNumericStringWithSpaces } from '../../utils/formatting';
@@ -156,9 +156,18 @@ export function isColumnReadOnly(cc: ApiCustomColumn): boolean {
   return cc.readOnly ?? cc.read_only ?? !(cc.is_editable ?? true);
 }
 
-export function columnTypesForDataType(columnType: ColumnDataType, matrixValueType: MatrixValueType = 'text'): { types: string[]; data_types: string[] } {
+export function columnTypesForDataType(
+  columnType: ColumnDataType,
+  matrixValueType: MatrixValueType = 'text',
+  ratingMax: number = DEFAULT_RATING_MAX,
+): { types: string[]; data_types: string[] } {
   if (columnType === 'matrix') return matrixColumnTypes(matrixValueType);
-  if (columnType === 'rating') return { types: ['rating'], data_types: ['numeric'] };
+  if (columnType === 'rating') return { types: ratingTypes(ratingMax), data_types: ['numeric'] };
+  if (columnType === 'boolean') return { types: ['boolean'], data_types: ['boolean'] };
+  // Three states: true, false, or no value (null).
+  if (columnType === 'tristate') return { types: ['boolean', TRISTATE_TYPE], data_types: ['boolean'] };
+  // An ISO 8601 timestamp (shown in the viewer's time zone; typed in several forms, see parseTimestampInput).
+  if (columnType === 'timestamp') return { types: [TIMESTAMP_TYPE], data_types: ['text'] };
   if (columnType === 'number') return { types: [NUMBER_TYPE], data_types: ['numeric'] };
   // Cell value: {min, max} plus mode when given (see triangular.ts).
   if (columnType === 'triangular') return { types: [TRIANGULAR_TYPE], data_types: ['text'] };
@@ -176,6 +185,27 @@ export function isRatingColumn(column: Column): boolean {
 
 export function isBooleanColumn(column: Column): boolean {
   return column.matrix?.valueType === 'boolean' || Boolean(column.types?.includes('boolean'));
+}
+
+export const TRISTATE_TYPE = 'tristate';
+export const TIMESTAMP_TYPE = 'timestamptz';
+
+/** A yes / no / not-set column (a boolean column that also keeps "not set" apart from "no"). */
+export function isTriStateColumn(column: Column): boolean {
+  return Boolean(column.types?.includes(TRISTATE_TYPE));
+}
+
+export function isTimestampColumn(column: Column): boolean {
+  return Boolean(column.types?.includes(TIMESTAMP_TYPE));
+}
+
+/**
+ * The value a click (or Enter) on a checkbox cell sets: three-state cells go not set → yes → no → not set;
+ * two-state ones yes ↔ no (a matrix cell's "no" is no value).
+ */
+export function nextBooleanValue(column: Column, current: unknown): boolean | null {
+  if (isTriStateColumn(column)) return current === true ? false : current === false ? null : true;
+  return current === true ? (column.matrix ? null : false) : true;
 }
 
 export const NUMBER_TYPE = 'numeric';

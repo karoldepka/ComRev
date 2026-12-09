@@ -4,7 +4,7 @@ import { columnTypesForDataType } from './columns';
 
 /** The column the Add column dialog describes, placed after `positionAfter` (null: first). */
 export function newColumnFromPayload(id: string, positionAfter: string | null, payload: AddColumnPayload): ApiCustomColumn {
-  const typeMetadata = columnTypesForDataType(payload.columnType, payload.matrixValueType);
+  const typeMetadata = columnTypesForDataType(payload.columnType, payload.matrixValueType, payload.ratingMax);
   const isGroup = payload.columnType === 'group';
   return {
     id,

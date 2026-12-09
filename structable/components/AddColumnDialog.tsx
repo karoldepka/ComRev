@@ -1,5 +1,6 @@
 'use client';
 
+import { DEFAULT_RATING_MAX, MAX_RATING_MAX } from './RatingStars';
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import ItemPicker, { type PickerItem } from './ItemPicker';
@@ -32,11 +33,14 @@ export type AddColumnPayload = {
   groupColumnIds: string[];
   /** Existing group to place a newly created value column under. */
   parentGroupId: string | null;
+  /** Rating columns: how many stars (0..N). */
+  ratingMax: number;
 };
 
 /** 'reference': one row (many-to-one); 'reference_multi': several rows (many-to-many). */
 /** 'formula': calculated from other fields of the row (services/formula.ts); not editable. */
-export type ColumnDataType = 'text' | 'number' | 'triangular' | 'rating' | 'reference' | 'reference_multi' | 'matrix' | 'file' | 'formula' | 'freeform' | 'group';
+/** 'tristate': yes / no / not set; 'timestamp': a date and time. */
+export type ColumnDataType = 'text' | 'number' | 'boolean' | 'tristate' | 'timestamp' | 'triangular' | 'rating' | 'reference' | 'reference_multi' | 'matrix' | 'file' | 'formula' | 'freeform' | 'group';
 
 
 type Props = {
@@ -71,6 +75,9 @@ export default function AddColumnDialog({ afterColId, existingNames, existingCol
   const [groupColumnIds, setGroupColumnIds] = useState<string[]>([]);
   const [groupSearch, setGroupSearch] = useState('');
   const [parentGroupId, setParentGroupId] = useState('');
+  const [ratingMax, setRatingMax] = useState(String(DEFAULT_RATING_MAX));
+  const ratingMaxValue = Number(ratingMax);
+  const ratingMaxOk = Number.isInteger(ratingMaxValue) && ratingMaxValue >= 1 && ratingMaxValue <= MAX_RATING_MAX;
 
   const derivedId = label.trim().toLowerCase().replace(/\s+/g, '_').replace(/[^a-z0-9_]/g, '');
   const candidateId = customId.trim() || derivedId;
@@ -94,7 +101,7 @@ export default function AddColumnDialog({ afterColId, existingNames, existingCol
     && !BUILTIN_IDS.has(column.id)
     && `${column.title ?? ''} ${column.id}`.toLowerCase().includes(groupSearch.trim().toLowerCase())
   ));
-  const canSubmit = label.trim().length > 0 && candidateId.length > 0 && !idError && (!isReference || !!refTableId) && formulaOk && (!isGroup || groupColumnIds.length > 0);
+  const canSubmit = label.trim().length > 0 && candidateId.length > 0 && !idError && (!isReference || !!refTableId) && formulaOk && (!isGroup || groupColumnIds.length > 0) && (columnType !== 'rating' || ratingMaxOk);
 
   const handleSubmit = () => {
     if (!canSubmit) return;
@@ -109,6 +116,7 @@ export default function AddColumnDialog({ afterColId, existingNames, existingCol
       matrixValueType,
       groupColumnIds: isGroup ? groupColumnIds : [],
       parentGroupId: !isGroup && parentGroupId ? parentGroupId : null,
+      ratingMax: ratingMaxOk ? ratingMaxValue : DEFAULT_RATING_MAX,
     });
   };
 
@@ -151,8 +159,11 @@ export default function AddColumnDialog({ afterColId, existingNames, existingCol
           >
             <option value="text">Text</option>
             <option value="number">Number</option>
+            <option value="boolean">Yes / no (checkbox)</option>
+            <option value="tristate">Yes / no / not set (three-state checkbox)</option>
+            <option value="timestamp">Date and time (timestamp)</option>
             <option value="triangular">Estimate: min – most likely – max (triangular distribution)</option>
-            <option value="rating">0..5 star rating</option>
+            <option value="rating">Star rating (0..N stars)</option>
             <option value="reference">Reference to one node (many-to-one)</option>
             <option value="reference_multi">References to several nodes (many-to-many)</option>
             <option value="matrix">Matrix: a sub-column per node of chosen classes</option>
@@ -161,6 +172,22 @@ export default function AddColumnDialog({ afterColId, existingNames, existingCol
             <option value="group">Group (header only; groups other columns)</option>
           </select>
         </label>
+
+        {columnType === 'rating' && (
+          <label className="dialog-field">
+            <span className="dialog-label">Stars (N)</span>
+            <input
+              type="number"
+              min={1}
+              max={MAX_RATING_MAX}
+              step={1}
+              value={ratingMax}
+              onChange={(e) => setRatingMax(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter' && canSubmit) handleSubmit(); }}
+            />
+            {!ratingMaxOk && <span className="dialog-error">A whole number from 1 to {MAX_RATING_MAX}</span>}
+          </label>
+        )}
 
         {!isGroup && existingColumns.some((column) => column.is_group) && (
           <label className="dialog-field">

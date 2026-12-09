@@ -7,7 +7,7 @@ import { hasFormatting } from '../utils/richText';
 import FormattedText from './FormattedText';
 import MarkdownText from './MarkdownText';
 import { looksLikeMarkdown } from '../utils/markdown';
-import RatingStars, { isRatingColumnType } from './RatingStars';
+import RatingStars, { isRatingColumnType, ratingMaxOf } from './RatingStars';
 
 const PINNED_COL = 'name';
 
@@ -53,7 +53,7 @@ export default function CellContent({ row, colId, sourcePath, types, formatNumer
   } else if (isRatingColumnType(types)) {
     try {
       const value = compiledExpr ? compiledExpr(row) : rowVal(row, colId, sourcePath);
-      content = <RatingStars value={value} readOnly />;
+      content = <RatingStars value={value} max={ratingMaxOf(types)} readOnly />;
     } catch {
       content = '#ERR';
     }

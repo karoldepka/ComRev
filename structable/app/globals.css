@@ -1584,7 +1584,7 @@
   }
 
   .rating-stars {
-    @apply inline-flex gap-px whitespace-nowrap align-middle;
+    @apply inline-flex flex-wrap gap-px align-middle;
   }
 
   .rating-star {

@@ -729,6 +729,14 @@ pub const POSTGRES_SCHEMA: &[&str] = &[
     ALTER TABLE custom_columns ADD CONSTRAINT custom_columns_types_check
       CHECK (types <@ ARRAY['text','integer','bigint','numeric','boolean','url','array','jsonb','timestamptz','rating','reference','file','matrix','triangular']::TEXT[] AND array_length(types, 1) > 0);
     "#,
+    // Must stay after v5 (statements run in order on a fresh DB). A regex, because a rating column
+    // with N stars lists `rating_max_N` (1..20) among its types; `tristate` marks a yes/no/not-set checkbox.
+    "-- types check v6: allow tristate and rating_max_N
+     ALTER TABLE custom_columns DROP CONSTRAINT IF EXISTS custom_columns_types_check;",
+    r#"-- types check v6: allow tristate and rating_max_N
+    ALTER TABLE custom_columns ADD CONSTRAINT custom_columns_types_check
+      CHECK (array_length(types, 1) > 0 AND array_to_string(types, ',') ~ '^(?:(?:text|integer|bigint|numeric|boolean|url|array|jsonb|timestamptz|rating|rating_max_(?:[1-9]|1[0-9]|20)|reference|file|matrix|triangular|tristate)(?:,|$))+$');
+    "#,
     // Sharing: a principal ("public", "user:<id>", "email:<address>") has a level on a node and everything
     // under it. A whole table is the node (table_id 'tables', row_id = the table's id).
     r#"

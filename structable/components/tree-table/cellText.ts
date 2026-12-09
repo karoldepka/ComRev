@@ -1,5 +1,6 @@
-import { CLASSES_COL_ID, isFileColumn, isNumberColumn, isRatingColumn, isReferenceColumn, parseNumberInput, PARENT_CHILD_FIELD_ID, type Column } from './columns';
-import { isTriangularTypes, parseTriangular } from './triangular';
+import { CLASSES_COL_ID, isBooleanColumn, isFileColumn, isNumberColumn, isRatingColumn, isReferenceColumn, isTimestampColumn, isTriStateColumn, parseNumberInput, PARENT_CHILD_FIELD_ID, type Column } from './columns';
+import { isTriangularTypes, parseTriangular, triangularEditText } from './triangular';
+import { parseTimestampInput, timestampEditText } from '../../utils/formatting';
 import { searchText } from './search';
 
 /** A value as text for the clipboard (what a spreadsheet gets): yes/no as TRUE/FALSE, node lists as their names. */
@@ -17,6 +18,13 @@ const NO = /^(false|no|n|0|)$/i;
 
 export type ParsedCell = { ok: true; value: unknown } | { ok: false; reason: string };
 
+/** A cell's value as the text its editor starts with. */
+export function cellEditText(column: Column, value: unknown): string {
+  if (isTriangularTypes(column.types)) return triangularEditText(value);
+  if (isTimestampColumn(column)) return timestampEditText(value) ?? (value == null ? '' : String(value));
+  return value == null ? '' : String(value);
+}
+
 /** How an image pasted into a cell of `column` is kept: as a file (file column), embedded in its text, or not at all. */
 export function imagePasteKind(column: Column): 'file' | 'text' | null {
   if (isFileColumn(column)) return 'file';
@@ -30,8 +38,10 @@ export function parseCellText(column: Column, text: string): ParsedCell {
   if (column.id === PARENT_CHILD_FIELD_ID || column.id === CLASSES_COL_ID || isReferenceColumn(column) || isFileColumn(column)) {
     return { ok: false, reason: `${column.label} holds links or files, not text` };
   }
-  if (column.matrix?.valueType === 'boolean') {
+  if (isBooleanColumn(column)) {
     const trimmed = text.trim();
+    // Three-state cells keep "not set" (blank) apart from "no".
+    if (trimmed === '' && (isTriStateColumn(column) || column.matrix)) return { ok: true, value: null };
     if (YES.test(trimmed)) return { ok: true, value: true };
     if (NO.test(trimmed)) return { ok: true, value: false };
     return { ok: false, reason: `"${trimmed}" is not yes or no` };
@@ -39,6 +49,10 @@ export function parseCellText(column: Column, text: string): ParsedCell {
   if (isTriangularTypes(column.types)) {
     const parsed = parseTriangular(text);
     return parsed.ok ? { ok: true, value: parsed.value } : { ok: false, reason: parsed.error };
+  }
+  if (isTimestampColumn(column)) {
+    const parsed = parseTimestampInput(text);
+    return parsed === undefined ? { ok: false, reason: `"${text.trim()}" is not a date` } : { ok: true, value: parsed };
   }
   if (isNumberColumn(column) || isRatingColumn(column)) {
     const parsed = parseNumberInput(text);

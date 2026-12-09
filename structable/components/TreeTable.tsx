@@ -33,9 +33,11 @@ import AiFillClassesDialog from './AiFillClassesDialog';
 import { useJobs } from '../hooks/useJobs';
 import CellContent from './CellContent';
 import NodeRemarkDot from './tree-table/NodeRemarkDot';
-import RatingStars from './RatingStars';
+import RatingStars, { ratingMaxOf } from './RatingStars';
+import BooleanCheckbox from './BooleanCheckbox';
 import SyncIndicator, { type RefusedChange } from './SyncIndicator';
 import { hasValue, rowVal } from '../utils/rowVal';
+import { parseTimestampInput } from '../utils/formatting';
 import { useAllRowSearch } from '../hooks/useAllRowSearch';
 import { useRowAnimations } from '../hooks/useRowAnimations';
 import { cachedTablePage, fetchTablePage, peekTablePage } from '../services/pagedRows';
@@ -83,6 +85,9 @@ import {
   isColumnReadOnly,
   columnTypesForDataType,
   isBooleanColumn,
+  isTimestampColumn,
+  isTriStateColumn,
+  nextBooleanValue,
   isRatingColumn,
   columnsFromMetadata,
   getLeafColumns,
@@ -134,7 +139,7 @@ import { useCellRules } from './tree-table/useCellRules';
 import ValidationRuleDialog, { type RuleReach } from './ValidationRuleDialog';
 import ColumnRuleBadge from './tree-table/ColumnRuleBadge';
 import RuleOptions from './tree-table/RuleOptions';
-import { cellCopyText, imagePasteKind, parseCellText } from './tree-table/cellText';
+import { cellCopyText, cellEditText, imagePasteKind, parseCellText } from './tree-table/cellText';
 import { useBehaviorSubject } from '../hooks/useBehaviorSubject';
 import FileCell from './FileCell';
 import { actionsForClass, type ObjectAction } from '../services/objectActions';
@@ -2094,14 +2099,11 @@ export default function TreeTable({
         } else if (col && isBooleanColumn(col) && row && isCellEditable(col.id, String(row['id'] ?? ''))) {
           // Enter on a yes/no cell toggles it.
           e.preventDefault();
-          const current = rowVal(row, col.id, col.sourcePath) === true;
-          saveCellValue(cursorPos.row, String(row['id'] ?? ''), col.id, current ? (col.matrix ? null : false) : true);
+          saveCellValue(cursorPos.row, String(row['id'] ?? ''), col.id, nextBooleanValue(col, rowVal(row, col.id, col.sourcePath)));
         } else if (col && row && isCellEditable(col.id, String(row['id'] ?? '')) && !isRatingColumn(col) && !isFileColumn(col)) {
           e.preventDefault();
           const rowId = String(row['id'] ?? '');
-          const rawVal = rowVal(row, col.id, col.sourcePath);
-          const strVal = isTriangularTypes(col.types) ? triangularEditText(rawVal) : rawVal == null ? '' : String(rawVal);
-          setEditingCell({ rowIndex: cursorPos.row, rowId, colId: col.id, value: strVal });
+          setEditingCell({ rowIndex: cursorPos.row, rowId, colId: col.id, value: cellEditText(col, rowVal(row, col.id, col.sourcePath)) });
         }
       }
       return;
@@ -2377,6 +2379,17 @@ export default function TreeTable({
       }
       setEditingCell(null);
       saveCellValue(rowIndex, rowId, colId, parsed.value);
+      return true;
+    }
+    if (col && isTimestampColumn(col)) {
+      const parsed = parseTimestampInput(committed);
+      if (parsed === undefined) {
+        // Keep what was typed on screen: the user fixes it (or presses Escape to cancel).
+        toast.error(`"${committed.trim()}" is not a date — try 2026-12-09 14:03, 9.12.2026, today or now`, { id: 'timestamp-cell-invalid' });
+        return false;
+      }
+      setEditingCell(null);
+      saveCellValue(rowIndex, rowId, colId, parsed);
       return true;
     }
     if (col && isNumberColumn(col)) {
@@ -4127,9 +4140,7 @@ export default function TreeTable({
         openReferenceEditor(rowIndex, rowId, col.id, { top: e.clientY, left: e.clientX });
         return;
       }
-      const rawVal = rowVal(row, col.id, col.sourcePath);
-      const strVal = isTriangularTypes(col.types) ? triangularEditText(rawVal) : rawVal == null ? '' : String(rawVal);
-      setEditingCell({ rowIndex, rowId, colId: col.id, value: strVal });
+      setEditingCell({ rowIndex, rowId, colId: col.id, value: cellEditText(col, rowVal(row, col.id, col.sourcePath)) });
     },
     cellMenu: (e: React.MouseEvent, rowIndex: number, rowId: string, col: Column, bodyKey: string) => {
       if (rowIndex === editingRowIndex && editingCell?.colId === col.id) return;
@@ -4374,13 +4385,12 @@ export default function TreeTable({
                   />
                 ) : isBooleanColumn(col) ? (
                   <span className="table-checkbox-cell table-checkbox-editable">
-                    <input
-                      type="checkbox"
-                      checked={rowVal(row, col.id, col.sourcePath) === true}
+                    <BooleanCheckbox
+                      value={rowVal(row, col.id, col.sourcePath)}
+                      triState={isTriStateColumn(col)}
+                      label={col.label}
                       disabled={!isCellEditable(col.id, rowId)}
-                      aria-label={`${col.label}: ${rowVal(row, col.id, col.sourcePath) === true ? 'yes' : 'no'}`}
-                      onClick={(e) => e.stopPropagation()}
-                      onChange={(e) => rowEvents.current.saveCellValue(rowIndex, rowId, col.id, e.target.checked ? true : (col.matrix ? null : false))}
+                      onChange={() => rowEvents.current.saveCellValue(rowIndex, rowId, col.id, nextBooleanValue(col, rowVal(row, col.id, col.sourcePath)))}
                     />
                   </span>
                 ) : isTriangularTypes(col.types) ? (
@@ -4388,6 +4398,7 @@ export default function TreeTable({
                 ) : isRatingColumn(col) && isCellEditable(col.id, rowId) ? (
                   <RatingStars
                     value={rowVal(row, col.id, col.sourcePath)}
+                    max={ratingMaxOf(col.types)}
                     onChange={(value) => rowEvents.current.saveCellValue(rowIndex, rowId, col.id, value)}
                   />
                 ) : (
