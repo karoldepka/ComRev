@@ -75,4 +75,7 @@ export const localStore = {
 
   getShowRowNumbers: (tableId: string): boolean | null => parse(tableKey(tableId, 'show-row-numbers'), null),
   setShowRowNumbers: (tableId: string, v: boolean) => store(tableKey(tableId, 'show-row-numbers'), v),
+
+  getShowAddColumn: (tableId: string): boolean | null => parse(tableKey(tableId, 'show-add-column'), null),
+  setShowAddColumn: (tableId: string, v: boolean) => store(tableKey(tableId, 'show-add-column'), v),
 };

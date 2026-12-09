@@ -474,6 +474,9 @@ export default function TreeTable({
   const [showRowNumbers, setShowRowNumbers] = useState(
     () => localStore.getShowRowNumbers(tableId) ?? true,
   );
+  const [showAddColumn, setShowAddColumn] = useState(
+    () => localStore.getShowAddColumn(tableId) ?? true,
+  );
   const [hiddenColumns, setHiddenColumns] = useState<string[]>([]);
   const [customColumns, setCustomColumns] = useState<ApiCustomColumn[]>([]);
   const customColumnsRef = useRef(customColumns);
@@ -541,6 +544,7 @@ export default function TreeTable({
   const [showAddRowDialog, setShowAddRowDialog] = useState(false);
   /** Right-click menu of the '#' header. */
   const [rowNumberHeaderMenu, setRowNumberHeaderMenu] = useState<MenuAnchor | null>(null);
+  const [addColumnMenu, setAddColumnMenu] = useState<MenuAnchor | null>(null);
   /** Node whose Properties dialog is open. */
   const [propertiesRowId, setPropertiesRowId] = useState<string | null>(null);
   /** The Add-row dialog lets the user pick the parent (view root or an ancestor) instead of a fixed relation. */
@@ -603,6 +607,7 @@ export default function TreeTable({
   useEffect(() => { localStore.setPerPage(tableId, perPage); }, [tableId, perPage]);
   useEffect(() => { localStore.setMaxCellLines(tableId, maxCellLines); }, [tableId, maxCellLines]);
   useEffect(() => { localStore.setShowRowNumbers(tableId, showRowNumbers); }, [tableId, showRowNumbers]);
+  useEffect(() => { localStore.setShowAddColumn(tableId, showAddColumn); }, [tableId, showAddColumn]);
 
   // ── Bootstrap: load flags, hidden columns, hidden rows, remarks ───────────
   const showTableExtras = ({ flags, hiddenColumns: hiddenColsData, hiddenRows, remarks }: TableExtras) => {
@@ -1178,8 +1183,8 @@ export default function TreeTable({
 
   // Include the virtual add-column column after all rendered leaf columns ('#' first: see selectableColumns).
   const allColumnsForSelection = useMemo(
-    () => [...selectableColumns, ADD_COL_VIRTUAL_COLUMN],
-    [selectableColumns],
+    () => (showAddColumn ? [...selectableColumns, ADD_COL_VIRTUAL_COLUMN] : selectableColumns),
+    [selectableColumns, showAddColumn],
   );
   const leafHeaderKeyWithVirtual = useMemo(
     () => new Map([...leafHeaderKey, [ADD_COL_VIRTUAL_ID, ADD_COL_HEADER_KEY], [ROW_NUM_COL_ID, ROW_NUM_HEADER_KEY]]),
@@ -1478,7 +1483,7 @@ export default function TreeTable({
     }
     const columnId = headerKey.split(':')[1];
     if (columnId === ADD_COL_VIRTUAL_ID) {
-      setAddColAfter(allLeafColumns[allLeafColumns.length - 1]?.id ?? '');
+      setAddColumnMenu(anchor);
       return;
     }
     setMenuAnchor(anchor);
@@ -1614,7 +1619,7 @@ export default function TreeTable({
 
   // When a menu closes and focus would be left on nothing, the keyboard goes back to the table
   // (editors and dialogs opened by a menu item take focus themselves and are left alone).
-  const anyMenuOpen = Boolean(rowMenu || rowNumberHeaderMenu || openMenuColumn || cellMenu);
+  const anyMenuOpen = Boolean(rowMenu || rowNumberHeaderMenu || addColumnMenu || openMenuColumn || cellMenu);
   useEffect(() => {
     if (anyMenuOpen) return;
     const timer = window.setTimeout(() => {
@@ -2393,7 +2398,29 @@ export default function TreeTable({
     hiddenColumns.forEach((id) => api?.removeHiddenColumn(id));
     setHiddenColumns([]);
     setOpenMenuColumn(null);
+    setShowRowNumbers(true);
+    setShowAddColumn(true);
   }, [api, hiddenColumns]);
+  /** Only the tree column stays: every other column, '#' and the "+" column step aside (Show all brings them back). */
+  const treeColumnId = visibleLeafColumns[0]?.id;
+  const canHideAllExceptTree = visibleLeafColumns.length > 1 || showRowNumbers || showAddColumn;
+  const hideAllExceptTree = useCallback(() => {
+    hideColumns(visibleLeafColumns.filter((col) => col.id !== treeColumnId).map((col) => col.id));
+    setShowRowNumbers(false);
+    setShowAddColumn(false);
+    setRowNumberHeaderMenu(null);
+    setAddColumnMenu(null);
+  }, [hideColumns, visibleLeafColumns, treeColumnId]);
+  const openAddColumnDialog = useCallback(() => {
+    setAddColAfter(allLeafColumns[allLeafColumns.length - 1]?.id ?? '');
+    setOpenMenuColumn(null);
+    setMenuAnchor(null);
+  }, [allLeafColumns]);
+  const openAddColumnMenuAt = (e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setAddColumnMenu({ top: e.clientY + window.scrollY, left: e.clientX + window.scrollX });
+  };
 
   const closeGlobalSearch = useCallback(() => {
     setIsGlobalSearchOpen(false);
@@ -3631,7 +3658,7 @@ export default function TreeTable({
                   }}
                 />
               ))}
-              <col key="__add-col__" style={{ width: '48px', minWidth: '48px' }} />
+              {showAddColumn && <col key="__add-col__" style={{ width: '48px', minWidth: '48px' }} />}
             </colgroup>
             <thead>
               {headerRows.map((row, rowIndex) => (
@@ -3878,7 +3905,7 @@ export default function TreeTable({
                       </th>
                     );
                   })}
-                  {rowIndex === 0 && (
+                  {rowIndex === 0 && showAddColumn && (
                     <th
                       key="__add-col__"
                       rowSpan={headerRows.length}
@@ -3890,19 +3917,15 @@ export default function TreeTable({
                           : selectedCols.has(ADD_COL_VIRTUAL_ID) ? 'col-highlight' : '',
                       ].filter(Boolean).join(' ') || undefined}
                       style={{ top: headerRowTops[0] ?? 0 }}
+                      title="Add column (right-click for more)"
                       onClick={(e) => selectKey(ADD_COL_HEADER_KEY, e.metaKey || e.ctrlKey, e.shiftKey)}
+                      onContextMenu={openAddColumnMenuAt}
                     >
                       <button
                         type="button"
                         className="add-col-button"
                         title="Add column"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          const lastCol = allLeafColumns[allLeafColumns.length - 1];
-                          setAddColAfter(lastCol?.id ?? '');
-                          setOpenMenuColumn(null);
-                          setMenuAnchor(null);
-                        }}
+                        onClick={(e) => { e.stopPropagation(); openAddColumnDialog(); }}
                       >+</button>
                     </th>
                   )}
@@ -4202,7 +4225,7 @@ export default function TreeTable({
                         </td>
                       );
                     })}
-                    <td
+                    {showAddColumn && <td
                       key="__add-col__"
                       data-key={cellKey(rowIndex, ADD_COL_VIRTUAL_ID)}
                       className={[
@@ -4212,7 +4235,8 @@ export default function TreeTable({
                           : selectedCols.has(ADD_COL_VIRTUAL_ID) ? 'col-highlight' : '',
                       ].filter(Boolean).join(' ') || undefined}
                       onClick={(e) => selectKey(cellKey(rowIndex, ADD_COL_VIRTUAL_ID), e.metaKey || e.ctrlKey, e.shiftKey)}
-                    />
+                      onContextMenu={openAddColumnMenuAt}
+                    />}
                   </tr>
                 );
               })}
@@ -4253,7 +4277,7 @@ export default function TreeTable({
                     </td>
                   );
                 })}
-                <td
+                {showAddColumn && <td
                   data-key={`add-row:${ADD_COL_VIRTUAL_ID}`}
                   className={[
                     'add-row-td',
@@ -4266,7 +4290,8 @@ export default function TreeTable({
                         ].filter(Boolean).join(' '),
                   ].filter(Boolean).join(' ')}
                   onClick={(e) => selectKey(`add-row:${ADD_COL_VIRTUAL_ID}`, e.metaKey || e.ctrlKey)}
-                />
+                  onContextMenu={openAddColumnMenuAt}
+                />}
               </tr>
             </tbody>
           </table>
@@ -4297,8 +4322,11 @@ export default function TreeTable({
         allLeafColumns={allLeafColumns}
         showRowNumbers={showRowNumbers}
         onShowRowNumbers={() => setShowRowNumbers(true)}
+        showAddColumn={showAddColumn}
+        onShowAddColumn={() => setShowAddColumn(true)}
         onShowColumn={showColumn}
-        onShowAll={() => { showAllColumns(); setShowRowNumbers(true); }}
+        onShowAll={showAllColumns}
+        onHideAllExceptTree={canHideAllExceptTree ? hideAllExceptTree : undefined}
         onAiFill={() => setShowAiFill(true)}
         onAiFillClasses={() => setShowAiFillClasses(true)}
         jobs={jobs}
@@ -4356,6 +4384,18 @@ export default function TreeTable({
           <button type="button" onClick={() => { setRowNumberHeaderMenu(null); setShowRowNumbers(false); }}>
             Hide row numbers
           </button>
+          {canHideAllExceptTree && <button type="button" onClick={hideAllExceptTree}>Hide all columns except tree</button>}
+        </AnchoredMenu>
+      )}
+      {addColumnMenu && (
+        <AnchoredMenu anchor={addColumnMenu} className="row-object-menu" onClose={() => { setAddColumnMenu(null); focusTableCell(); }}>
+          <button type="button" onClick={() => { setAddColumnMenu(null); openAddColumnDialog(); }}>
+            Add column…
+          </button>
+          <button type="button" onClick={() => { setAddColumnMenu(null); setShowAddColumn(false); focusTableCell(); }}>
+            Hide this column
+          </button>
+          {canHideAllExceptTree && <button type="button" onClick={hideAllExceptTree}>Hide all columns except tree</button>}
         </AnchoredMenu>
       )}
       {rowMenu && (

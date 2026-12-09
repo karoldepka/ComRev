@@ -1,9 +1,11 @@
 'use client';
 
-import React from 'react';
+import React, { useState } from 'react';
 import * as Popover from '@radix-ui/react-popover';
 import { History, SlidersHorizontal, Trash2 } from 'lucide-react';
 import JobsIndicator from '../JobsIndicator';
+import SearchField from '../SearchField';
+import { actionMatches } from '../MenuFilter';
 import type { useJobs } from '../../hooks/useJobs';
 import { MAX_CELL_LINES_OPTIONS } from './cellLines';
 import type { RowClass } from '../../types/table';
@@ -28,8 +30,13 @@ type Props = {
   allLeafColumns: Column[];
   showRowNumbers: boolean;
   onShowRowNumbers: () => void;
+  /** The "+" column at the end (adds a column). */
+  showAddColumn: boolean;
+  onShowAddColumn: () => void;
   onShowColumn: (id: string) => void;
   onShowAll: () => void;
+  /** Hides every column but the tree column, '#' and the "+" column; undefined when there is nothing to hide. */
+  onHideAllExceptTree?: () => void;
   onAiFill: () => void;
   onAiFillClasses: () => void;
   jobs: Jobs['jobs'];
@@ -237,29 +244,58 @@ function FooterSelect({ title, label, inPopover = false, value, options, onChang
 }
 
 /** One "N hidden" button; the chips to re-show columns live in a popover so they never eat table height. */
-function HiddenColumnsControls({ hiddenColumnIds, allLeafColumns, showRowNumbers, onShowRowNumbers, onShowColumn, onShowAll }: Props) {
+type HiddenColumnChip = { id: string; label: string; show: () => void };
+
+function HiddenColumnsControls({
+  hiddenColumnIds, allLeafColumns, showRowNumbers, onShowRowNumbers, showAddColumn, onShowAddColumn,
+  onShowColumn, onShowAll, onHideAllExceptTree,
+}: Props) {
+  const [query, setQuery] = useState('');
   // Hidden-column prefs are not per table; only offer columns that exist in this one.
-  const hiddenColumns = allLeafColumns.filter((col) => hiddenColumnIds.includes(col.id));
-  const hiddenCount = hiddenColumns.length + (showRowNumbers ? 0 : 1);
-  if (hiddenCount === 0) return null;
+  const chips: HiddenColumnChip[] = [
+    ...(showRowNumbers ? [] : [{ id: '#', label: '# (row numbers)', show: onShowRowNumbers }]),
+    ...allLeafColumns
+      .filter((col) => hiddenColumnIds.includes(col.id))
+      .map((col) => ({ id: col.id, label: col.label, show: () => onShowColumn(col.id) })),
+    ...(showAddColumn ? [] : [{ id: '+', label: '+ (add column)', show: onShowAddColumn }]),
+  ];
+  const shown = chips.filter((chip) => actionMatches(chip.label, query));
+  const hiddenCount = chips.length;
+  if (hiddenCount === 0 && !onHideAllExceptTree) return null;
   return (
-    <Popover.Root>
+    <Popover.Root onOpenChange={(open) => { if (!open) setQuery(''); }}>
       <Popover.Trigger asChild>
-        <button type="button" className="show-column-button">
-          {hiddenCount} hidden<span className="hidden md:inline"> column{hiddenCount !== 1 ? 's' : ''}</span> ▾
+        <button type="button" className="show-column-button" title="Hidden columns">
+          {hiddenCount > 0
+            ? <>{hiddenCount} hidden<span className="hidden md:inline"> column{hiddenCount !== 1 ? 's' : ''}</span></>
+            : 'Columns'} ▾
         </button>
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Content side="top" align="start" sideOffset={6} collisionPadding={16} className="hidden-columns-popover">
-          {!showRowNumbers && (
-            <button type="button" className="show-column-button" onClick={onShowRowNumbers}>#</button>
+          {hiddenCount > 5 && (
+            <div className="hidden-columns-search">
+              <SearchField
+                value={query}
+                onChange={setQuery}
+                placeholder="Find a hidden column"
+                label="Find a hidden column"
+                onSubmit={() => shown[0]?.show()}
+              />
+            </div>
           )}
-          {hiddenColumns.map((col) => (
-            <button key={col.id} type="button" className="show-column-button" onClick={() => onShowColumn(col.id)}>
-              {col.label}
+          {shown.map((chip) => (
+            <button key={chip.id} type="button" className="show-column-button" title="Show this column" onClick={chip.show}>
+              {chip.label}
             </button>
           ))}
-          <button type="button" className="show-all-button" onClick={onShowAll}>Show all</button>
+          {hiddenCount > 0 && shown.length === 0 && <span className="hidden-columns-empty">No hidden column matches</span>}
+          <div className="hidden-columns-actions">
+            {onHideAllExceptTree && (
+              <button type="button" className="show-all-button" onClick={onHideAllExceptTree}>Hide all except tree</button>
+            )}
+            {hiddenCount > 0 && <button type="button" className="show-all-button" onClick={onShowAll}>Show all</button>}
+          </div>
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>
