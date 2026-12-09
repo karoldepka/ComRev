@@ -585,6 +585,7 @@ pub trait DataStore: Send + Sync {
 
 pub mod multi_db;
 mod row_repair;
+mod divergence_log;
 
 /// Open a Postgres store scoped to an isolated schema.
 ///

@@ -16,6 +16,7 @@ use std::time::Instant;
 
 use serde_json::Value;
 
+use super::divergence_log::{item_label, item_pair_details};
 use super::{DataStore, RowSyncState};
 
 /// Bookkeeping fields: not compared, not repaired cell by cell.
@@ -111,7 +112,8 @@ pub(super) fn plan_row(a: &Value, b: &Value, clocks_a: &HashMap<String, String>,
         _ => tracing::warn!(
             row_id,
             cells = ?unclocked,
-            "DATA DIVERGENCE: row differs in cells without edit clocks and its edit times are equal or missing; not repaired"
+            "DATA DIVERGENCE: row {} differs in cells without edit clocks and its edit times are equal or missing; not repaired:\n  one store: {a}\n  other store: {b}",
+            item_label(a, row_id),
         ),
     }
     plan
@@ -205,10 +207,11 @@ pub(super) async fn repair_common_rows(method: &str, table_id: &str, a: &Side<'_
         rows_into_b.extend(plan.row_into_b);
     }
     tracing::warn!(
-        "DATA DIVERGENCE [{method}]: {} row(s) differ between store[{}] and store[{}] (cells: {}); by edit clock {} cell(s) go into store[{}] and {} into store[{}]; by row edit time {} row(s) into store[{}] and {} into store[{}]",
+        "DATA DIVERGENCE [{method}]: {} row(s) differ between store[{}] and store[{}] (cells: {}); by edit clock {} cell(s) go into store[{}] and {} into store[{}]; by row edit time {} row(s) into store[{}] and {} into store[{}]:{}",
         differing.len(), a.name, b.name, differing_fields_summary(a, b, &differing),
         cells_into_a.len(), a.name, cells_into_b.len(), b.name,
         rows_into_a.len(), a.name, rows_into_b.len(), b.name,
+        item_pair_details(a.name, b.name, &differing.iter().map(|id| (id.clone(), &a.rows[id], &b.rows[id])).collect::<Vec<_>>()),
     );
     write_cells(a, table_id, &cells_into_a).await;
     write_cells(b, table_id, &cells_into_b).await;
@@ -255,8 +258,8 @@ pub(super) async fn settle_deletes(method: &str, table_id: &str, live: &Side<'_>
         let decision = deleted_elsewhere(&live.rows[&row_id], Some(when_deleted));
         tracing::warn!(
             row_id,
-            "DATA DIVERGENCE [{method}]: row deleted in store[{}] but live in store[{}]: {decision:?}",
-            other.name, live.name,
+            "DATA DIVERGENCE [{method}]: row {} deleted in store[{}] (at {when_deleted}) but live in store[{}]: {decision:?}; live copy: {}",
+            item_label(&live.rows[&row_id], &row_id), other.name, live.name, live.rows[&row_id],
         );
         let settled = match decision {
             DeletedElsewhere::Delete => live.store.delete_row(table_id, &row_id).await,

@@ -24,6 +24,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use super::divergence_log::{item_details, item_label};
 use super::row_repair::{self, Side};
 use super::DataStore;
 use crate::types::{PagedResponse, RowQuery};
@@ -273,6 +274,14 @@ fn paged_item_id(v: &serde_json::Value) -> String {
         .unwrap_or_else(|| serde_json::to_string(v).unwrap_or_default())
 }
 
+/// Each object of a list read by its merge key, with all its properties (for divergence reports).
+fn objects_by_key<T: MergeKey + serde::Serialize>(items: &[T]) -> HashMap<String, serde_json::Value> {
+    items
+        .iter()
+        .map(|item| (item.merge_key(), serde_json::to_value(item).unwrap_or_else(|e| serde_json::json!({ "unserializable": e.to_string() }))))
+        .collect()
+}
+
 // ── Read fan-out helpers ──────────────────────────────────────────────────────
 
 fn send_store_error(tx: &Option<crate::sync_service::EventTx>, method: &str, msg: &str) {
@@ -281,27 +290,35 @@ fn send_store_error(tx: &Option<crate::sync_service::EventTx>, method: &str, msg
     }
 }
 
-/// Ids named in the user-facing divergence message; the server log keeps the full list.
+/// Objects named in the user-facing divergence message; the server log keeps the full list.
 const USER_MESSAGE_SAMPLE_IDS: usize = 3;
 
-/// Logs a divergence (items one store has and another lacks) with every id, and tells users only the count + a few ids.
+/// Logs a divergence (objects one store has and another lacks) with each object's full name and all its
+/// properties, and tells users only the count and a few names. `items` are (key, object) pairs.
 fn report_missing(
     tx: &Option<crate::sync_service::EventTx>,
     method: &str,
     noun: &str,
     present_in: &str,
     missing_from: &str,
-    ids: &[impl AsRef<str> + std::fmt::Debug],
+    items: &[(String, serde_json::Value)],
 ) {
     let headline = format!(
         "DATA DIVERGENCE [{method}]: {} {noun}(s) in store[{present_in}] but missing from store[{missing_from}]",
-        ids.len()
+        items.len()
     );
-    tracing::error!("{headline}: {ids:?}");
-    let sample: Vec<&str> = ids.iter().take(USER_MESSAGE_SAMPLE_IDS).map(|id| id.as_ref()).collect();
-    let more = ids.len().saturating_sub(sample.len());
+    tracing::error!("{headline}:{}", item_details(items));
+    let sample: Vec<String> = items.iter().take(USER_MESSAGE_SAMPLE_IDS).map(|(key, item)| item_label(item, key)).collect();
+    let more = items.len().saturating_sub(sample.len());
     let rest = if more > 0 { format!(" and {more} more (see server log)") } else { String::new() };
     send_store_error(tx, method, &format!("{headline}, e.g. {}{rest}", sample.join(", ")));
+}
+
+/// (key, object) pairs of `keys`, the objects looked up in `objects` (null where absent).
+fn keyed_objects<'a>(keys: impl IntoIterator<Item = &'a String>, objects: &HashMap<String, serde_json::Value>) -> Vec<(String, serde_json::Value)> {
+    keys.into_iter()
+        .map(|key| (key.clone(), objects.get(key).cloned().unwrap_or(serde_json::Value::Null)))
+        .collect()
 }
 
 /// The first store result that succeeds (in store order); every failure is logged.
@@ -414,7 +431,7 @@ async fn repair_absent_rows(
         return;
     }
     let Some((stores, _, table_id)) = repair else {
-        report_missing(event_tx, method, "id", from.name, into.name, &absent);
+        report_missing(event_tx, method, "row", from.name, into.name, &keyed_objects(&absent, from.rows));
         return;
     };
     let (Some(source), Some(sink)) = (stores.get(from.index), stores.get(into.index)) else { return };
@@ -424,7 +441,7 @@ async fn repair_absent_rows(
     if missing.is_empty() {
         return;
     }
-    report_missing(event_tx, method, "id", from.name, into.name, &missing);
+    report_missing(event_tx, method, "row", from.name, into.name, &keyed_objects(&missing, from.rows));
     let rows: Vec<serde_json::Value> = missing.iter().filter_map(|id| from.rows.get(id).cloned()).collect();
     tracing::info!("REPAIR [{method}]: copying {} row(s) store[{}] → store[{}]", rows.len(), from.name, into.name);
     if let Err(e) = sink.reconcile_rows_batch(table_id, &rows).await {
@@ -441,7 +458,7 @@ impl MultiStore {
         futs: Vec<(usize, BoxFuture<'static, Result<Vec<T>>>)>,
     ) -> Result<Vec<T>>
     where
-        T: MergeKey + Send + 'static,
+        T: MergeKey + serde::Serialize + Send + 'static,
     {
         self.fan_first_list_in(method, "", futs).await
     }
@@ -454,7 +471,7 @@ impl MultiStore {
         futs: Vec<(usize, BoxFuture<'static, Result<Vec<T>>>)>,
     ) -> Result<Vec<T>>
     where
-        T: MergeKey + Send + 'static,
+        T: MergeKey + serde::Serialize + Send + 'static,
     {
         let names = self.names.clone();
         let timeout = fan_read_timeout(None);
@@ -504,6 +521,7 @@ impl MultiStore {
         let event_tx = self.event_tx.clone();
         let stores = self.stores.clone();
         let first_keys: HashSet<String> = first_data.iter().map(MergeKey::merge_key).collect();
+        let first_objects = objects_by_key(&first_data);
         let scope_owned = scope.to_string();
         let first_repairers: HashMap<String, Repairer> = first_data
             .iter()
@@ -514,15 +532,16 @@ impl MultiStore {
                 match result {
                     Ok(items) => {
                         let keys: HashSet<String> = items.iter().map(MergeKey::merge_key).collect();
+                        let objects = objects_by_key(&items);
                         let only_in_first: Vec<&String> = first_keys.difference(&keys).collect();
                         let only_in_other: Vec<&String> = keys.difference(&first_keys).collect();
                         if !only_in_first.is_empty() {
-                            report_missing(&event_tx, method, "key", &first_name, &name, &only_in_first);
+                            report_missing(&event_tx, method, "object", &first_name, &name, &keyed_objects(only_in_first.iter().copied(), &first_objects));
                             let repairers = only_in_first.iter().filter_map(|key| first_repairers.get(*key).cloned());
                             repair_missing(method, &first_name, &name, stores.get(other_idx), repairers).await;
                         }
                         if !only_in_other.is_empty() {
-                            report_missing(&event_tx, method, "key", &name, &first_name, &only_in_other);
+                            report_missing(&event_tx, method, "object", &name, &first_name, &keyed_objects(only_in_other.iter().copied(), &objects));
                             let missing: HashSet<&String> = only_in_other.iter().copied().collect();
                             let repairers: Vec<Repairer> = items
                                 .iter()
