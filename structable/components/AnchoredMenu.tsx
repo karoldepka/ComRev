@@ -27,7 +27,7 @@ export default function AnchoredMenu({ anchor, className, children, onClose, sea
     <div ref={ref} className={className} style={style} role="menu" tabIndex={-1} onKeyDown={onKeyDown}>
       {filter.search}
       {children}
-      {filter.noMatch}
+      {filter.footer}
     </div>,
     document.body,
   );

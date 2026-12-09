@@ -107,6 +107,22 @@ const TABLES_REGISTRY_ID: &str = "tables";
 /// Built-in row column holding the manual order key (fractional index; NULL = not yet ordered).
 const ROW_POSITION_COL: &str = "position";
 
+/// Cells of a view's registry row that set one validation rule: `column_validation__<column id>`,
+/// `row_validation__<row id>` and `subtree_validation__<row id>` (the row and everything under it), kept in
+/// `view_options` under these keys (one rule per write).
+const VIEW_RULE_PREFIXES: [(&str, &str); 3] = [
+    ("column_validation__", "column_validations"),
+    ("row_validation__", "row_validations"),
+    ("subtree_validation__", "subtree_validations"),
+];
+
+/// `(view_options key, column or row id)` when `col_id` sets a validation rule of a view.
+fn view_rule_key(col_id: &str) -> Option<(&'static str, &str)> {
+    VIEW_RULE_PREFIXES.iter().find_map(|(prefix, key)| {
+        col_id.strip_prefix(prefix).filter(|target_id| !target_id.is_empty()).map(|target_id| (*key, target_id))
+    })
+}
+
 /// Fields a row has as columns (or computes), never as custom values: a write leaves them out of `custom_vals`,
 /// and a read lets no custom value stand in for them (copies stored by older imports and repairs masked the
 /// real value, e.g. a stale `position` hid a row's place in the manual order).
@@ -225,6 +241,31 @@ fn schema_statement_id(stmt: &str) -> String {
 }
 
 impl PgStore {
+    /// Sets (or, given null / an empty text, removes) the validation rule of one column or row of a view.
+    async fn set_view_rule(&self, view_id: &str, key: &str, target_id: &str, value: &serde_json::Value) -> Result<()> {
+        let rule = match value {
+            serde_json::Value::Null => None,
+            serde_json::Value::String(text) if text.trim().is_empty() => None,
+            serde_json::Value::String(text) => Some(text.clone()),
+            _ => anyhow::bail!("a validation rule must be a text (or null to remove it)"),
+        };
+        sqlx::query(
+            "UPDATE tables SET view_options = CASE WHEN $4::text IS NULL
+                    THEN view_options #- ARRAY[$2, $3]
+                    ELSE jsonb_set(view_options || jsonb_build_object($2, COALESCE(view_options->$2, '{}'::jsonb)),
+                                   ARRAY[$2, $3], to_jsonb($4::text)) END,
+                  when_last_modified = NOW(), modify_count = modify_count + 1
+              WHERE id = $1",
+        )
+        .bind(view_id)
+        .bind(key)
+        .bind(target_id)
+        .bind(rule)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
     /// Upserts registry rows (shaped like TABLES_ROW_JSON) into `tables`, keeping the incoming
     /// `when_last_modified`; an existing entry changes only when the incoming one is strictly newer.
     async fn reconcile_tables_registry(&self, rows: &[serde_json::Value]) -> Result<usize> {
@@ -2229,7 +2270,12 @@ impl DataStore for PgStore {
                     .await?;
                     return Ok(CellWrite::Written);
                 }
-                _ => return Ok(CellWrite::Written),
+                _ => {
+                    if let Some((key, target_id)) = view_rule_key(col_id) {
+                        self.set_view_rule(row_id, key, target_id, &value).await?;
+                    }
+                    return Ok(CellWrite::Written);
+                }
             };
             sqlx::query(sql)
                 .bind(row_id)
@@ -3793,6 +3839,16 @@ mod tests {
             validated_sort(Some("name:asc")),
             "left(custom_vals->>'name', 256) COLLATE \"und-x-icu\" ASC NULLS LAST"
         );
+    }
+
+    #[test]
+    fn view_rule_key_reads_column_and_row_rules() {
+        assert_eq!(view_rule_key("column_validation__stars"), Some(("column_validations", "stars")));
+        assert_eq!(view_rule_key("column_validation__stars_diff__7d"), Some(("column_validations", "stars_diff__7d")));
+        assert_eq!(view_rule_key("row_validation__abc"), Some(("row_validations", "abc")));
+        assert_eq!(view_rule_key("subtree_validation__abc"), Some(("subtree_validations", "abc")));
+        assert_eq!(view_rule_key("column_validation__"), None);
+        assert_eq!(view_rule_key("description"), None);
     }
 
     #[test]

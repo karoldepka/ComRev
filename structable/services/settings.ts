@@ -19,6 +19,8 @@ export type Settings = {
   undoMessages: boolean;
   /** A soft click when an item is tapped or clicked. */
   tapSound: boolean;
+  /** A short message when a saved value breaks a validation rule (the cell is marked either way). */
+  ruleWarnings: boolean;
 };
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -27,6 +29,7 @@ export const DEFAULT_SETTINGS: Settings = {
   animations: true,
   undoMessages: true,
   tapSound: false,
+  ruleWarnings: false,
 };
 
 const STORAGE_KEY = 'structable.settings';

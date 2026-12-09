@@ -23,35 +23,64 @@ export function actionMatches(name: string, query: string, extraKeywords = ''): 
   return terms.every((term) => words.some((word) => word.startsWith(term)));
 }
 
+/** Menu parts that belong to the search itself, not to the actions. */
+const isSearchPart = (element: HTMLElement) =>
+  element.classList.contains('menu-search') || element.classList.contains('menu-search-empty') || element.classList.contains('menu-more');
+
+const isDivider = (element: HTMLElement) => element.classList.contains('menu-divider');
+const isLabel = (element: HTMLElement) => element.classList.contains('menu-section-label');
+
+/**
+ * A divider or section label whose part of the menu has nothing shown (its actions all behind "More…") steps
+ * aside too: a divider's part runs to the next divider, a label's to the next label or divider.
+ */
+function hideEmptySections(elements: HTMLElement[]): void {
+  elements.forEach((element, index) => {
+    if (!isDivider(element) && !isLabel(element)) return;
+    const next = elements.slice(index + 1);
+    const ends = isDivider(element) ? isDivider : (candidate: HTMLElement) => isDivider(candidate) || isLabel(candidate);
+    const end = next.findIndex(ends);
+    const part = end < 0 ? next : next.slice(0, end);
+    element.hidden = !part.some((candidate) => !isDivider(candidate) && !isLabel(candidate) && !candidate.hidden);
+  });
+}
+
 /**
  * Shows only the menu's actions matching `query` (section labels and dividers step aside while filtering);
- * returns how many match. Works on the rendered buttons, so any menu built from buttons can use it.
+ * less used actions (`data-rare`) show only when searching or when the menu is expanded ("More…").
+ * Returns how many match and how many rare actions wait behind "More…". Works on the rendered buttons, so any
+ * menu built from buttons can use it.
  */
-function useMatchingActions(menuRef: RefObject<HTMLElement | null>, query: string): number {
-  const [matches, setMatches] = useState(-1);
+function useMatchingActions(menuRef: RefObject<HTMLElement | null>, query: string, expanded: boolean): { matches: number; rare: number } {
+  const [result, setResult] = useState({ matches: -1, rare: 0 });
   useLayoutEffect(() => {
     const menu = menuRef.current;
     if (!menu) return;
     const filtering = query.trim().length > 0;
-    let count = 0;
-    for (const element of Array.from(menu.children) as HTMLElement[]) {
-      if (element.classList.contains('menu-search') || element.classList.contains('menu-search-empty')) continue;
+    let matches = 0;
+    let rare = 0;
+    const elements = (Array.from(menu.children) as HTMLElement[]).filter((element) => !isSearchPart(element));
+    for (const element of elements) {
       if (element.tagName === 'BUTTON') {
-        const match = !filtering || actionMatches(actionName(element), query, element.dataset.keywords);
+        const tucked = element.dataset.rare === 'true' && !filtering && !expanded;
+        const match = !tucked && (!filtering || actionMatches(actionName(element), query, element.dataset.keywords));
         element.hidden = !match;
-        if (match) count++;
+        if (match) matches++;
+        if (tucked) rare++;
       } else {
         element.hidden = filtering;
       }
     }
-    setMatches(count);
+    if (!filtering) hideEmptySections(elements);
+    setResult((previous) => (previous.matches === matches && previous.rare === rare ? previous : { matches, rare }));
   });
-  return matches;
+  return result;
 }
 
 /**
  * A searchable action menu: the search box on top (Enter runs the first match, ↓ moves into the list), typing on
- * an action filters (focus moves to the box), and a line when nothing matches. Touch screens don't focus the box
+ * an action filters (focus moves to the box), and a line when nothing matches. Less used actions (`data-rare`)
+ * wait behind "More…" at the bottom, and searching always finds them. Touch screens don't focus the box
  * on open, so the on-screen keyboard only comes up when tapped (the menu then fits above it).
  */
 export function useMenuFilter(menuRef: RefObject<HTMLElement | null>, { enabled = true, resetKey, onClose }: {
@@ -59,12 +88,13 @@ export function useMenuFilter(menuRef: RefObject<HTMLElement | null>, { enabled 
   /** Changes when the menu shows other actions (another node, a submenu): the search starts empty. */
   resetKey?: unknown;
   onClose?: () => void;
-}): { search: ReactNode; noMatch: ReactNode; onTypeToFilter?: (character: string) => void } {
+}): { search: ReactNode; footer: ReactNode; onTypeToFilter?: (character: string) => void } {
   const [query, setQuery] = useState('');
+  const [expanded, setExpanded] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
-  useEffect(() => { setQuery(''); }, [resetKey]);
-  const matches = useMatchingActions(menuRef, enabled ? query : '');
-  if (!enabled) return { search: null, noMatch: null };
+  useEffect(() => { setQuery(''); setExpanded(false); }, [resetKey]);
+  const { matches, rare } = useMatchingActions(menuRef, enabled ? query : '', expanded || !enabled);
+  if (!enabled) return { search: null, footer: null };
   const firstMatch = () => menuRef.current?.querySelector<HTMLButtonElement>(`:scope > ${ITEM_SELECTOR}`);
   return {
     search: (
@@ -81,7 +111,26 @@ export function useMenuFilter(menuRef: RefObject<HTMLElement | null>, { enabled 
         />
       </div>
     ),
-    noMatch: matches === 0 ? <div className="menu-search-empty">No action matches “{query.trim()}”.</div> : null,
+    footer: (
+      <>
+        {matches === 0 && query.trim() && <div className="menu-search-empty">No action matches “{query.trim()}”.</div>}
+        {rare > 0 && !query.trim() && (
+          <button
+            type="button"
+            className="menu-more"
+            title="Less used actions (searching finds them too)"
+            onClick={(e) => {
+              e.stopPropagation();
+              setExpanded(true);
+              // The button goes away: focus stays in the menu, on the first action it brought.
+              window.setTimeout(() => menuRef.current?.querySelector<HTMLElement>('[data-rare="true"]:not([hidden])')?.focus({ preventScroll: true }), 0);
+            }}
+          >
+            More… ({rare})
+          </button>
+        )}
+      </>
+    ),
     onTypeToFilter: (character) => {
       setQuery((previous) => previous + character);
       searchRef.current?.focus({ preventScroll: true });

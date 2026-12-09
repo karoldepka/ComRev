@@ -1,5 +1,7 @@
 import { principalLabel, TABLES_REGISTRY } from './sharing';
 import type { QueuedChange } from './syncClient';
+import type { RuleScope } from './validation';
+import { parseViewRuleField } from './viewRules';
 
 /** Names the UI knows, for describing queued changes in words instead of ids. */
 export type ChangeNames = {
@@ -30,6 +32,14 @@ const nodeName = (names: ChangeNames, rowId: string) => {
 };
 
 const columnName = (names: ChangeNames, columnId: string) => names.columnLabel(columnId) ?? columnId;
+
+/** 'Set the rule of column Stars to ">0"', 'Remove the rule of "Plan" and everything under it'. */
+function describeRuleChange(names: ChangeNames, scope: RuleScope, targetId: string, value: unknown): string {
+  const target = scope === 'column'
+    ? `column ${columnName(names, targetId)}`
+    : `${nodeName(names, targetId)}${scope === 'subtree' ? ' and everything under it' : ''}`;
+  return typeof value === 'string' && value.trim() ? `Set the rule of ${target} to ${preview(value)}` : `Remove the rule of ${target}`;
+}
 
 /** A queued (not yet synced) change, in words: 'Mark "Buy milk" complete', 'Edit Notes of "Plan"'. */
 export function describeQueuedChange(change: QueuedChange, names: ChangeNames): string {
@@ -93,6 +103,8 @@ export function describeQueuedChange(change: QueuedChange, names: ChangeNames): 
       const columnId = text(data['col_id']);
       const value = data['value'];
       const node = nodeName(names, rowId);
+      const rule = text(data['table_id']) === TABLES_REGISTRY ? parseViewRuleField(columnId) : undefined;
+      if (rule) return describeRuleChange(names, rule.scope, rule.targetId, value);
       if (columnId === 'full_name') return `Rename ${node} to ${preview(value)}`;
       if (columnId === 'when_done') return value ? `Mark ${node} complete` : `Mark ${node} not complete`;
       if (columnId === 'position') return `Reorder ${node}`;

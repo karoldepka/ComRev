@@ -17,6 +17,8 @@ import { supabase } from './auth';
 import { reloadIfStreamLeaked, startSharedServerEvents } from './sharedEventStream';
 import { olderThanQueued, overlayColumns, overlayFlags, overlayGrants, overlayHiddenColumns, overlayHiddenRows, overlayRemarks, overlayRows, overlayTables } from './queuedOverlay';
 import { fetchLiveNodeSharing, sharingPath, type NodeSharing } from './sharing';
+import type { RuleScope } from './validation';
+import { viewRuleField } from './viewRules';
 import type { ApiCustomColumn, ApiFlag, ApiHiddenColumn, ApiHiddenRow, ApiRemark, PagedResponse } from '../types/table';
 
 // ── Proto-aligned event types (mirrors structable.proto ServerEvent) ──────────
@@ -487,6 +489,10 @@ export class SyncClient {
   /** Which classes may be children of this view's nodes (null: its own classes); one queued field. */
   setViewChildClasses(viewId: string, classIds: string[] | null): Promise<void> {
     return this.upsertCellValue(viewId, 'child_class_ids', classIds, 'tables');
+  }
+  /** The validation rule of one column or row of a view (null: none); one queued field. */
+  setViewRule(viewId: string, scope: RuleScope, targetId: string, rule: string | null): Promise<void> {
+    return this.upsertCellValue(viewId, viewRuleField(scope, targetId), rule, 'tables');
   }
   async createTable(payload: { id: string; title: string; tagline?: string | null; description?: string | null }): Promise<void> {
     await this.inner.create_table(JSON.stringify(payload));

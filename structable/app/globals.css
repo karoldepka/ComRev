@@ -1379,6 +1379,84 @@
     z-index: 2;
   }
 
+  /* A cell breaking a validation rule (column's or row's): a small corner mark, as in spreadsheets; the
+     value itself is never changed. The tooltip names the rule. */
+  .tree-table td.cell-invalid::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    right: 0;
+    width: 7px;
+    height: 7px;
+    background: linear-gradient(225deg, var(--danger) 50%, transparent 50%);
+    pointer-events: none;
+    animation: rule-mark-in 240ms ease-out;
+  }
+
+  @keyframes rule-mark-in {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .tree-table td.cell-invalid::before { animation: none; }
+  }
+
+  .col-rule-badge {
+    @apply ml-1 inline-flex cursor-pointer items-center gap-0.5 rounded-app border-none bg-transparent p-0 align-middle text-[0.68rem] text-app-subtle;
+    transition: color 200ms ease-out;
+  }
+
+  .col-rule-badge:disabled {
+    @apply cursor-default;
+  }
+
+  .col-rule-badge-failing {
+    color: var(--danger);
+  }
+
+  .rule-reach {
+    @apply flex flex-wrap gap-x-4 gap-y-1 text-sm;
+  }
+
+  .rule-reach-option {
+    @apply inline-flex cursor-pointer items-center gap-1.5;
+  }
+
+  /* Allowed values under a cell editor (an `in a|b|c` rule), like a spreadsheet's dropdown. */
+  .rule-options {
+    @apply absolute left-0 top-full z-[21] mt-0.5 flex max-h-48 max-w-[min(32rem,90vw)] flex-wrap gap-1 overflow-y-auto rounded-app border border-app-border bg-app-raised p-1 shadow-popover;
+  }
+
+  .rule-option {
+    @apply cursor-pointer rounded-app border border-app-border bg-app-soft px-2 py-0.5 text-xs text-app-fg;
+  }
+
+  .rule-option:hover,
+  .rule-option:focus-visible {
+    border-color: var(--color-primary);
+  }
+
+  .rule-examples {
+    @apply m-0 grid gap-1 text-xs;
+  }
+
+  .rule-example {
+    @apply flex items-baseline gap-2;
+  }
+
+  .rule-example dt {
+    @apply shrink-0;
+  }
+
+  .rule-example dd {
+    @apply m-0 text-app-muted;
+  }
+
+  .rule-example-button {
+    @apply cursor-pointer rounded-app border border-app-border bg-app-soft px-1.5 py-0.5 text-app-fg;
+  }
+
   .cell-dot {
     @apply ml-1 inline-block h-[5px] w-[5px] flex-shrink-0 rounded-full align-middle;
     background: var(--warning);
@@ -3227,6 +3305,13 @@ button.history-who:hover {
 
 .menu-search-empty {
   padding: 6px 12px 8px;
+  color: var(--text-muted);
+  font-size: 0.8rem;
+}
+
+/* Less used actions wait behind it (searching finds them too). */
+.context-menu > .menu-more,
+.row-object-menu > .menu-more {
   color: var(--text-muted);
   font-size: 0.8rem;
 }

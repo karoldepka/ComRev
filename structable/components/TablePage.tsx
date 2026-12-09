@@ -10,6 +10,8 @@ import TreeTable from './TreeTable';
 import ChatPanel from './ChatPanel';
 import { getSyncClient, peekSyncClient } from '../services/syncClient';
 import type { ApiTable } from '../types/table';
+import type { RuleScope } from '../services/validation';
+import { withViewRule } from '../services/viewRules';
 import logger from '../utils/logger';
 
 type Props = { tableId: string };
@@ -60,6 +62,19 @@ export default function TablePage({ tableId }: Props) {
     getSyncClient()
       .then((c) => c.setViewChildClasses(tableId, classIds))
       .catch((err: unknown) => logger.error({ error: String(err), tableId }, 'could not queue the child classes of the view'));
+  }, [tableId]);
+
+  /** One validation rule of this view (a column's or a row's); null removes it. Queued like any edit. */
+  const handleViewRuleChange = useCallback((scope: RuleScope, targetId: string, rule: string | null) => {
+    setTables((prev) => prev.map((table) => (table.id === tableId
+      ? { ...table, view_options: withViewRule(table.view_options ?? {}, scope, targetId, rule) }
+      : table)));
+    getSyncClient()
+      .then((c) => c.setViewRule(tableId, scope, targetId, rule))
+      .catch((err: unknown) => {
+        logger.error({ error: String(err), tableId, scope, targetId }, 'could not queue the validation rule');
+        toast.error(`Could not save the validation rule: ${err instanceof Error ? err.message : String(err)}`);
+      });
   }, [tableId]);
 
   /** A class's instances live in the table with the class's id; create it on first open. */
@@ -130,6 +145,8 @@ export default function TablePage({ tableId }: Props) {
             viewClassIds={view?.class_ids ?? [tableId]}
             viewTitle={view?.title || (tableId === 'tables' ? 'Tables' : tableId)}
             onChildClassIdsChange={handleChildClassIdsChange}
+            viewRules={view?.view_options ?? undefined}
+            onViewRuleChange={view ? handleViewRuleChange : undefined}
           />
         </div>
         {chatOpen && (

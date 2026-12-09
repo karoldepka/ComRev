@@ -52,6 +52,8 @@ export type HeaderMenuProps = BaseProps & {
   onDeleteCol:    (colId: string) => void;
   onUngroup?:     (groupId: string) => void;
   onProperties?:  (colId: string) => void;
+  /** Edit the column's validation rule (leaf columns of a view). */
+  onValidationRule?: (colId: string) => void;
 };
 
 export type CellMenuProps = BaseProps & {
@@ -112,7 +114,7 @@ export default function ContextMenu(props: ContextMenuProps) {
       sort, filters, filterDraft, setFilterDraft,
       draftText, setDraftText,
       onSetMode, onSort, onApplyFilter, onClearFilter,
-      onHide, onMoveToLeftEdge, onAddColClick, onToggleFrozen, onDeleteCol, onUngroup, onProperties,
+      onHide, onMoveToLeftEdge, onAddColClick, onToggleFrozen, onDeleteCol, onUngroup, onProperties, onValidationRule,
     } = props;
 
     const flagKey    = `header:${column.id}`;
@@ -232,9 +234,19 @@ export default function ContextMenu(props: ContextMenuProps) {
           {onProperties && (
             <button
               type="button"
+              data-rare="true"
               onClick={(e) => { e.stopPropagation(); onProperties(column.id); onClose(); }}
             >
               Column properties…
+            </button>
+          )}
+          {onValidationRule && (
+            <button
+              type="button"
+              data-rare="true"
+              onClick={(e) => { e.stopPropagation(); onValidationRule(column.id); onClose(); }}
+            >
+              Validation rule…
             </button>
           )}
           <button
@@ -246,6 +258,7 @@ export default function ContextMenu(props: ContextMenuProps) {
           {isLeaf && onToggleFrozen && (
             <button
               type="button"
+              data-rare={column.isFrozen ? undefined : 'true'}
               onClick={(e) => { e.stopPropagation(); onToggleFrozen(column.id, !column.isFrozen); onClose(); }}
             >
               {column.isFrozen ? 'Unfreeze column' : 'Freeze column'}
@@ -265,6 +278,7 @@ export default function ContextMenu(props: ContextMenuProps) {
               {onMoveToLeftEdge && (
                 <button
                   type="button"
+                  data-rare="true"
                   onClick={(e) => { e.stopPropagation(); onMoveToLeftEdge(allColsToHide); onClose(); }}
                 >
                   {allColsToHide.length > 1
@@ -299,6 +313,7 @@ export default function ContextMenu(props: ContextMenuProps) {
         <div className="menu-divider" />
         <button
           type="button"
+          data-rare={cellFlags[flagKey] ? undefined : 'true'}
           onClick={(e) => { e.stopPropagation(); onSetMode('flag'); }}
         >
           {cellFlags[flagKey] ? `Flag: ${cellFlags[flagKey]} →` : 'Flag →'}
@@ -407,6 +422,7 @@ export default function ContextMenu(props: ContextMenuProps) {
                 <div className="menu-divider" />
                 <button
                   type="button"
+                  data-rare="true"
                   onClick={(e) => { e.stopPropagation(); onHideCols(colsToHide); onClose(); }}
                 >
                   {colsToHide.length === 1 ? 'Hide column' : `Hide ${colsToHide.length} columns`}
@@ -416,6 +432,7 @@ export default function ContextMenu(props: ContextMenuProps) {
             {rowsToHide.length > 0 && (
               <button
                 type="button"
+                data-rare="true"
                 onClick={(e) => { e.stopPropagation(); onHideRows(rowsToHide); onClose(); }}
               >
                 {rowsToHide.length === 1 ? 'Hide row' : `Hide ${rowsToHide.length} rows`}
@@ -489,7 +506,7 @@ export default function ContextMenu(props: ContextMenuProps) {
     >
       {filter.search}
       {content}
-      {filter.noMatch}
+      {filter.footer}
     </div>,
     document.body,
   );

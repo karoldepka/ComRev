@@ -2585,6 +2585,41 @@ async fn integration_views_of_classes_with_child_classes() {
     println!("views of classes test: {} ms", started.elapsed().as_millis());
 }
 
+/// Validation rules of a view: one rule per write into `view_options`, set, replaced and removed.
+#[tokio::test]
+async fn integration_view_validation_rules() {
+    let store = setup!();
+    let started = std::time::Instant::now();
+    let view = "view_test_rules";
+    store.create_table(view, "Rules", None, None, None).await.unwrap();
+    let options = || {
+        let store = store.clone();
+        async move {
+            let tables = store.list_tables().await.unwrap();
+            tables.into_iter().find(|table| table.id == view).and_then(|table| table.view_options).unwrap_or_default()
+        }
+    };
+    store.patch_row_value("tables", view, "column_validation__stars", serde_json::json!(">0")).await.unwrap();
+    store.patch_row_value("tables", view, "column_validation__stars_diff__7d", serde_json::json!("1..10")).await.unwrap();
+    store.patch_row_value("tables", view, "row_validation__r1", serde_json::json!("required")).await.unwrap();
+    store.patch_row_value("tables", view, "subtree_validation__r1", serde_json::json!("unique")).await.unwrap();
+    store.patch_row_value("tables", view, "child_class_ids", serde_json::json!([view])).await.unwrap();
+    let got = options().await;
+    assert_eq!(got["column_validations"], serde_json::json!({"stars": ">0", "stars_diff__7d": "1..10"}));
+    assert_eq!(got["row_validations"], serde_json::json!({"r1": "required"}));
+    assert_eq!(got["subtree_validations"], serde_json::json!({"r1": "unique"}));
+    assert_eq!(got["child_class_ids"], serde_json::json!([view]), "other view options stay");
+
+    store.patch_row_value("tables", view, "column_validation__stars", serde_json::json!(">=1")).await.unwrap();
+    store.patch_row_value("tables", view, "column_validation__stars_diff__7d", serde_json::Value::Null).await.unwrap();
+    store.patch_row_value("tables", view, "row_validation__r1", serde_json::json!("  ")).await.unwrap();
+    let got = options().await;
+    assert_eq!(got["column_validations"], serde_json::json!({"stars": ">=1"}));
+    assert_eq!(got["row_validations"], serde_json::json!({}));
+    assert!(store.patch_row_value("tables", view, "row_validation__r1", serde_json::json!(5)).await.is_err());
+    println!("view validation rules test: {} ms", started.elapsed().as_millis());
+}
+
 /// Read-only: how many `_test_` schemas each database still holds (left by crashed or killed test runs).
 ///   cargo test count_leftover_test_schemas -- --ignored --nocapture
 #[tokio::test]

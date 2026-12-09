@@ -1,4 +1,5 @@
-import type { ApiCustomColumn, ApiFlag, ApiHiddenColumn, ApiHiddenRow, ApiRemark, ApiTable, DataRow, PagedResponse } from '../types/table';
+import type { ApiCustomColumn, ApiFlag, ApiHiddenColumn, ApiHiddenRow, ApiRemark, ApiTable, DataRow, PagedResponse, ViewOptions } from '../types/table';
+import { parseViewRuleField, withViewRule } from './viewRules';
 import { withDirectGrant, type AccessLevel, type NodeSharing } from './sharing';
 import { moveRowInList, POSITION_FIELD } from './rowOrder';
 import type { QueuedChange, ServerEvent } from './syncClient';
@@ -185,17 +186,25 @@ export function overlayRemarks(remarks: ApiRemark[], queue: QueuedChange[]): Api
   return result;
 }
 
-/** Tables (views) with this device's queued view-option changes applied (e.g. which classes may be children). */
+/** A view's options with one queued view-option cell applied; undefined when the cell is not a view option. */
+function withViewOption(options: ViewOptions, colId: string, value: unknown): ViewOptions | undefined {
+  if (colId === 'child_class_ids') return { ...options, child_class_ids: Array.isArray(value) ? listOf(value) : undefined };
+  const rule = parseViewRuleField(colId);
+  return rule && withViewRule(options, rule.scope, rule.targetId, typeof value === 'string' ? value : null);
+}
+
+/** Tables (views) with this device's queued view-option changes applied (child classes, validation rules). */
 export function overlayTables(tables: ApiTable[], queue: QueuedChange[]): ApiTable[] {
   let result = tables;
   for (const change of queue) {
     const data = change.data ?? {};
-    if (change.kind !== 'patch_cell' || text(data['table_id']) !== 'tables' || data['col_id'] !== 'child_class_ids') continue;
+    if (change.kind !== 'patch_cell' || text(data['table_id']) !== 'tables') continue;
     const viewId = text(data['row_id']);
-    const ids = Array.isArray(data['value']) ? listOf(data['value']) : undefined;
-    result = result.map((table) => (table.id === viewId
-      ? { ...table, view_options: { ...table.view_options, child_class_ids: ids } }
-      : table));
+    result = result.map((table) => {
+      if (table.id !== viewId) return table;
+      const options = withViewOption(table.view_options ?? {}, text(data['col_id']), data['value']);
+      return options ? { ...table, view_options: options } : table;
+    });
   }
   return result;
 }

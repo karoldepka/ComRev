@@ -18,7 +18,7 @@ function Setting({ label, description, children }: { label: string; description:
   );
 }
 
-function Toggle({ name, label }: { name: 'animations' | 'undoMessages' | 'tapSound'; label: string }) {
+function Toggle({ name, label }: { name: 'animations' | 'undoMessages' | 'tapSound' | 'ruleWarnings'; label: string }) {
   const settings = useBehaviorSubject(settings$, DEFAULT_SETTINGS);
   return (
     <input
@@ -100,6 +100,12 @@ export default function SettingsDialog({ onClose }: { onClose: () => void }) {
             description="A soft click when you tap or click an item (a row, a link to a node, a breadcrumb, a pin)."
           >
             <Toggle name="tapSound" label="Tap sound" />
+          </Setting>
+          <Setting
+            label="Warn when a value breaks a rule"
+            description="A short message when a value you save breaks a column's or row's validation rule. Off: the cell is only marked (the value is kept either way)."
+          >
+            <Toggle name="ruleWarnings" label="Warn when a value breaks a rule" />
           </Setting>
         </div>
         <div className="dialog-actions">

@@ -40,8 +40,18 @@ export type ApiTable = {
   /** The classes whose nodes this table (a view) shows; by default the class with the table's id. */
   class_ids?: string[] | null;
   /** View options: `child_class_ids` = classes allowed as children of its nodes (unset: its own classes). */
-  view_options?: { child_class_ids?: string[] } | null;
+  view_options?: ViewOptions | null;
 };
+
+/** Validation rules of a view (services/validation.ts syntax, e.g. ">0"), by column id and by row id. */
+export type ViewRules = {
+  column_validations?: Record<string, string>;
+  row_validations?: Record<string, string>;
+  /** Rules of a row that also hold for every node under it (as properties inherited in an outline). */
+  subtree_validations?: Record<string, string>;
+};
+
+export type ViewOptions = { child_class_ids?: string[] } & ViewRules;
 
 export type ApiCustomColumn = {
   id: string;

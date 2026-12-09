@@ -56,7 +56,7 @@ import { ancestorIds, applyChildEdits, applyMove, cachedAllRows, childEditsForIt
 import { colFilterParam } from '../utils/columnFilters';
 import logger from '../utils/logger';
 
-import type { ApiCustomColumn, ApiRemark, ApiTable, CellTarget, PagedResponse, RemarkTarget, DataRow, RowClass } from '../types/table';
+import type { ApiCustomColumn, ApiRemark, ApiTable, CellTarget, PagedResponse, RemarkTarget, DataRow, RowClass, ViewRules } from '../types/table';
 import {
   ADD_COL_VIRTUAL_ID,
   ADD_COL_HEADER_KEY,
@@ -126,6 +126,12 @@ import { settings$ } from '../services/settings';
 import { createUndoHistory } from '../services/undoHistory';
 import { placeAsIn } from '../services/childPlace';
 import { parseTsv, toTsv } from '../services/tsv';
+import { describeFailures, ruleOptions, type RuleScope } from '../services/validation';
+import { nodeHasRule, nodeRuleLabel, viewRule } from '../services/viewRules';
+import { useCellRules } from './tree-table/useCellRules';
+import ValidationRuleDialog, { type RuleReach } from './ValidationRuleDialog';
+import ColumnRuleBadge from './tree-table/ColumnRuleBadge';
+import RuleOptions from './tree-table/RuleOptions';
 import { cellCopyText, parseCellText } from './tree-table/cellText';
 import { useBehaviorSubject } from '../hooks/useBehaviorSubject';
 import FileCell from './FileCell';
@@ -165,11 +171,14 @@ type Props = {
   /** The table's name, for the browser tab (with the zoomed node's in front). */
   viewTitle?: string;
   onChildClassIdsChange?: (classIds: string[] | null) => void;
+  /** The view's validation rules, by column and by row (cells breaking them are marked). */
+  viewRules?: ViewRules;
+  onViewRuleChange?: (scope: RuleScope, targetId: string, rule: string | null) => void;
 };
 
 export default function TreeTable({
   tableId, onRowClick, onOpenRowAsTable, onOpenClass, searchOpenRequest = 0, childClassIds = [], viewClassIds = [tableId],
-  onChildClassIdsChange, viewTitle,
+  onChildClassIdsChange, viewTitle, viewRules, onViewRuleChange,
 }: Props) {
   // Ready at once when this tab has shown a table before (browser Back): the view paints from RAM copies.
   const [api, setApi] = useState<SyncClient | null>(() => peekSyncClient());
@@ -1230,6 +1239,35 @@ export default function TreeTable({
     return map;
   }, [customColumns]);
 
+  const ruleRowTitle = useCallback((rowId: string) => {
+    const found = treeRows.find((treeRow) => treeRow.rowId === rowId);
+    return found ? rowTitle(found.row) : rowId;
+  }, [treeRows]);
+  const cellRules = useCellRules(viewRules, compiledExprs, treeRows, visibleLeafColumns, ruleRowTitle);
+  /** Column or row whose validation rule is being edited. */
+  const [ruleEditor, setRuleEditor] = useState<{ kind: 'column' | 'node'; targetId: string } | null>(null);
+  /** Loaded cells breaking a rule, per column with a rule of its own (shown on its header). */
+  const ruleFailureCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const col of visibleLeafColumns) {
+      if (!viewRule(viewRules, 'column', col.id)) continue;
+      counts.set(col.id, treeRows.filter((treeRow) => cellRules.failuresOf(treeRow, col).length > 0).length);
+    }
+    return counts;
+  }, [cellRules, treeRows, viewRules, visibleLeafColumns]);
+  /** Where the open rule editor can put the rule: a column's own; a node's own, or its subtree's (outline-style). */
+  const ruleReaches = useMemo<RuleReach[]>(() => {
+    if (!ruleEditor) return [];
+    const { kind, targetId } = ruleEditor;
+    if (kind === 'column') {
+      return [{ scope: 'column', label: 'This column', appliesTo: 'every cell of this column', initialRule: viewRule(viewRules, 'column', targetId) }];
+    }
+    return [
+      { scope: 'row', label: 'This row only', appliesTo: 'every cell of this row (not its name)', initialRule: viewRule(viewRules, 'row', targetId) },
+      { scope: 'subtree', label: 'This row and everything under it', appliesTo: 'every cell of this row and of every node under it (not names)', initialRule: viewRule(viewRules, 'subtree', targetId) },
+    ];
+  }, [ruleEditor, viewRules]);
+
   // Lookup maps for column metadata
   const customColByColumnId = useMemo(() => new Map(customColumns.map((cc) => [cc.id, cc])), [customColumns]);
 
@@ -1694,6 +1732,9 @@ export default function TreeTable({
 
   const handleTableKeyDown = (e: React.KeyboardEvent) => {
     if (editingCell) return; // let the input handle keys
+    // Menus and dialogs opened from the table render on <body> but React passes their keys up to here: typing in
+    // their search or text boxes must stay there (not open the table's search, not move its cursor).
+    if (!wrapperRef.current?.contains(e.target as Node)) return;
 
     // Ctrl/Cmd+/ or ?: the list of keyboard shortcuts.
     if (((e.ctrlKey || e.metaKey) && !e.altKey && e.key === '/') || (e.key === '?' && !e.ctrlKey && !e.metaKey && !e.altKey)) {
@@ -2083,10 +2124,21 @@ export default function TreeTable({
   persistCellValueRef.current = persistCellValue;
 
   /** User edit: also keeps the cursor on the edited cell. */
+  /** Setting "Warn when a value breaks a rule": a short message as the edit is saved (the cell is marked anyway). */
+  const warnIfRuleBroken = useCallback((rowIndex: number, colId: string, value: unknown) => {
+    if (!settings$.value.ruleWarnings || !cellRules.hasRules) return;
+    const treeRow = treeRows[rowIndex];
+    const col = allLeafColumns.find((candidate) => candidate.id === colId);
+    if (!treeRow || !col) return;
+    const failures = cellRules.failuresOf({ ...treeRow, row: { ...treeRow.row, [colId]: value } }, col);
+    if (failures.length) toast.warning(`${col.label}: ${describeFailures(failures)}`, { id: `rule-warning:${colId}` });
+  }, [allLeafColumns, cellRules, treeRows]);
+
   const saveCellValue = useCallback((rowIndex: number, rowId: string, colId: string, value: unknown, base?: unknown) => {
     restoreEditCursor(rowIndex, colId);
     persistCellValue(rowId, colId, value, base);
-  }, [restoreEditCursor, persistCellValue]);
+    warnIfRuleBroken(rowIndex, colId, value);
+  }, [restoreEditCursor, persistCellValue, warnIfRuleBroken]);
 
   /** Saves the open editor's text; false when it cannot be saved (not a number in a number column) and stays open. */
   /**
@@ -2145,6 +2197,20 @@ export default function TreeTable({
     setEditingCell(null);
     restoreEditCursor(rowIndex, colId);
   }, [editingCell, restoreEditCursor]);
+
+  /** The values the edited cell's rule allows (`in a|b|c`, its column's rule first), offered under the editor. */
+  const editingRuleOptions = useMemo(() => {
+    if (!editingCell) return null;
+    return ruleOptions(viewRule(viewRules, 'column', editingCell.colId)) ?? ruleOptions(viewRule(viewRules, 'row', editingCell.rowId));
+  }, [editingCell, viewRules]);
+
+  /** An allowed value picked under the editor: saved as if typed. */
+  const pickRuleOption = useCallback((option: string) => {
+    const editor = cellEditorRef.current;
+    if (!editor) return;
+    editor.textContent = option;
+    if (commitEdit()) wrapperRef.current?.focus({ preventScroll: true });
+  }, [commitEdit]);
 
   const handleClassEditorConfirm = useCallback(async (
     rowId: string,
@@ -3724,6 +3790,13 @@ export default function TreeTable({
                               {isLeaf && colHasFilter() && (
                                 <span className="filter-indicator" title="Filtered">●</span>
                               )}
+                              {isLeaf && ruleFailureCounts.has(column.id) && (
+                                <ColumnRuleBadge
+                                  rule={viewRule(viewRules, 'column', column.id)}
+                                  failures={ruleFailureCounts.get(column.id) ?? 0}
+                                  onClick={onViewRuleChange && (() => setRuleEditor({ kind: 'column', targetId: column.id }))}
+                                />
+                              )}
                             </span>
                           )}
                           {showMenu && (
@@ -3774,13 +3847,23 @@ export default function TreeTable({
                                   onToggleFrozen={column.id === CLASSES_COL_ID ? undefined : toggleColumnFrozen}
                                   onDeleteCol={deleteCustomColumn}
                                   onUngroup={!isLeaf ? (groupId) => { removeColumnGroup(groupId); setOpenMenuColumn(null); setMenuAnchor(null); } : undefined}
+                                  onValidationRule={isLeaf && onViewRuleChange ? (colId) => {
+                                    menuActionTakesFocusRef.current = true;
+                                    setRuleEditor({ kind: 'column', targetId: colId });
+                                    setOpenMenuColumn(null); setMenuAnchor(null);
+                                  } : undefined}
                                   onProperties={column.id === CLASSES_COL_ID ? undefined : (colId) => {
                                     const cc = customColumns.find((c) => c.id === colId) ?? customColByColumnId.get(colId);
-                                    if (cc) setPropertiesCol(cc);
+                                    if (cc) { menuActionTakesFocusRef.current = true; setPropertiesCol(cc); }
                                     setOpenMenuColumn(null); setMenuAnchor(null);
                                   }}
                                   availableClasses={rowClasses}
-                                  onClose={() => { setOpenMenuColumn(null); setMenuAnchor(null); focusTableCell(); }}
+                                  onClose={() => {
+                                    setOpenMenuColumn(null); setMenuAnchor(null);
+                                    // An action that opened a dialog keeps its focus (the dialog's first field).
+                                    if (menuActionTakesFocusRef.current) menuActionTakesFocusRef.current = false;
+                                    else focusTableCell();
+                                  }}
                                 />
                               )}
                             </span>
@@ -3881,12 +3964,16 @@ export default function TreeTable({
                       const flagStyle: React.CSSProperties | undefined = flagClass?.color
                         ? { background: `${flagClass.color}1a`, boxShadow: `inset 3px 0 0 ${flagClass.color}` }
                         : undefined;
+                      const ruleTitle = cellRules.failureTitle(treeRow, col);
                       return (
                         <td
                           key={bodyKey}
                           data-key={bodyKey}
                           tabIndex={-1}
+                          title={ruleTitle}
+                          aria-invalid={ruleTitle ? true : undefined}
                           className={[
+                            ruleTitle ? 'cell-invalid' : '',
                             selectedSet.has(bodyKey)
                               ? 'cell-selected'
                               : [
@@ -4017,6 +4104,7 @@ export default function TreeTable({
                                 })}
                               </div>
                             ) : editingCell && rowIndex === editingRowIndex && editingCell.colId === col.id ? (
+                              <>
                               <div
                                 key={`editor:${editingCell.rowId}:${editingCell.colId}`}
                                 ref={(el) => {
@@ -4064,6 +4152,8 @@ export default function TreeTable({
                                   if (e.key === 'Escape') { e.preventDefault(); cancelEdit(); wrapperRef.current?.focus({ preventScroll: true }); }
                                 }}
                               />
+                              {editingRuleOptions && <RuleOptions options={editingRuleOptions} onPick={pickRuleOption} />}
+                              </>
                             ) : isFileColumn(col) ? (
                               <FileCell
                                 files={fileRefsOf(rowVal(row, col.id, col.sourcePath))}
@@ -4318,6 +4408,7 @@ export default function TreeTable({
             <button
               key={`open-class:${badge.id}`}
               type="button"
+              data-rare="true"
               title={`Open the table of ${badge.name} nodes`}
               onClick={() => { setRowMenu(null); onOpenClass(badge.id, badge.name); }}
             >
@@ -4338,6 +4429,7 @@ export default function TreeTable({
           </button>
           <button
             type="button"
+            data-rare="true"
             title={SHORTCUT_HINTS.toggleTimer}
             onClick={() => { setRowMenu(null); timeTracking.toggle(rowMenu.rowId); }}
           >
@@ -4357,10 +4449,10 @@ export default function TreeTable({
           >
             Add child<MenuShortcut keys={SHORTCUT_HINTS.addChild} />
           </button>
-          <button type="button" title={SHORTCUT_HINTS.moveUp} onClick={() => { setRowMenu(null); moveRowBy(rowMenu.rowId, -1); }}>
+          <button type="button" data-rare="true" title={SHORTCUT_HINTS.moveUp} onClick={() => { setRowMenu(null); moveRowBy(rowMenu.rowId, -1); }}>
             Move up<MenuShortcut keys={SHORTCUT_HINTS.moveUp} />
           </button>
-          <button type="button" title={SHORTCUT_HINTS.moveDown} onClick={() => { setRowMenu(null); moveRowBy(rowMenu.rowId, 1); }}>
+          <button type="button" data-rare="true" title={SHORTCUT_HINTS.moveDown} onClick={() => { setRowMenu(null); moveRowBy(rowMenu.rowId, 1); }}>
             Move down<MenuShortcut keys={SHORTCUT_HINTS.moveDown} />
           </button>
           <button
@@ -4372,6 +4464,7 @@ export default function TreeTable({
           </button>
           <button
             type="button"
+            data-rare="true"
             title={SHORTCUT_HINTS.addExistingChild}
             onClick={() => { setRowMenu(null); openMoveRows([rowMenu.rowId], rowMenu.anchor, 'add-child'); }}
           >
@@ -4384,11 +4477,12 @@ export default function TreeTable({
           >
             Share…<MenuShortcut keys={SHORTCUT_HINTS.share} />
           </button>
-          <button type="button" onClick={() => { setRowMenu(null); openHistory(rowMenu.rowId); }}>
+          <button type="button" data-rare="true" onClick={() => { setRowMenu(null); openHistory(rowMenu.rowId); }}>
             History…
           </button>
           <button
             type="button"
+            data-rare="true"
             onClick={() => { setRowMenu(null); togglePinned(rowMenu.rowId); }}
           >
             {pinLabel(rowMenu.rowId)}
@@ -4424,6 +4518,11 @@ export default function TreeTable({
             Delete node
           </button>
           <div className="menu-divider" />
+          {onViewRuleChange && (
+            <button type="button" data-rare={nodeHasRule(viewRules, rowMenu.rowId) ? undefined : 'true'} onClick={() => { setRowMenu(null); setRuleEditor({ kind: 'node', targetId: rowMenu.rowId }); }}>
+              {nodeRuleLabel(viewRules, rowMenu.rowId)}
+            </button>
+          )}
           <button type="button" onClick={() => { setRowMenu(null); setPropertiesRowId(rowMenu.rowId); }}>
             Properties
           </button>
@@ -4514,6 +4613,24 @@ export default function TreeTable({
           enabled={outliner.toolbar.enabled}
           editing={outliner.toolbar.editing}
           onAction={outliner.toolbar.onAction}
+        />
+      )}
+      {ruleEditor && onViewRuleChange && (
+        <ValidationRuleDialog
+          targetLabel={ruleEditor.kind === 'column'
+            ? `column "${allLeafColumns.find((col) => col.id === ruleEditor.targetId)?.label ?? ruleEditor.targetId}"`
+            : `row "${ruleRowTitle(ruleEditor.targetId)}"`}
+          reaches={ruleReaches}
+          samplesFor={(scope) => cellRules.samplesFor(scope, ruleEditor.targetId)}
+          onSave={(scope, rule) => {
+            recordChange(`${rule ? 'Set' : 'Remove'} the validation rule of a ${ruleEditor.kind === 'column' ? 'column' : 'row'}`);
+            for (const reach of ruleReaches) {
+              // One place per column or node: saving in one scope takes the rule out of the other.
+              if (reach.scope === scope) onViewRuleChange(scope, ruleEditor.targetId, rule);
+              else if (reach.initialRule) onViewRuleChange(reach.scope, ruleEditor.targetId, null);
+            }
+          }}
+          onClose={() => { setRuleEditor(null); focusTableCell(); }}
         />
       )}
       {propertiesCol && (
