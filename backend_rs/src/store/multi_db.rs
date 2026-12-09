@@ -290,6 +290,13 @@ fn send_store_error(tx: &Option<crate::sync_service::EventTx>, method: &str, msg
     }
 }
 
+/// A store that could not answer a background consistency check (e.g. its pool was busy with a burst of
+/// requests). Logged only: the user's read was already answered by another store, so nothing they see is
+/// wrong or lost. What does reach users: divergences the check finds, and writes a store refused.
+fn background_check_failed(method: &str, store_name: &str, error: &anyhow::Error) {
+    tracing::warn!("{method}: store[{store_name}] background check skipped (could not read): {error}");
+}
+
 /// Objects named in the user-facing divergence message; the server log keeps the full list.
 const USER_MESSAGE_SAMPLE_IDS: usize = 3;
 
@@ -551,11 +558,7 @@ impl MultiStore {
                             repair_missing(method, &name, &first_name, stores.get(first_idx), repairers.into_iter()).await;
                         }
                     }
-                    Err(e) => {
-                        let msg = format!("{method}: store[{name}] background check failed: {e}");
-                        tracing::warn!("{msg}");
-                        send_store_error(&event_tx, method, &msg);
-                    }
+                    Err(e) => background_check_failed(method, &name, &e),
                 }
             }
         });
@@ -640,11 +643,7 @@ impl MultiStore {
                         let other = PageRows { index: other_idx, name: &name, rows: &other_rows };
                         repair_page(method, &event_tx, &repair, &first, &other).await;
                     }
-                    Err(e) => {
-                        let msg = format!("{method}: store[{name}] background check failed: {e}");
-                        tracing::warn!("{msg}");
-                        send_store_error(&event_tx, method, &msg);
-                    }
+                    Err(e) => background_check_failed(method, &name, &e),
                 }
             }
         });
