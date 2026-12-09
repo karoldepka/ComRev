@@ -167,7 +167,7 @@ export type ColumnsSetupData = {
 function columnTypeLabel(col: Column): string {
   if (col.id === ROW_NUM_COL_ID || col.id === ADD_COL_VIRTUAL_ID || col.id === CLASSES_COL_ID) return 'built-in';
   if (col.formula) return 'formula';
-  if (col.isGroup || (col.subColumns?.length && !col.types?.length)) return 'group';
+  if (col.isGroup || (col.subColumns?.length && !isMatrixTypes(col.types))) return 'group';
   return col.types?.length ? col.types.join(', ') : 'text';
 }
 

@@ -8,6 +8,7 @@ import ClassChips from './ClassChips';
 import { MATRIX_VALUE_TYPES, type MatrixValueType } from './tree-table/matrix';
 import FormulaField, { type FormulaFieldChoice } from './FormulaField';
 import { formulaError } from '../services/formula';
+import { isGroupColumn } from './tree-table/columns';
 import type { ApiCustomColumn } from '../types/table';
 
 // Column ids that are reserved by the built-in table schema.
@@ -98,6 +99,7 @@ export default function AddColumnDialog({ afterColId, existingNames, existingCol
     return null;
   })();
 
+  const groupColumns = existingColumns.filter((column) => isGroupColumn(column, existingColumns));
   const isMatrix = columnType === 'matrix';
   const isGroup = columnType === 'group';
   /** Reference and matrix columns both choose nodes: from a table, limited to classes. */
@@ -105,7 +107,7 @@ export default function AddColumnDialog({ afterColId, existingNames, existingCol
   const isFormula = columnType === 'formula';
   const formulaOk = !isFormula || (expression.trim().length > 0 && !formulaError(expression));
   const groupableColumns = existingColumns.filter((column) => (
-    !column.is_group
+    !isGroupColumn(column, existingColumns)
     && !BUILTIN_IDS.has(column.id)
     && `${column.title ?? ''} ${column.id}`.toLowerCase().includes(groupSearch.trim().toLowerCase())
   ));
@@ -200,7 +202,7 @@ export default function AddColumnDialog({ afterColId, existingNames, existingCol
           </label>
         )}
 
-        {!isGroup && existingColumns.some((column) => column.is_group) && (
+        {!isGroup && groupColumns.length > 0 && (
           <label className="dialog-field">
             <span className="dialog-label">
               Group under
@@ -208,7 +210,7 @@ export default function AddColumnDialog({ afterColId, existingNames, existingCol
             </span>
             <select value={parentGroupId} onChange={(event) => setParentGroupId(event.target.value)}>
               <option value="">No group</option>
-              {existingColumns.filter((column) => column.is_group).map((column) => (
+              {groupColumns.map((column) => (
                 <option key={column.id} value={column.id}>{column.title?.trim() || column.id}</option>
               ))}
             </select>

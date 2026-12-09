@@ -386,6 +386,11 @@ export function buildHeaderRows(cols: Column[], maxDepth: number, hidden: Set<st
   return rows.map((r) => r.filter((cell) => cell.colSpan > 0));
 }
 
+/** A group column: made as one, or holding columns (e.g. one made before groups were saved as such). */
+export function isGroupColumn(column: ApiCustomColumn, all: readonly ApiCustomColumn[]): boolean {
+  return Boolean(column.is_group) || all.some((other) => other.parent_ids?.at(-1) === column.id);
+}
+
 /** Columns in this device's order (ids listed first, in that order; the rest after, as they were), inside groups too. */
 export function orderColumns(columns: Column[], order: string[]): Column[] {
   if (order.length === 0) return columns;

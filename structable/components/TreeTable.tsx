@@ -82,6 +82,7 @@ import {
   rowClassIds,
   relationshipIds,
   orderColumns,
+  isGroupColumn,
   deriveColumns,
   isColumnReadOnly,
   columnTypesForDataType,
@@ -3799,9 +3800,9 @@ export default function TreeTable({
       const parent = newParentId ? setup.customColumns.find((cc) => cc.id === newParentId) : null;
       const refusal = !column
         ? `"${labelOf(edit.rowId)}" is built in, so it cannot go into a group.`
-        : newParentId && !parent?.is_group
+        : newParentId && !(parent && isGroupColumn(parent, setup.customColumns))
           ? `Columns go only under a group column, and "${labelOf(newParentId)}" is not one (Add column → Group makes one).`
-          : newParentId && column.is_group
+          : newParentId && isGroupColumn(column, setup.customColumns)
             ? 'A group cannot go into another group.'
             : null;
       if (refusal) {
