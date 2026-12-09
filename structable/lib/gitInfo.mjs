@@ -8,7 +8,7 @@ const STRUCTABLE_DIR = path.resolve(HERE, '..');
 const COMMIT_LIMIT = 10;
 
 /**
- * Reads the last N git commits (`sha`, `shortSha`, `title`, `date`) for the About dialog.
+ * Reads the last N git commits (`sha`, `shortSha`, `title`, `date`, `author`) for the About dialog.
  * Prefers an explicit `NEXT_PUBLIC_GIT_COMMITS` env var (used in Docker builds without `.git`),
  * then `git log`, and finally Vercel's single-commit env vars when `.git` is unavailable.
  */
@@ -26,15 +26,15 @@ export function readRecentCommits(limit = COMMIT_LIMIT) {
   try {
     const raw = execFileSync(
       'git',
-      ['log', '-n', String(limit), '--format=%H%x1f%h%x1f%s%x1f%cI'],
+      ['log', '-n', String(limit), '--format=%H%x1f%h%x1f%s%x1f%cI%x1f%an'],
       { cwd: STRUCTABLE_DIR, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] },
     );
     const commits = raw
       .split(/\r?\n/)
       .filter(Boolean)
       .map((line) => {
-        const [sha = '', shortSha = '', title = '', date = ''] = line.split('\x1f');
-        return { sha, shortSha, title, date };
+        const [sha = '', shortSha = '', title = '', date = '', author = ''] = line.split('\x1f');
+        return { sha, shortSha, title, date, author };
       })
       .filter((c) => c.sha && c.title);
     if (commits.length > 0) return commits;
@@ -50,6 +50,7 @@ export function readRecentCommits(limit = COMMIT_LIMIT) {
       shortSha: vercelSha.slice(0, 7),
       title,
       date: '',
+      author: process.env.VERCEL_GIT_COMMIT_AUTHOR_NAME ?? process.env.VERCEL_GIT_COMMIT_AUTHOR_LOGIN ?? '',
     }];
   }
 

@@ -11,7 +11,9 @@ function formatCommitDate(isoDate: string): string {
   if (!isoDate) return '';
   const parsed = new Date(isoDate);
   if (Number.isNaN(parsed.getTime())) return '';
-  return parsed.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+  return parsed.toLocaleString(undefined, {
+    year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', timeZoneName: 'short',
+  });
 }
 
 function CommitRow({ commit }: { commit: CommitInfo }) {
@@ -44,14 +46,15 @@ function CommitRow({ commit }: { commit: CommitInfo }) {
           <span>{commit.shortSha}</span>
           {copied ? <Check size={12} aria-hidden="true" /> : <Copy size={11} className="about-commit-copy-icon" aria-hidden="true" />}
         </button>
-        {formattedDate && <span className="about-commit-date">{formattedDate}</span>}
+        {commit.author && <span className="about-commit-author">{commit.author}</span>}
+        {formattedDate && <time className="about-commit-date" dateTime={commit.date} title={commit.date}>{formattedDate}</time>}
       </div>
       <p className="about-commit-title">{commit.title}</p>
     </li>
   );
 }
 
-/** About Structable dialog showing app version and recent git commits (SHA + title). */
+/** About Structable dialog showing app version and recent git commits (SHA, author, date, title). */
 export default function AboutDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const { version, commits } = getBuildInfo();
   const [commitsExpanded, setCommitsExpanded] = useState(false);

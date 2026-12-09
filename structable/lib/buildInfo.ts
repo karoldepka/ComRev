@@ -5,6 +5,7 @@ export type CommitInfo = {
   shortSha: string;
   title: string;
   date: string;
+  author: string;
 };
 
 export type BuildInfo = {
@@ -28,6 +29,7 @@ function parseCommits(raw: string | undefined): CommitInfo[] {
       shortSha: item.shortSha,
       title: item.title,
       date: typeof item.date === 'string' ? item.date : '',
+      author: typeof item.author === 'string' ? item.author : '',
     }));
   } catch (error) {
     logger.warn({ error: String(error) }, 'Failed to parse NEXT_PUBLIC_GIT_COMMITS');

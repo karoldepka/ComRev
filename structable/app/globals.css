@@ -3611,9 +3611,16 @@ tr.row-cut > td {
   opacity: 1;
 }
 
+.about-commit-author {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--text-muted, var(--app-fg));
+}
+
 .about-commit-date {
   font-size: 0.75rem;
   color: var(--text-subtle);
+  font-variant-numeric: tabular-nums;
 }
 
 .about-commit-title {
