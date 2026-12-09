@@ -14,7 +14,7 @@ import { useColumnPrefs } from '../hooks/useColumnPrefs';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { useAppClipboard } from '../hooks/useAppClipboard';
 import {
-  appClipboard$, clipboardFromHtml, clipboardTitles, sameClipboardText, setAppClipboard, writeSystemClipboard, type NodeClipboard,
+  appClipboard$, clipboardFromHtml, clipboardTitles, cutWasPasted, parentIdsOf, sameClipboardText, setAppClipboard, writeSystemClipboard, type NodeClipboard,
 } from '../services/appClipboard';
 import { localStore } from '../services/localStore';
 import { cellKeyRowId, useTableSelection } from '../hooks/useTableSelection';
@@ -2973,6 +2973,10 @@ export default function TreeTable({
     () => new Set(appClipboard?.mode === 'cut' && appClipboard.tableId === tableId ? appClipboard.rootIds : []),
     [appClipboard, tableId],
   );
+  // A cut pasted elsewhere (another tab, browser or device) moved its nodes: they no longer wait (nor look muted).
+  useEffect(() => {
+    if (appClipboard?.mode === 'cut' && appClipboard.tableId === tableId && cutWasPasted(appClipboard, rows)) setAppClipboard(null);
+  }, [appClipboard, rows, tableId]);
 
   /**
    * Put `rowIds` (with everything under them) on the app clipboard and on the system clipboard (so they
@@ -2982,10 +2986,17 @@ export default function TreeTable({
   const copyNodes = useCallback((rowIds: string[], mode: NodeClipboard['mode']) => {
     if (!api || rowIds.length === 0) return;
     const content = (async () => {
-      let { nodes, complete } = subtreeRows(rowsRef.current, rowIds);
+      let source = rowsRef.current;
+      let { nodes, complete } = subtreeRows(source, rowIds);
       // A child on another page: read the whole table (offline: this device's copy).
-      if (!complete) ({ nodes } = subtreeRows(await fetchAllRows(api, tableId), rowIds));
-      const clipboard: NodeClipboard = { mode, tableId, rootIds: rowIds, nodes, when: Date.now() };
+      if (!complete) {
+        source = await fetchAllRows(api, tableId);
+        ({ nodes } = subtreeRows(source, rowIds));
+      }
+      const clipboard: NodeClipboard = {
+        mode, tableId, rootIds: rowIds, nodes, when: Date.now(),
+        ...(mode === 'cut' ? { parentIdsAtCut: parentIdsOf(source, rowIds) } : {}),
+      };
       return { clipboard, titles: clipboardTitles(clipboard, rowTitle) };
     })();
     writeSystemClipboard(content);

@@ -16,7 +16,38 @@ export type NodeClipboard = {
   /** Those nodes and everything under them, as they were when copied. */
   nodes: DataRow[];
   when: number;
+  /** Cut nodes: the parents each had when cut (as far as known), to tell when it was pasted elsewhere. */
+  parentIdsAtCut?: Record<string, string[]>;
 };
+
+const PARENT_CHILD_FIELD = 'parent_child';
+const childIds = (row: DataRow): string[] => {
+  const value = row[PARENT_CHILD_FIELD];
+  return Array.isArray(value) ? value.map(String) : [];
+};
+
+/** The parents of each of `nodeIds` among `rows`. */
+export function parentIdsOf(rows: DataRow[], nodeIds: string[]): Record<string, string[]> {
+  const wanted = new Set(nodeIds);
+  const parents: Record<string, string[]> = Object.fromEntries(nodeIds.map((id) => [id, []]));
+  for (const row of rows) {
+    for (const childId of childIds(row)) if (wanted.has(childId)) parents[childId].push(String(row['id'] ?? ''));
+  }
+  return parents;
+}
+
+/**
+ * Whether a cut was pasted already (by this or another tab, browser or device): a cut node is under a parent it
+ * did not have when cut. Then it is no longer waiting to be moved (and no longer shown muted).
+ */
+export function cutWasPasted(clipboard: NodeClipboard, rows: DataRow[]): boolean {
+  if (clipboard.mode !== 'cut' || !clipboard.parentIdsAtCut) return false;
+  const now = parentIdsOf(rows, clipboard.rootIds);
+  return clipboard.rootIds.some((id) => {
+    const before = new Set(clipboard.parentIdsAtCut?.[id] ?? []);
+    return now[id].some((parentId) => !before.has(parentId));
+  });
+}
 
 const STORAGE_KEY = 'structable.appClipboard';
 
