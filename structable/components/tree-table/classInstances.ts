@@ -1,4 +1,5 @@
 import type { DataRow } from '../../types/table';
+import { HARDCODED_CLASSES } from '../../services/hardcodedClasses';
 import { PARENT_CHILD_FIELD_ID, relationshipIds, rowClassIds } from './columns';
 
 const SUPERCLASSES_FIELD_ID = 'superclasses';
@@ -16,6 +17,9 @@ export function classesWithSubclasses(classIds: string[], classRows: DataRow[]):
     const id = String(row['id'] ?? '');
     relationshipIds(row, SUPERCLASSES_FIELD_ID).forEach((superclassId) => addSubclass(superclassId, id));
     relationshipIds(row, PARENT_CHILD_FIELD_ID).forEach((childId) => addSubclass(id, childId));
+  }
+  for (const cls of HARDCODED_CLASSES) {
+    cls.superclassIds.forEach((superclassId) => addSubclass(superclassId, cls.id));
   }
   const found = new Set<string>();
   const stack = [...classIds];

@@ -40,7 +40,7 @@ import { rowVal } from '../utils/rowVal';
 import { useAllRowSearch } from '../hooks/useAllRowSearch';
 import { useRowAnimations } from '../hooks/useRowAnimations';
 import { cachedTablePage, fetchTablePage, peekTablePage } from '../services/pagedRows';
-import { CLASSES_TABLE_ID, HARDCODED_CLASS_IDS } from '../services/hardcodedClasses';
+import { CLASSES_TABLE_ID, HARDCODED_CLASSES, HARDCODED_CLASS_IDS } from '../services/hardcodedClasses';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import GlobalSearchDialog from './tree-table/GlobalSearchDialog';
 import { cellMaxHeightStyle, DEFAULT_MAX_CELL_LINES } from './tree-table/cellLines';
@@ -1092,9 +1092,24 @@ export default function TreeTable({
   const rowClassBadges = (row: DataRow): ClassBadge[] => classIdsBadges(rowClassIds(row));
 
   const treePickerItems = useMemo((): PickerItem[] => {
-    const classMap = new Map(rowClasses.map((cls) => [cls.id, cls]));
+    const hardcodedItems: PickerItem[] = HARDCODED_CLASSES.map((cls) => ({
+      id: cls.id,
+      label: cls.name,
+      color: cls.color,
+      parentId: cls.superclassIds[0] ?? null,
+    }));
+    const classMap = new Map([
+      ...hardcodedItems.map((item) => [item.id, { id: item.id, name: item.label, color: item.color }] as const),
+      ...rowClasses.map((cls) => [cls.id, cls] as const),
+    ]);
     if (classDataRows.length === 0) {
-      return rowClasses.map((cls) => ({ id: cls.id, label: cls.name, color: cls.color, parentId: null }));
+      const knownIds = new Set(hardcodedItems.map((item) => item.id));
+      return [
+        ...hardcodedItems.map((item) => ({ ...item, parentId: null })),
+        ...rowClasses
+          .filter((cls) => !knownIds.has(cls.id))
+          .map((cls) => ({ id: cls.id, label: cls.name, color: cls.color, parentId: null })),
+      ];
     }
     const rowById = new Map(classDataRows.map((row) => [String(row['id'] ?? ''), row]));
     const childrenByParent = new Map<string, string[]>();
@@ -1172,6 +1187,13 @@ export default function TreeTable({
   }, [visibleLeafColumns, columnWidths, showRowNumbers, rowNumColWidth]);
   const headerRows = useMemo(
     () => buildHeaderRows(columns, getColumnDepth(columns), hiddenSet),
+    const includedIds = new Set(result.map((item) => item.id));
+    for (const item of [
+      ...hardcodedItems,
+      ...rowClasses.map((cls) => ({ id: cls.id, label: cls.name, color: cls.color, parentId: null })),
+    ]) {
+      if (!includedIds.has(item.id)) result.push({ ...item, parentId: null });
+    }
     [columns, hiddenSet],
   );
   const [headerRowTops, setHeaderRowTops] = useState<number[]>([]);

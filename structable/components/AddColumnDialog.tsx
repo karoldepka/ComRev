@@ -177,7 +177,7 @@ export default function AddColumnDialog({ afterColId, existingNames, tables, cur
           </label>
         )}
 
-        {isReference && classes.length > 0 && (
+        {isReference && (
           <div className="dialog-field">
             <span className="dialog-label">
               Only nodes of classes
