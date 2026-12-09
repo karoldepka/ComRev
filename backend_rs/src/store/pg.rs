@@ -179,7 +179,8 @@ const TABLES_ROW_JSON: &str = "jsonb_build_object(
    'user_ids_can_read', user_ids_can_read,
    'parent_child', parent_child,
    'class_ids', COALESCE(class_ids, ARRAY[id]),
-   'child_class_ids', view_options->'child_class_ids'
+   'child_class_ids', view_options->'child_class_ids',
+   'when_deleted', when_deleted
  )";
 
 #[derive(Default)]
@@ -281,16 +282,17 @@ impl PgStore {
                  r->>'who_last_modified' AS who_last_modified,
                  (r->>'when_last_modified')::timestamptz AS when_last_modified,
                  COALESCE(ARRAY(SELECT jsonb_array_elements_text(r->'user_ids_can_read')), ARRAY[]::TEXT[]) AS user_ids_can_read,
-                 COALESCE(r->'parent_child', '[]'::jsonb) AS parent_child
+                 COALESCE(r->'parent_child', '[]'::jsonb) AS parent_child,
+                 (r->>'when_deleted')::timestamptz AS when_deleted
                FROM jsonb_array_elements($1::jsonb) AS r
                WHERE r->>'id' IS NOT NULL AND r->>'when_last_modified' IS NOT NULL
                ORDER BY r->>'id'
              ),
              upserted AS (
                INSERT INTO tables AS t (id, title, description, tagline, who_created, when_created,
-                                        who_last_modified, when_last_modified, user_ids_can_read, parent_child)
+                                        who_last_modified, when_last_modified, user_ids_can_read, parent_child, when_deleted)
                SELECT id, title, description, tagline, who_created, when_created,
-                      who_last_modified, when_last_modified, user_ids_can_read, parent_child FROM incoming
+                      who_last_modified, when_last_modified, user_ids_can_read, parent_child, when_deleted FROM incoming
                ON CONFLICT (id) DO UPDATE SET
                  title              = EXCLUDED.title,
                  description        = EXCLUDED.description,
@@ -299,6 +301,7 @@ impl PgStore {
                  when_last_modified = EXCLUDED.when_last_modified,
                  user_ids_can_read  = EXCLUDED.user_ids_can_read,
                  parent_child       = EXCLUDED.parent_child,
+                 when_deleted       = EXCLUDED.when_deleted,
                  modify_count       = t.modify_count + 1
                WHERE EXCLUDED.when_last_modified > t.when_last_modified
                RETURNING 1
@@ -2177,7 +2180,7 @@ impl DataStore for PgStore {
     async fn list_tables(&self) -> Result<Vec<Table>> {
         Ok(sqlx::query_as::<_, Table>(
             "SELECT id, title, tagline, description, who_created, when_created, who_last_modified, when_last_modified, modify_count, class_ids, view_options \
-             FROM tables ORDER BY when_created",
+             FROM tables WHERE when_deleted IS NULL ORDER BY when_created",
         )
         .fetch_all(&self.pool)
         .await?)
@@ -2587,6 +2590,15 @@ impl DataStore for PgStore {
     }
 
     async fn delete_row(&self, table_id: &str, row_id: &str) -> Result<()> {
+        // A row of the tables registry is a table (a view): it is marked deleted there; its class node and the
+        // nodes of that class stay.
+        if table_id == TABLES_REGISTRY_ID {
+            sqlx::query("UPDATE tables SET when_deleted = NOW() WHERE id = $1 AND when_deleted IS NULL")
+                .bind(row_id)
+                .execute(&self.pool)
+                .await?;
+            return Ok(());
+        }
         self.ensure_user_table(table_id).await?;
         let tname = user_table_ident(table_id);
         sqlx::query(&format!(
@@ -2660,6 +2672,13 @@ impl DataStore for PgStore {
     }
 
     async fn restore_row(&self, table_id: &str, row_id: &str) -> Result<()> {
+        if table_id == TABLES_REGISTRY_ID {
+            sqlx::query("UPDATE tables SET when_deleted = NULL WHERE id = $1 AND when_deleted IS NOT NULL")
+                .bind(row_id)
+                .execute(&self.pool)
+                .await?;
+            return Ok(());
+        }
         self.ensure_user_table(table_id).await?;
         let tname = user_table_ident(table_id);
         sqlx::query(&format!(
@@ -2727,12 +2746,21 @@ impl DataStore for PgStore {
                 Some(principals) => Some(self.readable_table_ids(principals).await?),
                 None => None,
             };
-            let total: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM tables WHERE $1::text[] IS NULL OR id = ANY($1)")
+            // Live tables, or (recycle bin) the deleted ones, newest deletion first.
+            let (visibility, order) = if params.deleted_only {
+                ("when_deleted IS NOT NULL", "when_deleted DESC")
+            } else {
+                ("when_deleted IS NULL", "when_created")
+            };
+            let total: i64 = sqlx::query_scalar(&format!(
+                "SELECT COUNT(*) FROM tables WHERE {visibility} AND ($1::text[] IS NULL OR id = ANY($1))"
+            ))
                 .bind(&readable)
                 .fetch_one(&self.pool)
                 .await?;
             let rows = sqlx::query(&format!(
-                "SELECT {TABLES_ROW_JSON} FROM tables WHERE $3::text[] IS NULL OR id = ANY($3)                  ORDER BY when_created LIMIT $1 OFFSET $2"
+                "SELECT {TABLES_ROW_JSON} FROM tables WHERE {visibility} AND ($3::text[] IS NULL OR id = ANY($3)) \
+                 ORDER BY {order} LIMIT $1 OFFSET $2"
             ))
             .bind(per_page)
             .bind(offset)

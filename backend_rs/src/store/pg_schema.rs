@@ -259,6 +259,8 @@ pub const POSTGRES_SCHEMA: &[&str] = &[
      VALUES ('classes', 'Classes', 'Row class definitions and class metadata.')
      ON CONFLICT (id) DO NOTHING;",
     "ALTER TABLE tables ADD COLUMN IF NOT EXISTS description TEXT, ADD COLUMN IF NOT EXISTS who_created TEXT, ADD COLUMN IF NOT EXISTS when_created TIMESTAMPTZ NOT NULL DEFAULT NOW(), ADD COLUMN IF NOT EXISTS who_last_modified TEXT, ADD COLUMN IF NOT EXISTS when_last_modified TIMESTAMPTZ NOT NULL DEFAULT NOW(), ADD COLUMN IF NOT EXISTS modify_count INTEGER NOT NULL DEFAULT 0;",
+    // A deleted table (view) is kept, marked, so undo and the recycle bin can bring it back.
+    "ALTER TABLE tables ADD COLUMN IF NOT EXISTS when_deleted TIMESTAMPTZ;",
     "DROP TRIGGER IF EXISTS trg_tables_when_last_modified ON tables;",
     "CREATE TRIGGER trg_tables_when_last_modified BEFORE UPDATE ON tables FOR EACH ROW EXECUTE FUNCTION set_when_last_modified();",
     r#"
