@@ -6,7 +6,6 @@ import { useUnloadWarning } from '../hooks/useUnloadWarning';
 import { useFrozenColumnAxisLock } from './tree-table/useFrozenColumnAxisLock';
 import { toast } from 'sonner';
 import { nanoid } from 'nanoid';
-import { ChevronDown, ChevronRight } from 'lucide-react';
 import { getSyncClient, isRowDeletedError, peekSyncClient, SyncClient, type QueuedChange, type RejectedChange, type TableExtras } from '../services/syncClient';
 import { describeQueuedChange, queuedChangeDetails, type ChangeDetail, type ChangeNames } from '../services/pendingChanges';
 import { MANUAL_ORDER_SORT, moveRowInList, planChildPlace, POSITION_FIELD, sortByPosition, type MoveDelta } from '../services/rowOrder';
@@ -142,6 +141,12 @@ import { actionsForClass, type ObjectAction } from '../services/objectActions';
 import { compileFormula } from '../services/formula';
 import type { FormulaFieldChoice } from './FormulaField';
 import MemoRow from './tree-table/MemoRow';
+import MenuIcon from './MenuIcon';
+import {
+  ArrowDown, ArrowRight, ArrowUp, ChevronDown, ChevronRight, CircleCheck, ClipboardPaste, Columns3, Copy, CornerDownRight, EyeOff, FolderInput,
+  History, Info, ListPlus, ListTree, MessageSquare, Pin, Plus, Scissors, Shapes, Share2, ShieldCheck, StickyNote,
+  Table2, Timer, X, Zap, ZoomIn,
+} from 'lucide-react';
 import { columnCreateBody, newColumnFromPayload } from './tree-table/newColumn';
 import { formatPx, parseCssLength } from '../utils/cssLength';
 import { handleAutoClosePair } from './tree-table/autoClosePairs';
@@ -1737,7 +1742,7 @@ export default function TreeTable({
   };
   const nodeRemarkButtons = (rowIds: string[], anchor: { top: number; left: number }) => (['comment', 'note'] as const).map((kind) => {
     const remark = nodeRemark(rowIds, kind);
-    return <button key={kind} type="button" onClick={() => remark.open(anchor)}>{remark.label}</button>;
+    return <button key={kind} type="button" onClick={() => remark.open(anchor)}><MenuIcon icon={kind === 'note' ? StickyNote : MessageSquare} />{remark.label}</button>;
   });
 
   const closeCellMenu = () => {
@@ -1772,19 +1777,19 @@ export default function TreeTable({
       action();
     };
     return [
-      { id: 'outliner-add-child', label: 'Add child', run: takeFocus(() => outliner.runOnRow({ type: 'add', kind: 'child', viaDialog: false }, rowIndex)) },
-      { id: 'outliner-add-sibling', label: 'Add sibling below', run: takeFocus(() => outliner.runOnRow({ type: 'add', kind: 'sibling', viaDialog: false }, rowIndex)) },
-      { id: 'outliner-zoom-in', label: 'Zoom in (show only this node)', run: takeFocus(() => zoomIntoRow(rowId)) },
-      { id: 'time-tracking-toggle', label: timeTracking.menuLabel(rowId), run: () => timeTracking.toggle(rowId) },
-      { id: 'node-done-toggle', label: completion.doneLabel(rowWithSelection(rowId)), run: () => completion.toggleDone(rowWithSelection(rowId)) },
-      { id: 'node-move-into', label: 'Move into…', run: takeFocus(() => openMoveRows(rowWithSelection(rowId), anchor)) },
-      { id: 'node-add-existing-child', label: 'Add existing node as child…', run: takeFocus(() => openMoveRows([rowId], anchor, 'add-child')) },
-      { id: 'node-share', label: 'Share…', run: takeFocus(() => setShareRowIds(rowWithSelection(rowId))) },
-      { id: 'node-history', label: 'History of this node…', run: takeFocus(() => openHistory(rowId)) },
-      { id: 'node-pin-toggle', label: pinLabel(rowId), run: () => togglePinned(rowId) },
-      { id: 'node-copy', label: 'Copy', run: () => copyNodes(rowWithSelection(rowId), 'copy') },
-      { id: 'node-cut', label: 'Cut', run: () => copyNodes(rowWithSelection(rowId), 'cut') },
-      ...(pasteLabel ? [{ id: 'node-paste-inside', label: pasteLabel, run: takeFocus(() => pasteInsideChecked(rowId)) }] : []),
+      { id: 'outliner-add-child', icon: CornerDownRight, label: 'Add child', run: takeFocus(() => outliner.runOnRow({ type: 'add', kind: 'child', viaDialog: false }, rowIndex)) },
+      { id: 'outliner-add-sibling', icon: ListPlus, label: 'Add sibling below', run: takeFocus(() => outliner.runOnRow({ type: 'add', kind: 'sibling', viaDialog: false }, rowIndex)) },
+      { id: 'outliner-zoom-in', icon: ZoomIn, label: 'Zoom in (show only this node)', run: takeFocus(() => zoomIntoRow(rowId)) },
+      { id: 'time-tracking-toggle', icon: Timer, label: timeTracking.menuLabel(rowId), run: () => timeTracking.toggle(rowId) },
+      { id: 'node-done-toggle', icon: CircleCheck, label: completion.doneLabel(rowWithSelection(rowId)), run: () => completion.toggleDone(rowWithSelection(rowId)) },
+      { id: 'node-move-into', icon: FolderInput, label: 'Move into…', run: takeFocus(() => openMoveRows(rowWithSelection(rowId), anchor)) },
+      { id: 'node-add-existing-child', icon: ListPlus, label: 'Add existing node as child…', run: takeFocus(() => openMoveRows([rowId], anchor, 'add-child')) },
+      { id: 'node-share', icon: Share2, label: 'Share…', run: takeFocus(() => setShareRowIds(rowWithSelection(rowId))) },
+      { id: 'node-history', icon: History, label: 'History of this node…', run: takeFocus(() => openHistory(rowId)) },
+      { id: 'node-pin-toggle', icon: Pin, label: pinLabel(rowId), run: () => togglePinned(rowId) },
+      { id: 'node-copy', icon: Copy, label: 'Copy', run: () => copyNodes(rowWithSelection(rowId), 'copy') },
+      { id: 'node-cut', icon: Scissors, label: 'Cut', run: () => copyNodes(rowWithSelection(rowId), 'cut') },
+      ...(pasteLabel ? [{ id: 'node-paste-inside', icon: ClipboardPaste, label: pasteLabel, run: takeFocus(() => pasteInsideChecked(rowId)) }] : []),
     ];
   };
 
@@ -4909,6 +4914,7 @@ export default function TreeTable({
           rowActions={[
             ...(cellMenu.targets.length === 1 ? [{
               id: 'cell-history',
+              icon: History,
               label: 'History of this cell…',
               run: () => { menuActionTakesFocusRef.current = true; openHistory(cellMenu.targets[0].rowId, cellMenu.targets[0].colId); },
             }] : []),
@@ -4927,12 +4933,12 @@ export default function TreeTable({
       {rowNumberHeaderMenu && (
         <AnchoredMenu anchor={rowNumberHeaderMenu} className="row-object-menu" onClose={() => { setRowNumberHeaderMenu(null); focusTableCell(); }}>
           <button type="button" onClick={() => { setRowNumberHeaderMenu(null); setRowNumbersShown(false); }}>
-            Hide row numbers
+            <MenuIcon icon={EyeOff} />Hide row numbers
           </button>
-          {canHideAllExceptTree && <button type="button" onClick={hideAllExceptTree}>Hide all columns except tree</button>}
+          {canHideAllExceptTree && <button type="button" onClick={hideAllExceptTree}><MenuIcon icon={ListTree} />Hide all columns except tree</button>}
           {!isColumnsSetup && onOpenColumnsSetup && (
             <button type="button" onClick={() => { setRowNumberHeaderMenu(null); onOpenColumnsSetup(); }}>
-              Columns setup…
+              <MenuIcon icon={Columns3} />Columns setup…
             </button>
           )}
         </AnchoredMenu>
@@ -4940,15 +4946,15 @@ export default function TreeTable({
       {addColumnMenu && (
         <AnchoredMenu anchor={addColumnMenu} className="row-object-menu" onClose={() => { setAddColumnMenu(null); focusTableCell(); }}>
           <button type="button" onClick={() => { setAddColumnMenu(null); openAddColumnDialog(); }}>
-            Add column…
+            <MenuIcon icon={Plus} />Add column…
           </button>
           <button type="button" onClick={() => { setAddColumnMenu(null); setAddColumnShown(false); focusTableCell(); }}>
-            Hide this column
+            <MenuIcon icon={EyeOff} />Hide this column
           </button>
-          {canHideAllExceptTree && <button type="button" onClick={hideAllExceptTree}>Hide all columns except tree</button>}
+          {canHideAllExceptTree && <button type="button" onClick={hideAllExceptTree}><MenuIcon icon={ListTree} />Hide all columns except tree</button>}
           {!isColumnsSetup && onOpenColumnsSetup && (
             <button type="button" onClick={() => { setAddColumnMenu(null); onOpenColumnsSetup(); }}>
-              Columns setup…
+              <MenuIcon icon={Columns3} />Columns setup…
             </button>
           )}
         </AnchoredMenu>
@@ -4963,21 +4969,21 @@ export default function TreeTable({
                 title={SHORTCUT_HINTS.toggleDone}
                 onClick={() => { setRowMenu(null); completion.toggleDone(rowMenu.rowIds ?? [rowMenu.rowId]); }}
               >
-                {completion.doneLabel(rowMenu.rowIds ?? [rowMenu.rowId])}<MenuShortcut keys={SHORTCUT_HINTS.toggleDone} />
+                <MenuIcon icon={CircleCheck} />{completion.doneLabel(rowMenu.rowIds ?? [rowMenu.rowId])}<MenuShortcut keys={SHORTCUT_HINTS.toggleDone} />
               </button>
               <button
                 type="button"
                 title="Delete (with everything under them; can be undone)"
                 onClick={() => { setRowMenu(null); requestRowsDelete(rowMenu.rowIds ?? [rowMenu.rowId]); }}
               >
-                Delete {rowMenu.rowIds?.length} {isTableItem(rowMenu.rowId) ? 'tables' : 'nodes'}
+                <MenuIcon icon={X} />Delete {rowMenu.rowIds?.length} {isTableItem(rowMenu.rowId) ? 'tables' : 'nodes'}
               </button>
               <button
                 type="button"
                 title={SHORTCUT_HINTS.moveInto}
                 onClick={() => { setRowMenu(null); openMoveRows(rowMenu.rowIds ?? [rowMenu.rowId], rowMenu.anchor); }}
               >
-                Move {rowMenu.rowIds?.length} nodes into…<MenuShortcut keys={SHORTCUT_HINTS.moveInto} />
+                <MenuIcon icon={FolderInput} />Move {rowMenu.rowIds?.length} nodes into…<MenuShortcut keys={SHORTCUT_HINTS.moveInto} />
               </button>
               {nodeRemarkButtons(rowMenu.rowIds ?? [rowMenu.rowId], rowMenu.anchor)}
               <button
@@ -4985,19 +4991,19 @@ export default function TreeTable({
                 title={SHORTCUT_HINTS.share}
                 onClick={() => { setRowMenu(null); setShareRowIds(rowMenu.rowIds ?? [rowMenu.rowId]); }}
               >
-                Share {rowMenu.rowIds?.length} nodes…<MenuShortcut keys={SHORTCUT_HINTS.share} />
+                <MenuIcon icon={Share2} />Share {rowMenu.rowIds?.length} nodes…<MenuShortcut keys={SHORTCUT_HINTS.share} />
               </button>
             </>
           ) : (
             <>
           {tableId === TABLES_TABLE_ID && onRowClick && (
             <button type="button" title="Open this table" onClick={() => { setRowMenu(null); onRowClick(rowMenu.rowId); }}>
-              Open
+              <MenuIcon icon={ArrowRight} />Open
             </button>
           )}
           {onOpenRowAsTable && (
             <button type="button" onClick={() => { setRowMenu(null); openRowAsTable(rowMenu.rowId); }}>
-              Open as table
+              <MenuIcon icon={Table2} />Open as table
             </button>
           )}
           {onOpenClass && rowClassBadges(rows.find((candidate) => String(candidate['id'] ?? '') === rowMenu.rowId) ?? {}).map((badge) => (
@@ -5008,12 +5014,12 @@ export default function TreeTable({
               title={`Open the table of ${badge.name} nodes`}
               onClick={() => { setRowMenu(null); onOpenClass(badge.id, badge.name); }}
             >
-              Open class {badge.icon ? `${badge.icon} ` : ''}“{badge.name}”
+              <MenuIcon icon={Shapes} />Open class {badge.icon ? `${badge.icon} ` : ''}“{badge.name}”
             </button>
           ))}
           {objectActions.map((action) => (
             <button key={action.id} type="button" onClick={() => { setRowMenu(null); runObjectAction(action, rowMenu.rowId); }}>
-              {action.label}
+              <MenuIcon icon={Zap} />{action.label}
             </button>
           ))}
           <button
@@ -5021,7 +5027,7 @@ export default function TreeTable({
             title={SHORTCUT_HINTS.zoomIn}
             onClick={() => { setRowMenu(null); zoomIntoRow(rowMenu.rowId); }}
           >
-            Zoom in (show only this node)<MenuShortcut keys={SHORTCUT_HINTS.zoomIn} />
+            <MenuIcon icon={ZoomIn} />Zoom in (show only this node)<MenuShortcut keys={SHORTCUT_HINTS.zoomIn} />
           </button>
           <button
             type="button"
@@ -5029,34 +5035,34 @@ export default function TreeTable({
             title={SHORTCUT_HINTS.toggleTimer}
             onClick={() => { setRowMenu(null); timeTracking.toggle(rowMenu.rowId); }}
           >
-            {timeTracking.menuLabel(rowMenu.rowId)}<MenuShortcut keys={SHORTCUT_HINTS.toggleTimer} />
+            <MenuIcon icon={Timer} />{timeTracking.menuLabel(rowMenu.rowId)}<MenuShortcut keys={SHORTCUT_HINTS.toggleTimer} />
           </button>
           <button
             type="button"
             title={SHORTCUT_HINTS.toggleDone}
             onClick={() => { setRowMenu(null); completion.toggleDone(rowWithSelection(rowMenu.rowId)); }}
           >
-            {completion.doneLabel(rowWithSelection(rowMenu.rowId))}<MenuShortcut keys={SHORTCUT_HINTS.toggleDone} />
+            <MenuIcon icon={CircleCheck} />{completion.doneLabel(rowWithSelection(rowMenu.rowId))}<MenuShortcut keys={SHORTCUT_HINTS.toggleDone} />
           </button>
           <button
             type="button"
             title={SHORTCUT_HINTS.addChild}
             onClick={() => openAddChildDialog(rowMenu.rowId)}
           >
-            Add child<MenuShortcut keys={SHORTCUT_HINTS.addChild} />
+            <MenuIcon icon={CornerDownRight} />Add child<MenuShortcut keys={SHORTCUT_HINTS.addChild} />
           </button>
           <button type="button" data-rare="true" title={SHORTCUT_HINTS.moveUp} onClick={() => { setRowMenu(null); moveRowBy(rowMenu.rowId, -1); }}>
-            Move up<MenuShortcut keys={SHORTCUT_HINTS.moveUp} />
+            <MenuIcon icon={ArrowUp} />Move up<MenuShortcut keys={SHORTCUT_HINTS.moveUp} />
           </button>
           <button type="button" data-rare="true" title={SHORTCUT_HINTS.moveDown} onClick={() => { setRowMenu(null); moveRowBy(rowMenu.rowId, 1); }}>
-            Move down<MenuShortcut keys={SHORTCUT_HINTS.moveDown} />
+            <MenuIcon icon={ArrowDown} />Move down<MenuShortcut keys={SHORTCUT_HINTS.moveDown} />
           </button>
           <button
             type="button"
             title={SHORTCUT_HINTS.moveInto}
             onClick={() => { setRowMenu(null); openMoveRows(rowWithSelection(rowMenu.rowId), rowMenu.anchor); }}
           >
-            Move into…<MenuShortcut keys={SHORTCUT_HINTS.moveInto} />
+            <MenuIcon icon={FolderInput} />Move into…<MenuShortcut keys={SHORTCUT_HINTS.moveInto} />
           </button>
           <button
             type="button"
@@ -5064,38 +5070,38 @@ export default function TreeTable({
             title={SHORTCUT_HINTS.addExistingChild}
             onClick={() => { setRowMenu(null); openMoveRows([rowMenu.rowId], rowMenu.anchor, 'add-child'); }}
           >
-            Add existing node as child…<MenuShortcut keys={SHORTCUT_HINTS.addExistingChild} />
+            <MenuIcon icon={ListPlus} />Add existing node as child…<MenuShortcut keys={SHORTCUT_HINTS.addExistingChild} />
           </button>
           <button
             type="button"
             title={SHORTCUT_HINTS.share}
             onClick={() => { setRowMenu(null); setShareRowIds(rowWithSelection(rowMenu.rowId)); }}
           >
-            Share…<MenuShortcut keys={SHORTCUT_HINTS.share} />
+            <MenuIcon icon={Share2} />Share…<MenuShortcut keys={SHORTCUT_HINTS.share} />
           </button>
           <button type="button" data-rare="true" onClick={() => { setRowMenu(null); openHistory(rowMenu.rowId); }}>
-            History…
+            <MenuIcon icon={History} />History…
           </button>
           <button
             type="button"
             data-rare="true"
             onClick={() => { setRowMenu(null); togglePinned(rowMenu.rowId); }}
           >
-            {pinLabel(rowMenu.rowId)}
+            <MenuIcon icon={Pin} />{pinLabel(rowMenu.rowId)}
           </button>
           <button
             type="button"
             title={SHORTCUT_HINTS.copy}
             onClick={() => { setRowMenu(null); copyNodes(rowWithSelection(rowMenu.rowId), 'copy'); }}
           >
-            Copy<MenuShortcut keys={SHORTCUT_HINTS.copy} />
+            <MenuIcon icon={Copy} />Copy<MenuShortcut keys={SHORTCUT_HINTS.copy} />
           </button>
           <button
             type="button"
             title={SHORTCUT_HINTS.cut}
             onClick={() => { setRowMenu(null); copyNodes(rowWithSelection(rowMenu.rowId), 'cut'); }}
           >
-            Cut<MenuShortcut keys={SHORTCUT_HINTS.cut} />
+            <MenuIcon icon={Scissors} />Cut<MenuShortcut keys={SHORTCUT_HINTS.cut} />
           </button>
           {pasteLabel && (
             <button
@@ -5103,7 +5109,7 @@ export default function TreeTable({
               title={SHORTCUT_HINTS.pasteInside}
               onClick={() => { setRowMenu(null); pasteInsideChecked(rowMenu.rowId); }}
             >
-              {pasteLabel}<MenuShortcut keys={SHORTCUT_HINTS.pasteInside} />
+              <MenuIcon icon={ClipboardPaste} />{pasteLabel}<MenuShortcut keys={SHORTCUT_HINTS.pasteInside} />
             </button>
           )}
           <button
@@ -5115,17 +5121,17 @@ export default function TreeTable({
               else requestRowsDelete(rowWithSelection(rowMenu.rowId));
             }}
           >
-            {isTableItem(rowMenu.rowId) ? 'Delete Table' : 'Delete node'}
+            <MenuIcon icon={X} />{isTableItem(rowMenu.rowId) ? 'Delete table' : 'Delete node'}
           </button>
           <div className="menu-divider" />
           {onViewRuleChange && (
             <button type="button" data-rare={nodeHasRule(viewRules, rowMenu.rowId) ? undefined : 'true'} onClick={() => { setRowMenu(null); setRuleEditor({ kind: 'node', targetId: rowMenu.rowId }); }}>
-              {nodeRuleLabel(viewRules, rowMenu.rowId)}
+              <MenuIcon icon={ShieldCheck} />{nodeRuleLabel(viewRules, rowMenu.rowId)}
             </button>
           )}
           {nodeRemarkButtons([rowMenu.rowId], rowMenu.anchor)}
           <button type="button" onClick={() => { setRowMenu(null); setPropertiesRowId(rowMenu.rowId); }}>
-            Properties
+            <MenuIcon icon={Info} />Properties
           </button>
             </>
           )}

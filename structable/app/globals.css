@@ -966,7 +966,16 @@
 
   /* One action per line: as inline blocks they would line up when the menu sizes itself (full-width menu). */
   .context-menu > button {
-    @apply block;
+    @apply flex items-center;
+  }
+
+  /* The icon in front of a menu item's label (MenuIcon). */
+  .menu-icon {
+    @apply mr-2 shrink-0 text-app-muted;
+  }
+
+  button:hover > .menu-icon {
+    color: var(--app-fg);
   }
 
   .menu-divider {

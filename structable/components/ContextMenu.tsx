@@ -1,5 +1,8 @@
 'use client';
 
+import MenuIcon from './MenuIcon';
+import { ArrowDownWideNarrow, ArrowLeftToLine, ArrowRight, ArrowUpNarrowWide, Columns3, EyeOff, FilterX, Flag, Info, MessageSquare, Plus, ShieldCheck, Snowflake, StickyNote, Table2, Ungroup, X, Zap } from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
 import { useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { useClampedMenuPosition } from '../hooks/useClampedMenuPosition';
@@ -70,7 +73,7 @@ export type CellMenuProps = BaseProps & {
   /** Open the target row as its own table (e.g. a class → table of its instances). */
   onOpenRowAsTable?: () => void;
   /** Object actions the row's class enables (e.g. "Render audiobook (Voicebox)"). */
-  rowActions?: { id: string; label: string; run: () => void }[];
+  rowActions?: { id: string; label: string; icon?: LucideIcon; run: () => void }[];
   onHideCols:   (colIds: string[]) => void;
   onHideRows:   (rowIds: string[]) => void;
   /** Show the target node's properties (last item, as in Windows). */
@@ -192,14 +195,14 @@ export default function ContextMenu(props: ContextMenuProps) {
               className={sort.col === column.id && sort.dir === 'asc' ? 'menu-active' : ''}
               onClick={(e) => { e.stopPropagation(); onSort(column.id, 'asc'); }}
             >
-              ↑ Ascending
+              <MenuIcon icon={ArrowUpNarrowWide} />Ascending
             </button>
             <button
               type="button"
               className={sort.col === column.id && sort.dir === 'desc' ? 'menu-active' : ''}
               onClick={(e) => { e.stopPropagation(); onSort(column.id, 'desc'); }}
             >
-              ↓ Descending
+              <MenuIcon icon={ArrowDownWideNarrow} />Descending
             </button>
             {isLeaf && colFilterParam(column) && (
               <>
@@ -229,7 +232,7 @@ export default function ContextMenu(props: ContextMenuProps) {
                     className="menu-clear-filter"
                     onClick={(e) => { e.stopPropagation(); onClearFilter(column.id); }}
                   >
-                    ✕ Clear filter
+                    <MenuIcon icon={FilterX} />Clear filter
                   </button>
                 )}
               </>
@@ -243,7 +246,7 @@ export default function ContextMenu(props: ContextMenuProps) {
               type="button"
               onClick={(e) => { e.stopPropagation(); onDeleteCol(column.id); }}
             >
-              Delete column
+              <MenuIcon icon={X} />Delete column
             </button>
           )}
           {!isLeaf && onUngroup && (
@@ -251,7 +254,7 @@ export default function ContextMenu(props: ContextMenuProps) {
               type="button"
               onClick={(e) => { e.stopPropagation(); onUngroup(column.id); }}
             >
-              Ungroup
+              <MenuIcon icon={Ungroup} />Ungroup
             </button>
           )}
           {onProperties && (
@@ -260,7 +263,7 @@ export default function ContextMenu(props: ContextMenuProps) {
               data-rare="true"
               onClick={(e) => { e.stopPropagation(); onProperties(column.id); onClose(); }}
             >
-              Column properties…
+              <MenuIcon icon={Info} />Column properties…
             </button>
           )}
           {onValidationRule && (
@@ -269,14 +272,14 @@ export default function ContextMenu(props: ContextMenuProps) {
               data-rare="true"
               onClick={(e) => { e.stopPropagation(); onValidationRule(column.id); onClose(); }}
             >
-              Validation rule…
+              <MenuIcon icon={ShieldCheck} />Validation rule…
             </button>
           )}
           <button
             type="button"
             onClick={(e) => { e.stopPropagation(); onAddColClick(column.id); }}
           >
-            + New column
+            <MenuIcon icon={Plus} />New column
           </button>
           {isLeaf && onToggleFrozen && (
             <button
@@ -284,7 +287,7 @@ export default function ContextMenu(props: ContextMenuProps) {
               data-rare={column.isFrozen ? undefined : 'true'}
               onClick={(e) => { e.stopPropagation(); onToggleFrozen(column.id, !column.isFrozen); onClose(); }}
             >
-              {column.isFrozen ? 'Unfreeze column' : 'Freeze column'}
+              <MenuIcon icon={Snowflake} />{column.isFrozen ? 'Unfreeze column' : 'Freeze column'}
             </button>
           )}
           {allColsToHide.length > 0 && (
@@ -294,7 +297,7 @@ export default function ContextMenu(props: ContextMenuProps) {
                 type="button"
                 onClick={(e) => { e.stopPropagation(); onHide(allColsToHide); }}
               >
-                {allColsToHide.length > 1
+                <MenuIcon icon={EyeOff} />{allColsToHide.length > 1
                   ? `Hide ${allColsToHide.length} columns`
                   : isLeaf ? 'Hide column' : 'Hide group'}
               </button>
@@ -304,7 +307,7 @@ export default function ContextMenu(props: ContextMenuProps) {
                   data-rare="true"
                   onClick={(e) => { e.stopPropagation(); onMoveToLeftEdge(allColsToHide); onClose(); }}
                 >
-                  {allColsToHide.length > 1
+                  <MenuIcon icon={ArrowLeftToLine} />{allColsToHide.length > 1
                     ? `Move ${allColsToHide.length} columns to left edge`
                     : 'Move column to left edge'}
                 </button>
@@ -317,7 +320,7 @@ export default function ContextMenu(props: ContextMenuProps) {
               data-keywords="columns setup visibility hide show"
               onClick={(e) => { e.stopPropagation(); onOpenColumnsSetup(); onClose(); }}
             >
-              Columns setup…
+              <MenuIcon icon={Columns3} />Columns setup…
             </button>
           )}
         </>
@@ -330,7 +333,7 @@ export default function ContextMenu(props: ContextMenuProps) {
             setDraftText(existingNote?.body ?? '');
           }}
         >
-          {existingNote ? 'Edit note' : 'Add note'}
+          <MenuIcon icon={StickyNote} />{existingNote ? 'Edit note' : 'Add note'}
         </button>
         <button
           type="button"
@@ -340,7 +343,7 @@ export default function ContextMenu(props: ContextMenuProps) {
             setDraftText(existingComment?.body ?? '');
           }}
         >
-          {existingComment ? 'Edit comment' : 'Add comment'}
+          <MenuIcon icon={MessageSquare} />{existingComment ? 'Edit comment' : 'Add comment'}
         </button>
         <div className="menu-divider" />
         <button
@@ -348,7 +351,7 @@ export default function ContextMenu(props: ContextMenuProps) {
           data-rare={cellFlags[flagKey] ? undefined : 'true'}
           onClick={(e) => { e.stopPropagation(); onSetMode('flag'); }}
         >
-          {cellFlags[flagKey] ? `Flag: ${cellFlags[flagKey]} →` : 'Flag →'}
+          <MenuIcon icon={Flag} />{cellFlags[flagKey] ? `Flag: ${cellFlags[flagKey]} →` : 'Flag →'}
         </button>
       </>
     );
@@ -389,7 +392,7 @@ export default function ContextMenu(props: ContextMenuProps) {
                   onClose();
                 }}
               >
-                Open
+                <MenuIcon icon={ArrowRight} />Open
               </button>
             )}
             {isSingle && onOpenRowAsTable && (
@@ -401,7 +404,7 @@ export default function ContextMenu(props: ContextMenuProps) {
                   onClose();
                 }}
               >
-                Open as table
+                <MenuIcon icon={Table2} />Open as table
               </button>
             )}
             {isSingle && rowActions?.map((action) => (
@@ -414,7 +417,7 @@ export default function ContextMenu(props: ContextMenuProps) {
                   onClose();
                 }}
               >
-                {action.label}
+                <MenuIcon icon={action.icon ?? Zap} />{action.label}
               </button>
             ))}
             <button
@@ -425,7 +428,7 @@ export default function ContextMenu(props: ContextMenuProps) {
                 setDraftText(existingNote?.body ?? '');
               }}
             >
-              {isSingle
+              <MenuIcon icon={StickyNote} />{isSingle
                 ? (existingNote ? 'Edit note' : 'Add note')
                 : `Add note to ${n} cells`}
             </button>
@@ -437,7 +440,7 @@ export default function ContextMenu(props: ContextMenuProps) {
                 setDraftText(existingComment?.body ?? '');
               }}
             >
-              {isSingle
+              <MenuIcon icon={MessageSquare} />{isSingle
                 ? (existingComment ? 'Edit comment' : 'Add comment')
                 : `Comment ${n} cells`}
             </button>
@@ -445,7 +448,7 @@ export default function ContextMenu(props: ContextMenuProps) {
               type="button"
               onClick={(e) => { e.stopPropagation(); onSetMode('flag'); }}
             >
-              {isSingle
+              <MenuIcon icon={Flag} />{isSingle
                 ? (cellFlags[firstKey] ? `Flag: ${cellFlags[firstKey]}` : 'Flag cell')
                 : `Flag ${n} cells`}
             </button>
@@ -457,7 +460,7 @@ export default function ContextMenu(props: ContextMenuProps) {
                   data-rare="true"
                   onClick={(e) => { e.stopPropagation(); onHideCols(colsToHide); onClose(); }}
                 >
-                  {colsToHide.length === 1 ? 'Hide column' : `Hide ${colsToHide.length} columns`}
+                  <MenuIcon icon={EyeOff} />{colsToHide.length === 1 ? 'Hide column' : `Hide ${colsToHide.length} columns`}
                 </button>
               </>
             )}
@@ -467,7 +470,7 @@ export default function ContextMenu(props: ContextMenuProps) {
                 data-rare="true"
                 onClick={(e) => { e.stopPropagation(); onHideRows(rowsToHide); onClose(); }}
               >
-                {rowsToHide.length === 1 ? 'Hide row' : `Hide ${rowsToHide.length} rows`}
+                <MenuIcon icon={EyeOff} />{rowsToHide.length === 1 ? 'Hide row' : `Hide ${rowsToHide.length} rows`}
               </button>
             )}
             {isSingle && onShowProperties && (
@@ -477,7 +480,7 @@ export default function ContextMenu(props: ContextMenuProps) {
                   type="button"
                   onClick={(e) => { e.stopPropagation(); onShowProperties(); onClose(); }}
                 >
-                  Properties
+                  <MenuIcon icon={Info} />Properties
                 </button>
               </>
             )}
