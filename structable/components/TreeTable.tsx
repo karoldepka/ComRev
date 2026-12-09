@@ -134,11 +134,11 @@ import { useCellRules } from './tree-table/useCellRules';
 import ValidationRuleDialog, { type RuleReach } from './ValidationRuleDialog';
 import ColumnRuleBadge from './tree-table/ColumnRuleBadge';
 import RuleOptions from './tree-table/RuleOptions';
-import { cellCopyText, parseCellText } from './tree-table/cellText';
+import { cellCopyText, imagePasteKind, parseCellText } from './tree-table/cellText';
 import { useBehaviorSubject } from '../hooks/useBehaviorSubject';
 import FileCell from './FileCell';
 import { actionsForClass, type ObjectAction } from '../services/objectActions';
-import { fileRefsOf, resumePendingUploads, subscribePendingFiles } from '../services/fileStore';
+import { addFileNow, clipboardImages, fileRefsOf, imagesMarkdown, resumePendingUploads, subscribePendingFiles } from '../services/fileStore';
 import { type GlobalSearchResult, type SearchScope, rowTitle, buildGlobalSearchResults, truncateText } from './tree-table/search';
 
 /** Store-error toasts stay short; the full message goes to the console. */
@@ -3041,6 +3041,26 @@ export default function TreeTable({
    * The paste is caught by a hidden editable element: browsers hand only plain text to a non-editable one.
    */
   const pasteCatcherRef = useRef<HTMLDivElement>(null);
+  /** Ctrl+V of an image on a cell: a file column gets it as a file, a text cell shows it after its text. */
+  const pasteImagesIntoCell = (images: File[]) => {
+    const rowIndex = cursorPos?.row ?? -1;
+    const treeRow = treeRows[rowIndex];
+    const columnId = cursorPos ? allColumnsForSelection[cursorPos.col]?.id : undefined;
+    const column = allLeafColumns.find((candidate) => candidate.id === columnId);
+    const kind = column ? imagePasteKind(column) : null;
+    if (!treeRow || !column || !kind || !isCellEditable(column.id, treeRow.rowId)) {
+      toast.info('To paste an image, select a text or file cell first.');
+      return;
+    }
+    const current = rowVal(treeRow.row, column.id, column.sourcePath);
+    if (kind === 'file') {
+      saveCellValue(rowIndex, treeRow.rowId, column.id, [...fileRefsOf(current), ...images.map(addFileNow)]);
+      return;
+    }
+    const text = current == null ? '' : String(current);
+    const embedded = imagesMarkdown(images);
+    saveCellValue(rowIndex, treeRow.rowId, column.id, text.trim() ? `${text}\n${embedded}` : embedded);
+  };
   const pasteFromClipboard = (event: React.ClipboardEvent) => {
     event.preventDefault();
     wrapperRef.current?.focus({ preventScroll: true });
@@ -3048,6 +3068,11 @@ export default function TreeTable({
     const cursorRowId = (cursorPos ? treeRows[cursorPos.row]?.rowId : undefined) ?? zoomRowId ?? undefined;
     if (!cursorRowId) return;
     const data = event.clipboardData;
+    const images = clipboardImages(data);
+    if (images.length > 0) {
+      pasteImagesIntoCell(images);
+      return;
+    }
     const fromSystem = clipboardFromHtml(data.getData('text/html'));
     const local = appClipboard$.value;
     const text = data.getData('text/plain');
@@ -4326,6 +4351,14 @@ export default function TreeTable({
                                 onClick={(e) => e.stopPropagation()}
                                 onDoubleClick={(e) => e.stopPropagation()}
                                 onInput={(e) => { editDraftRef.current = { edit: editingCell, text: editorValue(e.currentTarget) }; }}
+                                onPaste={(e) => {
+                                  // An image goes into the text where the caret is (kept on the device, then uploaded).
+                                  const images = clipboardImages(e.clipboardData);
+                                  if (images.length === 0) return;
+                                  e.preventDefault();
+                                  if (imagePasteKind(col) !== 'text') { toast.info(`${col.label} can't hold images.`); return; }
+                                  document.execCommand('insertText', false, imagesMarkdown(images));
+                                }}
                                 onBlur={commitEdit}
                                 onKeyDown={(e) => {
                                   if (outliner.handleEditorKey(e)) return;

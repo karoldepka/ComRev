@@ -1,5 +1,6 @@
 import DOMPurify from 'dompurify';
 import { Marked, type Tokens } from 'marked';
+import { FILE_LINK_PREFIX, fileUrl } from '../services/fileStore';
 
 /**
  * Markdown in cell text (names, values): shown formatted, kept and edited as typed (the cell holds the Markdown
@@ -13,6 +14,7 @@ const MARKDOWN_SIGNS = [
   /(^|[\s(])[*_]\S([^*_]*\S)?[*_](?=$|[\s).,;:!?])/, // *italic*, _italic_ (not snake_case)
   /`[^`\n]+`/, // `code`
   /\[[^\]\n]+\]\([^)\s]+\)/, // [text](url)
+  /!\[[^\]\n]*\]\([^)\s]+\)/, // ![image](url)
   /^ {0,3}(#{1,6} |[-*+] |\d+[.)] |> )/m, // # heading, - item, 1. item, > quote
 ];
 
@@ -22,19 +24,25 @@ export function looksLikeMarkdown(text: string): boolean {
 
 const MARKDOWN_TAGS = [
   'b', 'strong', 'i', 'em', 'u', 's', 'del', 'br', 'code', 'pre', 'a', 'p',
-  'ul', 'ol', 'li', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote', 'hr', 'input',
+  'ul', 'ol', 'li', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote', 'hr', 'input', 'img',
 ];
 
 /** Links open in a new tab, never `javascript:` (DOMPurify drops those); task-list boxes are read-only. */
 function sanitize(html: string): string {
   const clean = DOMPurify.sanitize(html, {
     ALLOWED_TAGS: MARKDOWN_TAGS,
-    ALLOWED_ATTR: ['href', 'title', 'type', 'checked', 'disabled'],
+    ALLOWED_ATTR: ['href', 'title', 'type', 'checked', 'disabled', 'src', 'alt'],
     RETURN_DOM_FRAGMENT: true,
   });
   clean.querySelectorAll('a').forEach((link) => {
     link.setAttribute('target', '_blank');
     link.setAttribute('rel', 'noopener noreferrer');
+  });
+  // An image pasted into a cell: its file (the copy on this device until uploaded, then the server's).
+  clean.querySelectorAll('img').forEach((image) => {
+    const source = image.getAttribute('src') ?? '';
+    if (source.startsWith(FILE_LINK_PREFIX)) image.setAttribute('src', fileUrl({ id: source.slice(FILE_LINK_PREFIX.length) }));
+    image.setAttribute('loading', 'lazy');
   });
   clean.querySelectorAll('input').forEach((box) => {
     if (box.getAttribute('type') === 'checkbox') box.setAttribute('disabled', '');

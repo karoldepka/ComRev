@@ -17,6 +17,14 @@ const NO = /^(false|no|n|0|)$/i;
 
 export type ParsedCell = { ok: true; value: unknown } | { ok: false; reason: string };
 
+/** How an image pasted into a cell of `column` is kept: as a file (file column), embedded in its text, or not at all. */
+export function imagePasteKind(column: Column): 'file' | 'text' | null {
+  if (isFileColumn(column)) return 'file';
+  const holdsOtherThings = column.id === PARENT_CHILD_FIELD_ID || column.id === CLASSES_COL_ID || isReferenceColumn(column)
+    || Boolean(column.matrix) || isNumberColumn(column) || isRatingColumn(column) || isTriangularTypes(column.types);
+  return holdsOtherThings ? null : 'text';
+}
+
 /** Text pasted into a cell of `column`, as the value to store (as if typed into its editor). */
 export function parseCellText(column: Column, text: string): ParsedCell {
   if (column.id === PARENT_CHILD_FIELD_ID || column.id === CLASSES_COL_ID || isReferenceColumn(column) || isFileColumn(column)) {

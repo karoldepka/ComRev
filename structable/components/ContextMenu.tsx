@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom';
 import { useClampedMenuPosition } from '../hooks/useClampedMenuPosition';
 import { useMenuKeyboard } from '../hooks/useMenuKeyboard';
 import FlagSubmenu from './FlagSubmenu';
+import { clipboardImages, imagesMarkdown } from '../services/fileStore';
 import { useMenuFilter } from './MenuFilter';
 import type { ApiRemark, CellTarget, RemarkTarget, RowClass } from '../types/table';
 import { colType, colFilterParam, colFilterPlaceholder, type ColType } from '../utils/columnFilters';
@@ -83,6 +84,15 @@ const focusWhenShown = (element: HTMLTextAreaElement | null) => {
   if (element) requestAnimationFrame(() => element.focus({ preventScroll: true }));
 };
 
+/** An image pasted into a note or comment goes in where the caret is, as in cells (kept, then uploaded). */
+function pasteImagesIntoDraft(event: React.ClipboardEvent<HTMLTextAreaElement>, setDraftText: (text: string) => void) {
+  const images = clipboardImages(event.clipboardData);
+  if (images.length === 0) return;
+  event.preventDefault();
+  const field = event.currentTarget;
+  setDraftText(`${field.value.slice(0, field.selectionStart)}${imagesMarkdown(images)}${field.value.slice(field.selectionEnd)}`);
+}
+
 export default function ContextMenu(props: ContextMenuProps) {
   const { anchor, cellFlags, cellRemarks, onFlagsChange, onSaveRemark, onClose, availableClasses } = props;
   const { ref: menuRef, style: menuStyle } = useClampedMenuPosition(anchor, props.kind === 'header' ? 'end' : 'start');
@@ -142,6 +152,7 @@ export default function ContextMenu(props: ContextMenuProps) {
       <div className="menu-add-col" onClick={(e) => e.stopPropagation()}>
         <textarea
           ref={focusWhenShown}
+              onPaste={(e) => pasteImagesIntoDraft(e, setDraftText)}
           rows={3}
           placeholder={mode === 'note' ? 'Note…' : 'Comment…'}
           value={draftText}
@@ -470,6 +481,7 @@ export default function ContextMenu(props: ContextMenuProps) {
           <div className="menu-add-col" onClick={(e) => e.stopPropagation()}>
             <textarea
               ref={focusWhenShown}
+              onPaste={(e) => pasteImagesIntoDraft(e, setDraftText)}
               rows={3}
               placeholder={mode === 'note' ? 'Note…' : 'Comment…'}
               value={draftText}

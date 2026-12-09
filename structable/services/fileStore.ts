@@ -31,7 +31,7 @@ export function fileRefsOf(value: unknown): FileRef[] {
 }
 
 /** URL to play/download a file: the local copy while its upload is pending, the server afterwards. */
-export function fileUrl(ref: FileRef): string {
+export function fileUrl(ref: Pick<FileRef, 'id'>): string {
   return objectUrls.get(ref.id) ?? `${REST_BASE}/files/${encodeURIComponent(ref.id)}`;
 }
 
@@ -79,6 +79,36 @@ export async function addFile(file: File): Promise<FileRef> {
   objectUrls.set(ref.id, URL.createObjectURL(file));
   void upload(ref.id);
   return ref;
+}
+
+/**
+ * `addFile` with the ref at once (a paste must put the image where the caret is, before anything else happens):
+ * the file shows from memory right away, and is kept on the device, then uploaded, as with addFile.
+ */
+export function addFileNow(file: File): FileRef {
+  const ref: FileRef = { id: nanoid(), name: file.name || 'image', mime_type: file.type || 'application/octet-stream', size_bytes: file.size };
+  objectUrls.set(ref.id, URL.createObjectURL(file));
+  void db()
+    .then((database) => database.put(STORE, { ref, blob: file } satisfies PendingFile, ref.id))
+    .then(() => upload(ref.id))
+    .catch((err: unknown) => logger.error({ err, fileId: ref.id }, 'could not keep a pasted file on this device'));
+  return ref;
+}
+
+/** Image files on a clipboard (a screenshot, an image copied in a browser or an image editor). */
+export function clipboardImages(data: DataTransfer | null): File[] {
+  return data ? [...data.files].filter((file) => file.type.startsWith('image/')) : [];
+}
+
+/** Where cell text points at an uploaded file: `![name](files/<id>)` (portable: no host in the text). */
+export const FILE_LINK_PREFIX = 'files/';
+
+/** Markdown that shows the images inline in cell text (they are kept, then uploaded, as any file). */
+export function imagesMarkdown(files: File[]): string {
+  return files
+    .map((file) => addFileNow(file))
+    .map((ref) => `![${ref.name.replace(/[[\]\n]/g, ' ')}](${FILE_LINK_PREFIX}${ref.id})`)
+    .join('\n');
 }
 
 /** Resume uploads left over from a previous session (crash, closed tab, offline). */
