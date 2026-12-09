@@ -49,14 +49,21 @@ function dropTarget(others: TreeRow[], y: number): DropIndicator | null {
  * inside (as its last child). Mouse: drag after 5px (a click still opens the row menu). Touch: press and hold,
  * then drag (a tap still opens the menu).
  */
+/**
+ * Sensor options, made once: useSensor memoizes on the options object, and new sensors on each render would
+ * change dnd-kit's context, which makes React walk the whole table (every row consumes it) on every cursor move.
+ */
+const MOUSE_SENSOR_OPTIONS = { activationConstraint: { distance: 5 } };
+const TOUCH_SENSOR_OPTIONS = { activationConstraint: { delay: 250, tolerance: 8 } };
+
 export function useRowReorderDrag(
   treeRows: TreeRow[],
   moveRowTo: (pathKey: string, to: number) => void,
   moveRowInto: (rowId: string, parentId: string) => void,
 ) {
   const sensors = useSensors(
-    useSensor(MouseSensor, { activationConstraint: { distance: 5 } }),
-    useSensor(TouchSensor, { activationConstraint: { delay: 250, tolerance: 8 } }),
+    useSensor(MouseSensor, MOUSE_SENSOR_OPTIONS),
+    useSensor(TouchSensor, TOUCH_SENSOR_OPTIONS),
   );
   const [activeRow, setActiveRow] = useState<TreeRow | null>(null);
   const [dropIndicator, setDropIndicator] = useState<DropIndicator | null>(null);

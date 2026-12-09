@@ -140,6 +140,7 @@ import FileCell from './FileCell';
 import { actionsForClass, type ObjectAction } from '../services/objectActions';
 import { compileFormula } from '../services/formula';
 import type { FormulaFieldChoice } from './FormulaField';
+import MemoRow from './tree-table/MemoRow';
 import { addFileNow, clipboardImages, fileRefsOf, imagesMarkdown, resumePendingUploads, subscribePendingFiles } from '../services/fileStore';
 import { type GlobalSearchResult, type SearchScope, rowTitle, buildGlobalSearchResults, truncateText } from './tree-table/search';
 
@@ -153,6 +154,24 @@ import {
 // ── Component ──────────────────────────────────────────────────────────────────
 
 const GLOBAL_SEARCH_DEBOUNCE_MS = 250;
+/**
+ * Tint of the selected columns' body cells, as a style rule on their data-col: a horizontal cursor move changes
+ * only this rule, not every row (which would re-render the whole table). Same looks as .row-highlight/.col-highlight.
+ */
+function bodyColumnHighlightCss(columnIds: Iterable<string>): string {
+  const ids = [...columnIds];
+  if (ids.length === 0) return '';
+  const cells = `:is(${ids.map((id) => `[data-col=${JSON.stringify(id)}]`).join(',')}):not(.cell-selected)`;
+  return [
+    `.tree-table tbody td${cells}{background:var(--highlight)!important}`,
+    `.tree-table tbody td.row-highlight${cells}{background:var(--highlight-strong)!important}`,
+    `.tree-table tbody td.sticky-col${cells}{background:linear-gradient(var(--highlight),var(--highlight)),var(--surface)!important}`,
+    `.tree-table tbody td.sticky-col.row-highlight${cells}{background:linear-gradient(var(--highlight-strong),var(--highlight-strong)),var(--surface-sticky)!important}`,
+  ].join('\n');
+}
+
+/** Row drags scroll the table near its top and bottom edges. Made once: a new object each render would change dnd-kit's context. */
+const ROW_DRAG_AUTO_SCROLL = { threshold: { x: 0, y: 0.15 } };
 /** Picker choice for "Move under…" meaning no parent. */
 const MOVE_TO_TOP_LEVEL = '__top_level__';
 /** The "Move into" picker names this many of the nodes being moved, then "and N more". */
@@ -3810,6 +3829,366 @@ export default function TreeTable({
     };
   })();
 
+  // ── Body rows: each renders again only when something it shows changed ─────
+  // (MemoRow). A cursor move then re-renders two rows, not the whole table.
+
+  /** Selected cell keys of each row (by path key), joined: what a row's selection look depends on. */
+  const selectedKeysByRow = useMemo(() => {
+    const byRow = new Map<string, string>();
+    for (const key of selectedSet) {
+      const pathKey = cellKeyRowId(key);
+      if (pathKey !== null) byRow.set(pathKey, `${byRow.get(pathKey) ?? ''}|${key}`);
+    }
+    return byRow;
+  }, [selectedSet]);
+  const columnHighlightCss = useMemo(() => bodyColumnHighlightCss(selectedCols), [selectedCols]);
+  /** New on every render: the row with the open editor renders every time (its handlers must be current). */
+  const everyRender = {};
+  const sharedRowDeps = [
+    visibleLeafColumns, treeColumnId, cellKey, cellFlags, cellRemarks, rowClasses, classBadgeById, cellRules.failureTitle,
+    frozenLeftByColumn, flashedCells, deletingCols, anyRowHasChildren, showRowNumbers, showAddColumn,
+    isCellEditable, compiledExprs, referenceLabel, Boolean(onOpenClass), Boolean(onRowClick),
+  ];
+  const bodyRowDeps = (treeRow: TreeRow, rowIndex: number): unknown[] => [
+    ...sharedRowDeps,
+    treeRow,
+    rowIndex,
+    selectedKeysByRow.get(treeRow.pathKey) ?? '',
+    selectedRows.has(treeRow.pathKey),
+    cursorPos?.row === rowIndex,
+    deletingRows.has(treeRow.rowId),
+    cutRowIds.has(treeRow.rowId),
+    rowDrag.activeRow?.pathKey === treeRow.pathKey,
+    rowDrag.dropIndicator?.pathKey === treeRow.pathKey ? rowDrag.dropIndicator.edge : null,
+    timeTracking.isRunning(treeRow.rowId),
+    trackedLabel(treeRow.rowId),
+    rowIndex === editingRowIndex ? everyRender : null,
+  ];
+
+  /** Event handlers of body rows, as of this render: a row that skipped renders still acts on the current state. */
+  const rowEventsNow = {
+    selectKey,
+    rowNumberMenu: (e: React.MouseEvent, treeRow: TreeRow, rowIndex: number) => {
+      e.preventDefault();
+      const { rowId } = treeRow;
+      // Right-click inside the selection keeps it (the menu acts on all selected rows).
+      if (!selectedRows.has(treeRow.pathKey)) selectKey(cellKey(rowIndex, ROW_NUM_COL_ID), false);
+      const rowIds = selectedRows.has(treeRow.pathKey) ? rowWithSelection(rowId) : [rowId];
+      openRowMenuAt(rowId, { bottom: e.clientY, left: e.clientX, top: e.clientY }, rowIds);
+    },
+    cellClick: (e: React.MouseEvent, bodyKey: string, rowId: string) => {
+      selectKey(bodyKey, e.metaKey || e.ctrlKey, e.shiftKey);
+      onRowClick?.(rowId);
+    },
+    cellDoubleClick: (e: React.MouseEvent, rowIndex: number, rowId: string, row: DataRow, col: Column) => {
+      if (col.id === CLASSES_COL_ID) {
+        e.stopPropagation();
+        setClassEditorState({ rowId, anchor: { top: e.clientY, left: e.clientX } });
+        return;
+      }
+      if (isRatingColumn(col) || isFileColumn(col) || col.matrix?.valueType === 'boolean') return;
+      if (!isCellEditable(col.id, rowId)) return;
+      e.stopPropagation();
+      if (isReferenceColumn(col)) {
+        openReferenceEditor(rowIndex, rowId, col.id, { top: e.clientY, left: e.clientX });
+        return;
+      }
+      const rawVal = rowVal(row, col.id, col.sourcePath);
+      const strVal = isTriangularTypes(col.types) ? triangularEditText(rawVal) : rawVal == null ? '' : String(rawVal);
+      setEditingCell({ rowIndex, rowId, colId: col.id, value: strVal });
+    },
+    cellMenu: (e: React.MouseEvent, rowIndex: number, rowId: string, col: Column, bodyKey: string) => {
+      if (rowIndex === editingRowIndex && editingCell?.colId === col.id) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const isSelected = selectedSet.has(bodyKey);
+      const selBodyKeys = selectedKeys.filter((k) => k.startsWith('cell:'));
+      const targets: CellTarget[] = (isSelected && selBodyKeys.length > 1)
+        ? selBodyKeys.map((k) => ({ rowId: treeRows[rowIndexOfKey(k)]?.rowId ?? '', colId: k.split(':')[2] }))
+        : [{ rowId, colId: col.id }];
+      setCellMenu({ anchor: { top: e.clientY + window.scrollY, left: e.clientX + window.scrollX }, targets, returnFocusKey: bodyKey });
+      setCellMenuMode('menu');
+      setDraftText('');
+    },
+    saveCellValue,
+    resizerDown: handleResizerPointerDown,
+    addColumnMenu: openAddColumnMenuAt,
+    openClass: (classId: string, name: string) => onOpenClass?.(classId, name),
+  };
+  const rowEvents = useRef(rowEventsNow);
+  rowEvents.current = rowEventsNow;
+
+  /** One row of the table body (rendered through MemoRow: only when its bodyRowDeps changed). */
+  const renderBodyRow = (treeRow: TreeRow, rowIndex: number) => {
+    const { row, rowId } = treeRow;
+    return (
+      <tr
+        className={[
+          treeRow.depth > 0 ? 'tree-child-row' : '',
+          deletingRows.has(rowId) ? 'row-deleting' : '',
+          rowDrag.activeRow?.pathKey === treeRow.pathKey ? 'row-dragging' : '',
+          isDone(row) ? 'row-done' : '',
+          rowDrag.dropIndicator?.pathKey === treeRow.pathKey ? `row-drop-${rowDrag.dropIndicator.edge}` : '',
+          cutRowIds.has(rowId) ? 'row-cut' : '',
+        ].filter(Boolean).join(' ') || undefined}
+        data-tree-depth={treeRow.depth}
+        data-path-key={treeRow.pathKey}
+        style={{
+          ...(onRowClick ? { cursor: 'pointer' } : {}),
+          // Drop marker in the tree column starts at the depth the dragged node lands at (a sibling's).
+          ...(rowDrag.dropIndicator?.pathKey === treeRow.pathKey ? { '--drop-depth': treeRow.depth } as React.CSSProperties : {}),
+        }}
+      >
+        {showRowNumbers && (
+          <td
+            key={ROW_NUM_COL_ID}
+            data-key={cellKey(rowIndex, ROW_NUM_COL_ID)}
+            className={[
+              'sticky-col row-num-td',
+              selectedRows.has(treeRow.pathKey) || cursorPos?.row === rowIndex ? 'row-highlight' : '',
+              selectedSet.has(cellKey(rowIndex, ROW_NUM_COL_ID)) ? 'cell-selected' : '',
+            ].filter(Boolean).join(' ')}
+            style={{ left: 0 }}
+            title="Select the whole row (right-click: node menu)"
+            onClick={(e) => rowEvents.current.selectKey(cellKey(rowIndex, ROW_NUM_COL_ID), e.metaKey || e.ctrlKey, e.shiftKey)}
+            onContextMenu={(e) => rowEvents.current.rowNumberMenu(e, treeRow, rowIndex)}
+          >
+            {rowIndex + 1}
+            <NodeRemarkDot remarks={cellRemarks[`${rowId}:${NODE_REMARK_COLUMN_ID}`]} />
+          </td>
+        )}
+        {visibleLeafColumns.map((col: Column, colIdx: number) => {
+          const bodyKey = cellKey(rowIndex, col.id);
+          const noteKey = `${rowId}:${col.id}`;
+          const isClassesColumn = col.id === CLASSES_COL_ID;
+          const isTreeControlCell = col.id === treeColumnId;
+          const flagClassId = cellFlags[noteKey];
+          const flagClass = flagClassId ? rowClasses.find((c) => c.id === flagClassId) : undefined;
+          const flagStyle: React.CSSProperties | undefined = flagClass?.color
+            ? { background: `${flagClass.color}1a`, boxShadow: `inset 3px 0 0 ${flagClass.color}` }
+            : undefined;
+          const ruleTitle = cellRules.failureTitle(treeRow, col);
+          return (
+            <td
+              key={bodyKey}
+              data-key={bodyKey}
+              data-col={col.id}
+              tabIndex={-1}
+              title={ruleTitle}
+              aria-invalid={ruleTitle ? true : undefined}
+              className={[
+                ruleTitle ? 'cell-invalid' : '',
+                selectedSet.has(bodyKey)
+                  ? 'cell-selected'
+                  // The selected columns' tint comes from bodyColumnHighlightCss (rows need not re-render for it).
+                  : selectedRows.has(treeRow.pathKey) ? 'row-highlight' : '',
+                col.isFrozen ? 'sticky-col' : '',
+                isTreeControlCell ? 'tree-control-td' : '',
+                isClassesColumn ? 'classes-col-td' : '',
+                deletingCols.has(col.id) ? 'col-deleting-cell' : '',
+                flashedCells.has(`${rowId}:${col.id}`) ? 'cell-flash' : '',
+                isNumericCell(col, rowVal(row, col.id, col.sourcePath)) ? 'cell-numeric' : '',
+              ].filter(Boolean).join(' ') || undefined}
+              style={{ ...(col.isFrozen ? { left: frozenLeftByColumn.get(col.id) ?? 0 } : undefined), ...flagStyle }}
+              onClick={(e) => rowEvents.current.cellClick(e, bodyKey, rowId)}
+              onDoubleClick={(e) => rowEvents.current.cellDoubleClick(e, rowIndex, rowId, row, col)}
+              onContextMenu={(e) => rowEvents.current.cellMenu(e, rowIndex, rowId, col, bodyKey)}
+            >
+              {/* Row controls and text share one vertical center; other cells ignore the wrapper. */}
+              <div className={isTreeControlCell ? 'tree-cell-layout' : 'contents'}>
+              {isTreeControlCell && (
+                <span className="tree-row-controls" style={{ paddingLeft: `calc(${treeRow.depth} * var(--tree-indent))` }}>
+                  {treeRow.depth > 0 && (
+                    <span className="tree-indent-guides" style={{ '--tree-depth': treeRow.depth } as React.CSSProperties} aria-hidden />
+                  )}
+                  {treeRow.hasChildren ? (
+                    <button
+                      type="button"
+                      className="tree-expand-button"
+                      aria-label={treeRow.isExpanded ? 'Collapse row' : 'Expand row'}
+                      title={treeRow.isExpanded ? 'Collapse row' : 'Expand row'}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setCollapsedRowIds((prev) => {
+                          const next = new Set(prev);
+                          if (next.has(rowId)) next.delete(rowId);
+                          else next.add(rowId);
+                          return next;
+                        });
+                      }}
+                    >
+                      {treeRow.isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                    </button>
+                  ) : anyRowHasChildren && (
+                    <span className="tree-expand-spacer" />
+                  )}
+                  <RowBulletButton
+                    pathKey={treeRow.pathKey}
+                    label={`Row actions for ${rowTitle(row)}`}
+                    badges={rowClassBadges(row)}
+                    timing={timeTracking.isRunning(rowId)}
+                    trackedLabel={trackedLabel(rowId)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      setRowMenu({
+                        rowId,
+                        anchor: {
+                          top: rect.bottom + window.scrollY + 6,
+                          left: rect.left + window.scrollX,
+                          flipBottom: rect.top + window.scrollY - 6,
+                        },
+                      });
+                    }}
+                  />
+                </span>
+              )}
+              <span className={isTreeControlCell ? 'tree-cell-content' : undefined}>
+                {isClassesColumn ? (
+                  <div className="classes-cell-chips">
+                    {rowClassIds(row).map((classId) => {
+                      const cls = rowClasses.find((candidate) => candidate.id === classId);
+                      if (!cls) return null;
+                      const chipStyle = { background: cls.color ?? DEFAULT_CLASS_COLOR };
+                      return onOpenClass ? (
+                        <button
+                          key={classId}
+                          type="button"
+                          className="row-class-chip row-class-chip-link"
+                          style={chipStyle}
+                          title={`Open the table of ${cls.name} nodes`}
+                          onMouseDown={(e) => e.stopPropagation()}
+                          onDoubleClick={(e) => e.stopPropagation()}
+                          onClick={(e) => { e.stopPropagation(); rowEvents.current.openClass(cls.id, cls.name); }}
+                        >
+                          {cls.name}
+                        </button>
+                      ) : (
+                        <span key={classId} className="row-class-chip" style={chipStyle}>
+                          {cls.name}
+                        </span>
+                      );
+                    })}
+                  </div>
+                ) : editingCell && rowIndex === editingRowIndex && editingCell.colId === col.id ? (
+                  <>
+                  <div
+                    key={`editor:${editingCell.rowId}:${editingCell.colId}`}
+                    ref={(el) => {
+                      cellEditorRef.current = el;
+                      // Set up once per editor element: this callback runs again on every re-render
+                      // (sync events, queue count…), and refilling then would throw away the typing.
+                      // An editor re-created mid-edit gets back what was typed, not the original.
+                      if (!el || preparedEditorRef.current === el) return;
+                      preparedEditorRef.current = el;
+                      const draft = editDraftRef.current?.edit === editingCell ? editDraftRef.current.text : null;
+                      fillEditor(el, draft ?? editingCell.value);
+                      // Over the cell, its text exactly where the cell's was (tree column: after the indent).
+                      const td = el.closest('td') as HTMLTableCellElement | null;
+                      if (td) placeCellEditor(el, td);
+                      el.focus();
+                      // Move cursor to end.
+                      const range = document.createRange();
+                      const sel = window.getSelection();
+                      if (sel) {
+                        range.selectNodeContents(el);
+                        range.collapse(false);
+                        sel.removeAllRanges();
+                        sel.addRange(range);
+                      }
+                    }}
+                    contentEditable
+                    suppressContentEditableWarning
+                    className="cell-editor"
+                    // A click in the editor places the caret; it is not a click on the cell (which
+                    // would select the cell and end the edit).
+                    onClick={(e) => e.stopPropagation()}
+                    onDoubleClick={(e) => e.stopPropagation()}
+                    onInput={(e) => { editDraftRef.current = { edit: editingCell, text: editorValue(e.currentTarget) }; }}
+                    onPaste={(e) => {
+                      // An image goes into the text where the caret is (kept on the device, then uploaded).
+                      const images = clipboardImages(e.clipboardData);
+                      if (images.length === 0) return;
+                      e.preventDefault();
+                      if (imagePasteKind(col) !== 'text') { toast.info(`${col.label} can't hold images.`); return; }
+                      document.execCommand('insertText', false, imagesMarkdown(images));
+                    }}
+                    onBlur={commitEdit}
+                    onKeyDown={(e) => {
+                      if (outliner.handleEditorKey(e)) return;
+                      if (outlinerNameKey(e)) return;
+                      if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey
+                        && editingCell.colId === FULL_NAME_COL_ID && settings$.value.nameEditing === 'outliner') {
+                        e.preventDefault();
+                        outliner.addBelowFromEditor();
+                        return;
+                      }
+                      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (commitEdit()) wrapperRef.current?.focus({ preventScroll: true }); }
+                      if (e.key === 'Escape') { e.preventDefault(); cancelEdit(); wrapperRef.current?.focus({ preventScroll: true }); }
+                    }}
+                  />
+                  {editingRuleOptions && <RuleOptions options={editingRuleOptions} onPick={pickRuleOption} />}
+                  </>
+                ) : isFileColumn(col) ? (
+                  <FileCell
+                    files={fileRefsOf(rowVal(row, col.id, col.sourcePath))}
+                    editable={isCellEditable(col.id, rowId)}
+                    onChange={(files) => rowEvents.current.saveCellValue(rowIndex, rowId, col.id, files)}
+                  />
+                ) : col.matrix?.valueType === 'boolean' ? (
+                  <span className="table-checkbox-cell table-checkbox-editable">
+                    <input
+                      type="checkbox"
+                      checked={rowVal(row, col.id, col.sourcePath) === true}
+                      disabled={!isCellEditable(col.id, rowId)}
+                      aria-label={`${col.label}: ${rowVal(row, col.id, col.sourcePath) === true ? 'yes' : 'no'}`}
+                      onClick={(e) => e.stopPropagation()}
+                      onChange={(e) => rowEvents.current.saveCellValue(rowIndex, rowId, col.id, e.target.checked ? true : null)}
+                    />
+                  </span>
+                ) : isTriangularTypes(col.types) ? (
+                  <TriangularCell value={rowVal(row, col.id, col.sourcePath)} />
+                ) : isRatingColumn(col) && isCellEditable(col.id, rowId) ? (
+                  <RatingStars
+                    value={rowVal(row, col.id, col.sourcePath)}
+                    onChange={(value) => rowEvents.current.saveCellValue(rowIndex, rowId, col.id, value)}
+                  />
+                ) : (
+                  <span className="cell-clamp">
+                    <CellContent
+                      row={row}
+                      colId={col.id}
+                      sourcePath={col.sourcePath}
+                      types={col.types}
+                      formatNumericStrings={isNumericColumn(col)}
+                      compiledExpr={compiledExprs.get(col.id)}
+                      hasNote={cellRemarks[noteKey]?.some((r) => r.kind === 'note') ?? false}
+                      hasComment={cellRemarks[noteKey]?.some((r) => r.kind === 'comment') ?? false}
+                      referenceLabel={isReferenceColumn(col) ? referenceLabel(row, col) : undefined}
+                    />
+                  </span>
+                )}
+              </span>
+              </div>
+              <div
+                className="resizer"
+                onPointerDown={(e) => { e.stopPropagation(); rowEvents.current.resizerDown(e, col.id); }}
+              />
+            </td>
+          );
+        })}
+        {showAddColumn && <td
+          key="__add-col__"
+          data-key={cellKey(rowIndex, ADD_COL_VIRTUAL_ID)}
+          data-col={ADD_COL_VIRTUAL_ID}
+          className={['add-col-td', selectedSet.has(cellKey(rowIndex, ADD_COL_VIRTUAL_ID)) ? 'cell-selected' : ''].filter(Boolean).join(' ')}
+          onClick={(e) => rowEvents.current.selectKey(cellKey(rowIndex, ADD_COL_VIRTUAL_ID), e.metaKey || e.ctrlKey, e.shiftKey)}
+          onContextMenu={(e) => rowEvents.current.addColumnMenu(e)}
+        />}
+      </tr>
+    );
+  };
+
   return (
     <>
       <SyncIndicator
@@ -3852,7 +4231,7 @@ export default function TreeTable({
       <>
       <DndContext
         sensors={rowDrag.sensors}
-        autoScroll={{ threshold: { x: 0, y: 0.15 } }}
+        autoScroll={ROW_DRAG_AUTO_SCROLL}
         onDragStart={rowDrag.onDragStart}
         onDragEnd={rowDrag.onDragEnd}
         onDragCancel={rowDrag.onDragCancel}
@@ -3876,6 +4255,7 @@ export default function TreeTable({
         >
           {/* Receives Ctrl+V (see pasteFromClipboard): only an editable element gets the clipboard's HTML. */}
           <div ref={pasteCatcherRef} className="paste-catcher" contentEditable suppressContentEditableWarning tabIndex={-1} aria-hidden onPaste={pasteFromClipboard} />
+          {columnHighlightCss && <style>{columnHighlightCss}</style>}
           <table className="tree-table" style={{ width: tableWidth }}>
             <colgroup>
               {showRowNumbers && (
@@ -4166,322 +4546,9 @@ export default function TreeTable({
               ))}
             </thead>
             <tbody ref={tbodyRef}>
-              {treeRows.map((treeRow: TreeRow, rowIndex: number) => {
-                const { row, rowId } = treeRow;
-                return (
-                  <tr
-                    key={treeRow.pathKey}
-                    className={[
-                      treeRow.depth > 0 ? 'tree-child-row' : '',
-                      deletingRows.has(rowId) ? 'row-deleting' : '',
-                      rowDrag.activeRow?.pathKey === treeRow.pathKey ? 'row-dragging' : '',
-                      isDone(row) ? 'row-done' : '',
-                      rowDrag.dropIndicator?.pathKey === treeRow.pathKey ? `row-drop-${rowDrag.dropIndicator.edge}` : '',
-                      cutRowIds.has(rowId) ? 'row-cut' : '',
-                    ].filter(Boolean).join(' ') || undefined}
-                    data-tree-depth={treeRow.depth}
-                    data-path-key={treeRow.pathKey}
-                    style={{
-                      ...(onRowClick ? { cursor: 'pointer' } : {}),
-                      // Drop marker in the tree column starts at the depth the dragged node lands at (a sibling's).
-                      ...(rowDrag.dropIndicator?.pathKey === treeRow.pathKey ? { '--drop-depth': treeRow.depth } as React.CSSProperties : {}),
-                    }}
-                  >
-                    {showRowNumbers && (
-                      <td
-                        key={ROW_NUM_COL_ID}
-                        data-key={cellKey(rowIndex, ROW_NUM_COL_ID)}
-                        className={[
-                          'sticky-col row-num-td',
-                          selectedRows.has(treeRow.pathKey) || cursorPos?.row === rowIndex ? 'row-highlight' : '',
-                          selectedSet.has(cellKey(rowIndex, ROW_NUM_COL_ID)) ? 'cell-selected' : '',
-                        ].filter(Boolean).join(' ')}
-                        style={{ left: 0 }}
-                        title="Select the whole row (right-click: node menu)"
-                        onClick={(e) => selectKey(cellKey(rowIndex, ROW_NUM_COL_ID), e.metaKey || e.ctrlKey, e.shiftKey)}
-                        onContextMenu={(e) => {
-                          e.preventDefault();
-                          // Right-click inside the selection keeps it (the menu acts on all selected rows).
-                          if (!selectedRows.has(treeRow.pathKey)) selectKey(cellKey(rowIndex, ROW_NUM_COL_ID), false);
-                          const rowIds = selectedRows.has(treeRow.pathKey) ? rowWithSelection(rowId) : [rowId];
-                          openRowMenuAt(rowId, { bottom: e.clientY, left: e.clientX, top: e.clientY }, rowIds);
-                        }}
-                      >
-                        {rowIndex + 1}
-                        <NodeRemarkDot remarks={cellRemarks[`${rowId}:${NODE_REMARK_COLUMN_ID}`]} />
-                      </td>
-                    )}
-                    {visibleLeafColumns.map((col: Column, colIdx: number) => {
-                      const bodyKey = cellKey(rowIndex, col.id);
-                      const noteKey = `${rowId}:${col.id}`;
-                      const isClassesColumn = col.id === CLASSES_COL_ID;
-                      const isTreeControlCell = col.id === treeColumnId;
-                      const flagClassId = cellFlags[noteKey];
-                      const flagClass = flagClassId ? rowClasses.find((c) => c.id === flagClassId) : undefined;
-                      const flagStyle: React.CSSProperties | undefined = flagClass?.color
-                        ? { background: `${flagClass.color}1a`, boxShadow: `inset 3px 0 0 ${flagClass.color}` }
-                        : undefined;
-                      const ruleTitle = cellRules.failureTitle(treeRow, col);
-                      return (
-                        <td
-                          key={bodyKey}
-                          data-key={bodyKey}
-                          tabIndex={-1}
-                          title={ruleTitle}
-                          aria-invalid={ruleTitle ? true : undefined}
-                          className={[
-                            ruleTitle ? 'cell-invalid' : '',
-                            selectedSet.has(bodyKey)
-                              ? 'cell-selected'
-                              : [
-                                  selectedRows.has(treeRow.pathKey) ? 'row-highlight' : '',
-                                  selectedCols.has(col.id) ? 'col-highlight' : '',
-                                ].filter(Boolean).join(' '),
-                            col.isFrozen ? 'sticky-col' : '',
-                            isTreeControlCell ? 'tree-control-td' : '',
-                            isClassesColumn ? 'classes-col-td' : '',
-                            deletingCols.has(col.id) ? 'col-deleting-cell' : '',
-                            flashedCells.has(`${rowId}:${col.id}`) ? 'cell-flash' : '',
-                            isNumericCell(col, rowVal(row, col.id, col.sourcePath)) ? 'cell-numeric' : '',
-                          ].filter(Boolean).join(' ') || undefined}
-                          style={{ ...(col.isFrozen ? { left: frozenLeftByColumn.get(col.id) ?? 0 } : undefined), ...flagStyle }}
-                          onClick={(e) => { selectKey(bodyKey, e.metaKey || e.ctrlKey, e.shiftKey); onRowClick?.(rowId); }}
-                          onDoubleClick={(e) => {
-                            if (isClassesColumn) {
-                              e.stopPropagation();
-                              setClassEditorState({ rowId, anchor: { top: e.clientY, left: e.clientX } });
-                              return;
-                            }
-                            if (isRatingColumn(col) || isFileColumn(col) || col.matrix?.valueType === 'boolean') return;
-                            if (!isCellEditable(col.id, rowId)) return;
-                            e.stopPropagation();
-                            if (isReferenceColumn(col)) {
-                              openReferenceEditor(rowIndex, rowId, col.id, { top: e.clientY, left: e.clientX });
-                              return;
-                            }
-                            const rawVal = rowVal(row, col.id, col.sourcePath);
-                            const strVal = isTriangularTypes(col.types) ? triangularEditText(rawVal) : rawVal == null ? '' : String(rawVal);
-                            setEditingCell({ rowIndex, rowId, colId: col.id, value: strVal });
-                          }}
-                          onContextMenu={(e) => {
-                            if (rowIndex === editingRowIndex && editingCell?.colId === col.id) return;
-                            e.preventDefault();
-                            e.stopPropagation();
-                            const isSelected = selectedSet.has(bodyKey);
-                            const selBodyKeys = selectedKeys.filter((k) => k.startsWith('cell:'));
-                            const targets: CellTarget[] = (isSelected && selBodyKeys.length > 1)
-                              ? selBodyKeys.map((k) => {
-                                  const p = k.split(':');
-                                  const keyRowIndex = rowIndexOfKey(k);
-                                  return {
-                                    rowId: treeRows[keyRowIndex]?.rowId ?? '',
-                                    colId: p[2],
-                                  };
-                                })
-                              : [{ rowId, colId: col.id }];
-                            setCellMenu({ anchor: { top: e.clientY + window.scrollY, left: e.clientX + window.scrollX }, targets, returnFocusKey: bodyKey });
-                            setCellMenuMode('menu');
-                            setDraftText('');
-                          }}
-                        >
-                          {/* Row controls and text share one vertical center; other cells ignore the wrapper. */}
-                          <div className={isTreeControlCell ? 'tree-cell-layout' : 'contents'}>
-                          {isTreeControlCell && (
-                            <span className="tree-row-controls" style={{ paddingLeft: `calc(${treeRow.depth} * var(--tree-indent))` }}>
-                              {treeRow.depth > 0 && (
-                                <span className="tree-indent-guides" style={{ '--tree-depth': treeRow.depth } as React.CSSProperties} aria-hidden />
-                              )}
-                              {treeRow.hasChildren ? (
-                                <button
-                                  type="button"
-                                  className="tree-expand-button"
-                                  aria-label={treeRow.isExpanded ? 'Collapse row' : 'Expand row'}
-                                  title={treeRow.isExpanded ? 'Collapse row' : 'Expand row'}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    setCollapsedRowIds((prev) => {
-                                      const next = new Set(prev);
-                                      if (next.has(rowId)) next.delete(rowId);
-                                      else next.add(rowId);
-                                      return next;
-                                    });
-                                  }}
-                                >
-                                  {treeRow.isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-                                </button>
-                              ) : anyRowHasChildren && (
-                                <span className="tree-expand-spacer" />
-                              )}
-                              <RowBulletButton
-                                pathKey={treeRow.pathKey}
-                                label={`Row actions for ${rowTitle(row)}`}
-                                badges={rowClassBadges(row)}
-                                timing={timeTracking.isRunning(rowId)}
-                                trackedLabel={trackedLabel(rowId)}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  const rect = e.currentTarget.getBoundingClientRect();
-                                  setRowMenu({
-                                    rowId,
-                                    anchor: {
-                                      top: rect.bottom + window.scrollY + 6,
-                                      left: rect.left + window.scrollX,
-                                      flipBottom: rect.top + window.scrollY - 6,
-                                    },
-                                  });
-                                }}
-                              />
-                            </span>
-                          )}
-                          <span className={isTreeControlCell ? 'tree-cell-content' : undefined}>
-                            {isClassesColumn ? (
-                              <div className="classes-cell-chips">
-                                {rowClassIds(row).map((classId) => {
-                                  const cls = rowClasses.find((candidate) => candidate.id === classId);
-                                  if (!cls) return null;
-                                  const chipStyle = { background: cls.color ?? DEFAULT_CLASS_COLOR };
-                                  return onOpenClass ? (
-                                    <button
-                                      key={classId}
-                                      type="button"
-                                      className="row-class-chip row-class-chip-link"
-                                      style={chipStyle}
-                                      title={`Open the table of ${cls.name} nodes`}
-                                      onMouseDown={(e) => e.stopPropagation()}
-                                      onDoubleClick={(e) => e.stopPropagation()}
-                                      onClick={(e) => { e.stopPropagation(); onOpenClass(cls.id, cls.name); }}
-                                    >
-                                      {cls.name}
-                                    </button>
-                                  ) : (
-                                    <span key={classId} className="row-class-chip" style={chipStyle}>
-                                      {cls.name}
-                                    </span>
-                                  );
-                                })}
-                              </div>
-                            ) : editingCell && rowIndex === editingRowIndex && editingCell.colId === col.id ? (
-                              <>
-                              <div
-                                key={`editor:${editingCell.rowId}:${editingCell.colId}`}
-                                ref={(el) => {
-                                  cellEditorRef.current = el;
-                                  // Set up once per editor element: this callback runs again on every re-render
-                                  // (sync events, queue count…), and refilling then would throw away the typing.
-                                  // An editor re-created mid-edit gets back what was typed, not the original.
-                                  if (!el || preparedEditorRef.current === el) return;
-                                  preparedEditorRef.current = el;
-                                  const draft = editDraftRef.current?.edit === editingCell ? editDraftRef.current.text : null;
-                                  fillEditor(el, draft ?? editingCell.value);
-                                  // Over the cell, its text exactly where the cell's was (tree column: after the indent).
-                                  const td = el.closest('td') as HTMLTableCellElement | null;
-                                  if (td) placeCellEditor(el, td);
-                                  el.focus();
-                                  // Move cursor to end.
-                                  const range = document.createRange();
-                                  const sel = window.getSelection();
-                                  if (sel) {
-                                    range.selectNodeContents(el);
-                                    range.collapse(false);
-                                    sel.removeAllRanges();
-                                    sel.addRange(range);
-                                  }
-                                }}
-                                contentEditable
-                                suppressContentEditableWarning
-                                className="cell-editor"
-                                // A click in the editor places the caret; it is not a click on the cell (which
-                                // would select the cell and end the edit).
-                                onClick={(e) => e.stopPropagation()}
-                                onDoubleClick={(e) => e.stopPropagation()}
-                                onInput={(e) => { editDraftRef.current = { edit: editingCell, text: editorValue(e.currentTarget) }; }}
-                                onPaste={(e) => {
-                                  // An image goes into the text where the caret is (kept on the device, then uploaded).
-                                  const images = clipboardImages(e.clipboardData);
-                                  if (images.length === 0) return;
-                                  e.preventDefault();
-                                  if (imagePasteKind(col) !== 'text') { toast.info(`${col.label} can't hold images.`); return; }
-                                  document.execCommand('insertText', false, imagesMarkdown(images));
-                                }}
-                                onBlur={commitEdit}
-                                onKeyDown={(e) => {
-                                  if (outliner.handleEditorKey(e)) return;
-                                  if (outlinerNameKey(e)) return;
-                                  if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey
-                                    && editingCell.colId === FULL_NAME_COL_ID && settings$.value.nameEditing === 'outliner') {
-                                    e.preventDefault();
-                                    outliner.addBelowFromEditor();
-                                    return;
-                                  }
-                                  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (commitEdit()) wrapperRef.current?.focus({ preventScroll: true }); }
-                                  if (e.key === 'Escape') { e.preventDefault(); cancelEdit(); wrapperRef.current?.focus({ preventScroll: true }); }
-                                }}
-                              />
-                              {editingRuleOptions && <RuleOptions options={editingRuleOptions} onPick={pickRuleOption} />}
-                              </>
-                            ) : isFileColumn(col) ? (
-                              <FileCell
-                                files={fileRefsOf(rowVal(row, col.id, col.sourcePath))}
-                                editable={isCellEditable(col.id, rowId)}
-                                onChange={(files) => saveCellValue(rowIndex, rowId, col.id, files)}
-                              />
-                            ) : col.matrix?.valueType === 'boolean' ? (
-                              <span className="table-checkbox-cell table-checkbox-editable">
-                                <input
-                                  type="checkbox"
-                                  checked={rowVal(row, col.id, col.sourcePath) === true}
-                                  disabled={!isCellEditable(col.id, rowId)}
-                                  aria-label={`${col.label}: ${rowVal(row, col.id, col.sourcePath) === true ? 'yes' : 'no'}`}
-                                  onClick={(e) => e.stopPropagation()}
-                                  onChange={(e) => saveCellValue(rowIndex, rowId, col.id, e.target.checked ? true : null)}
-                                />
-                              </span>
-                            ) : isTriangularTypes(col.types) ? (
-                              <TriangularCell value={rowVal(row, col.id, col.sourcePath)} />
-                            ) : isRatingColumn(col) && isCellEditable(col.id, rowId) ? (
-                              <RatingStars
-                                value={rowVal(row, col.id, col.sourcePath)}
-                                onChange={(value) => saveCellValue(rowIndex, rowId, col.id, value)}
-                              />
-                            ) : (
-                              <span className="cell-clamp">
-                                <CellContent
-                                  row={row}
-                                  colId={col.id}
-                                  sourcePath={col.sourcePath}
-                                  types={col.types}
-                                  formatNumericStrings={isNumericColumn(col)}
-                                  compiledExpr={compiledExprs.get(col.id)}
-                                  hasNote={cellRemarks[noteKey]?.some((r) => r.kind === 'note') ?? false}
-                                  hasComment={cellRemarks[noteKey]?.some((r) => r.kind === 'comment') ?? false}
-                                  referenceLabel={isReferenceColumn(col) ? referenceLabel(row, col) : undefined}
-                                />
-                              </span>
-                            )}
-                          </span>
-                          </div>
-                          <div
-                            className="resizer"
-                            onPointerDown={(e) => { e.stopPropagation(); handleResizerPointerDown(e, col.id); }}
-                          />
-                        </td>
-                      );
-                    })}
-                    {showAddColumn && <td
-                      key="__add-col__"
-                      data-key={cellKey(rowIndex, ADD_COL_VIRTUAL_ID)}
-                      className={[
-                        'add-col-td',
-                        selectedSet.has(cellKey(rowIndex, ADD_COL_VIRTUAL_ID))
-                          ? 'cell-selected'
-                          : selectedCols.has(ADD_COL_VIRTUAL_ID) ? 'col-highlight' : '',
-                      ].filter(Boolean).join(' ') || undefined}
-                      onClick={(e) => selectKey(cellKey(rowIndex, ADD_COL_VIRTUAL_ID), e.metaKey || e.ctrlKey, e.shiftKey)}
-                      onContextMenu={openAddColumnMenuAt}
-                    />}
-                  </tr>
-                );
-              })}
+              {treeRows.map((treeRow: TreeRow, rowIndex: number) => (
+                <MemoRow key={treeRow.pathKey} deps={bodyRowDeps(treeRow, rowIndex)} render={() => renderBodyRow(treeRow, rowIndex)} />
+              ))}
               <tr
                 className="add-row-tr"
                 onDoubleClick={openAddNodeDialog}
