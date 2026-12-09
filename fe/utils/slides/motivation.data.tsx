@@ -1,8 +1,10 @@
 import type { MantraEntry } from "@/utils/mcon.config";
+
 export { MCON_VISUAL_PARAMS } from "@/utils/mcon.config";
 export type { MantraEntry, MantraText } from "@/utils/mcon.config";
 
 export const MANTRAS: Record<string, MantraEntry> = {
+  "My self-improvement and affirmations are top priorities": {},
   "I program my mind": {
     sentiment: "growth",
     emotion: "focus",

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { SyncClient } from '../services/syncClient';
+import { fetchColumnsSetupData, parseColumnsSetupTableId, queryColumnsSetupRows } from '../services/columnsSetup';
 import type { StoredSort } from '../services/localStore';
 import type { ApiCustomColumn, DataRow } from '../types/table';
 import { FULL_NAME_COL_ID, sortParam } from '../components/tree-table/columns';
@@ -55,7 +56,11 @@ export function useAllRowSearch({ api, enabled, term, scope, tableId, filters, s
     else params.set('q', term);
     params.set('sort', sortParam(sort, customColumns));
 
-    api.fetchDataRows(tableId, params)
+    const setupTargetId = parseColumnsSetupTableId(tableId);
+    const load = setupTargetId
+      ? fetchColumnsSetupData(api, setupTargetId).then(({ rows }) => queryColumnsSetupRows(rows, params))
+      : api.fetchDataRows(tableId, params);
+    load
       .then((payload) => {
         if (active) setState({ query: term, loading: false, rows: payload.data, total: payload.total, error: null });
       })

@@ -55,6 +55,8 @@ export type HeaderMenuProps = BaseProps & {
   onProperties?:  (colId: string) => void;
   /** Edit the column's validation rule (leaf columns of a view). */
   onValidationRule?: (colId: string) => void;
+  /** Open the Columns setup view for this table. */
+  onOpenColumnsSetup?: () => void;
 };
 
 export type CellMenuProps = BaseProps & {
@@ -129,7 +131,7 @@ export default function ContextMenu(props: ContextMenuProps) {
       sort, filters, filterDraft, setFilterDraft,
       draftText, setDraftText,
       onSetMode, onSort, onApplyFilter, onClearFilter,
-      onHide, onMoveToLeftEdge, onAddColClick, onToggleFrozen, onDeleteCol, onUngroup, onProperties, onValidationRule,
+      onHide, onMoveToLeftEdge, onAddColClick, onToggleFrozen, onDeleteCol, onUngroup, onProperties, onValidationRule, onOpenColumnsSetup,
     } = props;
 
     const flagKey    = `header:${column.id}`;
@@ -308,6 +310,15 @@ export default function ContextMenu(props: ContextMenuProps) {
                 </button>
               )}
             </>
+          )}
+          {onOpenColumnsSetup && (
+            <button
+              type="button"
+              data-keywords="columns setup visibility hide show"
+              onClick={(e) => { e.stopPropagation(); onOpenColumnsSetup(); onClose(); }}
+            >
+              Columns setup…
+            </button>
           )}
         </>
         <div className="menu-divider" />

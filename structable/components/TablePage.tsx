@@ -96,6 +96,20 @@ export default function TablePage({ tableId }: Props) {
     setTables((prev) => prev.map((t) => (t.id === id ? { ...t, title } : t)));
   }, []);
 
+  const handleDeleteTable = useCallback(async (id: string) => {
+    const table = tables.find((candidate) => candidate.id === id);
+    if (!table || !window.confirm(`Delete table "${table.title}"? Its rows and data will remain available.`)) return;
+    try {
+      const client = await getSyncClient();
+      await client.deleteTable(id);
+      setTables((prev) => prev.filter((candidate) => candidate.id !== id));
+      if (id === tableId) router.push('/');
+      toast.success(`Deleted table "${table.title}"`);
+    } catch (err) {
+      toast.error(`Failed to delete table: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }, [router, tableId, tables]);
+
   const handleNukeUserData = useCallback(async () => {
     const client = await getSyncClient();
     await client.nukeUserData();
@@ -139,6 +153,7 @@ export default function TablePage({ tableId }: Props) {
             tableId={tableId}
             searchOpenRequest={searchOpenRequest}
             onRowClick={tableId === 'tables' ? (id) => router.push(`/t/${id}`) : undefined}
+            onDeleteTable={tableId === 'tables' ? handleDeleteTable : undefined}
             onOpenRowAsTable={tableId === 'classes' ? openClassAsTable : undefined}
             onOpenClass={openClassAsTable}
             childClassIds={childClassIds}
@@ -147,6 +162,7 @@ export default function TablePage({ tableId }: Props) {
             onChildClassIdsChange={handleChildClassIdsChange}
             viewRules={view?.view_options ?? undefined}
             onViewRuleChange={view ? handleViewRuleChange : undefined}
+            onOpenColumnsSetup={() => router.push(`/t/${tableId}/columns`)}
           />
         </div>
         {chatOpen && (

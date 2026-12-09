@@ -131,12 +131,16 @@ export function useOutliner(deps: Deps) {
   const applyTreeEdit = (edit: TreeEdit, description: string, focus: PendingFocus) => {
     const { api, tableId } = deps;
     if (!api) return;
-    deps.setRows((prev) => placeAfterParent(prev.map((row) => {
+    const updateRows = () => deps.setRows((prev) => placeAfterParent(prev.map((row) => {
       const id = String(row['id'] ?? '');
       const childIds = edit.childLists.get(id);
       const withChildren = childIds ? { ...row, [PARENT_CHILD_FIELD_ID]: childIds } : row;
       return withChildren;
     }), edit));
+    const docWithTransitions = document as Document & { startViewTransition?: (callback: () => void) => unknown };
+    if (docWithTransitions.startViewTransition && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      docWithTransitions.startViewTransition(updateRows);
+    } else updateRows();
     if (edit.newParentId) deps.expandRows([edit.newParentId]);
     deps.recordChange(description);
     const title = String(deps.rows.find((row) => String(row['id'] ?? '') === edit.rowId)?.[FULL_NAME_COL_ID] ?? '') || 'Untitled';

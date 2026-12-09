@@ -22,12 +22,15 @@ if ! fly status --app "$FLY_APP" >/dev/null 2>&1; then
   timed fly apps create "$FLY_APP"
 fi
 
+GIT_COMMITS="$(node -e "import('./structable/lib/gitInfo.mjs').then(m => console.log(JSON.stringify(m.readRecentCommits())))" 2>/dev/null || echo '[]')"
+
 timed fly deploy . \
   --app "$FLY_APP" \
   --config deploy/fly/frontend.fly.toml \
   --dockerfile deploy/frontend.Dockerfile \
   --ignorefile deploy/frontend.Dockerfile.dockerignore \
   --build-arg "NEXT_PUBLIC_API_URL=$API_URL" \
-  --build-arg "NEXT_PUBLIC_GRPC_URL=$GRPC_URL"
+  --build-arg "NEXT_PUBLIC_GRPC_URL=$GRPC_URL" \
+  --build-arg "NEXT_PUBLIC_GIT_COMMITS=$GIT_COMMITS"
 
 echo "✓ https://$FLY_APP.fly.dev"

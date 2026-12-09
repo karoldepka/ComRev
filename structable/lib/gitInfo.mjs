@@ -1,0 +1,67 @@
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const STRUCTABLE_DIR = path.resolve(HERE, '..');
+const COMMIT_LIMIT = 10;
+
+/**
+ * Reads the last N git commits (`sha`, `shortSha`, `title`, `date`) for the About dialog.
+ * Prefers an explicit `NEXT_PUBLIC_GIT_COMMITS` env var (used in Docker builds without `.git`),
+ * then `git log`, and finally Vercel's single-commit env vars when `.git` is unavailable.
+ */
+export function readRecentCommits(limit = COMMIT_LIMIT) {
+  const fromEnv = process.env.NEXT_PUBLIC_GIT_COMMITS;
+  if (fromEnv) {
+    try {
+      const parsed = JSON.parse(fromEnv);
+      if (Array.isArray(parsed)) return parsed;
+    } catch {
+      // Fall through to git / Vercel env if the provided value isn't valid JSON.
+    }
+  }
+
+  try {
+    const raw = execFileSync(
+      'git',
+      ['log', '-n', String(limit), '--format=%H%x1f%h%x1f%s%x1f%cI'],
+      { cwd: STRUCTABLE_DIR, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] },
+    );
+    const commits = raw
+      .split(/\r?\n/)
+      .filter(Boolean)
+      .map((line) => {
+        const [sha = '', shortSha = '', title = '', date = ''] = line.split('\x1f');
+        return { sha, shortSha, title, date };
+      })
+      .filter((c) => c.sha && c.title);
+    if (commits.length > 0) return commits;
+  } catch {
+    // `.git` may be absent in containerized or CLI-uploaded builds.
+  }
+
+  const vercelSha = process.env.VERCEL_GIT_COMMIT_SHA;
+  if (vercelSha) {
+    const title = (process.env.VERCEL_GIT_COMMIT_MESSAGE ?? '').split(/\r?\n/)[0] || '(commit title unavailable)';
+    return [{
+      sha: vercelSha,
+      shortSha: vercelSha.slice(0, 7),
+      title,
+      date: '',
+    }];
+  }
+
+  return [];
+}
+
+/** Reads the package version from `structable/package.json`. */
+export function readAppVersion() {
+  try {
+    const pkg = JSON.parse(readFileSync(path.join(STRUCTABLE_DIR, 'package.json'), 'utf8'));
+    return typeof pkg.version === 'string' ? pkg.version : '0.0.0';
+  } catch {
+    return '0.0.0';
+  }
+}

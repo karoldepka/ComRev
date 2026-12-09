@@ -7,11 +7,12 @@ import ClassChips from './ClassChips';
 import { MATRIX_VALUE_TYPES, type MatrixValueType } from './tree-table/matrix';
 import FormulaField, { type FormulaFieldChoice } from './FormulaField';
 import { formulaError } from '../services/formula';
+import type { ApiCustomColumn } from '../types/table';
 
 // Column ids that are reserved by the built-in table schema.
 const BUILTIN_IDS = new Set([
   'id', 'when_created', 'who_created', 'when_last_modified', 'who_last_modified', 'custom_values',
-  'full_name', 'fullName',
+  'full_name', 'fullName', 'description', 'modify_count', 'classes', 'parent_child',
 ]);
 
 export type AddColumnPayload = {
@@ -27,17 +28,23 @@ export type AddColumnPayload = {
   refClassIds: string[];
   /** Matrix columns: what each X-at-y cell holds. */
   matrixValueType: MatrixValueType;
+  /** Group columns: existing custom columns to place under this header. */
+  groupColumnIds: string[];
+  /** Existing group to place a newly created value column under. */
+  parentGroupId: string | null;
 };
 
 /** 'reference': one row (many-to-one); 'reference_multi': several rows (many-to-many). */
 /** 'formula': calculated from other fields of the row (services/formula.ts); not editable. */
-export type ColumnDataType = 'text' | 'number' | 'triangular' | 'rating' | 'reference' | 'reference_multi' | 'matrix' | 'file' | 'formula';
+export type ColumnDataType = 'text' | 'number' | 'triangular' | 'rating' | 'reference' | 'reference_multi' | 'matrix' | 'file' | 'formula' | 'freeform' | 'group';
 
 
 type Props = {
   afterColId: string;
   /** All stable column ids already in use. */
   existingNames: Set<string>;
+  /** Existing custom columns that can be grouped. */
+  existingColumns: ApiCustomColumn[];
   /** Tables a reference column can point to. */
   tables: { id: string; title: string }[];
   /** Default target table of a reference column (the table the column is added to). */
@@ -50,7 +57,7 @@ type Props = {
   onClose: () => void;
 };
 
-export default function AddColumnDialog({ afterColId, existingNames, tables, currentTableId, classes, formulaFields, onConfirm, onClose }: Props) {
+export default function AddColumnDialog({ afterColId, existingNames, existingColumns, tables, currentTableId, classes, formulaFields, onConfirm, onClose }: Props) {
   const [label, setLabel]           = useState('');
   const [columnType, setColumnType] = useState<ColumnDataType>('text');
   const [refTableId, setRefTableId] = useState(currentTableId);
@@ -61,6 +68,9 @@ export default function AddColumnDialog({ afterColId, existingNames, tables, cur
   const [expression, setExpression] = useState('');
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [customId, setCustomId]     = useState('');
+  const [groupColumnIds, setGroupColumnIds] = useState<string[]>([]);
+  const [groupSearch, setGroupSearch] = useState('');
+  const [parentGroupId, setParentGroupId] = useState('');
 
   const derivedId = label.trim().toLowerCase().replace(/\s+/g, '_').replace(/[^a-z0-9_]/g, '');
   const candidateId = customId.trim() || derivedId;
@@ -74,11 +84,17 @@ export default function AddColumnDialog({ afterColId, existingNames, tables, cur
   })();
 
   const isMatrix = columnType === 'matrix';
+  const isGroup = columnType === 'group';
   /** Reference and matrix columns both choose nodes: from a table, limited to classes. */
   const isReference = columnType === 'reference' || columnType === 'reference_multi' || isMatrix;
   const isFormula = columnType === 'formula';
   const formulaOk = !isFormula || (expression.trim().length > 0 && !formulaError(expression));
-  const canSubmit = label.trim().length > 0 && candidateId.length > 0 && !idError && (!isReference || !!refTableId) && formulaOk;
+  const groupableColumns = existingColumns.filter((column) => (
+    !column.is_group
+    && !BUILTIN_IDS.has(column.id)
+    && `${column.title ?? ''} ${column.id}`.toLowerCase().includes(groupSearch.trim().toLowerCase())
+  ));
+  const canSubmit = label.trim().length > 0 && candidateId.length > 0 && !idError && (!isReference || !!refTableId) && formulaOk && (!isGroup || groupColumnIds.length > 0);
 
   const handleSubmit = () => {
     if (!canSubmit) return;
@@ -91,6 +107,8 @@ export default function AddColumnDialog({ afterColId, existingNames, tables, cur
       refTableId: isReference ? refTableId : null,
       refClassIds: isReference ? refClassIds : [],
       matrixValueType,
+      groupColumnIds: isGroup ? groupColumnIds : [],
+      parentGroupId: !isGroup && parentGroupId ? parentGroupId : null,
     });
   };
 
@@ -140,8 +158,58 @@ export default function AddColumnDialog({ afterColId, existingNames, tables, cur
             <option value="matrix">Matrix: a sub-column per node of chosen classes</option>
             <option value="file">Files (upload; audio gets a player)</option>
             <option value="formula">Calculated (formula of other fields)</option>
+            <option value="group">Group (header only; groups other columns)</option>
           </select>
         </label>
+
+        {!isGroup && existingColumns.some((column) => column.is_group) && (
+          <label className="dialog-field">
+            <span className="dialog-label">
+              Group under
+              <span className="dialog-hint"> — optional</span>
+            </span>
+            <select value={parentGroupId} onChange={(event) => setParentGroupId(event.target.value)}>
+              <option value="">No group</option>
+              {existingColumns.filter((column) => column.is_group).map((column) => (
+                <option key={column.id} value={column.id}>{column.title?.trim() || column.id}</option>
+              ))}
+            </select>
+          </label>
+        )}
+
+        {isGroup && (
+          <div className="dialog-field">
+            <span className="dialog-label">Columns in this group</span>
+            <span className="dialog-hint"> — select existing columns; groups cannot contain other groups</span>
+            <input
+              type="search"
+              aria-label="Search columns to group"
+              value={groupSearch}
+              onChange={(event) => setGroupSearch(event.target.value)}
+              placeholder="Search columns…"
+            />
+            <div style={{ maxHeight: '12rem', overflowY: 'auto' }}>
+              {groupableColumns.length === 0 && <span className="dialog-hint">No matching custom columns.</span>}
+              {groupableColumns.map((column) => {
+                const title = column.title?.trim() || column.id.replace(/_/g, ' ');
+                return (
+                  <label key={column.id} className="dialog-field">
+                    <input
+                      type="checkbox"
+                      checked={groupColumnIds.includes(column.id)}
+                      onChange={(event) => setGroupColumnIds((ids) => (
+                        event.target.checked
+                          ? [...ids, column.id]
+                          : ids.filter((id) => id !== column.id)
+                      ))}
+                    />
+                    <span>{title} <code>{column.id}</code></span>
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         {isFormula && (
           <FormulaField

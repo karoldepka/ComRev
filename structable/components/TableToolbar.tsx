@@ -7,6 +7,7 @@ import { Search } from 'lucide-react';
 import type { ApiTable } from '../types/table';
 import NukeDbDialog from './NukeDbDialog';
 import SettingsDialog from './SettingsDialog';
+import AboutDialog from './AboutDialog';
 import ToolbarPins from './ToolbarPins';
 import { useMenuFilter } from './MenuFilter';
 import { installTapSound } from '../services/tapSound';
@@ -26,6 +27,8 @@ type Props = {
   onNukeDb?: () => Promise<void>;
   onToggleChat?: () => void;
   chatOpen?: boolean;
+  backHref?: string;
+  backLabel?: string;
 };
 
 const TABLE_IMPLS = [
@@ -35,7 +38,7 @@ const TABLE_IMPLS = [
 
 export default function TableToolbar({
   tableId, title, tables = [], onAddTable, onAddColumn, onOpenSearch, onShowAllTables, onRenameTable,
-  onNukeUserData, onNukeDb, onToggleChat, chatOpen,
+  onNukeUserData, onNukeDb, onToggleChat, chatOpen, backHref, backLabel,
 }: Props) {
   const path = usePathname();
   const current = tableId ? tables.find((t) => t.id === tableId) : undefined;
@@ -48,6 +51,7 @@ export default function TableToolbar({
   const [nukeUserDataOpen, setNukeUserDataOpen] = useState(false);
   const [nukeOpen, setNukeOpen]         = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [aboutOpen, setAboutOpen]       = useState(false);
   useEffect(() => installTapSound(), []);
   const [editing, setEditing]       = useState(false);
   const [titleDraft, setTitleDraft] = useState(displayTitle);
@@ -150,6 +154,13 @@ export default function TableToolbar({
           <button type="button" onClick={() => { setMenuOpen(false); setSettingsOpen(true); }}>
             Settings…
           </button>
+          <button
+            type="button"
+            data-keywords="about version build git commit sha"
+            onClick={() => { setMenuOpen(false); setAboutOpen(true); }}
+          >
+            About…
+          </button>
           <div className="menu-divider" />
           <div className="table-dropdown-section-label">Table renderer</div>
           {TABLE_IMPLS.map(({ href, label }) => (
@@ -175,6 +186,25 @@ export default function TableToolbar({
                 <button type="button" onClick={() => { setMenuOpen(false); onAddColumn(); }}>
                   + Add column
                 </button>
+              )}
+              {tableId && !backHref && (
+                <Link
+                  href={`/t/${tableId}/columns`}
+                  className="table-dropdown-link"
+                  data-keywords="columns setup visibility hide show frozen width"
+                  onClick={() => setMenuOpen(false)}
+                >
+                  Columns setup
+                </Link>
+              )}
+              {backHref && (
+                <Link
+                  href={backHref}
+                  className="table-dropdown-link"
+                  onClick={() => setMenuOpen(false)}
+                >
+                  ← {backLabel ?? 'Back to table'}
+                </Link>
               )}
               {tables.length > 0 && <div className="menu-divider" />}
               {tables.map((t) => (
@@ -225,6 +255,11 @@ export default function TableToolbar({
         </div>
       )}
 
+      {backHref && (
+        <Link href={backHref} className="table-back-link" title={backLabel ?? 'Back to table'}>
+          ← {backLabel ?? 'Back'}
+        </Link>
+      )}
       {editing && canRename ? (
         <input
           autoFocus
@@ -305,6 +340,7 @@ export default function TableToolbar({
       />
     )}
     {settingsOpen && <SettingsDialog onClose={() => setSettingsOpen(false)} />}
+    <AboutDialog open={aboutOpen} onOpenChange={setAboutOpen} />
   </>
   );
 }

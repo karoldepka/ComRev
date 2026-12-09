@@ -1,6 +1,6 @@
 import { useCallback, useMemo } from 'react';
 import type { DataRow, ViewRules } from '../../types/table';
-import { describeFailures, ruleFailures, type RuleFailure, type RuleSample, type RuleScope, type ScopedRule } from '../../services/validation';
+import { columnTypeFailure, describeFailures, ruleFailures, type RuleFailure, type RuleSample, type RuleScope, type ScopedRule } from '../../services/validation';
 import { viewRule } from '../../services/viewRules';
 import { plainText } from '../../utils/richText';
 import { rowVal } from '../../utils/rowVal';
@@ -81,10 +81,12 @@ export function useCellRules(
   }, [peers, rules, titleOf]);
 
   const failuresOf = useCallback((ruleRow: RuleRow, col: Column): RuleFailure[] => {
-    if (!hasRules) return [];
+    const typeError = columnTypeFailure(cellRuleValue(ruleRow.row, col, computed), col.dataTypes);
+    if (!hasRules) return typeError ? [{ scope: 'column', message: typeError } as RuleFailure] : [];
     const scoped = rulesOf(ruleRow, col);
     if (!scoped.some(({ rule }) => rule)) return [];
-    return ruleFailures(scoped, cellRuleValue(ruleRow.row, col, computed), ruleRow.row);
+    const failures = ruleFailures(scoped, cellRuleValue(ruleRow.row, col, computed), ruleRow.row);
+    return typeError ? [...failures, { scope: 'column', message: typeError } as RuleFailure] : failures;
   }, [computed, hasRules, rulesOf]);
 
   /** Tooltip of a cell breaking rules (undefined when it breaks none). */

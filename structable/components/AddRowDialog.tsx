@@ -20,6 +20,8 @@ export type AddRowPayload = {
   parentId?: string | null;
   /** Classes the new node gets (chosen in the dialog); absent when the dialog offers no class choice. */
   classIds?: string[];
+  /** Whether to focus and scroll to the new node after creation. */
+  goToLocationAfterCreating?: boolean;
 };
 
 /** A node the new row can go under; id null = the virtual root (top level of the table). */
@@ -56,6 +58,7 @@ export default function AddRowDialog({
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [customId, setCustomId]   = useState('');
   const [idEdited, setIdEdited]   = useState(false);
+  const [goToLocationAfterCreating, setGoToLocationAfterCreating] = useState(true);
 
   const canSubmit = title.trim().length > 0;
   const chosenParent = parentChoices?.[parentChoiceIndex];
@@ -98,6 +101,7 @@ export default function AddRowDialog({
       title: title.trim(),
       ...(chosenParent ? { parentId: chosenParent.id } : {}),
       ...(classChoices ? { classIds } : {}),
+      goToLocationAfterCreating,
     });
   };
 
@@ -181,6 +185,16 @@ export default function AddRowDialog({
             </ul>
           </div>
         )}
+
+        <label className="flex cursor-pointer items-center gap-2 text-sm text-app-fg">
+          <input
+            type="checkbox"
+            className="h-4 w-4 flex-shrink-0"
+            checked={goToLocationAfterCreating}
+            onChange={(event) => setGoToLocationAfterCreating(event.target.checked)}
+          />
+          <span>Go to its location after creating</span>
+        </label>
 
         <button
           type="button"

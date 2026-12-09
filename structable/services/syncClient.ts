@@ -385,6 +385,7 @@ export class SyncClient {
 
   createCustomColumn(tableId: string, payload: {
     title?: string | null; description?: string | null; expression?: string | null; position_before?: string | null; position_after?: string | null;
+    is_group?: boolean; parent_ids?: string[];
     types?: string[]; data_types?: string[]; ref_table_id?: string | null; ref_class_ids?: string[];
   }, id?: string): Promise<string> {
     return this.inner.create_custom_column(JSON.stringify({ ...payload, table_id: tableId, id: id ?? null }));
@@ -502,6 +503,8 @@ export class SyncClient {
   }
   async deleteTable(id: string): Promise<void> {
     await this.inner.delete_table(id);
+    const queuedDelete: QueuedChange = { id: `delete-table:${id}`, description: `Delete table ${id}`, kind: 'delete_row', data: { table_id: 'tables', row_id: id }, enqueued_at: Date.now() };
+    this.sent.push({ change: queuedDelete, sentAt: Date.now() });
   }
   async nukeDb(): Promise<void> {
     await this.inner.nuke_db();
@@ -554,7 +557,7 @@ export class SyncClient {
     return JSON.parse(await this.inner.set_column_source_path(tableId, columnId, JSON.stringify(sourcePath)));
   }
 
-  async patchColumn(tableId: string, columnId: string, patch: { title?: string | null; source_path?: string[] | null }): Promise<import('../types/table').ApiCustomColumn> {
+  async patchColumn(tableId: string, columnId: string, patch: { title?: string | null; source_path?: string[] | null; types?: string[]; data_types?: string[]; is_group?: boolean; parent_ids?: string[] }): Promise<import('../types/table').ApiCustomColumn> {
     const res = await backendFetch(`${REST_BASE}/tables/${tableId}/custom-columns/${columnId}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },

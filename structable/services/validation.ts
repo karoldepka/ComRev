@@ -39,6 +39,22 @@ export function isEmptyValue(value: unknown): boolean {
   return false;
 }
 
+/** Type rule used by gradually typed columns; values stay intact and are only marked when incompatible. */
+export function columnTypeFailure(value: unknown, types: string[] | undefined): string | null {
+  if (isEmptyValue(value)) return null;
+  const type = types?.[0] ?? 'text';
+  const numericValue = typeof value === 'number' ? (Number.isFinite(value) ? value : null)
+    : typeof value === 'string' && /^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(value.trim()) ? Number(value) : null;
+  const valid = type === 'numeric' || type === 'integer' ? numericValue !== null && (type !== 'integer' || Number.isInteger(numericValue))
+    : type === 'boolean' ? typeof value === 'boolean' || value === 'true' || value === 'false'
+    : type === 'rating' ? numericValue !== null && numericValue >= 0 && numericValue <= 5
+    : type === 'reference' ? typeof value === 'string'
+    : type === 'file' || type === 'array' ? Array.isArray(value)
+    : type === 'triangular' ? Boolean(value && typeof value === 'object' && !Array.isArray(value) && Number.isFinite(Number((value as Record<string, unknown>).min)) && Number.isFinite(Number((value as Record<string, unknown>).max)))
+    : true;
+  return valid ? null : `Value does not match the ${type} column type`;
+}
+
 function textOf(value: unknown): string {
   if (typeof value === 'string') return value.trim();
   if (Array.isArray(value)) return value.map(textOf).join(', ');

@@ -1974,6 +1974,51 @@ async fn integration_custom_column_group_with_sub_columns() {
 }
 
 #[tokio::test]
+async fn integration_class_custom_columns_are_inherited_by_subclass_views() {
+    let store = setup!();
+    let (parent_id, child_id, unrelated_id) = (
+        "class_property_parent",
+        "class_property_child",
+        "class_property_unrelated",
+    );
+
+    for (id, name) in [
+        (parent_id, "Property parent"),
+        (child_id, "Property child"),
+        (unrelated_id, "Unrelated class"),
+    ] {
+        store
+            .create_row_class("classes", id, name, None)
+            .await
+            .unwrap();
+        store
+            .create_table(id, name, None, None, None)
+            .await
+            .unwrap();
+    }
+    store
+        .set_row_class_superclasses("classes", child_id, &[parent_id.to_owned()])
+        .await
+        .unwrap();
+    store
+        .upsert_custom_column(parent_id, "shared_class_property", &text_col("Shared property"))
+        .await
+        .unwrap();
+
+    let child_columns = store.list_custom_columns(child_id).await.unwrap();
+    assert!(
+        child_columns.iter().any(|column| column.id == "shared_class_property"),
+        "subclass view should include properties defined on its superclass"
+    );
+
+    let unrelated_columns = store.list_custom_columns(unrelated_id).await.unwrap();
+    assert!(
+        !unrelated_columns.iter().any(|column| column.id == "shared_class_property"),
+        "unrelated class views should not include another class's properties"
+    );
+}
+
+#[tokio::test]
 async fn integration_custom_column_delete() {
     let store = setup!();
     let table_id = "table_col_del";

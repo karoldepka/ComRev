@@ -122,6 +122,11 @@ pub struct PatchTableColumn {
     /// `None` = no change; `Some([])` = clear; `Some([a, b])` = set nested path.
     pub source_path: Option<Vec<String>>,
     pub title: Option<String>,
+    pub types: Option<Vec<String>>,
+    pub data_types: Option<Vec<String>>,
+    pub is_group: Option<bool>,
+    /// `None` = no change; `Some([])` = remove the column from any group.
+    pub parent_ids: Option<Vec<String>>,
 }
 
 pub async fn list(_state: axum::extract::State<AppState>) -> (StatusCode, String) {
@@ -277,7 +282,14 @@ pub async fn patch_for_table(
     Path((table_id, column_id)): Path<(String, String)>,
     Json(body): Json<PatchTableColumn>,
 ) -> Result<Json<CustomColumn>, (StatusCode, String)> {
-    if body.is_frozen.is_none() && body.source_path.is_none() && body.title.is_none() {
+    if body.is_frozen.is_none()
+        && body.source_path.is_none()
+        && body.title.is_none()
+        && body.types.is_none()
+        && body.data_types.is_none()
+        && body.is_group.is_none()
+        && body.parent_ids.is_none()
+    {
         return Err((StatusCode::BAD_REQUEST, "nothing to patch".to_string()));
     }
     let mut col = None;
@@ -313,6 +325,31 @@ pub async fn patch_for_table(
                 .await
                 .map_err(|e| db_err("custom_column.patch_title", e))?,
         );
+    }
+    if body.types.is_some()
+        || body.data_types.is_some()
+        || body.is_group.is_some()
+        || body.parent_ids.is_some()
+    {
+        let current = state.store.list_custom_columns(&table_id).await
+            .map_err(|e| db_err("custom_column.patch_for_table", e))?;
+        let current = current.into_iter().find(|c| c.id == column_id).ok_or((StatusCode::NOT_FOUND, "column not found".to_string()))?;
+        let mut input = CustomColumnInput::default();
+        input.title = current.title;
+        input.description = current.description;
+        input.expression = current.expression;
+        input.position_before = current.position_before;
+        input.position_after = current.position_after;
+        input.read_only = current.read_only;
+        input.is_group = body.is_group.unwrap_or(current.is_group);
+        input.parent_ids = body.parent_ids.unwrap_or(current.parent_ids);
+        input.source_path = current.source_path;
+        input.types = body.types.or(Some(current.types));
+        input.data_types = body.data_types.or(Some(current.data_types));
+        input.ref_table_id = current.ref_table_id;
+        input.ref_class_ids = current.ref_class_ids;
+        col = Some(state.store.upsert_custom_column(&table_id, &column_id, &input).await
+            .map_err(|e| db_err("custom_column.patch_type", e))?);
     }
     Ok(Json(col.unwrap()))
 }

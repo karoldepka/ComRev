@@ -37,6 +37,8 @@ type Props = {
   onShowAll: () => void;
   /** Hides every column but the tree column, '#' and the "+" column; undefined when there is nothing to hide. */
   onHideAllExceptTree?: () => void;
+  /** Open the Columns setup TreeTable view for the current table. */
+  onOpenColumnsSetup?: () => void;
   onAiFill: () => void;
   onAiFillClasses: () => void;
   jobs: Jobs['jobs'];
@@ -260,7 +262,7 @@ type HiddenColumnChip = { id: string; label: string; show: () => void };
 
 function HiddenColumnsControls({
   hiddenColumnIds, allLeafColumns, showRowNumbers, onShowRowNumbers, showAddColumn, onShowAddColumn,
-  onShowColumn, onShowAll, onHideAllExceptTree,
+  onShowColumn, onShowAll, onHideAllExceptTree, onOpenColumnsSetup,
 }: Props) {
   const [query, setQuery] = useState('');
   // Hidden-column prefs are not per table; only offer columns that exist in this one.
@@ -273,7 +275,7 @@ function HiddenColumnsControls({
   ];
   const shown = chips.filter((chip) => actionMatches(chip.label, query));
   const hiddenCount = chips.length;
-  if (hiddenCount === 0 && !onHideAllExceptTree) return null;
+  if (hiddenCount === 0 && !onHideAllExceptTree && !onOpenColumnsSetup) return null;
   return (
     <Popover.Root onOpenChange={(open) => { if (!open) setQuery(''); }}>
       <Popover.Trigger asChild>
@@ -303,6 +305,9 @@ function HiddenColumnsControls({
           ))}
           {hiddenCount > 0 && shown.length === 0 && <span className="hidden-columns-empty">No hidden column matches</span>}
           <div className="hidden-columns-actions">
+            {onOpenColumnsSetup && (
+              <button type="button" className="show-all-button" onClick={onOpenColumnsSetup}>Columns setup…</button>
+            )}
             {onHideAllExceptTree && (
               <button type="button" className="show-all-button" onClick={onHideAllExceptTree}>Hide all except tree</button>
             )}

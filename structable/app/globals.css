@@ -2499,6 +2499,17 @@ tr.row-dragging > td {
   opacity: 0.45;
 }
 
+::view-transition-group(*) {
+  animation-duration: 220ms;
+  animation-timing-function: cubic-bezier(0.2, 0.75, 0.25, 1);
+}
+
+::view-transition-old(*),
+::view-transition-new(*) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
 tr.row-drop-before > td {
   box-shadow: inset 0 2px 0 var(--color-primary);
 }
@@ -3455,4 +3466,186 @@ tr.row-cut > td {
 
 .item-picker-item--disabled .item-picker-label-wrap {
   cursor: default;
+}
+
+
+/* About dialog: version pill and recent commit SHA + title list. */
+.about-dialog {
+  width: min(38rem, calc(100vw - 32px));
+}
+
+.about-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.about-header .dialog-title {
+  margin-bottom: 0;
+}
+
+.about-version {
+  border-radius: 5px;
+  border: 1px solid color-mix(in srgb, var(--color-primary) 35%, transparent);
+  background: color-mix(in srgb, var(--color-primary) 12%, transparent);
+  color: var(--color-primary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.75rem;
+  font-weight: 600;
+  padding: 1px 6px;
+}
+
+.about-commits-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.about-section-title {
+  margin: 0;
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--text-muted);
+}
+
+.about-commits-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--surface-soft);
+  padding: 6px 10px;
+  color: var(--text-muted);
+  cursor: pointer;
+  text-align: left;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.about-commits-toggle:hover {
+  border-color: var(--border-strong);
+  background: var(--highlight);
+  color: var(--app-fg);
+}
+
+.about-commits-toggle:hover .about-section-title {
+  color: var(--app-fg);
+}
+
+.about-commits-chevron {
+  flex-shrink: 0;
+  transition: transform 140ms ease;
+}
+
+.about-commits-chevron.is-expanded {
+  transform: rotate(90deg);
+}
+
+.about-commits-count {
+  margin-left: auto;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-subtle);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.72rem;
+  padding: 0 6px;
+}
+
+.about-commits-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: min(52vh, 26rem);
+  overflow-y: auto;
+}
+
+.about-commit-item {
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--surface-soft);
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.about-commit-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.about-commit-sha {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--color-primary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.75rem;
+  font-weight: 600;
+  padding: 2px 6px;
+  cursor: pointer;
+}
+
+.about-commit-sha:hover {
+  border-color: var(--color-primary);
+  background: color-mix(in srgb, var(--color-primary) 10%, var(--surface));
+}
+
+.about-commit-copy-icon {
+  opacity: 0.65;
+}
+
+.about-commit-sha:hover .about-commit-copy-icon {
+  opacity: 1;
+}
+
+.about-commit-date {
+  font-size: 0.75rem;
+  color: var(--text-subtle);
+}
+
+.about-commit-title {
+  margin: 0;
+  font-size: 0.84rem;
+  line-height: 1.45;
+  color: var(--app-fg);
+  overflow-wrap: anywhere;
+}
+
+.about-empty {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--text-subtle);
+}
+
+.table-back-link {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--surface-soft);
+  color: var(--app-fg);
+  font-size: 0.78rem;
+  font-weight: 500;
+  padding: 3px 8px;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.table-back-link:hover {
+  border-color: var(--color-primary);
+  background: color-mix(in srgb, var(--color-primary) 10%, var(--surface-soft));
+  color: var(--color-primary);
 }

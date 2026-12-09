@@ -1712,12 +1712,14 @@ impl DataStore for PgStore {
         field_id: &str,
         item_ids: &[String],
     ) -> Result<()> {
+        let relation_table_id = table_id;
         let table_id = node_scope(table_id);
         if item_ids.is_empty() {
             return Ok(());
         }
         validate_field_id(field_id)?;
-        self.ensure_many_to_many_field(table_id, field_id).await?;
+        self.ensure_many_to_many_field(relation_table_id, field_id)
+            .await?;
         let mut transaction = self.pool.begin().await?;
         let item_ids = unique_item_ids(item_ids);
         validate_many_to_many_items(&mut transaction, table_id, field_id, &item_ids).await?;
@@ -1746,12 +1748,14 @@ impl DataStore for PgStore {
         field_id: &str,
         item_ids: &[String],
     ) -> Result<()> {
+        let relation_table_id = table_id;
         let table_id = node_scope(table_id);
         if item_ids.is_empty() {
             return Ok(());
         }
         validate_field_id(field_id)?;
-        self.ensure_many_to_many_field(table_id, field_id).await?;
+        self.ensure_many_to_many_field(relation_table_id, field_id)
+            .await?;
         let mut transaction = self.pool.begin().await?;
         for item_id in unique_item_ids(item_ids) {
             sqlx::query(
@@ -1779,9 +1783,11 @@ impl DataStore for PgStore {
         after_id: &str,
         before_id: &str,
     ) -> Result<Vec<String>> {
+        let relation_table_id = table_id;
         let table_id = node_scope(table_id);
         validate_field_id(field_id)?;
-        self.ensure_many_to_many_field(table_id, field_id).await?;
+        self.ensure_many_to_many_field(relation_table_id, field_id)
+            .await?;
         let mut transaction = self.pool.begin().await?;
         merge::lock_tree(&mut transaction, table_id, field_id).await?;
         lock_relation_list(&mut transaction, table_id, row_id, field_id).await?;
@@ -1812,9 +1818,11 @@ impl DataStore for PgStore {
         field_id: &str,
         item_id: &str,
     ) -> Result<Vec<String>> {
+        let relation_table_id = table_id;
         let table_id = node_scope(table_id);
         validate_field_id(field_id)?;
-        self.ensure_many_to_many_field(table_id, field_id).await?;
+        self.ensure_many_to_many_field(relation_table_id, field_id)
+            .await?;
         let mut transaction = self.pool.begin().await?;
         lock_relation_list(&mut transaction, table_id, row_id, field_id).await?;
         sqlx::query(
@@ -1839,9 +1847,11 @@ impl DataStore for PgStore {
         field_id: &str,
         item_ids: &[String],
     ) -> Result<()> {
+        let relation_table_id = table_id;
         let table_id = node_scope(table_id);
         validate_field_id(field_id)?;
-        self.ensure_many_to_many_field(table_id, field_id).await?;
+        self.ensure_many_to_many_field(relation_table_id, field_id)
+            .await?;
         let mut transaction = self.pool.begin().await?;
         let item_ids = unique_item_ids(item_ids);
         validate_many_to_many_items(&mut transaction, table_id, field_id, &item_ids).await?;
@@ -1885,11 +1895,54 @@ impl DataStore for PgStore {
 
         let mut columns = super::row_builtin_columns();
         columns.extend(sqlx::query_as::<_, CustomColumn>(&format!(
-            "SELECT {}
+            "WITH RECURSIVE class_lineage(class_id, depth, path) AS (
+               SELECT roots.class_id, 0, ARRAY[roots.class_id]
+               FROM (
+                 SELECT DISTINCT class_id
+                 FROM (
+                   SELECT view_class.class_id
+                   FROM tables t
+                   CROSS JOIN LATERAL unnest(COALESCE(t.class_ids, ARRAY[t.id])) AS view_class(class_id)
+                   WHERE t.id = $1
+                   UNION
+                   SELECT child_class.class_id
+                   FROM tables t
+                   CROSS JOIN LATERAL jsonb_array_elements_text(t.view_options->'child_class_ids') AS child_class(class_id)
+                   WHERE t.id = $1
+                     AND jsonb_typeof(t.view_options->'child_class_ids') = 'array'
+                 ) view_classes
+               ) roots
+               UNION ALL
+               SELECT mma.item_id, lineage.depth + 1, lineage.path || mma.item_id
+               FROM class_lineage lineage
+               JOIN many_to_many_assignments mma
+                 ON mma.table_id = 'nodes'
+                AND mma.field_id = 'superclasses'
+                AND mma.row_id = lineage.class_id
+               WHERE NOT mma.item_id = ANY(lineage.path)
+             ),
+             applicable_links AS (
+               SELECT tcc.*, 0 AS scope_priority, 0 AS class_depth
+               FROM table_custom_columns tcc
+               WHERE tcc.table_id = $1
+               UNION ALL
+               SELECT tcc.*, 1 AS scope_priority, lineage.depth AS class_depth
+               FROM class_lineage lineage
+               JOIN table_custom_columns tcc ON tcc.table_id = lineage.class_id
+             ),
+             ranked_links AS (
+               SELECT applicable_links.*,
+                      ROW_NUMBER() OVER (
+                        PARTITION BY column_id
+                        ORDER BY scope_priority, class_depth, when_created, table_id
+                      ) AS link_rank
+               FROM applicable_links
+             )
+             SELECT {}
              FROM custom_columns c
-             JOIN table_custom_columns tcc ON tcc.column_id = c.id
-             WHERE tcc.table_id = $1
-             ORDER BY tcc.when_created, c.when_created",
+             JOIN ranked_links tcc ON tcc.column_id = c.id
+             WHERE tcc.link_rank = 1
+             ORDER BY tcc.scope_priority, tcc.class_depth DESC, tcc.when_created, c.when_created",
             custom_column_projection("c", Some("tcc")),
         ))
         .bind(table_id)
@@ -1998,8 +2051,8 @@ impl DataStore for PgStore {
         .fetch_one(&self.pool)
         .await?;
 
-        // Matrix values live in matrix_cells (indexed there), not in the row.
-        if types.iter().any(|t| t == "matrix") {
+        // Matrix values live in matrix_cells (indexed there); group columns have no cell values.
+        if input.is_group || types.iter().any(|t| t == "matrix") {
             return Ok(col);
         }
         // Per-column index on the physical user table.
@@ -3416,17 +3469,25 @@ async fn sync_many_to_many_jsonb(
     .fetch_all(&mut **transaction)
     .await?;
 
-    let result = if field_id == "superclasses" && table_id != "classes" {
-        sqlx::query(
-            "UPDATE row_classes
-             SET superclasses = $1, when_last_modified = NOW(), modify_count = modify_count + 1
-             WHERE table_id = $2 AND id = $3",
+    let legacy_result = if field_id == "superclasses" {
+        Some(
+            sqlx::query(
+                "UPDATE row_classes
+                 SET superclasses = $1, when_last_modified = NOW(), modify_count = modify_count + 1
+                 WHERE id = $2",
+            )
+            .bind(serde_json::to_value(&item_ids)?)
+            .bind(row_id)
+            .execute(&mut **transaction)
+            .await?,
         )
-        .bind(serde_json::to_value(&item_ids)?)
-        .bind(table_id)
-        .bind(row_id)
-        .execute(&mut **transaction)
-        .await?
+    } else {
+        None
+    };
+    let result = if let Some(result) =
+        legacy_result.filter(|result| result.rows_affected() == 1)
+    {
+        result
     } else {
         let tname = row_table_ident(table_id);
         // field_id is validated before calling this function — safe to interpolate.

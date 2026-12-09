@@ -51,6 +51,7 @@ export type Column = {
   /** Placed left of the name (tree) column: frozen with it, as long as it stays there. */
   leftOfTree?: boolean;
   types?: string[];
+  dataTypes?: string[];
   filterType?: ColType | null;
   sourcePath?: string[] | null;
   refTableId?: string | null;
@@ -60,6 +61,8 @@ export type Column = {
   matrix?: MatrixCell;
   /** Calculated column: its formula (services/formula.ts); its cells are not edited. */
   formula?: string;
+  /** Header-only column that groups its sub-columns and has no value cells. */
+  isGroup?: boolean;
   subColumns?: Column[];
 };
 
@@ -171,6 +174,10 @@ export function isRatingColumn(column: Column): boolean {
   return isRatingColumnType(column.types);
 }
 
+export function isBooleanColumn(column: Column): boolean {
+  return column.matrix?.valueType === 'boolean' || Boolean(column.types?.includes('boolean'));
+}
+
 export const NUMBER_TYPE = 'numeric';
 
 export function isNumericColumn(column: Column): boolean {
@@ -261,7 +268,10 @@ export function columnsFromMetadata(customColumns: ApiCustomColumn[], _rowSample
       minWidth: 60,
       readOnly: isColumnReadOnly(cc),
       isFrozen: cc.is_frozen ?? false,
+      isGroup: cc.is_group ?? false,
+      ...(cc.is_group ? { subColumns: [] } : {}),
       types: cc.types ?? ['text'],
+      dataTypes: cc.data_types ?? ['text'],
       filterType: (cc.data_types?.[0] as ColType | undefined) ?? null,
       sourcePath: cc.source_path ?? null,
       refTableId: cc.ref_table_id ?? null,
@@ -284,6 +294,7 @@ export function columnsFromMetadata(customColumns: ApiCustomColumn[], _rowSample
         width: 150,
         minWidth: 60,
         readOnly: true,
+        isGroup: true,
         subColumns: [],
       };
       colMap.set(parentId, parentCol);
@@ -308,6 +319,7 @@ export function getLeafColumns(cols: Column[]): Column[] {
 }
 
 export function getVisibleLeafColumns(col: Column, hidden: Set<string>): Column[] {
+  if (col.isGroup) return (col.subColumns ?? []).flatMap((child) => getVisibleLeafColumns(child, hidden));
   if (!col.subColumns?.length) return hidden.has(col.id) ? [] : [col];
   return col.subColumns.flatMap((ch) => getVisibleLeafColumns(ch, hidden));
 }
@@ -320,6 +332,13 @@ export function buildHeaderRows(cols: Column[], maxDepth: number, hidden: Set<st
   const rows: HeaderCell[][] = Array.from({ length: maxDepth }, () => []);
 
   function traverse(col: Column, depth: number): { colSpan: number; visible: boolean } {
+    if (col.isGroup) {
+      const childResults = (col.subColumns ?? []).map((ch) => traverse(ch, depth + 1));
+      const colSpan = childResults.reduce((sum, result) => sum + (result.visible ? result.colSpan : 0), 0);
+      if (colSpan === 0) return { colSpan: 0, visible: false };
+      rows[depth - 1].push({ column: col, colSpan, rowSpan: 1, depth });
+      return { colSpan, visible: true };
+    }
     const isLeaf = !col.subColumns?.length;
     if (isLeaf) {
       if (hidden.has(col.id)) return { colSpan: 0, visible: false };

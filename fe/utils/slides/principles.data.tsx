@@ -3,6 +3,7 @@ export { MCON_VISUAL_PARAMS } from '@/utils/mcon.config';
 export type { MantraEntry, MantraText } from '@/utils/mcon.config';
 
 export const MANTRAS: Record<string, MantraEntry> = {
+  "My self-improvement and affirmations are top priorities": {},
   'Swiss-cheesing': {
     examples: 'Poke holes in a big task wherever it is easiest, instead of attacking it in order',
   },
