@@ -153,6 +153,7 @@ import {
   fetchColumnsSetupData,
   peekColumnsSetupData,
   setupDataWithColumn,
+  setupDataWithoutColumns,
   type ColumnsSetupData,
   isColumnSetupCellEditable,
   queryColumnsSetupRows,
@@ -607,6 +608,8 @@ export default function TreeTable({
   const [addRowChoosesParent, setAddRowChoosesParent] = useState(false);
   type PendingDelete = { colId: string; label: string; notes: number; comments: number; flags: number };
   const [pendingDeleteCol, setPendingDeleteCol] = useState<PendingDelete | null>(null);
+  /** Columns setup: the target table's columns waiting for the user's confirmation to be deleted. */
+  const [pendingSetupDelete, setPendingSetupDelete] = useState<{ ids: string[]; labels: string[] } | null>(null);
   const [deletingCols, setDeletingCols] = useState<Set<string>>(new Set());
   const [deletingRows, setDeletingRows] = useState<Set<string>>(new Set());
   const [propertiesCol, setPropertiesCol] = useState<ApiCustomColumn | null>(null);
@@ -1973,7 +1976,7 @@ export default function TreeTable({
     // Delete (Cmd+Backspace on a Mac keyboard) deletes the selected nodes, after a confirmation.
     if ((e.key === 'Delete' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) || (e.key === 'Backspace' && e.metaKey)) {
       e.preventDefault();
-      deletion.requestDelete(selectedTreeRowIds());
+      requestRowsDelete(selectedTreeRowIds());
       return;
     }
 
@@ -3728,6 +3731,41 @@ export default function TreeTable({
     undoHistory,
   });
 
+  /** Delete key / row menu: the nodes; in the columns setup, the columns of the table being set up. */
+  const requestRowsDelete = (rowIds: string[]) => {
+    if (!columnsSetupForTableId) {
+      deletion.requestDelete(rowIds);
+      return;
+    }
+    const unique = [...new Set(rowIds)].filter(Boolean);
+    const deletable = (id: string) => {
+      const column = targetCustomColsRef.current.find((cc) => cc.id === id);
+      return Boolean(column) && id !== FULL_NAME_COL_ID && !isColumnReadOnly(column!);
+    };
+    const ids = unique.filter(deletable);
+    if (ids.length < unique.length) toast.info('Built-in columns (#, Full Name, When Created…, Classes, +) cannot be deleted.');
+    if (ids.length === 0) return;
+    const labelOf = (id: string) => String(setupAllRowsRef.current.find((row) => String(row['id'] ?? '') === id)?.[FULL_NAME_COL_ID] ?? id);
+    setPendingSetupDelete({ ids, labels: ids.map(labelOf) });
+  };
+  const confirmSetupDelete = () => {
+    if (!pendingSetupDelete || !api || !columnsSetupForTableId) return;
+    const { ids, labels } = pendingSetupDelete;
+    setPendingSetupDelete(null);
+    recordChange(ids.length === 1 ? `Delete column "${labels[0]}"` : `Delete ${ids.length} columns`);
+    if (setupDataRef.current) showViewRows(setupView(setupDataWithoutColumns(columnsSetupForTableId, setupDataRef.current, ids)));
+    Promise.all(ids.map((id) => api.deleteCustomColumn(id)))
+      .then(() => {
+        quietRefreshRef.current = true;
+        setRetryKey((key) => key + 1);
+      })
+      .catch((err: unknown) => {
+        logger.error({ err, ids, tableId: columnsSetupForTableId }, 'columns setup: delete columns failed');
+        toast.error(`Failed to delete ${ids.length === 1 ? `column "${labels[0]}"` : `${ids.length} columns`}: ${errMsg(err)}`);
+        setRetryKey((key) => key + 1);
+      });
+  };
+
   const openAddChildDialog = useCallback((parentId: string) => {
     setAddRowRelation({ parentIds: [parentId] });
     setShowAddRowDialog(true);
@@ -4913,7 +4951,7 @@ export default function TreeTable({
               <button
                 type="button"
                 title="Delete (with everything under them; can be undone)"
-                onClick={() => { setRowMenu(null); deletion.requestDelete(rowMenu.rowIds ?? [rowMenu.rowId]); }}
+                onClick={() => { setRowMenu(null); requestRowsDelete(rowMenu.rowIds ?? [rowMenu.rowId]); }}
               >
                 Delete {rowMenu.rowIds?.length} {isTableItem(rowMenu.rowId) ? 'tables' : 'nodes'}
               </button>
@@ -5057,7 +5095,7 @@ export default function TreeTable({
             onClick={() => {
               setRowMenu(null);
               if (isTableItem(rowMenu.rowId) && onDeleteTable) onDeleteTable(rowMenu.rowId);
-              else deletion.requestDelete(rowWithSelection(rowMenu.rowId));
+              else requestRowsDelete(rowWithSelection(rowMenu.rowId));
             }}
           >
             {isTableItem(rowMenu.rowId) ? 'Delete Table' : 'Delete node'}
@@ -5087,6 +5125,14 @@ export default function TreeTable({
           formulaFields={isColumnsSetup ? targetColumnChoices : formulaFields}
           onConfirm={isColumnsSetup ? addTargetColumn : handleDialogConfirm}
           onClose={() => setAddColAfter(null)}
+        />
+      )}
+      {pendingSetupDelete && (
+        <ColumnDeleteConfirmDialog
+          columnLabel={pendingSetupDelete.labels.join(', ')}
+          columnCount={pendingSetupDelete.ids.length}
+          onConfirm={confirmSetupDelete}
+          onCancel={() => setPendingSetupDelete(null)}
         />
       )}
       {pendingDeleteCol && (

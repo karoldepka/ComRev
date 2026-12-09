@@ -50,7 +50,7 @@ export function useNodeDeletion(deps: Deps) {
     const unique = [...new Set(rowIds)].filter(Boolean);
     const locked = unique.filter(deps.isLockedRow);
     if (locked.length > 0) {
-      toast.info('Built-in classes are defined in code (structable/services/hardcodedClasses.ts) and cannot be deleted here.');
+      toast.info('Built-in classes come with Structable and cannot be deleted.');
     }
     const rootIds = unique.filter((rowId) => !deps.isLockedRow(rowId));
     if (!api || rootIds.length === 0) return;

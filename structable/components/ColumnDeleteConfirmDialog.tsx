@@ -5,16 +5,20 @@ import { createPortal } from 'react-dom';
 
 type Props = {
   columnLabel: string;
-  notesCount: number;
-  commentsCount: number;
-  flagsCount: number;
+  /** How many columns go (default 1): the title and text say "columns" for more. */
+  columnCount?: number;
+  /** Remarks and flags that go with the column; left out when not known (the sentence is then omitted). */
+  notesCount?: number;
+  commentsCount?: number;
+  flagsCount?: number;
   onConfirm: () => void;
   onCancel: () => void;
 };
 
 export default function ColumnDeleteConfirmDialog({
-  columnLabel, notesCount, commentsCount, flagsCount, onConfirm, onCancel,
+  columnLabel, columnCount = 1, notesCount, commentsCount, flagsCount, onConfirm, onCancel,
 }: Props) {
+  const plural = columnCount > 1;
   useEffect(() => {
     const handler = (e: KeyboardEvent) => { if (e.key === 'Escape') onCancel(); };
     document.addEventListener('keydown', handler);
@@ -32,16 +36,20 @@ export default function ColumnDeleteConfirmDialog({
         className="dialog"
         role="alertdialog"
         aria-modal="true"
-        aria-label="Delete column"
+        aria-label={plural ? 'Delete columns' : 'Delete column'}
         onMouseDown={(e) => e.stopPropagation()}
       >
-        <h2 className="dialog-title">Delete column?</h2>
+        <h2 className="dialog-title">{plural ? `Delete ${columnCount} columns?` : 'Delete column?'}</h2>
         <p className="dialog-body">
-          Do you want to delete the column <strong>{columnLabel}</strong>?
-          This will also delete{' '}
-          <strong>{n(commentsCount, 'comment', 'comments')}</strong>,{' '}
-          <strong>{n(notesCount, 'note', 'notes')}</strong>, and{' '}
-          <strong>{n(flagsCount, 'flag', 'flags')}</strong>.
+          Do you want to delete the {plural ? 'columns' : 'column'} <strong>{columnLabel}</strong>?
+          {commentsCount !== undefined && notesCount !== undefined && flagsCount !== undefined && (
+            <>
+              {' '}This will also delete{' '}
+              <strong>{n(commentsCount, 'comment', 'comments')}</strong>,{' '}
+              <strong>{n(notesCount, 'note', 'notes')}</strong>, and{' '}
+              <strong>{n(flagsCount, 'flag', 'flags')}</strong>.
+            </>
+          )}
         </p>
         <div className="dialog-actions">
           <button type="button" className="dialog-btn-secondary" onClick={onCancel}>

@@ -310,6 +310,14 @@ export async function fetchColumnsSetupData(api: SyncClient, targetTableId: stri
   return { customColumns, customColIds, rows, hiddenColumns, referenceRows, classDataRows };
 }
 
+/** The setup without the columns `columnIds` (shown at once while their deletion is sent). */
+export function setupDataWithoutColumns(targetTableId: string, last: ColumnsSetupData, columnIds: string[]): ColumnsSetupData {
+  const gone = new Set(columnIds);
+  const customColumns = last.customColumns.filter((cc) => !gone.has(cc.id));
+  const rows = buildColumnSetupRows(targetTableId, customColumns, last.hiddenColumns, undefined, last.referenceRows, last.classDataRows);
+  return { ...last, customColumns, customColIds: new Set(customColumns.map((cc) => cc.id)), rows };
+}
+
 /** The setup as it is once `column` is added: shown at once, before the device queue and the server have it. */
 export function setupDataWithColumn(targetTableId: string, last: ColumnsSetupData, column: ApiCustomColumn): ColumnsSetupData {
   const customColumns = [...last.customColumns.filter((cc) => cc.id !== column.id), column];
