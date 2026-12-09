@@ -28,6 +28,24 @@ const META_FIELDS: &[&str] = &[
 /// Fields a partial repair row carries besides its cells (so the row-level rule and creation metadata apply).
 const PARTIAL_ROW_FIELDS: &[&str] = &["id", "when_created", "who_created", "when_last_modified", "who_last_modified"];
 
+/// Relation lists whose order means nothing (a node's classes): each store lists them in its own insert order.
+const SET_FIELDS: &[&str] = &["classes"];
+
+/// Whether two values of `field` say the same: equal, or for a set field, the same items in any order.
+fn same_value(field: &str, a: &Value, b: &Value) -> bool {
+    if a == b {
+        return true;
+    }
+    match (SET_FIELDS.contains(&field), a.as_array(), b.as_array()) {
+        (true, Some(a), Some(b)) => {
+            let a: HashSet<String> = a.iter().map(Value::to_string).collect();
+            let b: HashSet<String> = b.iter().map(Value::to_string).collect();
+            a == b
+        }
+        _ => false,
+    }
+}
+
 /// The fields (not bookkeeping) whose values differ between two rows. A missing field counts as null.
 pub(super) fn differing_cells(a: &Value, b: &Value) -> Vec<String> {
     let (Some(a), Some(b)) = (a.as_object(), b.as_object()) else { return Vec::new() };
@@ -35,7 +53,7 @@ pub(super) fn differing_cells(a: &Value, b: &Value) -> Vec<String> {
     let mut differing: Vec<String> = fields
         .into_iter()
         .filter(|field| !META_FIELDS.contains(&field.as_str()))
-        .filter(|field| a.get(*field).unwrap_or(&Value::Null) != b.get(*field).unwrap_or(&Value::Null))
+        .filter(|field| !same_value(field, a.get(*field).unwrap_or(&Value::Null), b.get(*field).unwrap_or(&Value::Null)))
         .cloned()
         .collect();
     differing.sort();
@@ -279,6 +297,15 @@ mod tests {
 
     fn clocks(pairs: &[(&str, &str)]) -> HashMap<String, String> {
         pairs.iter().map(|(column, clock)| (column.to_string(), clock.to_string())).collect()
+    }
+
+    #[test]
+    fn classes_in_another_order_are_the_same_but_children_are_not() {
+        let a = json!({"id": "n1", "classes": ["x", "y"], "parent_child": ["c1", "c2"]});
+        let b = json!({"id": "n1", "classes": ["y", "x"], "parent_child": ["c2", "c1"]});
+        assert_eq!(differing_cells(&a, &b), vec!["parent_child".to_string()]);
+        let fewer = json!({"id": "n1", "classes": ["y"], "parent_child": ["c1", "c2"]});
+        assert_eq!(differing_cells(&a, &fewer), vec!["classes".to_string()]);
     }
 
     #[test]

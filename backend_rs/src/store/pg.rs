@@ -2976,7 +2976,7 @@ impl DataStore for PgStore {
         .await?;
         let count = took.len();
         let incoming_ids: Vec<String> = rows.iter().filter_map(|row| row["id"].as_str().map(str::to_owned)).collect();
-        merge::reconcile_relation_assignments(&self.pool, table_id, &incoming_ids).await?;
+        merge::reconcile_relation_assignments(&self.pool, table_id, &incoming_ids, rows).await?;
         tracing::info!(table_id, upserted = count, "reconcile_rows_batch");
         Ok(count)
     }

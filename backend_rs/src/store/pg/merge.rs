@@ -382,13 +382,24 @@ impl PgStore {
 /// For the repaired rows, every item this store's own cached list names gets its missing assignment (only
 /// added: trusting this store's row, never the other's, an item removed here is not brought back), then the
 /// changed rows' caches are rebuilt from the assignments (their order).
-pub(super) async fn reconcile_relation_assignments(pool: &sqlx::PgPool, table_id: &str, row_ids: &[String]) -> Result<()> {
+///
+/// The other store's rows (`incoming`) also bring their items: an item this store lacks is a write that did not
+/// reach it, and is added — unless this store's operations log says it was removed here (its latest operation on
+/// that item: removed, a set without it, or a move away), which no repair undoes. A row-level "newer row wins"
+/// cannot decide this: each store may have missed a different write.
+pub(super) async fn reconcile_relation_assignments(
+    pool: &sqlx::PgPool,
+    table_id: &str,
+    row_ids: &[String],
+    incoming: &[serde_json::Value],
+) -> Result<()> {
     if row_ids.is_empty() {
         return Ok(());
     }
     let scope = node_scope(table_id);
     let tname = user_table_ident(table_id);
     let mut transaction = pool.begin().await?;
+    let adopted = adopt_missed_relation_items(&mut transaction, scope, &tname, incoming).await?;
     let repaired: Vec<(String, String)> = sqlx::query_as(&format!(
         "INSERT INTO many_to_many_assignments (table_id, row_id, field_id, item_id, position, when_created)
          SELECT $1, t.id, field, item.value, NULL, clock_timestamp() + item.ordinality * interval '1 microsecond'
@@ -407,6 +418,7 @@ pub(super) async fn reconcile_relation_assignments(pool: &sqlx::PgPool, table_id
     .fetch_all(&mut *transaction)
     .await?;
     let mut changed: Vec<(String, String)> = repaired;
+    changed.extend(adopted);
     changed.sort();
     changed.dedup();
     for (row_id, field_id) in &changed {
@@ -417,4 +429,72 @@ pub(super) async fn reconcile_relation_assignments(pool: &sqlx::PgPool, table_id
         tracing::warn!(table_id, repaired = ?changed, "reconcile: relation assignments were missing for listed items; added");
     }
     Ok(())
+}
+
+/// Items of `incoming` rows' relation lists (classes, children) this store has no assignment for and did not
+/// remove itself (see reconcile_relation_assignments): assigned here, after the list's other items. Returns the
+/// (row, field) lists that changed.
+async fn adopt_missed_relation_items(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    scope: &str,
+    tname: &str,
+    incoming: &[serde_json::Value],
+) -> Result<Vec<(String, String)>> {
+    if incoming.is_empty() {
+        return Ok(Vec::new());
+    }
+    let adopted: Vec<(String, String, String)> = sqlx::query_as(&format!(
+        "WITH incoming AS (
+           SELECT r->>'id' AS row_id, field, item.value AS item_id, item.ordinality
+           FROM jsonb_array_elements($2::jsonb) AS r
+           CROSS JOIN unnest(ARRAY['classes', 'parent_child']) AS field
+           CROSS JOIN LATERAL jsonb_array_elements_text(
+             CASE WHEN jsonb_typeof(r->field) = 'array' THEN r->field ELSE '[]'::jsonb END
+           ) WITH ORDINALITY AS item(value, ordinality)
+           WHERE r->>'id' IS NOT NULL
+         ),
+         candidates AS (
+           SELECT i.* FROM incoming AS i
+           WHERE EXISTS (SELECT 1 FROM {tname} AS t WHERE t.id = i.row_id)
+             AND (i.field = 'classes' OR EXISTS (SELECT 1 FROM {tname} AS child WHERE child.id = i.item_id))
+             AND NOT EXISTS (
+               SELECT 1 FROM many_to_many_assignments AS a
+               WHERE a.table_id = $1 AND a.row_id = i.row_id AND a.field_id = i.field AND a.item_id = i.item_id
+             )
+         ),
+         latest AS (
+           -- This store's latest operation on each (row, field, item).
+           SELECT DISTINCT ON (c.row_id, c.field, c.item_id) c.row_id, c.field, c.item_id,
+             CASE
+               WHEN o.op = 'many_to_many.remove_item' THEN true
+               WHEN o.op = 'many_to_many.set' THEN NOT (o.payload->'item_ids' ? c.item_id)
+               WHEN o.op = 'many_to_many.move' THEN o.payload->>'from_row_id' = c.row_id
+               ELSE false
+             END AS removed
+           FROM candidates AS c
+           JOIN operations_log AS o ON o.payload->>'field_id' = c.field AND (
+                (o.op IN ('many_to_many.add', 'many_to_many.set') AND o.payload->>'row_id' = c.row_id
+                  AND (o.op = 'many_to_many.set' OR o.payload->'item_ids' ? c.item_id))
+             OR (o.op IN ('many_to_many.remove_item', 'many_to_many.place') AND o.payload->>'row_id' = c.row_id
+                  AND o.payload->>'item_id' = c.item_id)
+             OR (o.op = 'many_to_many.move' AND o.payload->>'item_id' = c.item_id
+                  AND c.row_id IN (o.payload->>'from_row_id', o.payload->>'to_row_id')))
+           ORDER BY c.row_id, c.field, c.item_id, o.seq DESC
+         )
+         INSERT INTO many_to_many_assignments (table_id, row_id, field_id, item_id, position, when_created)
+         SELECT $1, c.row_id, c.field, c.item_id, NULL, clock_timestamp() + c.ordinality * interval '1 microsecond'
+         FROM candidates AS c
+         LEFT JOIN latest AS l USING (row_id, field, item_id)
+         WHERE NOT COALESCE(l.removed, false)
+         ON CONFLICT (table_id, row_id, field_id, item_id) DO NOTHING
+         RETURNING row_id, field_id, item_id"
+    ))
+    .bind(scope)
+    .bind(serde_json::Value::Array(incoming.to_vec()))
+    .fetch_all(&mut **transaction)
+    .await?;
+    if !adopted.is_empty() {
+        tracing::warn!(scope, adopted = ?adopted, "reconcile: relation items the other store has (a write that missed this one) added");
+    }
+    Ok(adopted.into_iter().map(|(row_id, field_id, _)| (row_id, field_id)).collect())
 }
