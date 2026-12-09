@@ -10,7 +10,7 @@ import { useMenuFilter } from './MenuFilter';
 import type { ApiRemark, CellTarget, RemarkTarget, RowClass } from '../types/table';
 import { colType, colFilterParam, colFilterPlaceholder, type ColType } from '../utils/columnFilters';
 
-type Column = { id: string; label: string; readOnly?: boolean; isFrozen?: boolean; filterType?: ColType | null; subColumns?: Column[]; matrix?: unknown; types?: string[] };
+type Column = { id: string; label: string; readOnly?: boolean; isFrozen?: boolean; filterType?: ColType | null; subColumns?: Column[]; matrix?: unknown; types?: string[]; formula?: string };
 
 // ── Discriminated props ────────────────────────────────────────────────────────
 
@@ -177,7 +177,12 @@ export default function ContextMenu(props: ContextMenuProps) {
       </div>
     ) : (
       <>
-        {isLeaf && !column.matrix && !column.types?.includes('triangular') && (
+        {isLeaf && column.formula && (
+          <div className="menu-section-label" title="The server sorts and filters page by page, and calculated values exist only on screen.">
+            Calculated: no sort or filter yet
+          </div>
+        )}
+        {isLeaf && !column.matrix && !column.formula && !column.types?.includes('triangular') && (
           <>
             <div className="menu-section-label">Sort</div>
             <button

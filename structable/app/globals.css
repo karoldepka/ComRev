@@ -1209,6 +1209,22 @@
     @apply cursor-pointer border-none bg-transparent p-0 text-left text-xs text-app-muted;
   }
 
+  .dialog-field textarea.formula-input {
+    @apply font-mono;
+  }
+
+  .formula-fields {
+    @apply flex flex-col gap-1;
+  }
+
+  .formula-field-chips {
+    @apply flex max-h-32 flex-wrap gap-1 overflow-y-auto;
+  }
+
+  .formula-field-chip {
+    @apply cursor-pointer rounded-app border border-app-border bg-app-soft px-1.5 py-0.5 text-xs text-app-fg hover:border-app-primary;
+  }
+
   .dialog-class-chips {
     @apply flex flex-wrap items-center gap-1.5;
   }

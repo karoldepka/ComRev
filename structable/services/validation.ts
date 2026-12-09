@@ -7,14 +7,14 @@
  *   len<=80   contains foo   starts with A   ends with .md   in red|green|blue   /^[a-z]+$/i
  *   not <rule>                                            the opposite
  *   >0, <100   >0 and <100   <0 or >10                    combine (`,` / `and` bind tighter than `or`)
- *   value > row.forks                                     anything else: a JS expression of `value` and `row`
+ *   value > _.forks                                       anything else: a formula (services/formula.ts) of `value` and `_` (the row)
  *   >0; Stars cannot be negative                          `;` then the message to show (help text)
  *
  * An empty cell passes every rule except `required` / `empty` (as in spreadsheets): a rule says what a filled
  * cell must look like. A broken rule never blocks or drops a value: the cell is only marked (nothing is lost).
- *
- * Kept free of imports so it runs in Node (type stripping) for checks.
  */
+
+import { compileFormula } from './formula';
 
 export type CellRow = Record<string, unknown>;
 
@@ -202,18 +202,16 @@ function lengthRange(text: string): Clause | null {
 }
 
 function expressionClause(text: string): Clause {
-  // Same trust level as column expressions (TreeTable compiledExprs): the user's own JS over their own data.
-  // eslint-disable-next-line no-new-func
-  const fn = new Function('value', 'row', `"use strict"; return (${text});`) as (value: unknown, row: CellRow) => unknown;
+  let formula: ReturnType<typeof compileFormula>;
   try {
-    fn(0, {});
+    formula = compileFormula(text, ['value']);
   } catch (err) {
     // A typo would otherwise mark every cell: report it in the rule editor instead.
-    if (err instanceof ReferenceError) throw new Error(`unknown rule "${text}" (an expression can use value and row)`);
+    throw new Error(`unknown rule "${text}": ${err instanceof Error ? err.message : String(err)} (a formula can use value and _.field)`);
   }
   return filled((value, { row }) => {
     try {
-      return Boolean(fn(numberOf(value) ?? value, row));
+      return Boolean(formula.evaluate(row, { value: numberOf(value) ?? value }));
     } catch {
       return false;
     }

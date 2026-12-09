@@ -32,7 +32,7 @@ const EXAMPLES: [string, string][] = [
   ['contains rust', 'also starts with, ends with'],
   ['/^[A-Z]/', 'a regular expression'],
   ['not contains tbd', 'the opposite of a rule'],
-  ['value > row.forks', 'a JS expression of value and row'],
+  ['value > _.forks', 'a formula of value and the row\'s fields (_.field)'],
   ['>0; Must be positive', 'after ";": the message to show'],
 ];
 

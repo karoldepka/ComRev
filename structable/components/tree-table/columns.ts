@@ -58,6 +58,8 @@ export type Column = {
   refClassIds?: string[];
   /** A matrix sub-column: whose value at which instance. */
   matrix?: MatrixCell;
+  /** Calculated column: its formula (services/formula.ts); its cells are not edited. */
+  formula?: string;
   subColumns?: Column[];
 };
 
@@ -264,6 +266,7 @@ export function columnsFromMetadata(customColumns: ApiCustomColumn[], _rowSample
       sourcePath: cc.source_path ?? null,
       refTableId: cc.ref_table_id ?? null,
       refClassIds: cc.ref_class_ids ?? [],
+      formula: cc.expression?.trim() || undefined,
     });
   }
 

@@ -138,6 +138,8 @@ import { cellCopyText, imagePasteKind, parseCellText } from './tree-table/cellTe
 import { useBehaviorSubject } from '../hooks/useBehaviorSubject';
 import FileCell from './FileCell';
 import { actionsForClass, type ObjectAction } from '../services/objectActions';
+import { compileFormula } from '../services/formula';
+import type { FormulaFieldChoice } from './FormulaField';
 import { addFileNow, clipboardImages, fileRefsOf, imagesMarkdown, resumePendingUploads, subscribePendingFiles } from '../services/fileStore';
 import { type GlobalSearchResult, type SearchScope, rowTitle, buildGlobalSearchResults, truncateText } from './tree-table/search';
 
@@ -951,6 +953,11 @@ export default function TreeTable({
   const hiddenSet = useMemo(() => new Set(hiddenColumns), [hiddenColumns]);
 
   const allLeafColumns = useMemo(() => getLeafColumns(columns), [columns]);
+  /** Fields a formula can read: this table's columns (not matrix cells, which are per node), by name. */
+  const formulaFields = useMemo<FormulaFieldChoice[]>(
+    () => allLeafColumns.filter((col) => !col.matrix && col.id !== CLASSES_COL_ID).map((col) => ({ id: col.id, label: col.label })),
+    [allLeafColumns],
+  );
   const visibleLeafColumns = useMemo(
     () => allLeafColumns.filter((c) => !hiddenSet.has(c.id)),
     [allLeafColumns, hiddenSet],
@@ -1258,13 +1265,15 @@ export default function TreeTable({
   const compiledExprs = useMemo(() => {
     const map = new Map<string, (row: DataRow) => unknown>();
     for (const cc of customColumns) {
-      if (cc.expression?.trim()) {
-        try {
-          // eslint-disable-next-line no-new-func
-          map.set(cc.id, new Function('row', `"use strict"; return (${cc.expression})`) as (row: DataRow) => unknown);
-        } catch (err) {
-          logger.warn({ err, columnId: cc.id, expression: cc.expression }, 'invalid column expression; cells will show the raw value');
-        }
+      const text = cc.expression?.trim();
+      if (!text) continue;
+      try {
+        const formula = compileFormula(text);
+        map.set(cc.id, (row: DataRow) => formula.evaluate(row));
+      } catch (err) {
+        // Its cells show #ERR (not the stored value, which would pass for a result).
+        logger.warn({ err, columnId: cc.id, expression: text }, 'invalid column formula');
+        map.set(cc.id, () => { throw err; });
       }
     }
     return map;
@@ -3426,8 +3435,43 @@ export default function TreeTable({
   }, [allLeafColumns, customColByColumnId, recordChange, tableId, api, undoHistory]);
   toggleColumnFrozenRef.current = toggleColumnFrozen;
 
+  const setColumnFormulaRef = useRef<(columnId: string, formula: string) => void>(() => {});
+  /** A calculated column's new formula: on screen at once, then queued (the column upsert carries it; works offline). */
+  const setColumnFormula = useCallback((columnId: string, formula: string) => {
+    const cc = customColumns.find((candidate) => candidate.id === columnId);
+    const before = cc?.expression?.trim() ?? '';
+    if (!cc || !api || before === formula) return;
+    const label = `Change the formula of "${columnLabel(cc)}"`;
+    undoHistory.push({
+      label,
+      undo: () => setColumnFormulaRef.current(columnId, before),
+      redo: () => setColumnFormulaRef.current(columnId, formula),
+    });
+    setCustomColumns((prev) => prev.map((candidate) => candidate.id === columnId ? { ...candidate, expression: formula } : candidate));
+    recordChange(label);
+    api.createCustomColumn(tableId, {
+      title: cc.title,
+      description: cc.description,
+      expression: formula,
+      position_before: cc.position_before,
+      position_after: cc.position_after,
+      types: cc.types,
+      data_types: cc.data_types,
+      ref_table_id: cc.ref_table_id,
+      ref_class_ids: cc.ref_class_ids ?? [],
+    }, columnId).catch((err: unknown) => {
+      logger.error({ err, columnId, formula }, 'queueing the column formula failed');
+      toast.error(`Failed to save the formula: ${errMsg(err)}`);
+    });
+  }, [api, customColumns, recordChange, tableId, undoHistory]);
+  setColumnFormulaRef.current = setColumnFormula;
+
   const saveColumnProperties = useCallback((columnId: string, payload: ColumnPropertiesPayload) => {
     if (!api) return;
+    if (payload.expression !== undefined) setColumnFormula(columnId, payload.expression);
+    const current = customColumns.find((cc) => cc.id === columnId);
+    const pathChanged = (payload.source_path ?? []).join('.') !== (current?.source_path ?? []).join('.');
+    if (payload.title === undefined && !pathChanged) return;
     const patch: { source_path?: string[] | null; title?: string | null } = {
       source_path: payload.source_path,
     };
@@ -3435,7 +3479,7 @@ export default function TreeTable({
     api.patchColumn(tableId, columnId, patch)
       .then((saved) => setCustomColumns((prev) => prev.map((cc) => cc.id === saved.id ? saved : cc)))
       .catch((err: unknown) => toast.error(`Failed to update column: ${errMsg(err)}`));
-  }, [api, tableId]);
+  }, [api, tableId, customColumns, setColumnFormula]);
 
   const deleteCustomColumn = useCallback((colId: string) => {
     const colMeta = customColByColumnId.get(colId);
@@ -4777,6 +4821,7 @@ export default function TreeTable({
           tables={referenceTargetTables}
           currentTableId={tableId}
           classes={treePickerItems}
+          formulaFields={formulaFields}
           onConfirm={handleDialogConfirm}
           onClose={() => setAddColAfter(null)}
         />
@@ -4882,6 +4927,7 @@ export default function TreeTable({
       {propertiesCol && (
         <ColumnPropertiesDialog
           column={propertiesCol}
+          formulaFields={formulaFields}
           onSave={saveColumnProperties}
           onClose={() => setPropertiesCol(null)}
         />

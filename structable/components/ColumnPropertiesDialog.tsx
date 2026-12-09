@@ -3,14 +3,20 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { ApiCustomColumn } from '../types/table';
+import FormulaField, { type FormulaFieldChoice } from './FormulaField';
+import { formulaError } from '../services/formula';
 
 export type ColumnPropertiesPayload = {
   source_path: string[] | null;
   title?: string | null;
+  /** New formula of a calculated column (undefined: unchanged). */
+  expression?: string;
 };
 
 type Props = {
   column: ApiCustomColumn;
+  /** Fields a calculated column's formula can read. */
+  formulaFields: FormulaFieldChoice[];
   onSave: (columnId: string, payload: ColumnPropertiesPayload) => void;
   onClose: () => void;
 };
@@ -25,8 +31,11 @@ function stringToPath(s: string): string[] | null {
   return trimmed.split('.').map((p) => p.trim()).filter(Boolean);
 }
 
-export default function ColumnPropertiesDialog({ column, onSave, onClose }: Props) {
+export default function ColumnPropertiesDialog({ column, formulaFields, onSave, onClose }: Props) {
   const [titleStr, setTitleStr] = useState(() => column.title ?? '');
+  const savedFormula = column.expression?.trim() ?? '';
+  const isFormula = savedFormula.length > 0;
+  const [formula, setFormula] = useState(savedFormula);
   const [pathStr, setPathStr] = useState(() => pathToString(column.source_path));
 
   useEffect(() => {
@@ -41,12 +50,14 @@ export default function ColumnPropertiesDialog({ column, onSave, onClose }: Prop
     onSave(column.id, {
       source_path: stringToPath(pathStr),
       title: titleStr !== (column.title ?? '') ? titleStr : undefined,
+      expression: formula.trim() !== savedFormula ? formula.trim() : undefined,
     });
     onClose();
   };
 
   const currentPath = pathToString(column.source_path);
-  const isDirty = titleStr !== (column.title ?? '') || pathStr !== currentPath;
+  const formulaOk = !isFormula || (formula.trim().length > 0 && !formulaError(formula));
+  const isDirty = (titleStr !== (column.title ?? '') || pathStr !== currentPath || formula.trim() !== savedFormula) && formulaOk;
 
   return createPortal(
     <div className="dialog-backdrop" onMouseDown={onClose}>
@@ -80,18 +91,29 @@ export default function ColumnPropertiesDialog({ column, onSave, onClose }: Prop
           />
         </label>
 
-        <label className="dialog-field">
-          <span className="dialog-label">
-            Data path
-            <span className="dialog-hint"> — dot-separated JSON path in row data, e.g. <code>stars_diff.6h</code></span>
-          </span>
-          <input
-            value={pathStr}
-            onChange={(e) => setPathStr(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter' && isDirty) handleSave(); }}
-            placeholder="e.g. stars_diff.6h"
+        {isFormula && (
+          <FormulaField
+            value={formula}
+            onChange={setFormula}
+            fields={formulaFields.filter((field) => field.id !== column.id)}
+            onSubmit={() => { if (isDirty) handleSave(); }}
           />
-        </label>
+        )}
+
+        {!isFormula && (
+          <label className="dialog-field">
+            <span className="dialog-label">
+              Data path
+              <span className="dialog-hint"> — dot-separated JSON path in row data, e.g. <code>stars_diff.6h</code></span>
+            </span>
+            <input
+              value={pathStr}
+              onChange={(e) => setPathStr(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter' && isDirty) handleSave(); }}
+              placeholder="e.g. stars_diff.6h"
+            />
+          </label>
+        )}
 
         <div className="dialog-actions">
           <button type="button" className="dialog-btn-secondary" onClick={onClose}>

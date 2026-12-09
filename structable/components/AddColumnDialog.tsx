@@ -5,6 +5,8 @@ import { createPortal } from 'react-dom';
 import ItemPicker, { type PickerItem } from './ItemPicker';
 import ClassChips from './ClassChips';
 import { MATRIX_VALUE_TYPES, type MatrixValueType } from './tree-table/matrix';
+import FormulaField, { type FormulaFieldChoice } from './FormulaField';
+import { formulaError } from '../services/formula';
 
 // Column ids that are reserved by the built-in table schema.
 const BUILTIN_IDS = new Set([
@@ -28,7 +30,8 @@ export type AddColumnPayload = {
 };
 
 /** 'reference': one row (many-to-one); 'reference_multi': several rows (many-to-many). */
-export type ColumnDataType = 'text' | 'number' | 'triangular' | 'rating' | 'reference' | 'reference_multi' | 'matrix' | 'file';
+/** 'formula': calculated from other fields of the row (services/formula.ts); not editable. */
+export type ColumnDataType = 'text' | 'number' | 'triangular' | 'rating' | 'reference' | 'reference_multi' | 'matrix' | 'file' | 'formula';
 
 
 type Props = {
@@ -41,11 +44,13 @@ type Props = {
   currentTableId: string;
   /** Classes a reference column can be limited to (tree-ordered, as in the class picker). */
   classes: PickerItem[];
+  /** Fields a formula can read: this table's columns, by name. */
+  formulaFields: FormulaFieldChoice[];
   onConfirm: (afterColId: string, payload: AddColumnPayload) => void;
   onClose: () => void;
 };
 
-export default function AddColumnDialog({ afterColId, existingNames, tables, currentTableId, classes, onConfirm, onClose }: Props) {
+export default function AddColumnDialog({ afterColId, existingNames, tables, currentTableId, classes, formulaFields, onConfirm, onClose }: Props) {
   const [label, setLabel]           = useState('');
   const [columnType, setColumnType] = useState<ColumnDataType>('text');
   const [refTableId, setRefTableId] = useState(currentTableId);
@@ -71,7 +76,9 @@ export default function AddColumnDialog({ afterColId, existingNames, tables, cur
   const isMatrix = columnType === 'matrix';
   /** Reference and matrix columns both choose nodes: from a table, limited to classes. */
   const isReference = columnType === 'reference' || columnType === 'reference_multi' || isMatrix;
-  const canSubmit = label.trim().length > 0 && candidateId.length > 0 && !idError && (!isReference || !!refTableId);
+  const isFormula = columnType === 'formula';
+  const formulaOk = !isFormula || (expression.trim().length > 0 && !formulaError(expression));
+  const canSubmit = label.trim().length > 0 && candidateId.length > 0 && !idError && (!isReference || !!refTableId) && formulaOk;
 
   const handleSubmit = () => {
     if (!canSubmit) return;
@@ -80,7 +87,7 @@ export default function AddColumnDialog({ afterColId, existingNames, tables, cur
       columnType,
       customId: customId.trim() || null,
       description: description.trim() || null,
-      expression: expression.trim() || null,
+      expression: isFormula ? expression.trim() : null,
       refTableId: isReference ? refTableId : null,
       refClassIds: isReference ? refClassIds : [],
       matrixValueType,
@@ -132,8 +139,18 @@ export default function AddColumnDialog({ afterColId, existingNames, tables, cur
             <option value="reference_multi">References to several nodes (many-to-many)</option>
             <option value="matrix">Matrix: a sub-column per node of chosen classes</option>
             <option value="file">Files (upload; audio gets a player)</option>
+            <option value="formula">Calculated (formula of other fields)</option>
           </select>
         </label>
+
+        {isFormula && (
+          <FormulaField
+            value={expression}
+            onChange={setExpression}
+            fields={formulaFields}
+            onSubmit={() => { if (canSubmit) handleSubmit(); }}
+          />
+        )}
 
         {isMatrix && (
           <label className="dialog-field">
@@ -199,18 +216,6 @@ export default function AddColumnDialog({ afterColId, existingNames, tables, cur
           />
         </label>
 
-        <label className="dialog-field">
-          <span className="dialog-label">
-            Expression
-            <span className="dialog-hint"> — optional JS, e.g. <code>row.stars * 2</code></span>
-          </span>
-          <input
-            value={expression}
-            onChange={(e) => setExpression(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter' && canSubmit) handleSubmit(); }}
-            placeholder="Leave blank for user-entered values"
-          />
-        </label>
 
         <button
           type="button"
