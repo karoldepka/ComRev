@@ -18,7 +18,7 @@ function Setting({ label, description, children }: { label: string; description:
   );
 }
 
-function Toggle({ name, label }: { name: 'animations' | 'undoMessages' | 'tapSound' | 'ruleWarnings'; label: string }) {
+function Toggle({ name, label }: { name: 'animations' | 'undoMessages' | 'tapSound' | 'ruleWarnings' | 'markdown'; label: string }) {
   const settings = useBehaviorSubject(settings$, DEFAULT_SETTINGS);
   return (
     <input
@@ -106,6 +106,12 @@ export default function SettingsDialog({ onClose }: { onClose: () => void }) {
             description="A short message when a value you save breaks a column's or row's validation rule. Off: the cell is only marked (the value is kept either way)."
           >
             <Toggle name="ruleWarnings" label="Warn when a value breaks a rule" />
+          </Setting>
+          <Setting
+            label="Markdown"
+            description="Text written in Markdown shows formatted: **bold**, *italic*, ~~struck~~, `code`, [links](https://…), lists, headings. Editing shows it as typed. Off: always as typed."
+          >
+            <Toggle name="markdown" label="Markdown" />
           </Setting>
         </div>
         <div className="dialog-actions">

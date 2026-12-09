@@ -1,0 +1,69 @@
+import DOMPurify from 'dompurify';
+import { Marked, type Tokens } from 'marked';
+
+/**
+ * Markdown in cell text (names, values): shown formatted, kept and edited as typed (the cell holds the Markdown
+ * source, as in Obsidian; copying copies the source). Only text that looks like Markdown is parsed, so plain
+ * values (ids, numbers, snake_case names) are never touched. Rendered HTML passes the same sanitizer as rich text.
+ */
+
+/** Signs of Markdown: emphasis, code, links, or a line starting a heading, list or quote. */
+const MARKDOWN_SIGNS = [
+  /(\*\*|__|~~)\S(.*?\S)?\1/, // **bold**, __bold__, ~~strike~~
+  /(^|[\s(])[*_]\S([^*_]*\S)?[*_](?=$|[\s).,;:!?])/, // *italic*, _italic_ (not snake_case)
+  /`[^`\n]+`/, // `code`
+  /\[[^\]\n]+\]\([^)\s]+\)/, // [text](url)
+  /^ {0,3}(#{1,6} |[-*+] |\d+[.)] |> )/m, // # heading, - item, 1. item, > quote
+];
+
+export function looksLikeMarkdown(text: string): boolean {
+  return MARKDOWN_SIGNS.some((sign) => sign.test(text));
+}
+
+const MARKDOWN_TAGS = [
+  'b', 'strong', 'i', 'em', 'u', 's', 'del', 'br', 'code', 'pre', 'a', 'p',
+  'ul', 'ol', 'li', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote', 'hr', 'input',
+];
+
+/** Links open in a new tab, never `javascript:` (DOMPurify drops those); task-list boxes are read-only. */
+function sanitize(html: string): string {
+  const clean = DOMPurify.sanitize(html, {
+    ALLOWED_TAGS: MARKDOWN_TAGS,
+    ALLOWED_ATTR: ['href', 'title', 'type', 'checked', 'disabled'],
+    RETURN_DOM_FRAGMENT: true,
+  });
+  clean.querySelectorAll('a').forEach((link) => {
+    link.setAttribute('target', '_blank');
+    link.setAttribute('rel', 'noopener noreferrer');
+  });
+  clean.querySelectorAll('input').forEach((box) => {
+    if (box.getAttribute('type') === 'checkbox') box.setAttribute('disabled', '');
+    else box.remove();
+  });
+  const holder = document.createElement('div');
+  holder.append(clean);
+  return holder.innerHTML;
+}
+
+const escapeHtml = (text: string) =>
+  text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+/** HTML typed in a cell is text, shown as typed (as everywhere in cells), never markup. */
+const markdown = new Marked({
+  gfm: true,
+  breaks: true,
+  async: false,
+  renderer: { html: (token: Tokens.HTML | Tokens.Tag) => escapeHtml(token.text) },
+});
+
+/** One line stays inline (no paragraph); several lines may hold lists, headings, quotes. Line breaks are kept. */
+export function renderMarkdown(text: string): string {
+  const html = text.includes('\n') ? markdown.parse(text) : markdown.parseInline(text);
+  return sanitize(html as string);
+}
+
+/** The words of Markdown text, for titles, search and history (no `**`, no link targets). */
+export function markdownWords(text: string): string {
+  const html = renderMarkdown(text).replace(/<\/(p|li|h[1-6]|blockquote)>|<br\s*\/?>/gi, ' ');
+  return (new DOMParser().parseFromString(html, 'text/html').body.textContent ?? text).replace(/\s+/g, ' ').trim();
+}

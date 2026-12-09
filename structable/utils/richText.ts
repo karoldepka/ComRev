@@ -1,4 +1,6 @@
 import DOMPurify from 'dompurify';
+import { settings$ } from '../services/settings';
+import { looksLikeMarkdown, markdownWords } from './markdown';
 
 /**
  * Basic formatting inside cell text: bold, italic, underline, strikethrough and line breaks, stored as those
@@ -32,9 +34,10 @@ export function fillEditor(editor: HTMLElement, value: string): void {
   else editor.textContent = value;
 }
 
-/** The words only (titles, menus, search, toasts): formatting tags removed, entities decoded. */
+/** The words only (titles, menus, search, toasts): formatting tags and Markdown signs removed, entities decoded. */
 export function plainText(text: string): string {
-  if (!hasFormatting(text) || !canFormat()) return text;
+  if (!canFormat()) return text;
+  if (!hasFormatting(text)) return settings$.value.markdown && looksLikeMarkdown(text) ? markdownWords(text) : text;
   const html = sanitizeFormatting(text).replace(/<br\s*\/?>/gi, ' ');
   return new DOMParser().parseFromString(html, 'text/html').body.textContent ?? '';
 }

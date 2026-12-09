@@ -21,6 +21,8 @@ export type Settings = {
   tapSound: boolean;
   /** A short message when a saved value breaks a validation rule (the cell is marked either way). */
   ruleWarnings: boolean;
+  /** Cell text written in Markdown (**bold**, `code`, [links](…), lists) shows formatted; off: as typed. */
+  markdown: boolean;
 };
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -30,6 +32,7 @@ export const DEFAULT_SETTINGS: Settings = {
   undoMessages: true,
   tapSound: false,
   ruleWarnings: false,
+  markdown: true,
 };
 
 const STORAGE_KEY = 'structable.settings';
