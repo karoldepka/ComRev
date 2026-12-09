@@ -209,6 +209,9 @@ export default function TreeTable({
 
   /** Ctrl+Z / Ctrl+Y: the user's own edits in this table, taken back and made again (as new, synced edits). */
   const undoHistory = useRef(createUndoHistory()).current;
+  /** The latest rule handler (undo steps outlive the render that recorded them). */
+  const onViewRuleChangeRef = useRef(onViewRuleChange);
+  onViewRuleChangeRef.current = onViewRuleChange;
   const undoOrRedo = useCallback((direction: 'undo' | 'redo') => {
     const label = direction === 'undo' ? undoHistory.undo() : undoHistory.redo();
     if (!label) {
@@ -464,6 +467,7 @@ export default function TreeTable({
     columnOrder,
     reorderColumns,
     moveColumnsToLeftEdge,
+    restoreColumnOrder,
     insertColumnAfter,
     columnGroups,
     addColumnGroup,
@@ -2413,45 +2417,92 @@ export default function TreeTable({
     setPage(1);
   };
 
-  const hideColumns = useCallback((ids: string[]) => {
-    if (!api) return;
-    setHiddenColumns((prev) => {
-      const toAdd = ids.filter((id) => !prev.includes(id));
-      toAdd.forEach((id) => api.addHiddenColumn(id));
-      if (toAdd.length === 0) return prev;
-      setDeletingCols((d) => new Set([...d, ...toAdd]));
-      setTimeout(() => {
-        setHiddenColumns((h) => [...h, ...toAdd.filter((id) => !h.includes(id))]);
-        setDeletingCols((d) => { const next = new Set(d); toAdd.forEach((id) => next.delete(id)); return next; });
-      }, 380);
-      return prev;
-    });
-    setOpenMenuColumn(null);
-    setMenuAnchor(null);
+  const hiddenColumnsRef = useRef(hiddenColumns);
+  hiddenColumnsRef.current = hiddenColumns;
+  const columnNames = useCallback((ids: string[]) => (ids.length === 1
+    ? `column "${allLeafColumns.find((col) => col.id === ids[0])?.label ?? ids[0]}"`
+    : `${ids.length} columns`), [allLeafColumns]);
+
+  /** Hides columns (they fold away, then leave the layout); no undo step. */
+  const hideColumnsNow = useCallback((ids: string[]) => {
+    if (!api || ids.length === 0) return;
+    ids.forEach((id) => api.addHiddenColumn(id));
+    setDeletingCols((d) => new Set([...d, ...ids]));
+    setTimeout(() => {
+      setHiddenColumns((h) => [...h, ...ids.filter((id) => !h.includes(id))]);
+      setDeletingCols((d) => { const next = new Set(d); ids.forEach((id) => next.delete(id)); return next; });
+    }, 380);
+  }, [api]);
+  const showColumnsNow = useCallback((ids: string[]) => {
+    if (ids.length === 0) return;
+    setHiddenColumns((prev) => prev.filter((c) => !ids.includes(c)));
+    ids.forEach((id) => api?.removeHiddenColumn(id));
   }, [api]);
 
-  const showColumn = useCallback((id: string) => {
-    setHiddenColumns((prev) => prev.filter((c) => c !== id));
-    api?.removeHiddenColumn(id);
-  }, [api]);
+  /** Hide columns (an undo step); closes the column menu. */
+  const hideColumns = useCallback((ids: string[]) => {
+    const newly = ids.filter((id, index) => !hiddenColumnsRef.current.includes(id) && ids.indexOf(id) === index);
+    hideColumnsNow(newly);
+    if (newly.length > 0) {
+      undoHistory.push({ label: `Hide ${columnNames(newly)}`, undo: () => showColumnsNow(newly), redo: () => hideColumnsNow(newly) });
+    }
+    setOpenMenuColumn(null);
+    setMenuAnchor(null);
+  }, [hideColumnsNow, showColumnsNow, columnNames, undoHistory]);
+  const showColumns = useCallback((ids: string[]) => {
+    const hidden = ids.filter((id) => hiddenColumnsRef.current.includes(id));
+    showColumnsNow(hidden);
+    if (hidden.length > 0) {
+      undoHistory.push({ label: `Show ${columnNames(hidden)}`, undo: () => hideColumnsNow(hidden), redo: () => showColumnsNow(hidden) });
+    }
+  }, [hideColumnsNow, showColumnsNow, columnNames, undoHistory]);
+  const showColumn = useCallback((id: string) => showColumns([id]), [showColumns]);
+
+  /** '#' and the "+" column shown or hidden (an undo step each). */
+  const showRowNumbersRef = useRef(showRowNumbers);
+  showRowNumbersRef.current = showRowNumbers;
+  const showAddColumnRef = useRef(showAddColumn);
+  showAddColumnRef.current = showAddColumn;
+  const setRowNumbersShown = useCallback((show: boolean) => {
+    if (showRowNumbersRef.current === show) return;
+    showRowNumbersRef.current = show;
+    setShowRowNumbers(show);
+    undoHistory.push({ label: `${show ? 'Show' : 'Hide'} row numbers`, undo: () => setShowRowNumbers(!show), redo: () => setShowRowNumbers(show) });
+  }, [undoHistory]);
+  const setAddColumnShown = useCallback((show: boolean) => {
+    if (showAddColumnRef.current === show) return;
+    showAddColumnRef.current = show;
+    setShowAddColumn(show);
+    undoHistory.push({ label: `${show ? 'Show' : 'Hide'} the + column`, undo: () => setShowAddColumn(!show), redo: () => setShowAddColumn(show) });
+  }, [undoHistory]);
+
   // Only this table's columns: hidden-column prefs are shared by every table, and other tables keep theirs.
   const showAllColumns = useCallback(() => {
     const own = new Set(allLeafColumns.map((col) => col.id));
-    hiddenColumns.filter((id) => own.has(id)).forEach((id) => api?.removeHiddenColumn(id));
-    setHiddenColumns((prev) => prev.filter((id) => !own.has(id)));
+    undoHistory.group('Show all columns', () => {
+      showColumns(hiddenColumnsRef.current.filter((id) => own.has(id)));
+      setRowNumbersShown(true);
+      setAddColumnShown(true);
+    });
     setOpenMenuColumn(null);
-    setShowRowNumbers(true);
-    setShowAddColumn(true);
-  }, [api, hiddenColumns, allLeafColumns]);
+  }, [allLeafColumns, undoHistory, showColumns, setRowNumbersShown, setAddColumnShown]);
+  /** A column reorder as an undo step: undo puts back the order before, redo runs the reorder again. */
+  const reorderUndoably = (label: string, reorder: () => void) => {
+    const before = allLeafColumns.map((col) => col.id);
+    reorder();
+    undoHistory.push({ label, undo: () => restoreColumnOrder(before), redo: reorder });
+  };
   /** Only the tree column stays: every other column, '#' and the "+" column step aside (Show all brings them back). */
   const canHideAllExceptTree = visibleLeafColumns.length > 1 || showRowNumbers || showAddColumn;
   const hideAllExceptTree = useCallback(() => {
-    hideColumns(visibleLeafColumns.filter((col) => col.id !== treeColumnId).map((col) => col.id));
-    setShowRowNumbers(false);
-    setShowAddColumn(false);
+    undoHistory.group('Hide all columns except the tree', () => {
+      hideColumns(visibleLeafColumns.filter((col) => col.id !== treeColumnId).map((col) => col.id));
+      setRowNumbersShown(false);
+      setAddColumnShown(false);
+    });
     setRowNumberHeaderMenu(null);
     setAddColumnMenu(null);
-  }, [hideColumns, visibleLeafColumns, treeColumnId]);
+  }, [hideColumns, visibleLeafColumns, treeColumnId, undoHistory, setRowNumbersShown, setAddColumnShown]);
   const openAddColumnDialog = useCallback(() => {
     setAddColAfter(allLeafColumns[allLeafColumns.length - 1]?.id ?? '');
     setOpenMenuColumn(null);
@@ -2522,12 +2573,24 @@ export default function TreeTable({
     setPendingSearchTarget(null);
   }, [hiddenSet, pendingSearchTarget, treeRows, selectSearchCell, showColumn]);
 
-  const hideRows = useCallback((rowIds: string[]) => {
+  const hideRowsNow = useCallback((rowIds: string[]) => {
     if (!api) return;
     rowIds.forEach((id) => api.addHiddenRow(id));
     setHiddenRowIds((prev) => new Set([...prev, ...rowIds]));
     setRows((prev) => prev.filter((r) => !rowIds.includes(String(r['id'] ?? ''))));
   }, [api]);
+  /** Hidden rows come back (read again from the store, as they left the page when hidden). */
+  const showRowsNow = useCallback((rowIds: string[]) => {
+    if (!api) return;
+    rowIds.forEach((id) => api.removeHiddenRow(id));
+    setHiddenRowIds((prev) => new Set([...prev].filter((id) => !rowIds.includes(id))));
+    setRetryKey((key) => key + 1);
+  }, [api]);
+  const hideRows = useCallback((rowIds: string[]) => {
+    hideRowsNow(rowIds);
+    if (rowIds.length === 0) return;
+    undoHistory.push({ label: `Hide ${rowIds.length === 1 ? 'a row' : `${rowIds.length} rows`}`, undo: () => showRowsNow(rowIds), redo: () => hideRowsNow(rowIds) });
+  }, [hideRowsNow, showRowsNow, undoHistory]);
 
   const openCellTarget = useCallback((target: CellTarget) => {
     if (tableId !== TABLES_TABLE_ID || !OPENABLE_TABLE_CELL_COLUMNS.has(target.colId)) return;
@@ -3299,16 +3362,23 @@ export default function TreeTable({
     });
   }, [api, recordChange, tableId, insertColumnAfter]);
 
+  const toggleColumnFrozenRef = useRef<(colId: string, isFrozen: boolean) => void>(() => {});
   const toggleColumnFrozen = useCallback((colId: string, isFrozen: boolean) => {
     const col = allLeafColumns.find((c) => c.id === colId);
     const customId = col?.customColumnId ?? customColByColumnId.get(colId)?.id;
     if (!customId || !api) return;
+    undoHistory.push({
+      label: `${isFrozen ? 'Freeze' : 'Unfreeze'} column "${col?.label ?? colId}"`,
+      undo: () => toggleColumnFrozenRef.current(colId, !isFrozen),
+      redo: () => toggleColumnFrozenRef.current(colId, isFrozen),
+    });
     setCustomColumns((prev) => prev.map((cc) => cc.id === customId ? { ...cc, is_frozen: isFrozen } : cc));
     recordChange(`${isFrozen ? 'Freeze' : 'Unfreeze'} column "${col?.label ?? colId}"`);
     api.setColumnFrozen(tableId, customId, isFrozen)
       .then((saved) => setCustomColumns((prev) => prev.map((cc) => cc.id === saved.id ? saved : cc)))
       .catch((err: unknown) => toast.error(`Failed to update column: ${errMsg(err)}`));
-  }, [allLeafColumns, customColByColumnId, recordChange, tableId, api]);
+  }, [allLeafColumns, customColByColumnId, recordChange, tableId, api, undoHistory]);
+  toggleColumnFrozenRef.current = toggleColumnFrozen;
 
   const saveColumnProperties = useCallback((columnId: string, payload: ColumnPropertiesPayload) => {
     if (!api) return;
@@ -3497,8 +3567,21 @@ export default function TreeTable({
     zoomIntoRow: (rowId) => zoomIntoRow(rowId),
   });
 
+  const cellFlagsRef = useRef(cellFlags);
+  cellFlagsRef.current = cellFlags;
+  const handleFlagsChangeRef = useRef<(toSet: Record<string, string>, toDelete: string[]) => void>(() => {});
   const handleFlagsChange = useCallback((toSet: Record<string, string>, toDelete: string[]) => {
     if (!api) return;
+    // Undo: every touched key back to its flag before (or none).
+    const before = cellFlagsRef.current;
+    const touched = [...Object.keys(toSet), ...toDelete];
+    const restore = Object.fromEntries(touched.filter((key) => before[key]).map((key) => [key, before[key]]));
+    const clear = touched.filter((key) => !before[key]);
+    undoHistory.push({
+      label: toDelete.length > 0 && Object.keys(toSet).length === 0 ? 'Remove flag' : 'Flag',
+      undo: () => handleFlagsChangeRef.current(restore, clear),
+      redo: () => handleFlagsChangeRef.current(toSet, toDelete),
+    });
     setCellFlags((prev) => {
       const next = { ...prev, ...toSet };
       toDelete.forEach((k) => delete next[k]);
@@ -3510,8 +3593,12 @@ export default function TreeTable({
       api.upsertFlag(key, classId);
     });
     toDelete.forEach((key) => { recordChange('Remove flag'); api.deleteFlag(key); });
-  }, [api, recordChange, rowClasses]);
+  }, [api, recordChange, rowClasses, undoHistory]);
+  handleFlagsChangeRef.current = handleFlagsChange;
 
+  const cellRemarksRef = useRef(cellRemarks);
+  cellRemarksRef.current = cellRemarks;
+  const saveRemarkRef = useRef<(targets: RemarkTarget[], kind: 'note' | 'comment', body: string, existingId: string | null) => void>(() => {});
   const saveRemark = useCallback((
     targets: RemarkTarget[],
     kind: 'note' | 'comment',
@@ -3519,7 +3606,20 @@ export default function TreeTable({
     existingId: string | null,
   ) => {
     if (!api) return;
+    // Undo: the remark as it was (or gone, when this created it); redo: this save again.
+    const previous = existingId
+      ? Object.values(cellRemarksRef.current).flat().find((remark) => remark.id === existingId)
+      : undefined;
+    const pushRemarkUndo = (id: string) => {
+      if (!previous && !body.trim()) return;
+      undoHistory.push({
+        label: !body.trim() ? `Delete ${kind}` : previous ? `Edit ${kind}` : `Add ${kind}`,
+        undo: () => saveRemarkRef.current(targets, previous?.kind ?? kind, previous?.body ?? '', id),
+        redo: () => saveRemarkRef.current(targets, kind, body, id),
+      });
+    };
     if (!body.trim()) {
+      if (existingId) pushRemarkUndo(existingId);
       if (existingId) {
         api.deleteRemark(existingId);
         setCellRemarks((prev) => {
@@ -3535,6 +3635,7 @@ export default function TreeTable({
       return;
     }
     const rid = existingId ?? nanoid();
+    pushRemarkUndo(rid);
     recordChange(`Save ${kind}`);
     // Optimistic update
     const optimistic: ApiRemark = { id: rid, body, kind, is_private: false, user_ids_can_read: [], resolved_at: null, targets };
@@ -3548,7 +3649,8 @@ export default function TreeTable({
       return next;
     });
     api.upsertRemark(rid, kind, body, targets);
-  }, [api, recordChange]);
+  }, [api, recordChange, undoHistory]);
+  saveRemarkRef.current = saveRemark;
 
   // ── Render ─────────────────────────────────────────────────────────────────
 
@@ -3799,7 +3901,7 @@ export default function TreeTable({
                               const fromLabel = allLeafColumns.find((c) => c.id === from)?.label ?? from;
                               addColumnGroup(`${fromLabel} / ${column.label}`, [from, column.id]);
                             } else {
-                              reorderColumns(from, column.id, allLeafColumns.map((c) => c.id));
+                              reorderUndoably(`Move ${columnNames([from])}`, () => reorderColumns(from, column.id, allLeafColumns.map((c) => c.id)));
                             }
                           }
                         }}
@@ -3910,7 +4012,7 @@ export default function TreeTable({
                                   onApplyFilter={applyFilter}
                                   onClearFilter={clearColFilter}
                                   onHide={hideColumns}
-                                  onMoveToLeftEdge={(colIds) => { moveColumnsToLeftEdge(colIds, allLeafColumns.map((c) => c.id)); setOpenMenuColumn(null); setMenuAnchor(null); }}
+                                  onMoveToLeftEdge={(colIds) => { reorderUndoably(`Move ${columnNames(colIds)} to the left edge`, () => moveColumnsToLeftEdge(colIds, allLeafColumns.map((c) => c.id))); setOpenMenuColumn(null); setMenuAnchor(null); }}
                                   onAddColClick={(colId) => { setAddColAfter(colId || null); setOpenMenuColumn(null); setMenuAnchor(null); }}
                                   onToggleFrozen={column.id === CLASSES_COL_ID || column.leftOfTree ? undefined : toggleColumnFrozen}
                                   onDeleteCol={deleteCustomColumn}
@@ -4363,9 +4465,9 @@ export default function TreeTable({
         hiddenColumnIds={hiddenColumns}
         allLeafColumns={allLeafColumns}
         showRowNumbers={showRowNumbers}
-        onShowRowNumbers={() => setShowRowNumbers(true)}
+        onShowRowNumbers={() => setRowNumbersShown(true)}
         showAddColumn={showAddColumn}
-        onShowAddColumn={() => setShowAddColumn(true)}
+        onShowAddColumn={() => setAddColumnShown(true)}
         onShowColumn={showColumn}
         onShowAll={showAllColumns}
         onHideAllExceptTree={canHideAllExceptTree ? hideAllExceptTree : undefined}
@@ -4423,7 +4525,7 @@ export default function TreeTable({
       )}
       {rowNumberHeaderMenu && (
         <AnchoredMenu anchor={rowNumberHeaderMenu} className="row-object-menu" onClose={() => { setRowNumberHeaderMenu(null); focusTableCell(); }}>
-          <button type="button" onClick={() => { setRowNumberHeaderMenu(null); setShowRowNumbers(false); }}>
+          <button type="button" onClick={() => { setRowNumberHeaderMenu(null); setRowNumbersShown(false); }}>
             Hide row numbers
           </button>
           {canHideAllExceptTree && <button type="button" onClick={hideAllExceptTree}>Hide all columns except tree</button>}
@@ -4434,7 +4536,7 @@ export default function TreeTable({
           <button type="button" onClick={() => { setAddColumnMenu(null); openAddColumnDialog(); }}>
             Add column…
           </button>
-          <button type="button" onClick={() => { setAddColumnMenu(null); setShowAddColumn(false); focusTableCell(); }}>
+          <button type="button" onClick={() => { setAddColumnMenu(null); setAddColumnShown(false); focusTableCell(); }}>
             Hide this column
           </button>
           {canHideAllExceptTree && <button type="button" onClick={hideAllExceptTree}>Hide all columns except tree</button>}
@@ -4708,11 +4810,17 @@ export default function TreeTable({
           samplesFor={(scope) => cellRules.samplesFor(scope, ruleEditor.targetId)}
           onSave={(scope, rule) => {
             recordChange(`${rule ? 'Set' : 'Remove'} the validation rule of a ${ruleEditor.kind === 'column' ? 'column' : 'row'}`);
-            for (const reach of ruleReaches) {
-              // One place per column or node: saving in one scope takes the rule out of the other.
-              if (reach.scope === scope) onViewRuleChange(scope, ruleEditor.targetId, rule);
-              else if (reach.initialRule) onViewRuleChange(reach.scope, ruleEditor.targetId, null);
-            }
+            const targetId = ruleEditor.targetId;
+            // One place per column or node: saving in one scope takes the rule out of the other.
+            const after = ruleReaches.map((reach) => ({ scope: reach.scope, rule: reach.scope === scope ? rule : null }));
+            const before = ruleReaches.map((reach) => ({ scope: reach.scope, rule: viewRule(viewRules, reach.scope, targetId) || null }));
+            const apply = (rules: typeof after) => rules.forEach((entry) => onViewRuleChangeRef.current?.(entry.scope, targetId, entry.rule));
+            apply(after.filter((entry, index) => entry.rule !== before[index].rule));
+            undoHistory.push({
+              label: `${rule ? 'Set' : 'Remove'} a validation rule`,
+              undo: () => apply(before),
+              redo: () => apply(after),
+            });
           }}
           onClose={() => { setRuleEditor(null); focusTableCell(); }}
         />

@@ -42,6 +42,12 @@ export function useColumnPrefs(tableId: string) {
     localStore.setColumnOrder(tableId, next);
   }, [tableId]);
 
+  /** Puts back an earlier order (undo of a reorder). */
+  const restoreColumnOrder = useCallback((order: string[]) => {
+    setColumnOrder(order);
+    localStore.setColumnOrder(tableId, order);
+  }, [tableId]);
+
   const insertColumnAfter = useCallback((newColId: string, afterColId: string | null) => {
     setColumnOrder((prev) => {
       if (prev.length === 0) return prev;
@@ -89,6 +95,7 @@ export function useColumnPrefs(tableId: string) {
     columnOrder, setColumnOrder,
     reorderColumns,
     moveColumnsToLeftEdge,
+    restoreColumnOrder,
     insertColumnAfter,
     columnGroups,
     addColumnGroup,
