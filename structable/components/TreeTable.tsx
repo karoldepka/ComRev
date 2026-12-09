@@ -1801,7 +1801,8 @@ export default function TreeTable({
     // App clipboard: Ctrl+C / Ctrl+X the node(s) under the cursor, Ctrl+V pastes inside the node under the cursor.
     if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && ['KeyC', 'KeyX', 'KeyV'].includes(e.code)) {
       const cursorRowId = cursorPos ? treeRows[cursorPos.row]?.rowId : undefined;
-      if (!cursorRowId) return;
+      // Ctrl+V with no node under the cursor pastes inside the zoomed node (see pasteFromClipboard).
+      if (!cursorRowId && !(e.code === 'KeyV' && zoomRowId)) return;
       // Ctrl+V: the paste lands in the paste catcher (see pasteFromClipboard), then focus comes back.
       if (e.code === 'KeyV') {
         pasteCatcherRef.current?.focus({ preventScroll: true });
@@ -1810,6 +1811,7 @@ export default function TreeTable({
         }, 0);
         return;
       }
+      if (!cursorRowId) return;
       e.preventDefault();
       const block = selectedCellBlock();
       if (block && actsOnValues(block)) {
@@ -2813,25 +2815,32 @@ export default function TreeTable({
     return row ? `“${rowTitle(row) || 'Untitled'}”` : 'this node';
   };
 
+  /**
+   * Every row of the table (cached when offline; the rows loaded here if it can't be read), the rows on screen
+   * taking precedence (they are at least as new). A move must see every parent of the moved node, and a zoomed
+   * view or a page holds only some of them.
+   */
+  const wholeTableRows = useCallback(async (purpose: string): Promise<DataRow[]> => {
+    if (!api) return rowsRef.current;
+    const allRows = await fetchAllRows(api, tableId).catch((err: unknown) => {
+      logger.warn({ err, purpose }, 'could not load the whole table; using the loaded rows');
+      return rowsRef.current;
+    });
+    const idOf = (row: DataRow) => String(row['id'] ?? '');
+    const shown = new Map(rowsRef.current.map((row) => [idOf(row), row]));
+    const read = new Set(allRows.map(idOf));
+    return [...allRows.map((row) => shown.get(idOf(row)) ?? row), ...rowsRef.current.filter((row) => !read.has(idOf(row)))];
+  }, [api, tableId]);
+
   /** "Move into…": pick a new parent (searchable, whole table) for one or several nodes. */
   const openMoveRows = useCallback((rowIds: string[], anchor: { top: number; left: number }, purpose: 'move' | 'add-child' = 'move') => {
     if (!api || rowIds.length === 0) return;
     setMoveRowState({ purpose, rowIds, anchor, allRows: null });
-    // Targets may be on other pages: the whole table (cached when offline), else the rows loaded here.
-    fetchAllRows(api, tableId)
-      .catch((err: unknown) => {
-        logger.warn({ err }, 'move into: could not load the whole table; offering the loaded rows');
-        return rowsRef.current;
-      })
-      // The rows on screen are at least as new as the whole-table read (offline it may be an older copy).
-      .then((allRows) => {
-        const idOf = (row: DataRow) => String(row['id'] ?? '');
-        const shown = new Map(rowsRef.current.map((row) => [idOf(row), row]));
-        const read = new Set(allRows.map(idOf));
-        const merged = [...allRows.map((row) => shown.get(idOf(row)) ?? row), ...rowsRef.current.filter((row) => !read.has(idOf(row)))];
-        setMoveRowState((prev) => (prev?.rowIds === rowIds ? { ...prev, allRows: merged } : prev));
-      });
-  }, [api, tableId]);
+    // Targets may be on other pages: the whole table.
+    wholeTableRows('move into').then((allRows) => {
+      setMoveRowState((prev) => (prev?.rowIds === rowIds ? { ...prev, allRows } : prev));
+    });
+  }, [api, wholeTableRows]);
 
   /**
    * Make each of `rowIds` (in order) a child of `newParentId` (null = top level) and of nothing else.
@@ -2867,7 +2876,14 @@ export default function TreeTable({
       for (const move of moves) pushMoveUndo(label, move.rowId, childListsIn(move.before, move.changes.keys()), move.changes);
     });
     recordChange(label);
-    setRows((prev) => prev.map((row) => (allChanges.has(idOf(row)) ? { ...row, [PARENT_CHILD_FIELD_ID]: allChanges.get(idOf(row)) } : row)));
+    // Moved in from outside this view (cut elsewhere, pasted in a zoomed node): the nodes and everything under them.
+    const arriving = new Set(moves.flatMap((move) => [move.rowId, ...descendantIds(working, move.rowId)]));
+    setRows((prev) => {
+      const shown = new Set(prev.map(idOf));
+      const moved = prev.map((row) => (allChanges.has(idOf(row)) ? { ...row, [PARENT_CHILD_FIELD_ID]: allChanges.get(idOf(row)) } : row));
+      const parentShown = newParentId === null || shown.has(newParentId);
+      return parentShown ? [...moved, ...working.filter((row) => arriving.has(idOf(row)) && !shown.has(idOf(row)))] : moved;
+    });
     if (newParentId) setCollapsedRowIds((prev) => { const next = new Set(prev); next.delete(newParentId); return next; });
     // One move after another, each against the lists as they were just before it (keeps the order).
     moves.reduce(
@@ -2943,8 +2959,12 @@ export default function TreeTable({
         toast.error('A cut node can only be pasted in its own table for now; copy it to paste it here.');
         return;
       }
-      moveRowsInto(clipboard.rootIds, targetId, rowsRef.current);
+      // The cut nodes' old parents may be outside this view (cut in another zoom, page or tab): without them the
+      // nodes would be added here and stay there too.
       setAppClipboard(null);
+      wholeTableRows('paste cut nodes').then((allRows) => {
+        if (!moveRowsInto(clipboard.rootIds, targetId, allRows)) setAppClipboard(clipboard);
+      });
       return;
     }
     const target = rowsRef.current.find((row) => String(row['id'] ?? '') === targetId);
@@ -2980,7 +3000,7 @@ export default function TreeTable({
     recordChange(pasted);
     pushCreatedUndo(pasted, copy.rows.map((row) => String(row['id'] ?? '')));
     putCursorOnRow(copy.rootIds[0], targetId);
-  }, [api, tableId, moveRowsInto, allLeafColumns, recordChange, putCursorOnRow, pushCreatedUndo]);
+  }, [api, tableId, moveRowsInto, wholeTableRows, allLeafColumns, recordChange, putCursorOnRow, pushCreatedUndo]);
 
   /**
    * Paste, but first warn when the target already has a pasted node (the same node, or a child of the same
@@ -3024,7 +3044,8 @@ export default function TreeTable({
   const pasteFromClipboard = (event: React.ClipboardEvent) => {
     event.preventDefault();
     wrapperRef.current?.focus({ preventScroll: true });
-    const cursorRowId = cursorPos ? treeRows[cursorPos.row]?.rowId : undefined;
+    // No node under the cursor (an empty zoomed node, the + Add row line): inside the zoomed node.
+    const cursorRowId = (cursorPos ? treeRows[cursorPos.row]?.rowId : undefined) ?? zoomRowId ?? undefined;
     if (!cursorRowId) return;
     const data = event.clipboardData;
     const fromSystem = clipboardFromHtml(data.getData('text/html'));
