@@ -459,7 +459,6 @@
 
   /* Current / selected row: the number lights up with the row's cells. */
   .row-num-td.row-highlight {
-    @apply font-semibold;
     color: var(--color-primary);
   }
 
