@@ -36,6 +36,13 @@ pub fn edit_targets(op: &str, payload: &Value) -> EditTargets {
         node_ids: Vec::new(),
     };
     let mut nodes: Vec<String> = ["row_id", "item_id", "from_row_id", "to_row_id"].iter().filter_map(|key| field(key)).collect();
+    // A column is an object too: its edits (upsert and delete name it `id`) are its history, as a node's are.
+    if op.starts_with("custom_column.") {
+        if targets.column_id.is_none() {
+            targets.column_id = field("id");
+        }
+        nodes.extend(targets.column_id.clone());
+    }
     nodes.extend(text_list(payload.get("item_ids")));
     if op == "remark.upsert" {
         let remark_targets = payload.get("targets").and_then(Value::as_array).cloned().unwrap_or_default();
@@ -654,6 +661,14 @@ mod edit_target_tests {
         let targets = edit_targets("remark.upsert", &payload);
         assert_eq!((targets.row_id.as_deref(), targets.column_id.as_deref()), (Some("n1"), Some("status")));
         assert_eq!(targets.node_ids, vec!["n1"]);
+    }
+
+    #[test]
+    fn a_column_edit_targets_the_column_as_a_node() {
+        let upsert = edit_targets("custom_column.upsert", &json!({"id": "c1", "table_id": "t1", "title": "Type"}));
+        assert_eq!((upsert.table_id.as_deref(), upsert.column_id.as_deref()), (Some("t1"), Some("c1")));
+        assert_eq!(upsert.node_ids, vec!["c1"]);
+        assert_eq!(edit_targets("custom_column.set_title", &json!({"column_id": "c2", "title": "T"})).node_ids, vec!["c2"]);
     }
 
     #[test]
