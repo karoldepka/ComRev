@@ -36,6 +36,13 @@ export type StoredRunningTimer = {
 };
 
 export const localStore = {
+  /**
+   * Changes this device sent lately (sync client): a copy read before them still shows them after a reload,
+   * until a live read has them. Any table; `T` is the sync client's sent-change entry.
+   */
+  getSentChanges: <T>(): T[] => parse(`${PREFIX}:sent-changes`, []),
+  setSentChanges: (v: unknown[]) => store(`${PREFIX}:sent-changes`, v),
+
   /** "Move into…" also goes to the node's new place (this device's choice, any table). */
   getGoToMovedNode: (): boolean => parse(`${PREFIX}:go-to-moved-node`, false),
   setGoToMovedNode: (v: boolean) => store(`${PREFIX}:go-to-moved-node`, v),

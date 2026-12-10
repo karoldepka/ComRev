@@ -20,7 +20,8 @@ import { fetchLiveNodeSharing, sharingPath, type NodeSharing } from './sharing';
 import type { RuleScope } from './validation';
 import { viewRuleField } from './viewRules';
 import type { ApiCustomColumn, ApiFlag, ApiHiddenColumn, ApiHiddenRow, ApiRemark, PagedResponse } from '../types/table';
-import { isVirtualTableId } from './virtualTables';
+import { isVirtualTableId } from './virtualTables';
+import { localStore } from './localStore';
 
 // ── Proto-aligned event types (mirrors structable.proto ServerEvent) ──────────
 
@@ -186,6 +187,16 @@ const rowClassesPath = (tableId: string) => `/tables/${encodeURIComponent(tableI
 /** How long, and how many, sent changes are remembered for laying over older copies. */
 const SENT_MEMORY_MS = 30 * 60_000;
 const SENT_MEMORY_LIMIT = 2_000;
+/** Sent changes kept on the device across reloads (the newest; values can be long, so fewer than in RAM). */
+const SENT_MEMORY_STORED_LIMIT = 300;
+
+type SentChange = { change: QueuedChange; sentAt: number };
+
+/** Sent changes still worth knowing at `now` (newest `limit`), one per change id. */
+function recentSent(entries: SentChange[], now: number, limit: number): SentChange[] {
+  const byId = new Map(entries.filter((entry) => now - entry.sentAt < SENT_MEMORY_MS).map((entry) => [entry.change.id, entry]));
+  return [...byId.values()].sort((a, b) => a.sentAt - b.sentAt).slice(-limit);
+}
 
 /** A backend read: its REST path (key of the offline copies), the live call, and how queued changes show on it. */
 type ReadOverlay<T> = (value: T, queue: QueuedChange[]) => T;
@@ -233,7 +244,8 @@ export class SyncClient {
   /** The queue as last seen, to tell which changes have since been sent. */
   private lastQueue: QueuedChange[] = [];
   /** Changes sent recently and when: laid over copies read before they were sent (so they never seem undone). */
-  private sent: { change: QueuedChange; sentAt: number }[] = [];
+  // Kept on the device too (other tabs' included), so a reload's first paint already shows what was sent.
+  private sent: SentChange[] = recentSent(localStore.getSentChanges<SentChange>(), Date.now(), SENT_MEMORY_LIMIT);
   /** Changes the server refused: they leave the queue too, but must not show as done. */
   private refusedIds = new Set<string>();
 
@@ -326,13 +338,14 @@ export class SyncClient {
     const now = Date.now();
     const queue = this.getQueueSummary();
     const stillQueued = new Set(queue.map((change) => change.id));
-    for (const change of this.lastQueue) {
-      if (stillQueued.has(change.id)) continue;
-      if (this.refusedIds.delete(change.id)) continue;
-      this.sent.push({ change, sentAt: now });
-    }
+    const justSent: SentChange[] = this.lastQueue
+      .filter((change) => !stillQueued.has(change.id) && !this.refusedIds.delete(change.id))
+      .map((change) => ({ change, sentAt: now }));
     this.lastQueue = queue;
-    this.sent = this.sent.filter((entry) => now - entry.sentAt < SENT_MEMORY_MS).slice(-SENT_MEMORY_LIMIT);
+    this.sent = recentSent([...this.sent, ...justSent], now, SENT_MEMORY_LIMIT);
+    if (justSent.length > 0) {
+      localStore.setSentChanges(recentSent([...localStore.getSentChanges<SentChange>(), ...justSent], now, SENT_MEMORY_STORED_LIMIT));
+    }
   }
 
   /** Changes a copy read at `readAt` may miss: those sent since, then those still queued. */

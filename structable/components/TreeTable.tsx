@@ -128,6 +128,7 @@ import { useTimeTracking } from './tree-table/useTimeTracking';
 import { formatDuration } from '../services/timeTracking';
 import { badgesOfClasses, buildClassBadges, DEFAULT_CLASS_COLOR, knownClassBadges$, type ClassBadge } from './tree-table/classBadges';
 import { useRowReorderDrag } from './tree-table/useRowReorderDrag';
+import { useColumnTreeEdits } from './tree-table/useColumnTreeEdits';
 import { DndContext, DragOverlay } from '@dnd-kit/core';
 import OutlinerToolbar from './tree-table/OutlinerToolbar';
 import ShareDialog from './ShareDialog';
@@ -2704,70 +2705,13 @@ export default function TreeTable({
     return relX > 0.3 && relX < 0.7;
   };
 
-  const isSavedGroup = (columnId: string) => {
-    const column = customColumns.find((candidate) => candidate.id === columnId);
-    return Boolean(column && isGroupColumn(column, customColumns));
-  };
-
-  /** Header dropped on a saved group: the column joins that group (for everyone), shown at once. */
-  const moveColumnIntoGroup = (columnId: string, groupId: string) => {
-    if (!api) return;
-    const column = customColumns.find((candidate) => candidate.id === columnId);
-    const groupLabel = allColumnsForSelection.find((candidate) => candidate.id === groupId)?.label
-      ?? customColumns.find((candidate) => candidate.id === groupId)?.title ?? groupId;
-    const refusal = !column
-      ? `${columnNames([columnId])} is built in, so it cannot go into a group.`
-      : isGroupColumn(column, customColumns) ? 'A group cannot go into another group.' : null;
-    if (!column || refusal) {
-      toast.info(refusal ?? '', { id: 'column-into-group' });
-      return;
-    }
-    if (column.parent_ids?.at(-1) === groupId) return;
-    const before = customColumns;
-    const lastInGroup = customColumns.filter((candidate) => candidate.parent_ids?.at(-1) === groupId && candidate.id !== columnId).at(-1)?.id ?? '';
-    setCustomColumns((prev) => withColumnMoved(prev, columnId, groupId, groupId));
-    recordChange(`Move ${columnNames([columnId])} into group "${groupLabel}"`);
-    placeColumnInTree(tableId, before, columnId, groupId, lastInGroup, '').catch((err: unknown) => {
-      logger.error({ err, columnId, groupId }, 'could not move a column into a group');
-      toast.error(`Could not move ${columnNames([columnId])} into "${groupLabel}": ${errMsg(err)}`);
-      setCustomColumns((prev) => prev.map((candidate) => (candidate.id === columnId ? before.find((old) => old.id === columnId) ?? candidate : candidate)));
-    });
-  };
-
-  /**
-   * Puts stored column `columnId` into group `groupId` (null: out of any group), right after `afterId` (if gone:
-   * before `beforeId`), for everyone: one move of the column tree, queued like every change (kept on this device
-   * first, works offline). A column whose place in the tree is not known yet is placed through the server.
-   */
-  const placeColumnInTree = (viewId: string, columns: readonly ApiCustomColumn[], columnId: string, groupId: string | null, afterId: string, beforeId: string): Promise<unknown> => {
-    if (!api) return Promise.resolve();
-    const move = columnTreeMove(columns, columnId, groupId);
-    if (move) return api.moveColumn(columnId, move.from, move.to, afterId, beforeId);
-    logger.warn({ columnId, viewId }, 'column tree: the column has no known place yet; placing it through the server');
-    return api.patchColumn(viewId, columnId, { parent_ids: groupId ? [groupId] : [], position_after: afterId, position_before: beforeId });
-  };
-
-  /** Columns `childIds` into the new group `groupId`, in that order (queued after the group's creation). */
-  const moveColumnsIntoNewGroup = (viewId: string, columns: readonly ApiCustomColumn[], groupId: string, childIds: readonly string[]) =>
-    childIds.reduce<Promise<unknown>>(
-      (previous, childId, index) => previous.then(() => placeColumnInTree(viewId, columns, childId, groupId, childIds[index - 1] ?? '', '')),
-      Promise.resolve(),
-    );
-
-  /**
-   * A stored column dragged before a stored sibling (same group, or both at the top): that order is saved in the
-   * column tree for everyone (new devices open with it); this device's own column order shows it at once.
-   */
-  const saveColumnPlaceBefore = (columnId: string, beforeId: string) => {
-    if (!api) return;
-    const column = customColumns.find((candidate) => candidate.id === columnId);
-    const sibling = customColumns.find((candidate) => candidate.id === beforeId);
-    if (!column || !sibling || (column.parent_ids?.at(-1) ?? '') !== (sibling.parent_ids?.at(-1) ?? '')) return;
-    placeColumnInTree(tableId, customColumns, columnId, column.parent_ids?.at(-1) ?? null, '', beforeId).catch((err: unknown) => {
-      logger.error({ err, columnId, beforeId, tableId }, 'could not save the order of a column');
-      toast.error(`Could not save the new place of ${columnNames([columnId])}: ${errMsg(err)}`);
-    });
-  };
+  /** A column's name as shown (groups too), else its stored title. */
+  const shownColumnLabel = (columnId: string): string | undefined => allColumnsForSelection.find((candidate) => candidate.id === columnId)?.label
+    ?? customColumns.find((candidate) => candidate.id === columnId)?.title ?? undefined;
+  const { isSavedGroup, placeColumnInTree, moveColumnsIntoNewGroup, moveColumnIntoGroup, saveColumnPlaceBefore, renameGroupColumn } = useColumnTreeEdits({
+    api, tableId, customColumns, setCustomColumns, columnNames, recordChange,
+    columnLabel: (columnId) => shownColumnLabel(columnId) ?? columnId,
+  });
 
   const reorderUndoably = (label: string, reorder: () => void) => {
     const before = allLeafColumns.map((col) => col.id);
@@ -3894,20 +3838,6 @@ export default function TreeTable({
     });
   };
 
-  /** A group column's header renamed in place (double-click its name): its Full Name, for everyone. */
-  const renameGroupColumn = (columnId: string, title: string) => {
-    if (!api) return;
-    const before = customColumns.find((candidate) => candidate.id === columnId)?.title ?? null;
-    setCustomColumns((prev) => prev.map((candidate) => (candidate.id === columnId ? { ...candidate, title } : candidate)));
-    recordChange(`Rename group "${before ?? columnId}" to "${title}"`);
-    api.patchColumn(tableId, columnId, { title })
-      .then((saved) => setCustomColumns((prev) => prev.map((candidate) => (candidate.id === saved.id ? saved : candidate))))
-      .catch((err: unknown) => {
-        logger.error({ err, columnId, title }, 'could not rename a group column');
-        toast.error(`Could not rename the group "${before ?? columnId}": ${errMsg(err)}`);
-        setCustomColumns((prev) => prev.map((candidate) => (candidate.id === columnId ? { ...candidate, title: before } : candidate)));
-      });
-  };
   const targetColumnChoices = useMemo<FormulaFieldChoice[]>(
     () => (isColumnsSetup
       ? setupAllRowsRef.current.map((row) => ({ id: String(row['id'] ?? ''), label: String(row[FULL_NAME_COL_ID] ?? row['id'] ?? '') }))
@@ -4381,8 +4311,7 @@ export default function TreeTable({
       const row = rows.find((candidate) => String(candidate['id'] ?? '') === rowId);
       return row ? rowTitle(row) : undefined;
     },
-    columnLabel: (columnId) => allColumnsForSelection.find((col) => col.id === columnId)?.label
-      ?? customColumns.find((cc) => cc.id === columnId)?.title ?? undefined,
+    columnLabel: shownColumnLabel,
   };
   const queueChanges: PendingChange[] = [
     ...cellQueueSummary,
