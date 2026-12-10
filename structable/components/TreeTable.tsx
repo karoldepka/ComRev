@@ -18,6 +18,7 @@ import {
 import { localStore } from '../services/localStore';
 import { cellKeyRowId, useTableSelection } from '../hooks/useTableSelection';
 import { editorValue, fillEditor, hasFormatting, sanitizeFormatting } from '../utils/richText';
+import { insertEditorImages } from '../utils/editorImages';
 import { placeCellEditor } from './tree-table/cellEditorPlacement';
 import type { MenuAnchor } from '../hooks/useClampedMenuPosition';
 import AnchoredMenu from './AnchoredMenu';
@@ -4653,7 +4654,7 @@ export default function TreeTable({
                       if (images.length === 0) return;
                       e.preventDefault();
                       if (imagePasteKind(col) !== 'text') { toast.info(`${col.label} can't hold images.`); return; }
-                      document.execCommand('insertText', false, imagesMarkdown(images));
+                      insertEditorImages(images);
                     }}
                     onBlur={commitEdit}
                     onKeyDown={(e) => {

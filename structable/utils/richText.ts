@@ -1,6 +1,7 @@
 import DOMPurify from 'dompurify';
 import { settings$ } from '../services/settings';
 import { looksLikeMarkdown, markdownWords } from './markdown';
+import { showEditorImages, withImageLinks } from './editorImages';
 
 /**
  * Basic formatting inside cell text: bold, italic, underline, strikethrough and line breaks, stored as those
@@ -24,14 +25,16 @@ export function sanitizeFormatting(html: string): string {
 
 /** What a cell editor holds, as the cell's value: formatted HTML, or plain text when nothing is formatted. */
 export function editorValue(editor: HTMLElement): string {
-  const html = sanitizeFormatting(editor.innerHTML);
-  return hasFormatting(html) ? html : editor.textContent ?? '';
+  const content = withImageLinks(editor);
+  const html = sanitizeFormatting(content.innerHTML);
+  return hasFormatting(html) ? html : content.textContent ?? '';
 }
 
-/** Put a cell's value into an editor: formatted text as formatting, anything else as typed. */
+/** Put a cell's value into an editor: formatted text as formatting, anything else as typed; images as thumbnails. */
 export function fillEditor(editor: HTMLElement, value: string): void {
   if (hasFormatting(value)) editor.innerHTML = sanitizeFormatting(value);
   else editor.textContent = value;
+  showEditorImages(editor);
 }
 
 /** The words only (titles, menus, search, toasts): formatting tags and Markdown signs removed, entities decoded. */

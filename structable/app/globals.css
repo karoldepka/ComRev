@@ -1483,6 +1483,18 @@
     max-height: 60vh;
   }
 
+  /* An image in the text being edited: a thumbnail, one piece of the text (stored as its ![name](files/id) link). */
+  .cell-editor-image {
+    display: inline-block;
+    max-width: 8rem;
+    max-height: 4rem;
+    margin: 0 0.125rem;
+    vertical-align: middle;
+    border-radius: 5px;
+    border: 1px solid var(--border, transparent);
+    object-fit: contain;
+  }
+
   /* The cell being edited stacks over the rows below (its editor reaches down over them), frozen cells
      included, but stays under the sticky header (z-index 3+). */
   .tree-table td:has(.cell-editor),
