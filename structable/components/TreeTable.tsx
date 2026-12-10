@@ -641,7 +641,7 @@ export default function TreeTable({
 
   // ── Sort & filter ──────────────────────────────────────────────────────────
   const [sort, setSort] = useState<{ col: string; dir: 'asc' | 'desc'; colType?: string }>(
-    () => localStore.getSort(tableId) ?? (isColumnsSetup ? { ...MANUAL_ORDER_SORT } : { col: 'stars_diff__14d', dir: 'desc' }),
+    () => localStore.getSort(tableId) ?? { ...MANUAL_ORDER_SORT },
   );
   const [filters, setFilters] = useState<Record<string, string>>(() => localStore.getFilters(tableId));
   const [filterDraft, setFilterDraft] = useState<Record<string, string>>({});
@@ -1067,6 +1067,14 @@ export default function TreeTable({
   const hiddenSet = useMemo(() => new Set(hiddenColumns), [hiddenColumns]);
 
   const allLeafColumns = useMemo(() => getLeafColumns(columns), [columns]);
+  // A sort on a column this table does not have (e.g. kept from another table's default) sorts nothing: back to
+  // manual order, the outline's own. Only once the server's columns are in, never on a stale copy.
+  useEffect(() => {
+    if (!liveColumnsShownRef.current || sort.col === POSITION_FIELD) return;
+    if (allLeafColumns.some((col) => col.id === sort.col)) return;
+    logger.info({ tableId, sortCol: sort.col }, 'sort column not in this table; manual order instead');
+    setSort({ ...MANUAL_ORDER_SORT });
+  }, [allLeafColumns]); // eslint-disable-line react-hooks/exhaustive-deps
   /** Fields a formula can read: this table's columns (not matrix cells, which are per node), by name. */
   const formulaFields = useMemo<FormulaFieldChoice[]>(
     () => allLeafColumns.filter((col) => !col.matrix && col.id !== CLASSES_COL_ID).map((col) => ({ id: col.id, label: col.label })),
