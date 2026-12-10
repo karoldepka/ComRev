@@ -133,7 +133,7 @@ import ExportDialog from './tree-table/ExportDialog';
 import type { ExportInput } from '../services/exportOutline';
 import ItemLink from './ItemLink';
 import { isPinned, refreshPins, togglePin, toolbarPins$, type PinLook } from '../services/toolbarPins';
-import { settings$ } from '../services/settings';
+import { DEFAULT_SETTINGS, settings$ } from '../services/settings';
 import { createUndoHistory } from '../services/undoHistory';
 import { placeAsIn } from '../services/childPlace';
 import { parseTsv, toTsv } from '../services/tsv';
@@ -681,6 +681,12 @@ export default function TreeTable({
   const isManualOrder = sort.col === MANUAL_ORDER_SORT.col && sort.dir === MANUAL_ORDER_SORT.dir;
   const isManualOrderRef = useRef(isManualOrder);
   isManualOrderRef.current = isManualOrder;
+  const wholeOutlineSetting = useBehaviorSubject(settings$, DEFAULT_SETTINGS).wholeOutline;
+  /**
+   * The unzoomed table as one whole outline (every node, each under its parent) rather than pages of rows that
+   * cut the tree apart: in manual order without filters, when the setting allows. Sorted or filtered: pages.
+   */
+  const wholeOutline = wholeOutlineSetting && !isColumnsSetup && isManualOrder && Object.keys(filters).length === 0;
 
   // ── Persist view prefs (sort/filters/per-page/row-numbers) per table ──────
   useEffect(() => { localStore.setSort(tableId, sort); }, [tableId, sort]);
@@ -750,6 +756,10 @@ export default function TreeTable({
     return view && { rows: view.rows, total: view.rows.length - view.path.length, zoomPath: view.path };
   };
   const pagedView = (payload: PagedResponse): ViewRows => ({ rows: payload.data, total: payload.total, zoomPath: [] });
+  /** Whole outline: every row, top-level nodes in their manual order. */
+  const wholeOutlineView = (allRows: DataRow[]): ViewRows => ({ rows: sortByPosition(allRows), total: allRows.length, zoomPath: [] });
+  /** The view built from every row of the table: zoomed, or the whole outline. */
+  const allRowsView = (allRows: DataRow[]): ViewRows | null => (zoomRowId ? zoomedView(allRows, zoomRowId) : wholeOutlineView(allRows));
   const showViewRows = (view: ViewRows) => {
     setRows(view.rows);
     setTotal(view.total);
@@ -780,9 +790,9 @@ export default function TreeTable({
       const setup = peekColumnsSetupData(client, columnsSetupForTableId, setupDataRef.current);
       return setup && setupView(setup);
     }
-    if (zoomRowId) {
+    if (zoomRowId || wholeOutline) {
       const allRows = peekAllRows(client, tableId);
-      return (allRows && zoomedView(allRows, zoomRowId)) ?? undefined;
+      return (allRows && allRowsView(allRows)) ?? undefined;
     }
     const columns = client.peekCustomColumns(tableId) ?? customColumnsRef.current;
     const payload = peekTablePage((params) => client.peekDataRows(tableId, params), pageQuery(columns), page, perPage);
@@ -791,16 +801,19 @@ export default function TreeTable({
   /** This view from this device's copies (RAM, else IndexedDB) — for a fresh page load. */
   const cachedViewRows = async (client: SyncClient): Promise<ViewRows | undefined> => {
     if (isColumnsSetup) return undefined;
-    if (zoomRowId) {
+    if (zoomRowId || wholeOutline) {
       const allRows = await cachedAllRows(client, tableId);
-      return (allRows && zoomedView(allRows, zoomRowId)) ?? undefined;
+      return (allRows && allRowsView(allRows)) ?? undefined;
     }
     const payload = await cachedTablePage((params) => client.cachedDataRows(tableId, params), pageQuery(customColumnsRef.current), page, perPage);
     return payload && pagedView(payload);
   };
 
-  /** Zoomed view: the node's whole subtree (every page) plus its ancestors, independent of paging and filters. */
-  const loadZoomedSubtree = (nodeId: string, signal: AbortSignal, elapsedMs: () => number) => {
+  /**
+   * Zoomed view (the node's whole subtree plus its ancestors, independent of paging and filters) or the whole
+   * outline: every row of the table.
+   */
+  const loadAllRowsView = (signal: AbortSignal, elapsedMs: () => number) => {
     if (!api) return;
     const rowsPromise = columnsSetupForTableId
       ? fetchColumnsSetupData(api, columnsSetupForTableId).then((setup) => {
@@ -811,8 +824,8 @@ export default function TreeTable({
     rowsPromise
       .then((allRows) => {
         if (signal.aborted) return;
-        const view = zoomedView(allRows, nodeId);
-        logger.info({ tableId, rows: allRows.length, ms: elapsedMs() }, 'view: zoomed rows from the server');
+        const view = allRowsView(allRows);
+        logger.info({ tableId, rows: allRows.length, zoomed: Boolean(zoomRowId), ms: elapsedMs() }, 'view: every row from the server');
         if (!view) {
           toast.error('That node no longer exists; showing the whole table.');
           zoomTo(null, { replace: true });
@@ -827,7 +840,7 @@ export default function TreeTable({
         if (signal.aborted) return;
         const msg = errMsg(err);
         setFetchError(msg);
-        toast.error(`Failed to load node: ${msg}`, { id: 'fetch-data-rows-error' });
+        toast.error(`Failed to load ${zoomRowId ? 'node' : 'rows'}: ${msg}`, { id: 'fetch-data-rows-error' });
         // Retry forever, like the paged load.
         fetchRetryTimerRef.current = setTimeout(() => {
           fetchRetryTimerRef.current = null;
@@ -874,10 +887,14 @@ export default function TreeTable({
     if (zoomRowId) {
       // Breadcrumb and already-loaded children show at once; the full subtree (every page) replaces them.
       if (!copy) setZoomPath(subtreeView(rows, zoomRowId)?.path ?? []);
-      loadZoomedSubtree(zoomRowId, aborter.signal, elapsedMs);
+      loadAllRowsView(aborter.signal, elapsedMs);
       return () => aborter.abort();
     }
     if (!copy && !quiet) setZoomPath([]);
+    if (wholeOutline) {
+      loadAllRowsView(aborter.signal, elapsedMs);
+      return () => aborter.abort();
+    }
     const loadPage = columnsSetupForTableId
       ? fetchColumnsSetupData(api, columnsSetupForTableId).then((setup) => {
           rememberSetup(setup);
@@ -920,7 +937,7 @@ export default function TreeTable({
       aborter.abort();
       if (fetchRetryTimerRef.current !== null) { clearTimeout(fetchRetryTimerRef.current); fetchRetryTimerRef.current = null; }
     };
-  }, [page, perPage, sort, filters, api, tableId, retryKey, zoomRowId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [page, perPage, sort, filters, api, tableId, retryKey, zoomRowId, wholeOutline]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Fetch row classes ──────────────────────────────────────────────────────
   const classRowsQuery = () => new URLSearchParams({ page: '1', per_page: '500' });
@@ -1560,7 +1577,9 @@ export default function TreeTable({
   }, [addRowRelation, rows]);
 
   // A zoomed view shows the node's whole subtree at once.
-  const totalPages = zoomRowId ? 1 : Math.max(1, Math.ceil(total / perPage));
+  /** One page when every row is shown (zoomed, or the whole outline). */
+  const paged = !zoomRowId && !wholeOutline;
+  const totalPages = paged ? Math.max(1, Math.ceil(total / perPage)) : 1;
 
   // ── Handlers ──────────────────────────────────────────────────────────────
 
@@ -5035,6 +5054,7 @@ export default function TreeTable({
         total={total}
         page={page}
         totalPages={totalPages}
+        paged={paged}
         onPageChange={setPage}
         perPage={perPage}
         onPerPageChange={(n) => { setPerPage(n); setPage(1); }}

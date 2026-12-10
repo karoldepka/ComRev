@@ -25,6 +25,11 @@ export type Settings = {
   markdown: boolean;
   /** Typing ( [ { in a cell also types the closing ) ] } after the caret. */
   closeBrackets: boolean;
+  /**
+   * A table in manual order without filters shows as one whole outline (every node under its parent, like an
+   * outliner); off: in pages of rows, as when sorted or filtered (quicker to open for a very large table).
+   */
+  wholeOutline: boolean;
 };
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -36,6 +41,7 @@ export const DEFAULT_SETTINGS: Settings = {
   ruleWarnings: false,
   markdown: true,
   closeBrackets: true,
+  wholeOutline: true,
 };
 
 const STORAGE_KEY = 'structable.settings';

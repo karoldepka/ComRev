@@ -20,7 +20,9 @@ function Setting({ label, description, children }: { label: string; description:
   );
 }
 
-function Toggle({ name, label }: { name: 'animations' | 'undoMessages' | 'tapSound' | 'ruleWarnings' | 'markdown' | 'closeBrackets'; label: string }) {
+type ToggleName = { [K in keyof Settings]: Settings[K] extends boolean ? K : never }[keyof Settings];
+
+function Toggle({ name, label }: { name: ToggleName; label: string }) {
   const settings = useBehaviorSubject(settings$, DEFAULT_SETTINGS);
   return (
     <input
@@ -108,6 +110,12 @@ const SETTINGS: SettingEntry[] = [
     description:
       'Typing ( [ or { in a cell also types the closing ) ] or } after the caret (around selected text: brackets it). Typing the closer next to one steps over it.',
     control: <Toggle name="closeBrackets" label="Close brackets" />,
+  },
+  {
+    label: 'Whole outline',
+    description:
+      'A table in manual order, without filters, shows every node under its parent on one page, as in an outliner. Off: in pages of rows, as when sorted or filtered (a very large table opens quicker).',
+    control: <Toggle name="wholeOutline" label="Whole outline" />,
   },
 ];
 

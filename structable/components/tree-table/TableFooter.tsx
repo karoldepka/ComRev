@@ -20,6 +20,8 @@ type Props = {
   total: number;
   page: number;
   totalPages: number;
+  /** False when every row is on one page (zoomed, or the whole outline): no pager, no page size. */
+  paged: boolean;
   onPageChange: (page: number) => void;
   perPage: number;
   onPerPageChange: (perPage: number) => void;
@@ -76,30 +78,34 @@ function DoneFilterSwitch({ value, onChange }: { value: DoneFilter; onChange: (f
 }
 
 export default function TableFooter(props: Props) {
-  const { total, page, totalPages, onPageChange, perPage, onPerPageChange, hiddenRowCount } = props;
+  const { total, page, totalPages, paged, onPageChange, perPage, onPerPageChange, hiddenRowCount } = props;
   return (
     <div className="table-note">
       {/* Pagination together: where you are, how to move, how many per page. */}
       <span className="table-pagination">
         <span className="table-note-count">
-          {total.toLocaleString()} rows<span className="hidden md:inline"> — page {page} of {totalPages}</span>
+          {total.toLocaleString()} rows{paged && <span className="hidden md:inline"> — page {page} of {totalPages}</span>}
         </span>
-        <span className="table-pager">
-          <button type="button" aria-label="Previous page" onClick={() => onPageChange(Math.max(1, page - 1))} disabled={page <= 1}>
-            ←<span className="hidden md:inline"> Prev</span>
-          </button>
-          <span className="md:hidden">{page}/{totalPages}</span>
-          <button type="button" aria-label="Next page" onClick={() => onPageChange(Math.min(totalPages, page + 1))} disabled={page >= totalPages}>
-            <span className="hidden md:inline">Next </span>→
-          </button>
-        </span>
-        <FooterSelect
-          title="Rows per page"
-          label="Rows per page:"
-          value={perPage}
-          options={PER_PAGE_OPTIONS.map((n) => ({ value: n, text: String(n) }))}
-          onChange={onPerPageChange}
-        />
+        {paged && (
+          <>
+            <span className="table-pager">
+              <button type="button" aria-label="Previous page" onClick={() => onPageChange(Math.max(1, page - 1))} disabled={page <= 1}>
+                ←<span className="hidden md:inline"> Prev</span>
+              </button>
+              <span className="md:hidden">{page}/{totalPages}</span>
+              <button type="button" aria-label="Next page" onClick={() => onPageChange(Math.min(totalPages, page + 1))} disabled={page >= totalPages}>
+                <span className="hidden md:inline">Next </span>→
+              </button>
+            </span>
+            <FooterSelect
+              title="Rows per page"
+              label="Rows per page:"
+              value={perPage}
+              options={PER_PAGE_OPTIONS.map((n) => ({ value: n, text: String(n) }))}
+              onChange={onPerPageChange}
+            />
+          </>
+        )}
       </span>
       <span className="table-note-actions">
         <AiMenu onAiFill={props.onAiFill} onAiFillClasses={props.onAiFillClasses} />
