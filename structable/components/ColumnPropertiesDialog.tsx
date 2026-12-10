@@ -12,6 +12,8 @@ import { MATRIX_VALUE_TYPES, type MatrixValueType } from './tree-table/matrix';
 export type ColumnPropertiesPayload = {
   source_path: string[] | null;
   title?: string | null;
+  /** New description (undefined: unchanged). */
+  description?: string;
   /** New formula of a calculated column (undefined: unchanged). */
   expression?: string;
   columnType?: ColumnDataType;
@@ -31,6 +33,22 @@ function pathToString(path: string[] | null | undefined): string {
   return path?.join('.') ?? '';
 }
 
+/** Which choice of the type picker a column's stored types are. */
+function dataTypeOf(column: ApiCustomColumn): ColumnDataType {
+  const types = column.types ?? [];
+  if (column.is_group) return 'group';
+  if (types.includes('matrix')) return 'matrix';
+  if (types.includes('reference')) return types.includes('array') ? 'reference_multi' : 'reference';
+  if (types.includes('file')) return 'file';
+  if (types.includes('triangular')) return 'triangular';
+  if (types.includes('rating')) return 'rating';
+  if (types.includes('tristate')) return 'tristate';
+  if (types.includes('timestamptz')) return 'timestamp';
+  if (types.includes('boolean')) return 'boolean';
+  if (types.includes('numeric') || types.includes('integer')) return 'number';
+  return types.length && !['text', 'boolean'].includes(types[0]) ? 'freeform' : 'text';
+}
+
 function stringToPath(s: string): string[] | null {
   const trimmed = s.trim();
   if (!trimmed) return null;
@@ -39,20 +57,16 @@ function stringToPath(s: string): string[] | null {
 
 export default function ColumnPropertiesDialog({ column, formulaFields, onSave, onClose }: Props) {
   const [titleStr, setTitleStr] = useState(() => column.title ?? '');
+  const savedDescription = column.description ?? '';
+  const [description, setDescription] = useState(savedDescription);
+  // Open when it holds something set (a data path), so nothing set is hidden.
+  const [showAdvanced, setShowAdvanced] = useState(() => Boolean(column.source_path?.length));
   const savedFormula = column.expression?.trim() ?? '';
   const isFormula = savedFormula.length > 0;
   const [formula, setFormula] = useState(savedFormula);
   const [pathStr, setPathStr] = useState(() => pathToString(column.source_path));
-  const [columnType, setColumnType] = useState<ColumnDataType>(() => {
-    const types = column.types ?? [];
-    if (types.includes('matrix')) return 'matrix';
-    if (types.includes('reference')) return types.includes('array') ? 'reference_multi' : 'reference';
-    if (types.includes('file')) return 'file';
-    if (types.includes('triangular')) return 'triangular';
-    if (types.includes('rating')) return 'rating';
-    if (types.includes('numeric') || types.includes('integer')) return 'number';
-    return types.length && !['text', 'numeric', 'integer', 'boolean'].includes(types[0]) ? 'freeform' : 'text';
-  });
+  const initialType = dataTypeOf(column);
+  const [columnType, setColumnType] = useState<ColumnDataType>(initialType);
   const [freeformType, setFreeformType] = useState(() => column.types?.[0] ?? '');
   const [matrixValueType, setMatrixValueType] = useState<MatrixValueType>(() => (column.types ?? []).find((t) => ['text','numeric','boolean','rating'].includes(t) && t !== 'matrix') as MatrixValueType ?? 'text');
 
@@ -68,6 +82,7 @@ export default function ColumnPropertiesDialog({ column, formulaFields, onSave, 
     onSave(column.id, {
       source_path: stringToPath(pathStr),
       title: titleStr !== (column.title ?? '') ? titleStr : undefined,
+      description: description.trim() !== savedDescription.trim() ? description.trim() : undefined,
       expression: formula.trim() !== savedFormula ? formula.trim() : undefined,
       columnType: columnType === initialType ? undefined : columnType,
       matrixValueType,
@@ -78,8 +93,7 @@ export default function ColumnPropertiesDialog({ column, formulaFields, onSave, 
 
   const currentPath = pathToString(column.source_path);
   const formulaOk = !isFormula || (formula.trim().length > 0 && !formulaError(formula));
-  const initialType = column.types?.includes('matrix') ? 'matrix' : column.types?.includes('reference') ? (column.types.includes('array') ? 'reference_multi' : 'reference') : column.types?.includes('file') ? 'file' : column.types?.includes('triangular') ? 'triangular' : column.types?.includes('rating') ? 'rating' : (column.types?.includes('numeric') || column.types?.includes('integer')) ? 'number' : column.types?.[0] && !['text', 'boolean'].includes(column.types[0]) ? 'freeform' : 'text';
-  const isDirty = (titleStr !== (column.title ?? '') || pathStr !== currentPath || formula.trim() !== savedFormula || columnType !== initialType || (columnType === 'freeform' && freeformType !== (column.types?.[0] ?? ''))) && formulaOk;
+  const isDirty = (titleStr !== (column.title ?? '') || description.trim() !== savedDescription.trim() || pathStr !== currentPath || formula.trim() !== savedFormula || columnType !== initialType || (columnType === 'freeform' && freeformType !== (column.types?.[0] ?? ''))) && formulaOk;
 
   return createPortal(
     <div className="dialog-backdrop" onMouseDown={onClose}>
@@ -93,17 +107,7 @@ export default function ColumnPropertiesDialog({ column, formulaFields, onSave, 
         <h2 className="dialog-title">Column properties</h2>
 
         <label className="dialog-field">
-          <span className="dialog-label">Column ID</span>
-          <input
-            value={column.id}
-            readOnly
-            className="dialog-input-readonly"
-            onFocus={(e) => e.target.select()}
-          />
-        </label>
-
-        <label className="dialog-field">
-          <span className="dialog-label">Title</span>
+          <span className="dialog-label">Full Name</span>
           <input
             autoFocus
             value={titleStr}
@@ -126,7 +130,7 @@ export default function ColumnPropertiesDialog({ column, formulaFields, onSave, 
           <label className="dialog-field">
             <span className="dialog-label">Column type</span>
             <select value={columnType} onChange={(e) => setColumnType(e.target.value as ColumnDataType)}>
-              {(['text', 'number', 'rating', 'triangular', 'reference', 'reference_multi', 'file', 'freeform'] as ColumnDataType[]).map((type) => <option key={type} value={type}>{type.replace('_', ' ')}</option>)}
+              {(['text', 'number', 'boolean', 'tristate', 'timestamp', 'rating', 'triangular', 'reference', 'reference_multi', 'matrix', 'file', 'freeform'] as ColumnDataType[]).map((type) => <option key={type} value={type}>{type.replace('_', ' ')}</option>)}
             </select>
           </label>
         )}
@@ -135,7 +139,31 @@ export default function ColumnPropertiesDialog({ column, formulaFields, onSave, 
 
         {columnType === 'matrix' && <label className="dialog-field"><span className="dialog-label">Matrix value type</span><select value={matrixValueType} onChange={(e) => setMatrixValueType(e.target.value as MatrixValueType)}>{MATRIX_VALUE_TYPES.map(({ type, label }) => <option key={type} value={type}>{label}</option>)}</select></label>}
 
-        {!isFormula && (
+        <label className="dialog-field">
+          <span className="dialog-label">
+            Description
+            <span className="dialog-hint"> — optional</span>
+          </span>
+          <textarea
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            placeholder="What does this column represent?"
+            rows={2}
+          />
+        </label>
+
+        <button type="button" className="dialog-advanced-toggle" onClick={() => setShowAdvanced((shown) => !shown)}>
+          {showAdvanced ? '▾' : '▸'} Advanced
+        </button>
+
+        {showAdvanced && (
+          <label className="dialog-field">
+            <span className="dialog-label">Column ID</span>
+            <input value={column.id} readOnly className="dialog-input-readonly" onFocus={(e) => e.target.select()} />
+          </label>
+        )}
+
+        {showAdvanced && !isFormula && (
           <label className="dialog-field">
             <span className="dialog-label">
               Data path

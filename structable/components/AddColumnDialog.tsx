@@ -157,7 +157,7 @@ export default function AddColumnDialog({ afterColId, existingNames, existingCol
         <h2 className="dialog-title">Add column</h2>
 
         <label className="dialog-field">
-          <span className="dialog-label">Title</span>
+          <span className="dialog-label">Full Name</span>
           <input
             autoFocus
             value={label}

@@ -3910,11 +3910,11 @@ export default function TreeTable({
     const typeChanged = Boolean(typeMetadata && (JSON.stringify(typeMetadata.types) !== JSON.stringify(current?.types ?? ['text']) || JSON.stringify(typeMetadata.data_types) !== JSON.stringify(current?.data_types ?? ['text'])));
     const renamed = payload.title !== undefined && columnSettingValue('full_name', payload.title) !== (current?.title ?? null);
     // Each changed setting is one cell of the column node, queued (works offline; the column stays in its group).
-    const changes: [ColumnSetting, unknown][] = [
-      ...(renamed ? [['full_name', payload.title] as [ColumnSetting, unknown]] : []),
-      ...(pathChanged ? [['source_path', payload.source_path] as [ColumnSetting, unknown]] : []),
-      ...(typeChanged && typeMetadata ? [['types', typeMetadata.types], ['data_types', typeMetadata.data_types]] as [ColumnSetting, unknown][] : []),
-    ];
+    const changes: [ColumnSetting, unknown][] = [];
+    if (renamed) changes.push(['full_name', payload.title]);
+    if (payload.description !== undefined) changes.push(['description', payload.description]);
+    if (pathChanged) changes.push(['source_path', payload.source_path]);
+    if (typeChanged && typeMetadata) changes.push(['types', typeMetadata.types], ['data_types', typeMetadata.data_types]);
     if (changes.length === 0) return;
     setCustomColumns((prev) => prev.map((cc) => (cc.id === columnId ? changes.reduce((column, [setting, value]) => withColumnSetting(column, setting, value), cc) : cc)));
     recordChange(`Change the properties of column "${current ? columnLabel(current) : columnId}"`);

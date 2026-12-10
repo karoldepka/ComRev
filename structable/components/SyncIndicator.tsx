@@ -90,8 +90,15 @@ export default function SyncIndicator({
     const onDown = (e: MouseEvent) => {
       if (!wrapperRef.current?.contains(e.target as Node)) setIsOpen(false);
     };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsOpen(false);
+    };
     window.addEventListener('mousedown', onDown);
-    return () => window.removeEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
   }, [isOpen]);
 
   const state = deriveState(isOffline, pendingUploads > 0, isDownloading, refusedChanges.length > 0);
@@ -111,11 +118,18 @@ export default function SyncIndicator({
         className={className}
         title={isOpen ? undefined : label}
         aria-label={label}
+        aria-haspopup="dialog"
+        aria-expanded={isOpen}
         aria-live="polite"
         role="button"
         tabIndex={0}
         onClick={() => setIsOpen((o) => !o)}
-        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') setIsOpen((o) => !o); }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            setIsOpen((o) => !o);
+          }
+        }}
       >
         {iconOnly ? (
           <CloudOff size={14} aria-hidden />
@@ -171,11 +185,32 @@ function RefusedList({ changes, onRetry, onDiscard }: {
   onRetry?: (id: string) => void;
   onDiscard?: (id: string) => void;
 }) {
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [copyError, setCopyError] = useState<string | null>(null);
+
+  const copyChange = async (change: RefusedChange) => {
+    const detailText = change.details?.map((detail) => `${detail.label}: ${detail.value}`).join('\n');
+    const text = [
+      change.description,
+      `Refused: ${change.reason}`,
+      detailText,
+    ].filter(Boolean).join('\n');
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedId(change.id);
+      setCopyError(null);
+      window.setTimeout(() => setCopiedId((current) => current === change.id ? null : current), 1800);
+    } catch (err) {
+      setCopyError(err instanceof Error ? err.message : 'The clipboard is unavailable');
+    }
+  };
+
   return (
     <div className="sync-panel-refused">
       <div className="sync-panel-header">
         <span>The server refused {changes.length === 1 ? 'this change' : `${changes.length} changes`}; kept on this device:</span>
       </div>
+      {copyError && <div className="sync-panel-reason" role="alert">Could not copy: {copyError}</div>}
       {changes.map((change) => (
         <div key={change.id} className="sync-panel-refused-item">
           <ExpandableChange details={change.details}>
@@ -184,6 +219,7 @@ function RefusedList({ changes, onRetry, onDiscard }: {
           <div className="sync-panel-reason">{change.reason}</div>
           <div className="sync-panel-refused-actions">
             <span className="sync-panel-age">{formatAge(change.timestamp)}</span>
+            <button type="button" onClick={() => void copyChange(change)}>{copiedId === change.id ? 'Copied' : 'Copy'}</button>
             {onRetry && <button type="button" onClick={() => onRetry(change.id)}>Retry</button>}
             {onDiscard && <button type="button" onClick={() => onDiscard(change.id)}>Discard</button>}
           </div>
