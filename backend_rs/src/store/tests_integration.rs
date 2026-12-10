@@ -1052,12 +1052,9 @@ async fn integration_batch_upsert_auto_creates_columns_for_nested_fields() {
     let group = cols.iter().find(|c| c.id == "metrics").unwrap();
     assert!(group.is_group, "parent column must be marked as a group");
 
+    // Order is the column tree's (parent_child positions), checked above; sub-columns hang under their group.
     let child = cols.iter().find(|c| c.id == "metrics__views").unwrap();
-    assert_eq!(
-        child.position_before.as_deref(),
-        Some("metrics__clicks"),
-        "nested column order should encode the next sibling in position_before"
-    );
+    assert_eq!(child.parent_ids, vec!["metrics".to_string()], "a sub-column's parent is its group");
     assert_eq!(
         child.parent_ids,
         vec!["metrics"],
@@ -1073,12 +1070,6 @@ async fn integration_batch_upsert_auto_creates_columns_for_nested_fields() {
         "numeric value must infer numeric type"
     );
 
-    let second_child = cols.iter().find(|c| c.id == "metrics__clicks").unwrap();
-    assert_eq!(
-        second_child.position_after.as_deref(),
-        Some("metrics__views"),
-        "nested column order should be encoded in position_after"
-    );
 }
 
 #[tokio::test]
@@ -1157,18 +1148,17 @@ async fn integration_batch_upsert_repairs_stale_nested_source_path() {
         .execute(&pool)
         .await
         .unwrap();
+    // Stale: a sub-column at the table's top level (no group) without a source path.
     sqlx::query(
-        "INSERT INTO custom_columns (id, title, types, data_types, is_group, parent_ids, source_path)
-         VALUES ('metrics__views', 'views', ARRAY['numeric'], ARRAY['numeric'], false, ARRAY[]::TEXT[], NULL)
-         ON CONFLICT (id) DO UPDATE SET parent_ids = ARRAY[]::TEXT[], source_path = NULL",
+        "INSERT INTO columns (id, full_name, custom_vals)
+         VALUES ('metrics__views', 'views', '{\"types\": [\"numeric\"], \"data_types\": [\"numeric\"]}'::jsonb)",
     )
     .execute(&pool)
     .await
     .unwrap();
     sqlx::query(
-        "INSERT INTO table_custom_columns (table_id, column_id)
-         VALUES ($1, 'metrics__views')
-         ON CONFLICT (table_id, column_id) DO NOTHING",
+        "INSERT INTO many_to_many_assignments (table_id, row_id, field_id, item_id, position)
+         VALUES ('columns', $1, 'parent_child', 'metrics__views', 'a0')",
     )
     .bind(table_id)
     .execute(&pool)
@@ -1200,7 +1190,7 @@ async fn integration_batch_upsert_repairs_stale_nested_source_path() {
     );
 
     let persisted: Option<Vec<String>> =
-        sqlx::query_scalar("SELECT source_path FROM custom_columns WHERE id = 'metrics__views'")
+        sqlx::query_scalar("SELECT NULLIF(jsonb_text_array(custom_vals->'source_path'), ARRAY[]::TEXT[]) FROM columns WHERE id = 'metrics__views'")
             .fetch_one(&pool)
             .await
             .unwrap();
@@ -1210,7 +1200,7 @@ async fn integration_batch_upsert_repairs_stale_nested_source_path() {
         "stale nested source_path should be repaired in storage"
     );
     let persisted_parent_ids: Vec<String> =
-        sqlx::query_scalar("SELECT parent_ids FROM custom_columns WHERE id = 'metrics__views'")
+        sqlx::query_scalar("SELECT ARRAY[row_id] FROM many_to_many_assignments WHERE table_id = 'columns' AND field_id = 'parent_child' AND item_id = 'metrics__views'")
             .fetch_one(&pool)
             .await
             .unwrap();
@@ -1238,14 +1228,16 @@ async fn integration_list_custom_columns_repairs_nested_metadata_from_existing_r
         .await
         .unwrap();
 
-    sqlx::query(
-        "UPDATE custom_columns
-         SET parent_ids = ARRAY[]::TEXT[], source_path = NULL
-         WHERE id = 'metrics__views'",
-    )
-    .execute(&pool)
-    .await
-    .unwrap();
+    // Stale: the sub-column lost its source path and was moved out of its group, to the table's top level.
+    sqlx::query("UPDATE columns SET custom_vals = custom_vals - 'source_path' WHERE id = 'metrics__views'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE many_to_many_assignments SET row_id = $1 WHERE table_id = 'columns' AND field_id = 'parent_child' AND item_id = 'metrics__views'")
+        .bind(table_id)
+        .execute(&pool)
+        .await
+        .unwrap();
 
     let cols = store.list_custom_columns(table_id).await.unwrap();
     let col = cols.iter().find(|c| c.id == "metrics__views").unwrap();

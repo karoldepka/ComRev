@@ -101,64 +101,36 @@ pub const POSTGRES_SCHEMA: &[&str] = &[
     "#,
     "ALTER TABLE remark_targets ALTER COLUMN row_id TYPE TEXT USING row_id::text;",
     "CREATE INDEX IF NOT EXISTS idx_remark_targets_cell ON remark_targets (row_id, column_id);",
+    // Columns are nodes in their own scope (docs/columns-as-nodes.md): a node-shaped table; the column tree (a
+    // class's columns, a group's columns) is the parent_child relation (table_id 'columns'). The old tables are
+    // kept aside, renamed, not dropped (no conversion; nothing lost either).
+    "ALTER TABLE IF EXISTS table_custom_columns RENAME TO legacy_table_custom_columns;",
+    "ALTER TABLE IF EXISTS custom_columns RENAME TO legacy_custom_columns;",
     r#"
-    CREATE TABLE IF NOT EXISTS custom_columns (
-      id TEXT PRIMARY KEY,
-      title TEXT,
-      label TEXT,
-      description TEXT,
-      expression TEXT,
-      position_before TEXT,
-      position_after TEXT,
-      read_only BOOLEAN NOT NULL DEFAULT false,
-      is_frozen BOOLEAN NOT NULL DEFAULT false,
-      is_group BOOLEAN NOT NULL DEFAULT false,
-      parent_ids TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[],
-      source_path TEXT[],
-      types TEXT[] NOT NULL DEFAULT ARRAY['text'],
-      data_types TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[],
-      who_created TEXT,
-      when_created TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-      who_last_modified TEXT,
+    CREATE TABLE IF NOT EXISTS columns (
+      id                 TEXT        PRIMARY KEY,
+      full_name          TEXT        NOT NULL DEFAULT '',
+      custom_vals        JSONB       NOT NULL DEFAULT '{}'::jsonb,
+      parent_child       JSONB       NOT NULL DEFAULT '[]'::jsonb,
+      cell_hlc           JSONB       NOT NULL DEFAULT '{}'::jsonb,
+      user_ids_can_read  TEXT[]      NOT NULL DEFAULT ARRAY[]::TEXT[],
+      who_created        TEXT,
+      when_created       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      who_last_modified  TEXT,
       when_last_modified TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-      modify_count INTEGER NOT NULL DEFAULT 0
+      modify_count       INTEGER     NOT NULL DEFAULT 0,
+      when_deleted       TIMESTAMPTZ
     );
     "#,
-    "ALTER TABLE custom_columns DROP COLUMN IF EXISTS name;",
+    "DROP TRIGGER IF EXISTS trg_columns_when_last_modified ON columns;",
+    "CREATE TRIGGER trg_columns_when_last_modified BEFORE UPDATE ON columns FOR EACH ROW EXECUTE FUNCTION set_when_last_modified();",
+    "CREATE INDEX IF NOT EXISTS idx_columns_custom_vals ON columns USING GIN (custom_vals);",
+    // A JSON array of strings as text[] (anything else: empty), for settings kept in custom_vals.
     r#"
-    ALTER TABLE custom_columns
-      ADD COLUMN IF NOT EXISTS title TEXT,
-      ADD COLUMN IF NOT EXISTS label TEXT,
-      ADD COLUMN IF NOT EXISTS description TEXT,
-      ADD COLUMN IF NOT EXISTS expression TEXT,
-      ADD COLUMN IF NOT EXISTS position_before TEXT,
-      ADD COLUMN IF NOT EXISTS position_after TEXT,
-      ADD COLUMN IF NOT EXISTS read_only BOOLEAN NOT NULL DEFAULT false,
-      ADD COLUMN IF NOT EXISTS is_frozen BOOLEAN NOT NULL DEFAULT false,
-      ADD COLUMN IF NOT EXISTS is_group BOOLEAN NOT NULL DEFAULT false,
-      ADD COLUMN IF NOT EXISTS parent_ids TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[],
-      ADD COLUMN IF NOT EXISTS source_path TEXT[],
-      ADD COLUMN IF NOT EXISTS types TEXT[] NOT NULL DEFAULT ARRAY['text'],
-      ADD COLUMN IF NOT EXISTS data_types TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[],
-      ADD COLUMN IF NOT EXISTS who_created TEXT,
-      ADD COLUMN IF NOT EXISTS when_created TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-      ADD COLUMN IF NOT EXISTS who_last_modified TEXT,
-      ADD COLUMN IF NOT EXISTS when_last_modified TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-      ADD COLUMN IF NOT EXISTS modify_count INTEGER NOT NULL DEFAULT 0;
+    CREATE OR REPLACE FUNCTION jsonb_text_array(value JSONB) RETURNS TEXT[] LANGUAGE sql IMMUTABLE AS $$
+      SELECT CASE WHEN jsonb_typeof(value) = 'array' THEN ARRAY(SELECT jsonb_array_elements_text(value)) ELSE ARRAY[]::TEXT[] END
+    $$;
     "#,
-    "ALTER TABLE custom_columns DROP CONSTRAINT IF EXISTS custom_columns_types_check;",
-    r#"
-    ALTER TABLE custom_columns ADD CONSTRAINT custom_columns_types_check
-      CHECK (types <@ ARRAY['text','integer','bigint','numeric','boolean','url','array','jsonb','timestamptz','rating']::TEXT[] AND array_length(types, 1) > 0);
-    "#,
-    "ALTER TABLE custom_columns DROP CONSTRAINT IF EXISTS custom_columns_data_types_check;",
-    r#"
-    ALTER TABLE custom_columns ADD CONSTRAINT custom_columns_data_types_check
-      CHECK (data_types <@ ARRAY['numeric','text','categorical','boolean']::TEXT[]);
-    "#,
-    "DROP TRIGGER IF EXISTS trg_custom_columns_when_last_modified ON custom_columns;",
-    "CREATE TRIGGER trg_custom_columns_when_last_modified BEFORE UPDATE ON custom_columns FOR EACH ROW EXECUTE FUNCTION set_when_last_modified();",
-    "CREATE INDEX IF NOT EXISTS idx_custom_columns_parent_ids ON custom_columns USING gin(parent_ids);",
     r#"
     CREATE TABLE IF NOT EXISTS cell_flags (
       id TEXT PRIMARY KEY,
@@ -264,30 +236,11 @@ pub const POSTGRES_SCHEMA: &[&str] = &[
     "DROP TRIGGER IF EXISTS trg_tables_when_last_modified ON tables;",
     "CREATE TRIGGER trg_tables_when_last_modified BEFORE UPDATE ON tables FOR EACH ROW EXECUTE FUNCTION set_when_last_modified();",
     r#"
-    CREATE TABLE IF NOT EXISTS table_custom_columns (
-      table_id TEXT NOT NULL,
-      column_id TEXT NOT NULL REFERENCES custom_columns(id) ON DELETE CASCADE,
-      position_before TEXT,
-      position_after TEXT,
-      is_frozen BOOLEAN NOT NULL DEFAULT false,
-      who_created TEXT,
-      when_created TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-      who_last_modified TEXT,
-      when_last_modified TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-      modify_count INTEGER NOT NULL DEFAULT 0,
-      PRIMARY KEY (table_id, column_id)
-    );
-    "#,
-    "ALTER TABLE table_custom_columns ADD COLUMN IF NOT EXISTS position_before TEXT, ADD COLUMN IF NOT EXISTS position_after TEXT, ADD COLUMN IF NOT EXISTS is_frozen BOOLEAN NOT NULL DEFAULT false, ADD COLUMN IF NOT EXISTS who_created TEXT, ADD COLUMN IF NOT EXISTS when_created TIMESTAMPTZ NOT NULL DEFAULT NOW(), ADD COLUMN IF NOT EXISTS who_last_modified TEXT, ADD COLUMN IF NOT EXISTS when_last_modified TIMESTAMPTZ NOT NULL DEFAULT NOW(), ADD COLUMN IF NOT EXISTS modify_count INTEGER NOT NULL DEFAULT 0;",
-    "DROP TRIGGER IF EXISTS trg_table_custom_columns_when_last_modified ON table_custom_columns;",
-    "CREATE TRIGGER trg_table_custom_columns_when_last_modified BEFORE UPDATE ON table_custom_columns FOR EACH ROW EXECUTE FUNCTION set_when_last_modified();",
-    "CREATE INDEX IF NOT EXISTS idx_table_custom_columns_column_id ON table_custom_columns (column_id);",
-    r#"
     DO $$
     DECLARE
       t TEXT;
     BEGIN
-      FOREACH t IN ARRAY ARRAY['remarks','remark_targets','custom_columns','cell_flags','hidden_rows','hidden_columns','operations_log','tables','table_custom_columns'] LOOP
+      FOREACH t IN ARRAY ARRAY['remarks','remark_targets','columns','cell_flags','hidden_rows','hidden_columns','operations_log','tables'] LOOP
         EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
       END LOOP;
     END $$;
@@ -307,28 +260,24 @@ pub const POSTGRES_SCHEMA: &[&str] = &[
     "#,
     "DROP POLICY IF EXISTS remarks_public_read ON remarks;",
     "DROP POLICY IF EXISTS remark_targets_public_read ON remark_targets;",
-    "DROP POLICY IF EXISTS custom_cols_public_read ON custom_columns;",
-    "DROP POLICY IF EXISTS custom_cols_auth_write ON custom_columns;",
+    "DROP POLICY IF EXISTS columns_public_read ON columns;",
+    "DROP POLICY IF EXISTS columns_auth_write ON columns;",
     "DROP POLICY IF EXISTS flags_public_read ON cell_flags;",
     "DROP POLICY IF EXISTS hidden_rows_public_read ON hidden_rows;",
     "DROP POLICY IF EXISTS hidden_cols_public_read ON hidden_columns;",
     "DROP POLICY IF EXISTS ops_log_public_read ON operations_log;",
     "DROP POLICY IF EXISTS tables_public_read ON tables;",
     "DROP POLICY IF EXISTS tables_auth_write ON tables;",
-    "DROP POLICY IF EXISTS table_custom_columns_public_read ON table_custom_columns;",
-    "DROP POLICY IF EXISTS table_custom_columns_auth_write ON table_custom_columns;",
     "CREATE POLICY remarks_public_read ON remarks FOR SELECT USING (true);",
     "CREATE POLICY remark_targets_public_read ON remark_targets FOR SELECT USING (true);",
-    "CREATE POLICY custom_cols_public_read ON custom_columns FOR SELECT USING (true);",
-    "CREATE POLICY custom_cols_auth_write ON custom_columns FOR ALL TO authenticated USING (true) WITH CHECK (true);",
+    "CREATE POLICY columns_public_read ON columns FOR SELECT USING (true);",
+    "CREATE POLICY columns_auth_write ON columns FOR ALL TO authenticated USING (true) WITH CHECK (true);",
     "CREATE POLICY flags_public_read ON cell_flags FOR SELECT USING (true);",
     "CREATE POLICY hidden_rows_public_read ON hidden_rows FOR SELECT USING (true);",
     "CREATE POLICY hidden_cols_public_read ON hidden_columns FOR SELECT USING (true);",
     "CREATE POLICY ops_log_public_read ON operations_log FOR SELECT USING (true);",
     "CREATE POLICY tables_public_read ON tables FOR SELECT USING (true);",
     "CREATE POLICY tables_auth_write ON tables FOR ALL TO authenticated USING (true) WITH CHECK (true);",
-    "CREATE POLICY table_custom_columns_public_read ON table_custom_columns FOR SELECT USING (true);",
-    "CREATE POLICY table_custom_columns_auth_write ON table_custom_columns FOR ALL TO authenticated USING (true) WITH CHECK (true);",
     // ── Per-user-table physical tables ────────────────────────────────────────
     // For every entry in the `tables` registry, ensure a physical PG table exists
     // (named "t_<id>") with a custom_vals JSONB column and GIN index.
@@ -371,9 +320,6 @@ pub const POSTGRES_SCHEMA: &[&str] = &[
       END LOOP;
     END $$;
     "#,
-    "ALTER TABLE custom_columns ADD COLUMN IF NOT EXISTS position_before TEXT;",
-    "ALTER TABLE table_custom_columns ADD COLUMN IF NOT EXISTS position_before TEXT;",
-    "UPDATE custom_columns SET title = NULL WHERE BTRIM(title) = '';",
     // ── Row classes ────────────────────────────────────────────────────────────
     r#"
     CREATE TABLE IF NOT EXISTS row_classes (
@@ -604,33 +550,9 @@ pub const POSTGRES_SCHEMA: &[&str] = &[
       when_deleted TIMESTAMPTZ
     );
     "#,
-    // Reference columns: cell value is a row id of this table.
-    "ALTER TABLE custom_columns ADD COLUMN IF NOT EXISTS ref_table_id TEXT;",
-    // Reference columns: only rows of these classes (or their subclasses) can be picked.
-    "ALTER TABLE custom_columns ADD COLUMN IF NOT EXISTS ref_class_ids TEXT[];",
-    // Statements are applied once by their text, so widening the types CHECK needs a new
-    // DROP+ADD pair (the leading comment gives them distinct migration ids).
-    "-- types check v2: allow reference
-     ALTER TABLE custom_columns DROP CONSTRAINT IF EXISTS custom_columns_types_check;",
-    r#"-- types check v2: allow reference
-    ALTER TABLE custom_columns ADD CONSTRAINT custom_columns_types_check
-      CHECK (types <@ ARRAY['text','integer','bigint','numeric','boolean','url','array','jsonb','timestamptz','rating','reference']::TEXT[] AND array_length(types, 1) > 0);
-    "#,
-    // Must stay after v2 (statements run in order on a fresh DB).
-    "-- types check v3: allow file
-     ALTER TABLE custom_columns DROP CONSTRAINT IF EXISTS custom_columns_types_check;",
-    r#"-- types check v3: allow file
-    ALTER TABLE custom_columns ADD CONSTRAINT custom_columns_types_check
-      CHECK (types <@ ARRAY['text','integer','bigint','numeric','boolean','url','array','jsonb','timestamptz','rating','reference','file']::TEXT[] AND array_length(types, 1) > 0);
-    "#,
     // Child tables: ordered child table ids, same shape as a row's parent_child.
     "ALTER TABLE tables ADD COLUMN IF NOT EXISTS parent_child JSONB NOT NULL DEFAULT '[]'::jsonb;",
     "CREATE INDEX IF NOT EXISTS idx_tables_parent_child ON tables USING GIN (parent_child);",
-    // FK from table_custom_columns.table_id → tables(id) prevented crash-recovery replay
-    // of custom_column.upsert ops when the parent tables row was already deleted.
-    // The upsert_custom_column code already ensures the tables row exists manually, so
-    // this FK added no safety beyond what the code already enforces.
-    "ALTER TABLE table_custom_columns DROP CONSTRAINT IF EXISTS table_custom_columns_table_id_fkey;",
     // Read access list: every object carries the ids of the users who may read it
     // (empty = no per-user grants). GIN-indexed for `user_ids_can_read @> ARRAY[$user]`.
     r#"
@@ -640,7 +562,7 @@ pub const POSTGRES_SCHEMA: &[&str] = &[
     BEGIN
       -- Materialize the names first: altering `tables` while a loop cursor reads it fails.
       FOREACH tbl IN ARRAY
-        ARRAY['remarks','custom_columns','cell_flags','hidden_rows','hidden_columns','tables','row_classes','files']
+        ARRAY['remarks','columns','cell_flags','hidden_rows','hidden_columns','tables','row_classes','files']
         || COALESCE((SELECT array_agg('t_' || id) FROM tables), ARRAY[]::TEXT[])
       LOOP
         IF EXISTS (
@@ -679,16 +601,6 @@ pub const POSTGRES_SCHEMA: &[&str] = &[
       END LOOP;
     END $$;
     "#,
-    // Relation fields are physical columns; divergence repair once auto-created custom columns for them.
-    "DELETE FROM table_custom_columns WHERE column_id IN ('classes', 'parent_child');",
-    "DELETE FROM custom_columns WHERE id IN ('classes', 'parent_child');",
-    // Must stay after v3 (statements run in order on a fresh DB).
-    "-- types check v4: allow matrix
-     ALTER TABLE custom_columns DROP CONSTRAINT IF EXISTS custom_columns_types_check;",
-    r#"-- types check v4: allow matrix
-    ALTER TABLE custom_columns ADD CONSTRAINT custom_columns_types_check
-      CHECK (types <@ ARRAY['text','integer','bigint','numeric','boolean','url','array','jsonb','timestamptz','rating','reference','file','matrix']::TEXT[] AND array_length(types, 1) > 0);
-    "#,
     // Matrix columns: one row per X-at-y cell, so edits of different cells never conflict and both
     // sides (rows, instances) read the same values.
     r#"
@@ -722,21 +634,6 @@ pub const POSTGRES_SCHEMA: &[&str] = &[
     "ALTER TABLE operations_log ADD COLUMN IF NOT EXISTS skipped_at TIMESTAMPTZ, ADD COLUMN IF NOT EXISTS skip_reason TEXT;",
     // One-off (2026-12-01): two refused column creations were briefly marked applied instead of skipped.
     "UPDATE operations_log SET applied_at = NULL, skipped_at = NOW(), skip_reason = 'violates a check constraint (custom_columns types / data_types)' WHERE id IN ('FjM8uaqkmsOgiPIjhYD1R', 'qp-Ix2O__eI5gmnQouHlR') AND skipped_at IS NULL;",
-    // Must stay after v4 (statements run in order on a fresh DB).
-    "-- types check v5: allow triangular
-     ALTER TABLE custom_columns DROP CONSTRAINT IF EXISTS custom_columns_types_check;",
-    r#"-- types check v5: allow triangular
-    ALTER TABLE custom_columns ADD CONSTRAINT custom_columns_types_check
-      CHECK (types <@ ARRAY['text','integer','bigint','numeric','boolean','url','array','jsonb','timestamptz','rating','reference','file','matrix','triangular']::TEXT[] AND array_length(types, 1) > 0);
-    "#,
-    // Must stay after v5 (statements run in order on a fresh DB). A regex, because a rating column
-    // with N stars lists `rating_max_N` (1..20) among its types; `tristate` marks a yes/no/not-set checkbox.
-    "-- types check v6: allow tristate and rating_max_N
-     ALTER TABLE custom_columns DROP CONSTRAINT IF EXISTS custom_columns_types_check;",
-    r#"-- types check v6: allow tristate and rating_max_N
-    ALTER TABLE custom_columns ADD CONSTRAINT custom_columns_types_check
-      CHECK (array_length(types, 1) > 0 AND array_to_string(types, ',') ~ '^(?:(?:text|integer|bigint|numeric|boolean|url|array|jsonb|timestamptz|rating|rating_max_(?:[1-9]|1[0-9]|20)|reference|file|matrix|triangular|tristate)(?:,|$))+$');
-    "#,
     // Sharing: a principal ("public", "user:<id>", "email:<address>") has a level on a node and everything
     // under it. A whole table is the node (table_id 'tables', row_id = the table's id).
     r#"

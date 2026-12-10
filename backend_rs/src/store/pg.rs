@@ -80,8 +80,16 @@ const CLASSES_CLASS: &str = "classes";
 /// Where a table's rows are stored: the registry for the tables meta-table, the one node store otherwise.
 /// Node ids are global, so row-level data (relations, grants) is keyed by this scope, not by the view.
 fn node_scope(table_id: &str) -> &str {
-    if table_id == TABLES_REGISTRY_ID { TABLES_REGISTRY_ID } else { NODES_SCOPE }
+    match table_id {
+        TABLES_REGISTRY_ID => TABLES_REGISTRY_ID,
+        COLUMNS_SCOPE => COLUMNS_SCOPE,
+        _ => NODES_SCOPE,
+    }
 }
+
+/// Node scope of the columns (docs/columns-as-nodes.md): a node table of its own (`columns`); the column tree is
+/// its `parent_child` relation, whose top-level parents are the classes / views the columns belong to.
+const COLUMNS_SCOPE: &str = "columns";
 
 /// The physical table of a view's rows: always the node store (views filter it by class).
 fn user_table_ident(_table_id: &str) -> String {
@@ -137,32 +145,111 @@ const RELATION_FIELDS: [&str; 2] = ["classes", "parent_child"];
 
 /// Physical table holding the rows of `table_id` (the registry for the meta-table).
 fn row_table_ident(table_id: &str) -> String {
-    if table_id == TABLES_REGISTRY_ID {
-        TABLES_REGISTRY_ID.to_string()
-    } else {
-        user_table_ident(table_id)
+    match table_id {
+        TABLES_REGISTRY_ID => TABLES_REGISTRY_ID.to_string(),
+        COLUMNS_SCOPE => COLUMNS_SCOPE.to_string(),
+        _ => user_table_ident(table_id),
     }
 }
 
-/// SELECT list producing a `CustomColumn` from `custom_columns` aliased as `c`.
-/// `link` is an optional `table_custom_columns` alias whose per-table position/frozen state wins.
-fn custom_column_projection(c: &str, link: Option<&str>) -> String {
-    let per_table = |field: &str, fallback: &str| match link {
-        Some(l) => format!("COALESCE({l}.{field}, {c}.{field}) AS {field}"),
-        None => format!("COALESCE({c}.{field}, {fallback}) AS {field}"),
-    };
+/// SELECT list producing a `CustomColumn` from the `columns` node table aliased as `c`: its settings are its
+/// custom_vals. `parent`: SQL for its parent in the column tree (a group column, or the class / view it belongs
+/// to); `frozen`: SQL for whether the view freezes it.
+fn column_projection(c: &str, parent: &str, frozen: &str) -> String {
     format!(
-        "{c}.id::text, NULLIF(BTRIM({c}.title), '') AS title, {c}.description, {c}.expression,
-         {}, {}, {c}.read_only, {c}.types, {c}.source_path,
-         COALESCE({c}.data_types, ARRAY[]::TEXT[]) AS data_types,
-         COALESCE({c}.is_group, false) AS is_group,
-         COALESCE({c}.parent_ids, ARRAY[]::TEXT[]) AS parent_ids,
-         {}, {c}.ref_table_id,
-         COALESCE({c}.ref_class_ids, ARRAY[]::TEXT[]) AS ref_class_ids",
-        per_table("position_before", "NULL"),
-        per_table("position_after", "NULL"),
-        per_table("is_frozen", "false"),
+        "{c}.id::text, NULLIF(BTRIM({c}.full_name), '') AS title,
+         {c}.custom_vals->>'description' AS description, {c}.custom_vals->>'expression' AS expression,
+         NULL::text AS position_before, NULL::text AS position_after,
+         COALESCE(({c}.custom_vals->>'read_only')::boolean, false) AS read_only,
+         COALESCE(NULLIF(jsonb_text_array({c}.custom_vals->'types'), ARRAY[]::TEXT[]), ARRAY['text']) AS types,
+         NULLIF(jsonb_text_array({c}.custom_vals->'source_path'), ARRAY[]::TEXT[]) AS source_path,
+         jsonb_text_array({c}.custom_vals->'data_types') AS data_types,
+         (COALESCE(({c}.custom_vals->>'is_group')::boolean, false) OR jsonb_array_length({c}.parent_child) > 0) AS is_group,
+         CASE WHEN EXISTS (SELECT 1 FROM columns pc WHERE pc.id = ({parent})) THEN ARRAY[({parent})] ELSE ARRAY[]::TEXT[] END AS parent_ids,
+         ({frozen}) AS is_frozen,
+         NULLIF({c}.custom_vals->>'ref_table_id', '') AS ref_table_id,
+         jsonb_text_array({c}.custom_vals->'ref_class_ids') AS ref_class_ids"
     )
+}
+
+/// SQL: the parent of column `c` in the column tree (one parent: it is a tree).
+fn column_parent_sql(c: &str) -> String {
+    format!("(SELECT m.row_id FROM many_to_many_assignments m WHERE m.table_id = 'columns' AND m.field_id = 'parent_child' AND m.item_id = {c}.id LIMIT 1)")
+}
+
+/// SQL: whether view `view` (a bind like `$1`) freezes column `c`.
+fn column_frozen_sql(c: &str, view: &str) -> String {
+    format!("COALESCE((SELECT (t.view_options->'frozen_column_ids') ? {c}.id FROM tables t WHERE t.id = {view}), false)")
+}
+
+/// The column tree of view `$1`: the view's own columns, then its classes' and their superclasses' (`class_depth`
+/// up the lineage), each with its sub-columns down `parent_child`, in position order (`sort_path`). A column
+/// reached twice (inherited along two paths) counts once, nearest first. Ends with CTE `view_columns`.
+const VIEW_COLUMNS_CTE: &str = "WITH RECURSIVE class_lineage(class_id, depth, path) AS (
+   SELECT roots.class_id, 0, ARRAY[roots.class_id]
+   FROM (
+     SELECT DISTINCT class_id
+     FROM (
+       SELECT view_class.class_id
+       FROM tables t
+       CROSS JOIN LATERAL unnest(COALESCE(t.class_ids, ARRAY[t.id])) AS view_class(class_id)
+       WHERE t.id = $1
+       UNION
+       SELECT child_class.class_id
+       FROM tables t
+       CROSS JOIN LATERAL jsonb_array_elements_text(t.view_options->'child_class_ids') AS child_class(class_id)
+       WHERE t.id = $1
+         AND jsonb_typeof(t.view_options->'child_class_ids') = 'array'
+     ) view_classes
+   ) roots
+   UNION ALL
+   SELECT mma.item_id, lineage.depth + 1, lineage.path || mma.item_id
+   FROM class_lineage lineage
+   JOIN many_to_many_assignments mma
+     ON mma.table_id = 'nodes'
+    AND mma.field_id = 'superclasses'
+    AND mma.row_id = lineage.class_id
+   WHERE NOT mma.item_id = ANY(lineage.path)
+ ),
+ column_roots(root_id, scope_priority, class_depth) AS (
+   SELECT $1::text, 0, 0
+   UNION ALL
+   SELECT class_id, 1, depth FROM class_lineage
+ ),
+ column_tree(column_id, parent_id, scope_priority, class_depth, sort_path, depth) AS (
+   SELECT m.item_id, m.row_id, r.scope_priority, r.class_depth, ARRAY[COALESCE(m.position, '') COLLATE \"C\"], 0
+   FROM column_roots r
+   JOIN many_to_many_assignments m ON m.table_id = 'columns' AND m.field_id = 'parent_child' AND m.row_id = r.root_id
+   UNION ALL
+   SELECT m.item_id, m.row_id, t.scope_priority, t.class_depth, t.sort_path || (COALESCE(m.position, '') COLLATE \"C\"), t.depth + 1
+   FROM column_tree t
+   JOIN many_to_many_assignments m ON m.table_id = 'columns' AND m.field_id = 'parent_child' AND m.row_id = t.column_id
+   WHERE t.depth < 32
+ ),
+ view_columns AS (
+   SELECT DISTINCT ON (column_id) column_id, parent_id, scope_priority, class_depth, sort_path
+   FROM column_tree
+   ORDER BY column_id, scope_priority, class_depth
+ )";
+
+/// Column types a column may list (`rating_max_N`: a rating of N stars, 1..20).
+fn validate_column_types(types: &[String], data_types: &[String]) -> Result<()> {
+    const KNOWN: &[&str] = &[
+        "text", "integer", "bigint", "numeric", "boolean", "url", "array", "jsonb", "timestamptz", "rating",
+        "reference", "file", "matrix", "triangular", "tristate",
+    ];
+    const DATA: &[&str] = &["numeric", "text", "categorical", "boolean"];
+    let rating_max = |t: &str| t.strip_prefix("rating_max_").and_then(|n| n.parse::<u8>().ok()).is_some_and(|n| (1..=20).contains(&n));
+    if types.is_empty() {
+        return Err(super::MissingReference("a column needs at least one type".to_string()).into());
+    }
+    if let Some(bad) = types.iter().find(|t| !KNOWN.contains(&t.as_str()) && !rating_max(t)) {
+        return Err(super::MissingReference(format!("unknown column type '{bad}'")).into());
+    }
+    if let Some(bad) = data_types.iter().find(|t| !DATA.contains(&t.as_str())) {
+        return Err(super::MissingReference(format!("unknown column data type '{bad}'")).into());
+    }
+    Ok(())
 }
 
 /// Row JSON for a `tables` registry entry, shaped like a regular row.
@@ -628,9 +715,9 @@ impl PgStore {
             return Ok(());
         }
         validate_field_id(field_id)?;
-        if table_id == TABLES_REGISTRY_ID {
-            // The registry's only relation is parent_child, created by ensure_schema.
-            anyhow::ensure!(field_id == "parent_child", "tables registry has no relation field '{field_id}'");
+        if table_id == TABLES_REGISTRY_ID || table_id == COLUMNS_SCOPE {
+            // Their only relation is parent_child, created by ensure_schema.
+            anyhow::ensure!(field_id == "parent_child", "{table_id} has no relation field '{field_id}'");
             return Ok(());
         }
         self.ensure_user_table(table_id).await?;
@@ -1051,9 +1138,9 @@ impl PgStore {
         let missing_ids: Vec<usize> = if missing_ids.is_empty() {
             missing_ids
         } else {
-            let attached: Vec<String> = sqlx::query_scalar(
-                "SELECT column_id FROM table_custom_columns WHERE table_id = $1",
-            )
+            let attached: Vec<String> = sqlx::query_scalar(&format!(
+                "{VIEW_COLUMNS_CTE} SELECT column_id FROM view_columns",
+            ))
             .bind(table_id)
             .fetch_all(&self.pool)
             .await?;
@@ -1239,9 +1326,9 @@ impl DataStore for PgStore {
         // Truncate all known application tables in one shot.
         // CASCADE handles FK-ordered dependencies automatically.
         sqlx::query(
-            "TRUNCATE TABLE remarks, remark_targets, custom_columns, cell_flags,
+            "TRUNCATE TABLE remarks, remark_targets, columns, cell_flags,
                           hidden_rows, hidden_columns, operations_log, tables,
-                          table_custom_columns, row_classes, many_to_many_assignments,
+                          row_classes, many_to_many_assignments,
                           schema_migrations CASCADE",
         )
         .execute(&self.pool)
@@ -1898,55 +1985,12 @@ impl DataStore for PgStore {
 
         let mut columns = super::row_builtin_columns();
         columns.extend(sqlx::query_as::<_, CustomColumn>(&format!(
-            "WITH RECURSIVE class_lineage(class_id, depth, path) AS (
-               SELECT roots.class_id, 0, ARRAY[roots.class_id]
-               FROM (
-                 SELECT DISTINCT class_id
-                 FROM (
-                   SELECT view_class.class_id
-                   FROM tables t
-                   CROSS JOIN LATERAL unnest(COALESCE(t.class_ids, ARRAY[t.id])) AS view_class(class_id)
-                   WHERE t.id = $1
-                   UNION
-                   SELECT child_class.class_id
-                   FROM tables t
-                   CROSS JOIN LATERAL jsonb_array_elements_text(t.view_options->'child_class_ids') AS child_class(class_id)
-                   WHERE t.id = $1
-                     AND jsonb_typeof(t.view_options->'child_class_ids') = 'array'
-                 ) view_classes
-               ) roots
-               UNION ALL
-               SELECT mma.item_id, lineage.depth + 1, lineage.path || mma.item_id
-               FROM class_lineage lineage
-               JOIN many_to_many_assignments mma
-                 ON mma.table_id = 'nodes'
-                AND mma.field_id = 'superclasses'
-                AND mma.row_id = lineage.class_id
-               WHERE NOT mma.item_id = ANY(lineage.path)
-             ),
-             applicable_links AS (
-               SELECT tcc.*, 0 AS scope_priority, 0 AS class_depth
-               FROM table_custom_columns tcc
-               WHERE tcc.table_id = $1
-               UNION ALL
-               SELECT tcc.*, 1 AS scope_priority, lineage.depth AS class_depth
-               FROM class_lineage lineage
-               JOIN table_custom_columns tcc ON tcc.table_id = lineage.class_id
-             ),
-             ranked_links AS (
-               SELECT applicable_links.*,
-                      ROW_NUMBER() OVER (
-                        PARTITION BY column_id
-                        ORDER BY scope_priority, class_depth, when_created, table_id
-                      ) AS link_rank
-               FROM applicable_links
-             )
+            "{VIEW_COLUMNS_CTE}
              SELECT {}
-             FROM custom_columns c
-             JOIN ranked_links tcc ON tcc.column_id = c.id
-             WHERE tcc.link_rank = 1
-             ORDER BY tcc.scope_priority, tcc.class_depth DESC, tcc.when_created, c.when_created",
-            custom_column_projection("c", Some("tcc")),
+             FROM view_columns v
+             JOIN columns c ON c.id = v.column_id AND c.when_deleted IS NULL
+             ORDER BY v.scope_priority, v.class_depth DESC, v.sort_path COLLATE \"C\"",
+            column_projection("c", "v.parent_id", &column_frozen_sql("c", "$1")),
         ))
         .bind(table_id)
         .fetch_all(&self.pool)
@@ -1997,62 +2041,39 @@ impl DataStore for PgStore {
                 return Err(super::MissingReference(format!("reference column {id}: table '{ref_table_id}' does not exist")).into());
             }
         }
-        let col = sqlx::query_as::<_, CustomColumn>(&format!(
-            "WITH upsert_col AS (
-               INSERT INTO custom_columns
-                 (id, title, description, expression, position_before, position_after,
-                  read_only, is_frozen, is_group, parent_ids, source_path, types, data_types, ref_table_id, ref_class_ids)
-               VALUES ($1, $2, $3, $4, $5, $6, $13, false, $8, $9, $10, $11, $12, $14, $15)
-               ON CONFLICT (id) DO UPDATE
-                 SET title = COALESCE(EXCLUDED.title, NULLIF(BTRIM(custom_columns.title), '')),
-                     description = EXCLUDED.description,
-                     expression = EXCLUDED.expression,
-                     position_before = COALESCE(EXCLUDED.position_before, custom_columns.position_before),
-                     position_after  = COALESCE(EXCLUDED.position_after,  custom_columns.position_after),
-                     read_only = EXCLUDED.read_only,
-                     is_group = EXCLUDED.is_group,
-                     parent_ids = EXCLUDED.parent_ids,
-                     source_path = COALESCE(EXCLUDED.source_path, custom_columns.source_path),
-                     types = EXCLUDED.types,
-                     data_types = EXCLUDED.data_types,
-                     ref_table_id = EXCLUDED.ref_table_id,
-                     ref_class_ids = EXCLUDED.ref_class_ids,
-                     when_last_modified = NOW(),
-                     modify_count = custom_columns.modify_count + 1
-               RETURNING *
-             ),
-             attach AS (
-               INSERT INTO table_custom_columns (table_id, column_id, position_before, position_after)
-               VALUES ($7, $1, $5, $6)
-               ON CONFLICT (table_id, column_id) DO UPDATE
-                 SET position_before = COALESCE(EXCLUDED.position_before, table_custom_columns.position_before),
-                     position_after  = COALESCE(EXCLUDED.position_after,  table_custom_columns.position_after),
-                     when_last_modified = NOW(),
-                     modify_count = table_custom_columns.modify_count + 1
-               RETURNING *
-             )
-             SELECT {}
-             FROM upsert_col c
-             JOIN attach a ON a.column_id = c.id",
-            custom_column_projection("c", Some("a")),
-        ))
+        validate_column_types(&types, &data_types)?;
+        // Settings are the column node's values; a source path is only ever set here, never cleared.
+        let mut settings = serde_json::json!({
+            "description": input.description,
+            "expression": input.expression,
+            "read_only": input.read_only,
+            "is_group": input.is_group,
+            "types": types,
+            "data_types": data_types,
+            "ref_table_id": ref_table_id,
+            "ref_class_ids": input.ref_class_ids,
+        });
+        if let Some(path) = &effective_source_path {
+            settings["source_path"] = serde_json::json!(path);
+        }
+        sqlx::query(
+            "INSERT INTO columns (id, full_name, custom_vals, who_created, who_last_modified)
+             VALUES ($1, COALESCE($2, ''), $3, $4, $4)
+             ON CONFLICT (id) DO UPDATE
+               SET full_name = COALESCE($2, NULLIF(BTRIM(columns.full_name), ''), ''),
+                   custom_vals = columns.custom_vals || EXCLUDED.custom_vals,
+                   who_last_modified = COALESCE($4, columns.who_last_modified),
+                   when_deleted = NULL,
+                   modify_count = columns.modify_count + 1",
+        )
         .bind(id)
         .bind(title)
-        .bind(input.description.as_deref())
-        .bind(input.expression.as_deref())
-        .bind(input.position_before.as_deref())
-        .bind(input.position_after.as_deref())
-        .bind(table_id)
-        .bind(input.is_group)
-        .bind(&input.parent_ids)
-        .bind(&effective_source_path)
-        .bind(&types)
-        .bind(&data_types)
-        .bind(input.read_only)
-        .bind(ref_table_id)
-        .bind(&input.ref_class_ids)
-        .fetch_one(&self.pool)
+        .bind(&settings)
+        .bind(actor_id())
+        .execute(&self.pool)
         .await?;
+        self.place_column(table_id, id, input).await?;
+        let col = self.column_in_view(table_id, id).await?;
 
         // Matrix values live in matrix_cells (indexed there); group columns have no cell values.
         if input.is_group || types.iter().any(|t| t == "matrix") {
@@ -2101,10 +2122,34 @@ impl DataStore for PgStore {
     }
 
     async fn delete_custom_column(&self, id: &str) -> Result<()> {
-        sqlx::query("DELETE FROM custom_columns WHERE id = $1")
+        let mut transaction = self.pool.begin().await?;
+        merge::lock_tree(&mut transaction, COLUMNS_SCOPE, "parent_child").await?;
+        // Its sub-columns go up to where it was: deleting a group never takes columns with it.
+        let parent: Option<String> = sqlx::query_scalar(
+            "SELECT row_id FROM many_to_many_assignments WHERE table_id = $1 AND field_id = 'parent_child' AND item_id = $2 LIMIT 1",
+        )
+        .bind(COLUMNS_SCOPE)
+        .bind(id)
+        .fetch_optional(&mut *transaction)
+        .await?;
+        if let Some(parent) = &parent {
+            sqlx::query("UPDATE many_to_many_assignments SET row_id = $3 WHERE table_id = $1 AND field_id = 'parent_child' AND row_id = $2")
+                .bind(COLUMNS_SCOPE)
+                .bind(id)
+                .bind(parent)
+                .execute(&mut *transaction)
+                .await?;
+        }
+        sqlx::query("DELETE FROM many_to_many_assignments WHERE table_id = $1 AND field_id = 'parent_child' AND (item_id = $2 OR row_id = $2)")
+            .bind(COLUMNS_SCOPE)
             .bind(id)
-            .execute(&self.pool)
+            .execute(&mut *transaction)
             .await?;
+        sqlx::query("DELETE FROM columns WHERE id = $1").bind(id).execute(&mut *transaction).await?;
+        if let Some(parent) = &parent {
+            sync_many_to_many_jsonb(&mut transaction, COLUMNS_SCOPE, parent, "parent_child").await?;
+        }
+        transaction.commit().await?;
 
         for idx in [format!("idx_cv_{NODES_SCOPE}_{id}"), format!("idx_cv_{NODES_SCOPE}_{id}_asc")] {
             let sql = format!(r#"DROP INDEX IF EXISTS "{idx}""#);
@@ -2121,25 +2166,24 @@ impl DataStore for PgStore {
         column_id: &str,
         is_frozen: bool,
     ) -> Result<CustomColumn> {
-        Ok(sqlx::query_as::<_, CustomColumn>(&format!(
-            "WITH updated AS (
-               UPDATE table_custom_columns
-               SET is_frozen = $3,
-                   when_last_modified = NOW(),
-                   modify_count = table_custom_columns.modify_count + 1
-               WHERE table_id = $1 AND column_id = $2
-               RETURNING *
-             )
-             SELECT {}
-             FROM updated u
-             JOIN custom_columns c ON c.id = u.column_id",
-            custom_column_projection("c", Some("u")),
-        ))
+        // Frozen is the view's choice (tables.view_options.frozen_column_ids), not the column's.
+        sqlx::query(
+            "UPDATE tables
+             SET view_options = jsonb_set(
+                   COALESCE(view_options, '{}'::jsonb),
+                   '{frozen_column_ids}',
+                   (SELECT COALESCE(jsonb_agg(frozen), '[]'::jsonb)
+                      FROM jsonb_array_elements_text(COALESCE(view_options->'frozen_column_ids', '[]'::jsonb)) AS frozen
+                     WHERE frozen <> $2)
+                   || CASE WHEN $3 THEN jsonb_build_array($2::text) ELSE '[]'::jsonb END)
+             WHERE id = $1",
+        )
         .bind(table_id)
         .bind(column_id)
         .bind(is_frozen)
-        .fetch_one(&self.pool)
-        .await?)
+        .execute(&self.pool)
+        .await?;
+        self.column_in_view(table_id, column_id).await
     }
 
     async fn set_column_source_path(
@@ -2147,32 +2191,26 @@ impl DataStore for PgStore {
         column_id: &str,
         path: Option<&[String]>,
     ) -> Result<CustomColumn> {
-        Ok(sqlx::query_as::<_, CustomColumn>(&format!(
-            "UPDATE custom_columns c SET source_path = $2, when_last_modified = NOW(),
-               modify_count = c.modify_count + 1
-             WHERE c.id = $1
-             RETURNING {}",
-            custom_column_projection("c", None),
-        ))
+        sqlx::query(
+            "UPDATE columns SET custom_vals = custom_vals || jsonb_build_object('source_path', $2::jsonb),
+               modify_count = modify_count + 1
+             WHERE id = $1",
+        )
         .bind(column_id)
-        .bind(path.map(|p| p.to_vec()))
-        .fetch_one(&self.pool)
-        .await?)
+        .bind(serde_json::json!(path))
+        .execute(&self.pool)
+        .await?;
+        self.column_in_view("", column_id).await
     }
 
     async fn set_column_title(&self, column_id: &str, title: Option<&str>) -> Result<CustomColumn> {
         let title = title.and_then(non_blank_text);
-        Ok(sqlx::query_as::<_, CustomColumn>(&format!(
-            "UPDATE custom_columns c
-             SET title = $2, when_last_modified = NOW(), modify_count = c.modify_count + 1
-             WHERE c.id = $1
-             RETURNING {}",
-            custom_column_projection("c", None),
-        ))
-        .bind(column_id)
-        .bind(title)
-        .fetch_one(&self.pool)
-        .await?)
+        sqlx::query("UPDATE columns SET full_name = COALESCE($2, ''), modify_count = modify_count + 1 WHERE id = $1")
+            .bind(column_id)
+            .bind(title)
+            .execute(&self.pool)
+            .await?;
+        self.column_in_view("", column_id).await
     }
 
     // ── Tables registry ───────────────────────────────────────────────────────
@@ -2787,12 +2825,13 @@ impl DataStore for PgStore {
             let tname = user_table_ident(table_id);
             // Each query is a round trip to a possibly distant DB, so skip this one when unused.
             let col_type_rows = if params.needs_column_types() {
-                sqlx::query_as::<_, (String, Vec<String>, Option<Vec<String>>)>(
-                    "SELECT c.id, c.types, c.source_path
-                         FROM custom_columns c
-                         JOIN table_custom_columns tcc ON tcc.column_id = c.id
-                         WHERE tcc.table_id = $1",
-                )
+                sqlx::query_as::<_, (String, Vec<String>, Option<Vec<String>>)>(&format!(
+                    "{VIEW_COLUMNS_CTE}
+                     SELECT c.id,
+                            COALESCE(NULLIF(jsonb_text_array(c.custom_vals->'types'), ARRAY[]::TEXT[]), ARRAY['text']),
+                            NULLIF(jsonb_text_array(c.custom_vals->'source_path'), ARRAY[]::TEXT[])
+                     FROM view_columns v JOIN columns c ON c.id = v.column_id",
+                ))
                 .bind(table_id)
                 .fetch_all(&self.pool)
                 .await?
@@ -3403,6 +3442,13 @@ async fn validate_many_to_many_items(
         .await?;
         ensure_all_exist(found, item_ids, || format!("one or more row classes do not exist in table '{table_id}'"))?;
     }
+    if table_id == COLUMNS_SCOPE {
+        let found: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM columns WHERE id = ANY($1) AND when_deleted IS NULL")
+            .bind(item_ids)
+            .fetch_one(&mut **transaction)
+            .await?;
+        ensure_all_exist(found, item_ids, || "one or more columns do not exist".to_string())?;
+    }
     if table_id == TABLES_REGISTRY_ID {
         let found: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM tables WHERE id = ANY($1)")
             .bind(item_ids)
@@ -3529,7 +3575,8 @@ async fn sync_many_to_many_jsonb(
         .execute(&mut **transaction)
         .await?
     };
-    if result.rows_affected() != 1 {
+    // Top-level columns' parent is their class / view (a node elsewhere): no list to keep on it here.
+    if result.rows_affected() != 1 && table_id != COLUMNS_SCOPE {
         return Err(super::MissingReference(format!("row '{row_id}' does not exist in table '{table_id}'")).into());
     }
 

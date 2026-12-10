@@ -158,6 +158,71 @@ fn with_parent(came_from: &serde_json::Value, parent: &str) -> serde_json::Value
 }
 
 impl PgStore {
+    /// Puts column `id` in the column tree (docs/columns-as-nodes.md) with the move every node uses: a new column
+    /// under its group (`parent_ids`), else under the class / view `table_id`. An existing one moves only when its
+    /// group changes: into another group, or out of its group back to the class it belongs to (the top of its
+    /// tree). So upserting it again, from any view, never takes it from its class.
+    pub(super) async fn place_column(&self, table_id: &str, id: &str, input: &crate::custom_column::CustomColumnInput) -> Result<()> {
+        let current: Option<String> = sqlx::query_scalar(
+            "SELECT row_id FROM many_to_many_assignments WHERE table_id = $1 AND field_id = $2 AND item_id = $3 LIMIT 1",
+        )
+        .bind(COLUMNS_SCOPE)
+        .bind(TREE_FIELD)
+        .bind(id)
+        .fetch_optional(&self.pool)
+        .await?;
+        let group = input.parent_ids.last().filter(|group| !group.is_empty() && group.as_str() != id);
+        let target = match (&current, group) {
+            (None, group) => group.cloned().unwrap_or_else(|| table_id.to_string()),
+            (Some(parent), Some(group)) if parent != group => group.clone(),
+            (Some(parent), None) => match self.column_tree_owner(parent).await? {
+                Some(owner) if owner != *parent => owner,
+                _ => return Ok(()),
+            },
+            _ => return Ok(()),
+        };
+        let change = RelationMove {
+            table_id: COLUMNS_SCOPE.to_string(),
+            field_id: TREE_FIELD.to_string(),
+            item_id: id.to_string(),
+            from_row_id: current.unwrap_or_default(),
+            to_row_id: target,
+            after_id: input.position_after.clone().unwrap_or_default(),
+            before_id: input.position_before.clone().unwrap_or_default(),
+            hlc: server_hlc(),
+        };
+        self.move_relation_item_in_tx(&change).await?;
+        Ok(())
+    }
+
+    /// The class / view at the top of the column tree above `parent_id` (itself when it is no column).
+    async fn column_tree_owner(&self, parent_id: &str) -> Result<Option<String>> {
+        Ok(sqlx::query_scalar(
+            "WITH RECURSIVE up(id, depth) AS (
+               SELECT $1::text, 0
+               UNION
+               SELECT m.row_id, up.depth + 1 FROM many_to_many_assignments m JOIN up ON m.item_id = up.id
+                WHERE m.table_id = 'columns' AND m.field_id = 'parent_child' AND up.depth < 32
+             )
+             SELECT id FROM up WHERE NOT EXISTS (SELECT 1 FROM columns c WHERE c.id = up.id) ORDER BY depth LIMIT 1",
+        )
+        .bind(parent_id)
+        .fetch_optional(&self.pool)
+        .await?)
+    }
+
+    /// Column `id` as view `view_id` shows it (frozen there or not; "" = no view).
+    pub(super) async fn column_in_view(&self, view_id: &str, id: &str) -> Result<CustomColumn> {
+        Ok(sqlx::query_as::<_, CustomColumn>(&format!(
+            "SELECT {} FROM columns c WHERE c.id = $2",
+            column_projection("c", &column_parent_sql("c"), &column_frozen_sql("c", "$1")),
+        ))
+        .bind(view_id)
+        .bind(id)
+        .fetch_one(&self.pool)
+        .await?)
+    }
+
     pub(super) async fn move_relation_item_in_tx(&self, change: &RelationMove) -> Result<MoveOutcome> {
         let table_id = node_scope(&change.table_id);
         let field_id = change.field_id.as_str();

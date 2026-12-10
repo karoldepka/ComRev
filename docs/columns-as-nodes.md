@@ -1,0 +1,47 @@
+# Columns as nodes
+
+Columns / sub-columns and items / sub-items share one structure, one code path and one UI.
+
+## Decisions (2026-12-10)
+
+- A **column is a node**, kept in **its own physical table** (`columns`), because a column can never become an
+  item of another class. It is a node scope like the tables registry (`tables`): same shape as the node store,
+  so every generic node operation works on it unchanged.
+- A **class's columns are its children** in the tree; **sub-columns** are a column's children. Both use the
+  `parent_child` relation (`many_to_many_assignments`, `table_id = 'columns'`) with the same fractional
+  `position`, `moved_hlc` and `came_from` as items: one move code (concurrent moves: the later wins; a column
+  cannot go into itself or into a deleted group).
+- A **group** is a column of type `group` (it may be empty); a column with child columns is shown as a group.
+- **No conversion** of existing columns: the old `custom_columns` / `table_custom_columns` tables are dropped.
+
+## Storage
+
+`columns` (node-shaped, like `nodes`):
+
+| field | meaning |
+|---|---|
+| `id` | nanoid, or a human-readable id given by a power user (`stars_diff__7d`) |
+| `full_name` | the column's name (was `title`) |
+| `custom_vals` | `types`, `data_types`, `expression`, `description`, `read_only`, `source_path`, `ref_table_id`, `ref_class_ids` |
+| `parent_child` | its child columns, in order (denormalized from the relation) |
+| `cell_hlc`, `when_deleted`, audit fields | as on every node: per-cell last-write-wins, recycle bin, history |
+
+Tree edges: `many_to_many_assignments (table_id 'columns', field_id 'parent_child', row_id = class id or group
+column id, item_id = column id)`. A view's columns: its classes (and their superclasses, nearest first) and the
+view itself as roots, then down `parent_child`, in `position` order.
+
+Per-view, not per column: frozen columns (`tables.view_options.frozen_column_ids`), widths and hidden columns
+(per device, sent to the server).
+
+## Phases (each one shipped working)
+
+1. **Backend**: the `columns` scope (schema in `ensure_schema`, `node_scope` / `row_table_ident`), listing a
+   view's columns from the relation tree, creating a column = node + place under its class or group,
+   moving = `move_relation_item`. The column API keeps its shape (`parent_ids`, `is_group` derived) so the
+   frontend works unchanged. Backend-created sub-field columns (`stars_diff__7d`) go under their parent.
+2. **Frontend tree**: the column tree is built by the same tree code as rows (`rowTree`); device-only column
+   groups are removed; the columns setup's rows are the column nodes and indent / outdent / Alt+arrows /
+   **drag and drop** go through the outliner and the relation move, as for items.
+3. **Cells**: a column's settings are its cells: Type, Formula, Description… are edited like any cell
+   (`write_cell_at`, undo, history, remarks); the columns setup stops being a special virtual table and is a
+   view of the `columns` scope zoomed into the class.
