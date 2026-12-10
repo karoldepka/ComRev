@@ -413,3 +413,25 @@ export function orderColumns(columns: Column[], order: string[]): Column[] {
     .sort((a, b) => rankOf(a.column) - rankOf(b.column) || a.index - b.index)
     .map(({ column }) => (column.subColumns?.length ? { ...column, subColumns: orderColumns(column.subColumns, order) } : column));
 }
+
+/** The class / view at the top of the column tree above column `columnId` (where it goes when taken out of its group). */
+export function columnTreeOwner(columns: readonly ApiCustomColumn[], columnId: string): string | null {
+  const byId = new Map(columns.map((column) => [column.id, column]));
+  let parent = byId.get(columnId)?.tree_parent_id ?? null;
+  for (let depth = 0; parent && byId.has(parent) && depth < 32; depth += 1) parent = byId.get(parent)?.tree_parent_id ?? null;
+  return parent && !byId.has(parent) ? parent : null;
+}
+
+/** A move of column `columnId` in the column tree: from where it sits now into group `toGroupId` (null: out of any group). */
+export function columnTreeMove(columns: readonly ApiCustomColumn[], columnId: string, toGroupId: string | null): { from: string; to: string } | null {
+  const from = columns.find((column) => column.id === columnId)?.tree_parent_id;
+  const to = toGroupId ?? columnTreeOwner(columns, columnId);
+  return from && to ? { from, to } : null;
+}
+
+/** Column `columnId` (and its tree parent) after it moved into group `groupId` (null: out of any group, under `to`). */
+export function withColumnMoved(columns: readonly ApiCustomColumn[], columnId: string, groupId: string | null, to: string | null): ApiCustomColumn[] {
+  return columns.map((column) => (column.id === columnId
+    ? { ...column, parent_ids: groupId ? [groupId] : [], tree_parent_id: to ?? column.tree_parent_id }
+    : column));
+}

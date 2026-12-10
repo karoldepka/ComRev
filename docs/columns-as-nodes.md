@@ -45,10 +45,11 @@ Per-view, not per column: frozen columns (`tables.view_options.frozen_column_ids
    **drag and drop** go through the outliner and the relation move, as for items.
    Done (2026-12-10): device-only groups are gone (a header dropped on the middle of another makes a real group
    column; a group header renames its Full Name); the setup's indent / outdent / Alt+arrows / drag and drop and a
-   header dragged before a stored sibling save the place in the column tree (`PATCH …/custom-columns/{id}` with
-   `parent_ids` and `position_after` / `position_before`; the backend moves it with the items' move). The move
-   goes through the column op, not `move_relation_item` on the `columns` scope: columns carry no grants, the
-   table being set up is what is checked. Built-in columns (#, When Created…, Classes) still follow only this
+   header dragged before a stored sibling save the place in the column tree with the items' queued move
+   (`move_relation_item` on the `columns` scope, `syncClient.moveColumn`: kept on the device first, works
+   offline). Each column carries `tree_parent_id` (its group, or its class / view) so the client knows where a
+   move starts. Access to a column is its owner's (the class / view at the top of its column tree): columns
+   carry no grants of their own. Built-in columns (#, When Created…, Classes) still follow only this
    device's column order. Still to do: the column tree built by `rowTree` itself.
 3. **Cells**: a column's settings are its cells: Type, Formula, Description… are edited like any cell
    (`write_cell_at`, undo, history, remarks); the columns setup stops being a special virtual table and is a

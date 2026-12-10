@@ -20,8 +20,11 @@ use futures::{
 };
 use std::{
     collections::{HashMap, HashSet},
-    sync::Arc,
-    time::{Duration, Instant},
+    sync::{
+        atomic::{AtomicU64, AtomicUsize, Ordering},
+        Arc,
+    },
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use super::divergence_log::{item_details, item_label};
@@ -34,6 +37,84 @@ pub struct MultiStore {
     stores: Vec<Arc<dyn DataStore>>,
     names: Vec<String>,
     event_tx: Option<crate::sync_service::EventTx>,
+    write_clock: Arc<WriteClock>,
+}
+
+/// How long after a write a consistency check still counts as overlapping it (the stores may still be catching
+/// up, e.g. a write from another backend process this one does not see).
+const WRITE_SETTLE: Duration = Duration::from_secs(10);
+
+/// Writes to the stores, so a consistency check is not mistaken for a divergence while a write is on its way.
+/// A write lands in the stores one after another (Neon is often seconds behind Supabase); a read in between
+/// sees it in one store only, which is not lost data.
+#[derive(Default)]
+struct WriteClock {
+    in_flight: AtomicUsize,
+    started: AtomicU64,
+    last_finished_ms: AtomicU64,
+}
+
+/// The write clock when a read began.
+#[derive(Clone, Copy)]
+struct ReadMark {
+    started: u64,
+    busy: bool,
+    at_ms: u64,
+}
+
+/// One write to the stores in progress; done when dropped.
+struct WriteInProgress(Arc<WriteClock>);
+
+impl Drop for WriteInProgress {
+    fn drop(&mut self) {
+        self.0.last_finished_ms.store(now_ms(), Ordering::SeqCst);
+        self.0.in_flight.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+impl WriteClock {
+    fn begin(self: &Arc<Self>) -> WriteInProgress {
+        self.in_flight.fetch_add(1, Ordering::SeqCst);
+        self.started.fetch_add(1, Ordering::SeqCst);
+        WriteInProgress(self.clone())
+    }
+
+    fn mark(&self) -> ReadMark {
+        ReadMark { started: self.started.load(Ordering::SeqCst), busy: self.in_flight.load(Ordering::SeqCst) > 0, at_ms: now_ms() }
+    }
+
+    /// A write was on its way during the read (or ended just before it): differences are not divergences yet.
+    fn overlapped(&self, mark: ReadMark) -> bool {
+        let settle_ms = WRITE_SETTLE.as_millis() as u64;
+        mark.busy
+            || self.in_flight.load(Ordering::SeqCst) > 0
+            || self.started.load(Ordering::SeqCst) != mark.started
+            || self.last_finished_ms.load(Ordering::SeqCst) + settle_ms > mark.at_ms
+    }
+}
+
+/// Where a consistency check's findings go: users (store-error events) and the server log as an error; or,
+/// while a write is on its way (`settling`), the server log only, as info: the stores may simply not have
+/// caught up yet. Repairs run either way (they are idempotent copies).
+#[derive(Clone, Copy)]
+struct DivergenceReport<'a> {
+    tx: &'a Option<crate::sync_service::EventTx>,
+    settling: bool,
+}
+
+impl DivergenceReport<'_> {
+    fn send(&self, method: &str, headline: &str, details: &str, user_message: &str) {
+        if self.settling {
+            tracing::info!("{headline} while a write was on its way (stores catching up; not reported to users):{details}");
+        } else {
+            tracing::error!("{headline}:{details}");
+            send_store_error(self.tx, method, user_message);
+        }
+    }
 }
 
 impl MultiStore {
@@ -63,7 +144,7 @@ impl MultiStore {
     ) -> Self {
         assert!(!stores.is_empty(), "MultiStore requires at least one store");
         let names = (0..stores.len()).map(|i| i.to_string()).collect();
-        Self { stores, names, event_tx }
+        Self { stores, names, event_tx, write_clock: Arc::default() }
     }
 
     pub fn new_named(
@@ -73,7 +154,7 @@ impl MultiStore {
     ) -> Self {
         assert!(!stores.is_empty(), "MultiStore requires at least one store");
         assert_eq!(stores.len(), names.len(), "stores and names must have the same length");
-        Self { stores, names, event_tx }
+        Self { stores, names, event_tx, write_clock: Arc::default() }
     }
 }
 
@@ -236,6 +317,7 @@ macro_rules! fan_out {
         let payload = $payload;
         // Crash-recovery replay already owns a logged op; don't log the replayed write again.
         let log_op = !crate::ops_log::is_replaying();
+        let _write = $self.write_clock.begin();
         let results = join_all(
             $self.stores.iter().enumerate().map(|(store_idx, s)| {
                 let op_id = op_id.clone();
@@ -304,7 +386,7 @@ const USER_MESSAGE_SAMPLE_IDS: usize = 3;
 /// Logs a divergence (objects one store has and another lacks) with each object's full name and all its
 /// properties, and tells users only the count and a few names. `items` are (key, object) pairs.
 fn report_missing(
-    tx: &Option<crate::sync_service::EventTx>,
+    report: DivergenceReport<'_>,
     method: &str,
     noun: &str,
     present_in: &str,
@@ -315,11 +397,10 @@ fn report_missing(
         "DATA DIVERGENCE [{method}]: {} {noun}(s) in store[{present_in}] but missing from store[{missing_from}]",
         items.len()
     );
-    tracing::error!("{headline}:{}", item_details(items));
     let sample: Vec<String> = items.iter().take(USER_MESSAGE_SAMPLE_IDS).map(|(key, item)| item_label(item, key)).collect();
     let more = items.len().saturating_sub(sample.len());
     let rest = if more > 0 { format!(" and {more} more (see server log)") } else { String::new() };
-    send_store_error(tx, method, &format!("{headline}, e.g. {}{rest}", sample.join(", ")));
+    report.send(method, &headline, &item_details(items), &format!("{headline}, e.g. {}{rest}", sample.join(", ")));
 }
 
 /// (key, object) pairs of `keys`, the objects looked up in `objects` (null where absent).
@@ -407,13 +488,13 @@ struct PageRows<'a> {
 /// held deleted there, deleted in the other), rows both have are brought to the same cells (`row_repair`).
 async fn repair_page(
     method: &str,
-    event_tx: &Option<crate::sync_service::EventTx>,
+    report: DivergenceReport<'_>,
     repair: &PagedRepair,
     first: &PageRows<'_>,
     other: &PageRows<'_>,
 ) {
-    repair_absent_rows(method, event_tx, repair, first, other).await;
-    repair_absent_rows(method, event_tx, repair, other, first).await;
+    repair_absent_rows(method, report, repair, first, other).await;
+    repair_absent_rows(method, report, repair, other, first).await;
     let Some((stores, _, table_id)) = repair else { return };
     let (Some(first_store), Some(other_store)) = (stores.get(first.index), stores.get(other.index)) else { return };
     let first = Side { store: first_store, name: first.name, rows: first.rows };
@@ -425,7 +506,7 @@ async fn repair_page(
 /// or, where `into`'s store holds them deleted, deleted in `from`'s store too.
 async fn repair_absent_rows(
     method: &str,
-    event_tx: &Option<crate::sync_service::EventTx>,
+    report: DivergenceReport<'_>,
     repair: &PagedRepair,
     from: &PageRows<'_>,
     into: &PageRows<'_>,
@@ -439,7 +520,7 @@ async fn repair_absent_rows(
         return;
     }
     let Some((stores, _, table_id)) = repair else {
-        report_missing(event_tx, method, "row", from.name, into.name, &keyed_objects(&absent, from.rows));
+        report_missing(report, method, "row", from.name, into.name, &keyed_objects(&absent, from.rows));
         return;
     };
     let (Some(source), Some(sink)) = (stores.get(from.index), stores.get(into.index)) else { return };
@@ -449,7 +530,7 @@ async fn repair_absent_rows(
     if missing.is_empty() {
         return;
     }
-    report_missing(event_tx, method, "row", from.name, into.name, &keyed_objects(&missing, from.rows));
+    report_missing(report, method, "row", from.name, into.name, &keyed_objects(&missing, from.rows));
     let rows: Vec<serde_json::Value> = missing.iter().filter_map(|id| from.rows.get(id).cloned()).collect();
     tracing::info!("REPAIR [{method}]: copying {} row(s) store[{}] → store[{}]", rows.len(), from.name, into.name);
     if let Err(e) = sink.reconcile_rows_batch(table_id, &rows).await {
@@ -483,6 +564,7 @@ impl MultiStore {
     {
         let names = self.names.clone();
         let timeout = fan_read_timeout(None);
+        let read_mark = self.write_clock.mark();
         let mut unordered: FuturesUnordered<_> = futs
             .into_iter()
             .map(|(i, fut)| {
@@ -535,21 +617,23 @@ impl MultiStore {
             .iter()
             .filter_map(|item| item.repairer(scope).map(|repairer| (item.merge_key(), repairer)))
             .collect();
+        let write_clock = self.write_clock.clone();
         tokio::spawn(async move {
             while let Some((other_idx, name, result)) = unordered.next().await {
                 match result {
                     Ok(items) => {
+                        let report = DivergenceReport { tx: &event_tx, settling: write_clock.overlapped(read_mark) };
                         let keys: HashSet<String> = items.iter().map(MergeKey::merge_key).collect();
                         let objects = objects_by_key(&items);
                         let only_in_first: Vec<&String> = first_keys.difference(&keys).collect();
                         let only_in_other: Vec<&String> = keys.difference(&first_keys).collect();
                         if !only_in_first.is_empty() {
-                            report_missing(&event_tx, method, "object", &first_name, &name, &keyed_objects(only_in_first.iter().copied(), &first_objects));
+                            report_missing(report, method, "object", &first_name, &name, &keyed_objects(only_in_first.iter().copied(), &first_objects));
                             let repairers = only_in_first.iter().filter_map(|key| first_repairers.get(*key).cloned());
                             repair_missing(method, &first_name, &name, stores.get(other_idx), repairers).await;
                         }
                         if !only_in_other.is_empty() {
-                            report_missing(&event_tx, method, "object", &name, &first_name, &keyed_objects(only_in_other.iter().copied(), &objects));
+                            report_missing(report, method, "object", &name, &first_name, &keyed_objects(only_in_other.iter().copied(), &objects));
                             let missing: HashSet<&String> = only_in_other.iter().copied().collect();
                             let repairers: Vec<Repairer> = items
                                 .iter()
@@ -578,6 +662,7 @@ impl MultiStore {
         repair: PagedRepair,
     ) -> Result<PagedResponse> {
         let names = self.names.clone();
+        let read_mark = self.write_clock.mark();
         let mut unordered: FuturesUnordered<_> = futs
             .into_iter()
             .map(|(i, fut)| {
@@ -626,23 +711,24 @@ impl MultiStore {
         let first_rows: HashMap<String, serde_json::Value> =
             first_data.data.iter().map(|r| (paged_item_id(r), r.clone())).collect();
 
+        let write_clock = self.write_clock.clone();
         tokio::spawn(async move {
             while let Some((other_idx, name, result)) = unordered.next().await {
                 match result {
                     Ok(page) => {
+                        let report = DivergenceReport { tx: &event_tx, settling: write_clock.overlapped(read_mark) };
                         if page.total != first_total {
                             let msg = format!(
                                 "DATA DIVERGENCE [{method}]: store[{name}] total={} vs store[{first_name}] total={first_total}",
                                 page.total
                             );
-                            tracing::error!("{msg}");
-                            send_store_error(&event_tx, method, &msg);
+                            report.send(method, &msg, "", &msg);
                         }
                         let other_rows: HashMap<String, serde_json::Value> =
                             page.data.iter().map(|r| (paged_item_id(r), r.clone())).collect();
                         let first = PageRows { index: first_idx, name: &first_name, rows: &first_rows };
                         let other = PageRows { index: other_idx, name: &name, rows: &other_rows };
-                        repair_page(method, &event_tx, &repair, &first, &other).await;
+                        repair_page(method, report, &repair, &first, &other).await;
                     }
                     Err(e) => background_check_failed(method, &name, &e),
                 }
@@ -1343,6 +1429,7 @@ impl DataStore for MultiStore {
         let payload = serde_json::json!({"table_id": table_id, "row_id": row_id, "col_id": col_id, "value": value});
         // Same rule as fan_out!: a replayed write already owns its logged op.
         let log_op = !crate::ops_log::is_replaying();
+        let _write = self.write_clock.begin();
         let results = join_all(self.stores.iter().enumerate().map(|(i, s)| {
             let op_id = op_id.clone();
             let payload = payload.clone();
@@ -1473,6 +1560,23 @@ mod tests {
     use crate::types::{PagedResponse, RowQuery};
     use std::sync::{Arc, Mutex};
 
+    #[test]
+    fn stores_differing_during_or_just_after_a_write_is_no_divergence() {
+        let clock = Arc::new(WriteClock::default());
+        assert!(!clock.overlapped(clock.mark()), "no write ever: a difference is a divergence");
+
+        let before = clock.mark();
+        let write = clock.begin();
+        assert!(clock.overlapped(before), "a write began during the read");
+        let during = clock.mark();
+        drop(write);
+        assert!(clock.overlapped(during), "the read began while a write was on its way");
+        assert!(clock.overlapped(clock.mark()), "a write ended just before the read (stores may be settling)");
+
+        let long_ago = ReadMark { at_ms: now_ms() + WRITE_SETTLE.as_millis() as u64, ..clock.mark() };
+        assert!(!clock.overlapped(long_ago), "well after the last write: a difference is a divergence");
+    }
+
     // ── Mock store ────────────────────────────────────────────────────────────
 
     struct MockStore {
@@ -1583,6 +1687,7 @@ mod tests {
                 is_frozen: false,
                 ref_table_id: None,
                 ref_class_ids: vec![],
+                tree_parent_id: None,
             })
         }
 
@@ -1831,6 +1936,7 @@ mod tests {
                 is_frozen: false,
                 ref_table_id: None,
                 ref_class_ids: vec![],
+                tree_parent_id: None,
             })
         }
         async fn delete_custom_column(&self, _id: &str) -> Result<()> {
@@ -1861,6 +1967,7 @@ mod tests {
                 is_frozen,
                 ref_table_id: None,
                 ref_class_ids: vec![],
+                tree_parent_id: None,
             })
         }
 

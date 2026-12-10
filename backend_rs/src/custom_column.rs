@@ -26,6 +26,11 @@ pub struct CustomColumn {
     pub ref_table_id: Option<String>,
     /// For reference columns: only rows of these classes (or their subclasses) can be picked; empty = any row.
     pub ref_class_ids: Vec<String>,
+    /// What it sits under in the column tree: its group column, or the class / view it belongs to (a move of it
+    /// starts there). None for columns made up on the fly (built-in ones).
+    #[sqlx(default)]
+    #[serde(default)]
+    pub tree_parent_id: Option<String>,
 }
 
 /// Full mutable spec for a custom column. Used both in the store trait and as the HTTP wire type.

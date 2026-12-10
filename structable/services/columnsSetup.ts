@@ -302,14 +302,16 @@ export async function fetchColumnsSetupData(api: SyncClient, targetTableId: stri
 /** The setup without the columns `columnIds` (shown at once while their deletion is sent). */
 export function setupDataWithoutColumns(targetTableId: string, last: ColumnsSetupData, columnIds: string[]): ColumnsSetupData {
   const gone = new Set(columnIds);
-  const customColumns = last.customColumns.filter((cc) => !gone.has(cc.id));
+  const byId = new Map(last.customColumns.map((cc) => [cc.id, cc]));
+  // A deleted group's columns stay, one level up (where the group was), as the server keeps them.
+  const placeOf = (cc: ApiCustomColumn): ApiCustomColumn => {
+    const parent = cc.parent_ids?.at(-1);
+    const removedParent = parent && gone.has(parent) ? byId.get(parent) : undefined;
+    return removedParent ? placeOf({ ...cc, parent_ids: removedParent.parent_ids ?? [], tree_parent_id: removedParent.tree_parent_id }) : cc;
+  };
+  const customColumns = last.customColumns.filter((cc) => !gone.has(cc.id)).map(placeOf);
   const rows = buildColumnSetupRows(targetTableId, customColumns, last.hiddenColumns, undefined, last.referenceRows, last.classDataRows);
   return { ...last, customColumns, customColIds: new Set(customColumns.map((cc) => cc.id)), rows };
-}
-
-/** The setup as it is once `column` is added: shown at once, before the device queue and the server have it. */
-export function setupDataWithColumn(targetTableId: string, last: ColumnsSetupData, column: ApiCustomColumn): ColumnsSetupData {
-  return setupDataWithColumns(targetTableId, last, [...last.customColumns.filter((cc) => cc.id !== column.id), column]);
 }
 
 /** The setup with these columns (and this device's column order, read again): shown at once after a change. */

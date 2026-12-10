@@ -68,6 +68,8 @@ export type ApiCustomColumn = {
   is_group?: boolean;
   is_frozen?: boolean;
   parent_ids?: string[];
+  /** What it sits under in the column tree: its group column, or the class / view it belongs to. */
+  tree_parent_id?: string | null;
   /** Reference columns (`types: ['reference']`): table whose row ids the cells hold. */
   ref_table_id?: string | null;
   /** Reference columns: only rows of these classes (or their subclasses) can be picked; empty = any row. */

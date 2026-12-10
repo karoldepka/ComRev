@@ -165,6 +165,9 @@ interface WasmModule {
 // ── Singleton plumbing ─────────────────────────────────────────────────────────
 
 const GRPC_BASE = process.env.NEXT_PUBLIC_GRPC_URL ?? 'http://localhost:3002';
+/** The node scope holding columns, and the relation of the column tree (docs/columns-as-nodes.md). */
+const COLUMNS_SCOPE = 'columns';
+const PARENT_CHILD_FIELD = 'parent_child';
 const WASM_ASSET_VERSION = String(Date.now());
 
 let _wasm: WasmModule | null = null;
@@ -612,6 +615,15 @@ export class SyncClient {
   /** Remove one item from a relation list; queued. */
   removeRelationItem(tableId: string, rowId: string, fieldId: string, itemId: string): Promise<void> {
     return refuseVirtualTable(tableId, 'remove') ?? this.inner.remove_relation_item(tableId, rowId, fieldId, itemId);
+  }
+
+  /**
+   * Moves a column in the column tree (docs/columns-as-nodes.md): from `fromParentId` into `toParentId` (a group
+   * column, or the class / view it belongs to), right after `afterId` (if gone: before `beforeId`). Queued like
+   * any move, so it is kept on this device first and works offline.
+   */
+  moveColumn(columnId: string, fromParentId: string, toParentId: string, afterId: string, beforeId: string): Promise<void> {
+    return this.moveRelationItem(COLUMNS_SCOPE, fromParentId, toParentId, PARENT_CHILD_FIELD, columnId, afterId, beforeId);
   }
 
   /** Moves an item from one row's list into another's (between neighbours) as one op. */

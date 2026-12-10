@@ -1,6 +1,7 @@
 'use client';
 
 import { DEFAULT_RATING_MAX, MAX_RATING_MAX } from './RatingStars';
+import { idCharsOf, idFromName } from '../utils/ids';
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import ItemPicker, { type PickerItem } from './ItemPicker';
@@ -57,6 +58,8 @@ type Props = {
   existingColumns: ApiCustomColumn[];
   /** Group columns the new column can go under, named as on screen. */
   groupChoices: GroupChoice[];
+  /** Group chosen at first (Add child on a group column); ignored unless it is one of `groupChoices`. */
+  initialGroupId?: string | null;
   /** Tables a reference column can point to. */
   tables: { id: string; title: string }[];
   /** Default target table of a reference column (the table the column is added to). */
@@ -71,7 +74,7 @@ type Props = {
   onClose: () => void;
 };
 
-export default function AddColumnDialog({ afterColId, existingNames, existingColumns, groupChoices, tables, currentTableId, classes, formulaFields, ownerChoices, onConfirm, onClose }: Props) {
+export default function AddColumnDialog({ afterColId, existingNames, existingColumns, groupChoices, initialGroupId, tables, currentTableId, classes, formulaFields, ownerChoices, onConfirm, onClose }: Props) {
   const [label, setLabel]           = useState('');
   const [ownerId, setOwnerId]       = useState(ownerChoices[0]?.id ?? currentTableId);
   const [columnType, setColumnType] = useState<ColumnDataType>('text');
@@ -85,13 +88,14 @@ export default function AddColumnDialog({ afterColId, existingNames, existingCol
   const [customId, setCustomId]     = useState('');
   const [groupColumnIds, setGroupColumnIds] = useState<string[]>([]);
   const [groupSearch, setGroupSearch] = useState('');
-  const [parentGroupId, setParentGroupId] = useState('');
+  const [parentGroupId, setParentGroupId] = useState(
+    () => (initialGroupId && groupChoices.some((choice) => choice.id === initialGroupId) ? initialGroupId : ''),
+  );
   const [ratingMax, setRatingMax] = useState(String(DEFAULT_RATING_MAX));
   const ratingMaxValue = Number(ratingMax);
   const ratingMaxOk = Number.isInteger(ratingMaxValue) && ratingMaxValue >= 1 && ratingMaxValue <= MAX_RATING_MAX;
 
-  const derivedId = label.trim().toLowerCase().replace(/\s+/g, '_').replace(/[^a-z0-9_]/g, '');
-  const candidateId = customId.trim() || derivedId;
+  const derivedId = idFromName(label);
 
   const idError: string | null = (() => {
     if (!showAdvanced || !customId.trim()) return null;
@@ -112,7 +116,7 @@ export default function AddColumnDialog({ afterColId, existingNames, existingCol
     && !BUILTIN_IDS.has(column.id)
     && `${column.title ?? ''} ${column.id}`.toLowerCase().includes(groupSearch.trim().toLowerCase())
   ));
-  const canSubmit = label.trim().length > 0 && candidateId.length > 0 && !idError && (!isReference || !!refTableId) && formulaOk && (columnType !== 'rating' || ratingMaxOk);
+  const canSubmit = label.trim().length > 0 && !idError && (!isReference || !!refTableId) && formulaOk && (columnType !== 'rating' || ratingMaxOk);
 
   const handleSubmit = () => {
     if (!canSubmit) return;
@@ -338,13 +342,13 @@ export default function AddColumnDialog({ afterColId, existingNames, existingCol
           <label className="dialog-field">
             <span className="dialog-label">
               Column ID
-              <span className="dialog-hint"> — default: {derivedId || 'auto-generated'}</span>
+              <span className="dialog-hint"> — optional; empty = a random id</span>
             </span>
             <input
               value={customId}
-              onChange={(e) => setCustomId(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, ''))}
+              onChange={(e) => setCustomId(idCharsOf(e.target.value))}
               onKeyDown={(e) => { if (e.key === 'Enter' && canSubmit) handleSubmit(); }}
-              placeholder={derivedId || 'auto-generated nanoid'}
+              placeholder={derivedId ? `e.g. ${derivedId}` : 'a random id'}
             />
             {idError && <span className="dialog-error">{idError}</span>}
           </label>

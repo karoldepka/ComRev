@@ -168,7 +168,8 @@ fn column_projection(c: &str, parent: &str, frozen: &str) -> String {
          CASE WHEN EXISTS (SELECT 1 FROM columns pc WHERE pc.id = ({parent})) THEN ARRAY[({parent})] ELSE ARRAY[]::TEXT[] END AS parent_ids,
          ({frozen}) AS is_frozen,
          NULLIF({c}.custom_vals->>'ref_table_id', '') AS ref_table_id,
-         jsonb_text_array({c}.custom_vals->'ref_class_ids') AS ref_class_ids"
+         jsonb_text_array({c}.custom_vals->'ref_class_ids') AS ref_class_ids,
+         ({parent}) AS tree_parent_id"
     )
 }
 
@@ -2485,6 +2486,17 @@ impl DataStore for PgStore {
     }
 
     async fn access_rank(&self, principals: &[String], table_id: &str, row_id: Option<&str>) -> Result<i32> {
+        if table_id == COLUMNS_SCOPE {
+            // A column is part of the class / view it belongs to (the top of its column tree): the same access.
+            // Columns carry no grants of their own.
+            let Some(owner) = (match row_id {
+                Some(row_id) => self.column_tree_owner(row_id).await?,
+                None => None,
+            }) else {
+                return Ok(0);
+            };
+            return Box::pin(self.access_rank(principals, &owner, None)).await;
+        }
         if table_id != TABLES_REGISTRY_ID && row_id.is_some() {
             self.ensure_user_table(table_id).await?;
         }

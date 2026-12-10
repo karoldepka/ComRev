@@ -121,6 +121,9 @@ export function overlayRows(page: PagedResponse, tableId: string, params: URLSea
 }
 
 /** A table's columns with queued column creations / deletions applied. */
+/** The node scope holding columns (docs/columns-as-nodes.md). */
+const COLUMNS_SCOPE = 'columns';
+
 export function overlayColumns(columns: ApiCustomColumn[], tableId: string, queue: QueuedChange[]): ApiCustomColumn[] {
   let result = columns;
   for (const change of queue) {
@@ -130,6 +133,12 @@ export function overlayColumns(columns: ApiCustomColumn[], tableId: string, queu
       result = [...result, { ...(data as unknown as ApiCustomColumn), id: text(data['id']), title: text(data['title']) || null }];
     } else if (change.kind === 'delete_custom_col') {
       result = result.filter((column) => column.id !== data['id']);
+    } else if (change.kind === 'move_relation_item' && text(data['table_id']) === COLUMNS_SCOPE && text(data['field_id']) === 'parent_child') {
+      // A column moved in the column tree: into a group column, or back under its class / view (no group).
+      const columnId = text(data['item_id']);
+      const to = text(data['row_id']);
+      const intoGroup = result.some((column) => column.id === to);
+      result = result.map((column) => (column.id === columnId ? { ...column, parent_ids: intoGroup ? [to] : [], tree_parent_id: to } : column));
     }
   }
   return result;

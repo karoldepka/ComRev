@@ -63,6 +63,11 @@ export function describeQueuedChange(change: QueuedChange, names: ChangeNames): 
       return `Add ${item} to ${columnName(names, field)} of ${nodeName(names, rowId)}`;
     }
     case 'move_relation_item': {
+      if (text(data['table_id']) === 'columns') {
+        // The column tree: into a group column, or out of groups (under its class / view).
+        const group = names.columnLabel(rowId);
+        return `Move column ${columnName(names, text(data['item_id']))} ${group ? `into ${group}` : 'among the top-level columns'}`;
+      }
       const field = text(data['field_id']);
       const item = nodeName(names, text(data['item_id']));
       if (field === 'parent_child') return `Move ${item} under ${nodeName(names, rowId)}`;

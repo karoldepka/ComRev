@@ -220,7 +220,7 @@ impl PgStore {
     }
 
     /// The class / view at the top of the column tree above `parent_id` (itself when it is no column).
-    async fn column_tree_owner(&self, parent_id: &str) -> Result<Option<String>> {
+    pub(super) async fn column_tree_owner(&self, parent_id: &str) -> Result<Option<String>> {
         Ok(sqlx::query_scalar(
             "WITH RECURSIVE up(id, depth) AS (
                SELECT $1::text, 0
