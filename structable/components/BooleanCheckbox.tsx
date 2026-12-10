@@ -4,7 +4,7 @@ import { useEffect, useRef } from 'react';
 
 type Props = {
   value: unknown;
-  /** Three states: a value that is neither true nor false shows as "not set" (the checkbox's dash). */
+  /** Three-state column: clicks cycle back to "not set" too (otherwise only Backspace clears a cell). */
   triState: boolean;
   label: string;
   disabled: boolean;
@@ -12,10 +12,13 @@ type Props = {
   onChange: () => void;
 };
 
-/** A yes / no cell's checkbox; for three-state columns "not set" shows as a dash (indeterminate). */
+/**
+ * A yes / no cell's checkbox. A cell nobody has answered yet is "not set" (the checkbox's dash), never a "no":
+ * what is still to be decided stays visible in a workflow.
+ */
 export default function BooleanCheckbox({ value, triState, label, disabled, onChange }: Props) {
   const ref = useRef<HTMLInputElement>(null);
-  const notSet = triState && value !== true && value !== false;
+  const notSet = value !== true && value !== false;
   useEffect(() => {
     if (ref.current) ref.current.indeterminate = notSet;
   }, [notSet]);
@@ -27,7 +30,7 @@ export default function BooleanCheckbox({ value, triState, label, disabled, onCh
       disabled={disabled}
       aria-checked={notSet ? 'mixed' : value === true}
       aria-label={`${label}: ${notSet ? 'not set' : value === true ? 'yes' : 'no'}`}
-      title={triState ? 'Click: not set → yes → no → not set' : undefined}
+      title={triState ? 'Click: not set → yes → no → not set' : notSet ? 'Not set yet. Click: yes, then yes ↔ no (Backspace: not set)' : undefined}
       onClick={(e) => e.stopPropagation()}
       onChange={onChange}
     />

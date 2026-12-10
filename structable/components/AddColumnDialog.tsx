@@ -8,7 +8,7 @@ import ClassChips from './ClassChips';
 import { MATRIX_VALUE_TYPES, type MatrixValueType } from './tree-table/matrix';
 import FormulaField, { type FormulaFieldChoice } from './FormulaField';
 import { formulaError } from '../services/formula';
-import { isGroupColumn } from './tree-table/columns';
+import { isGroupColumn, type GroupChoice } from './tree-table/columns';
 import type { ApiCustomColumn } from '../types/table';
 
 // Column ids that are reserved by the built-in table schema.
@@ -55,6 +55,8 @@ type Props = {
   existingNames: Set<string>;
   /** Existing custom columns that can be grouped. */
   existingColumns: ApiCustomColumn[];
+  /** Groups the new column can go under: every group shown (this device's own too), named as on screen. */
+  groupChoices: GroupChoice[];
   /** Tables a reference column can point to. */
   tables: { id: string; title: string }[];
   /** Default target table of a reference column (the table the column is added to). */
@@ -69,7 +71,7 @@ type Props = {
   onClose: () => void;
 };
 
-export default function AddColumnDialog({ afterColId, existingNames, existingColumns, tables, currentTableId, classes, formulaFields, ownerChoices, onConfirm, onClose }: Props) {
+export default function AddColumnDialog({ afterColId, existingNames, existingColumns, groupChoices, tables, currentTableId, classes, formulaFields, ownerChoices, onConfirm, onClose }: Props) {
   const [label, setLabel]           = useState('');
   const [ownerId, setOwnerId]       = useState(ownerChoices[0]?.id ?? currentTableId);
   const [columnType, setColumnType] = useState<ColumnDataType>('text');
@@ -99,7 +101,6 @@ export default function AddColumnDialog({ afterColId, existingNames, existingCol
     return null;
   })();
 
-  const groupColumns = existingColumns.filter((column) => isGroupColumn(column, existingColumns));
   const isMatrix = columnType === 'matrix';
   const isGroup = columnType === 'group';
   /** Reference and matrix columns both choose nodes: from a table, limited to classes. */
@@ -202,7 +203,7 @@ export default function AddColumnDialog({ afterColId, existingNames, existingCol
           </label>
         )}
 
-        {!isGroup && groupColumns.length > 0 && (
+        {!isGroup && groupChoices.length > 0 && (
           <label className="dialog-field">
             <span className="dialog-label">
               Group under
@@ -210,8 +211,8 @@ export default function AddColumnDialog({ afterColId, existingNames, existingCol
             </span>
             <select value={parentGroupId} onChange={(event) => setParentGroupId(event.target.value)}>
               <option value="">No group</option>
-              {groupColumns.map((column) => (
-                <option key={column.id} value={column.id}>{column.title?.trim() || column.id}</option>
+              {groupChoices.map((choice) => (
+                <option key={choice.id} value={choice.id}>{choice.label}</option>
               ))}
             </select>
           </label>

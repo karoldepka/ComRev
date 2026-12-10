@@ -83,6 +83,9 @@ import {
   relationshipIds,
   orderColumns,
   isGroupColumn,
+  groupChoicesOf,
+  withColumnInGroup,
+  type GroupChoice,
   deriveColumns,
   isColumnReadOnly,
   columnTypesForDataType,
@@ -130,6 +133,8 @@ import OutlinerToolbar from './tree-table/OutlinerToolbar';
 import ShareDialog from './ShareDialog';
 import ShortcutsHelpDialog from './tree-table/ShortcutsHelpDialog';
 import ExportDialog from './tree-table/ExportDialog';
+import FillHandle from './tree-table/FillHandle';
+import { numberSeries, type FillTarget } from './tree-table/fill';
 import type { ExportInput } from '../services/exportOutline';
 import ItemLink from './ItemLink';
 import { isPinned, refreshPins, togglePin, toolbarPins$, type PinLook } from '../services/toolbarPins';
@@ -163,6 +168,7 @@ import { addFileNow, clipboardImages, fileRefsOf, imagesMarkdown, resumePendingU
 import { type GlobalSearchResult, type SearchScope, rowTitle, buildGlobalSearchResults, truncateText } from './tree-table/search';
 import {
   COLUMNS_SETUP_COLUMNS,
+  TYPE_COL_ID,
   VISIBLE_COL_ID,
   WIDTH_COL_ID,
   applyColumnSetupCellEdit,
@@ -681,7 +687,8 @@ export default function TreeTable({
   const isManualOrder = sort.col === MANUAL_ORDER_SORT.col && sort.dir === MANUAL_ORDER_SORT.dir;
   const isManualOrderRef = useRef(isManualOrder);
   isManualOrderRef.current = isManualOrder;
-  const wholeOutlineSetting = useBehaviorSubject(settings$, DEFAULT_SETTINGS).wholeOutline;
+  const appSettings = useBehaviorSubject(settings$, DEFAULT_SETTINGS);
+  const wholeOutlineSetting = appSettings.wholeOutline;
   /**
    * The unzoomed table as one whole outline (every node, each under its parent) rather than pages of rows that
    * cut the tree apart: in manual order without filters, when the setting allows. Sorted or filtered: pages.
@@ -1793,6 +1800,13 @@ export default function TreeTable({
   const openHistory = (rowId?: string, columnId?: string) => {
     const row = rowId ? rowsRef.current.find((candidate) => String(candidate['id'] ?? '') === rowId) : undefined;
     const node = `“${(row && rowTitle(row)) || 'Untitled'}”`;
+    if (columnsSetupForTableId) {
+      // The columns setup is a view of the table's columns: a row's history is its column's (every change to
+      // it), logged under the table itself; the setup has no history of its own.
+      const subject = rowId ? `the column ${node}` : 'this table';
+      setHistoryView({ scope: { tableId: columnsSetupForTableId, rowId }, subject });
+      return;
+    }
     const subject = !rowId ? 'this table' : columnId ? `${columnTitle(columnId)} of ${node}` : node;
     setHistoryView({ scope: { tableId, rowId, columnId }, subject });
   };
@@ -3403,8 +3417,9 @@ export default function TreeTable({
   };
 
   // ── Value cells like a spreadsheet's (Settings: "Cells outside the name column") ──
+  type CellBlock = { rowIndexes: number[]; columns: Column[] };
   /** The selected cells (else the cursor's) as a block: displayed rows × columns, in display order. */
-  const selectedCellBlock = (): { rowIndexes: number[]; columns: Column[] } | null => {
+  const selectedCellBlock = (): CellBlock | null => {
     const cursorKey = cursorPos ? cellKey(cursorPos.row, selectableColumns[cursorPos.col]?.id ?? '') : null;
     const keys = selectedKeys.filter((key) => key.startsWith('cell:'));
     const cells = (keys.length > 0 ? keys : cursorKey ? [cursorKey] : [])
@@ -3459,46 +3474,119 @@ export default function TreeTable({
     });
   };
 
+  /** One cell's value into another cell; `value` (e.g. the next number of a series) instead of the source's. */
+  type CellCopy = { from: { rowIndex: number; col: Column }; to: { rowIndex: number; col: Column }; value?: number };
+
+  /**
+   * Each copy's value into its target cell, as one undo step. Into the same column the value goes as it is; into
+   * another column (types differ) as its text, as if pasted. A cell that cannot take it is left as it is, and said so.
+   */
+  const fillCells = (label: string, copies: CellCopy[]) => {
+    const refused = new Set<string>();
+    let written = 0;
+    undoHistory.group(`${label} ${cellsLabel(copies.length)}`, () => {
+      for (const { from, to, value } of copies) {
+        const target = treeRows[to.rowIndex];
+        if (!target || !isCellEditable(to.col.id, target.rowId) || !parseCellText(to.col, '').ok) continue;
+        const sourceValue = value ?? rowVal(treeRows[from.rowIndex].row, from.col.id, from.col.sourcePath);
+        const parsed = from.col.id === to.col.id
+          ? { ok: true as const, value: sourceValue }
+          : parseCellText(to.col, cellCopyText(sourceValue, nameOfNode));
+        if (!parsed.ok) { refused.add(parsed.reason); continue; }
+        persistCellValue(target.rowId, to.col.id, parsed.value ?? (to.col.id === FULL_NAME_COL_ID ? '' : null));
+        written += 1;
+      }
+    });
+    if (refused.size > 0) toast.warning(`Filled ${cellsLabel(written)}; left out: ${[...refused].slice(0, 3).join('; ')}.`, { id: 'fill-cells' });
+    else if (written === 0 && copies.length > 0) toast.info('Nothing filled: those cells cannot be edited.', { id: 'fill-cells' });
+  };
+
   /** Each column's top value into the cells below it in the block. */
-  const fillDown = (block: { rowIndexes: number[]; columns: Column[] }) => {
+  const fillDown = (block: CellBlock) => {
     if (block.rowIndexes.length < 2) {
       toast.info('Select the cells to fill: the top one is copied into those below it.', { id: 'fill-down' });
       return;
     }
     const [top, ...below] = block.rowIndexes;
-    const cells = writableCells({ rowIndexes: below, columns: block.columns });
-    undoHistory.group(`Fill down ${cellsLabel(cells.length)}`, () => {
-      for (const { rowId, col } of cells) {
-        persistCellValue(rowId, col.id, rowVal(treeRows[top].row, col.id, col.sourcePath) ?? null);
-      }
-    });
+    fillCells('Fill down', below.flatMap((rowIndex) => block.columns.map((col) => ({ from: { rowIndex: top, col }, to: { rowIndex, col } }))));
   };
 
-  /**
-   * Each row's leftmost value into the cells right of it in the block. Columns differ in type, so the value goes
-   * as its text (as if pasted); a cell that cannot take it is left as it is, and said so.
-   */
-  const fillRight = (block: { rowIndexes: number[]; columns: Column[] }) => {
+  /** Each row's leftmost value into the cells right of it in the block. */
+  const fillRight = (block: CellBlock) => {
     if (block.columns.length < 2) {
       toast.info('Select the cells to fill: the leftmost one is copied into those right of it.', { id: 'fill-right' });
       return;
     }
     const [left, ...right] = block.columns;
-    const refused = new Set<string>();
-    let written = 0;
-    undoHistory.group(`Fill right ${cellsLabel(block.rowIndexes.length * right.length)}`, () => {
-      for (const rowIndex of block.rowIndexes) {
-        const leftValue = rowVal(treeRows[rowIndex].row, left.id, left.sourcePath);
-        const text = cellCopyText(leftValue, nameOfNode);
-        for (const { rowId, col } of writableCells({ rowIndexes: [rowIndex], columns: right })) {
-          const parsed = col.id === left.id ? { ok: true as const, value: leftValue } : parseCellText(col, text);
-          if (!parsed.ok) { refused.add(parsed.reason); continue; }
-          persistCellValue(rowId, col.id, parsed.value ?? (col.id === FULL_NAME_COL_ID ? '' : null));
-          written += 1;
+    fillCells('Fill right', block.rowIndexes.flatMap((rowIndex) => right.map((col) => ({ from: { rowIndex, col: left }, to: { rowIndex, col } }))));
+  };
+
+  /**
+   * The fill handle's drop: the block repeated down to `to.rowIndex` (a column of numbers in steps continues the
+   * series, as in Google Sheets: 1, 2 → 3, 4, …) or right to `to.columnIndex`.
+   */
+  const fillOut = (source: CellBlock, to: FillTarget) => {
+    const { rowIndexes, columns } = source;
+    if ('rowIndex' in to) {
+      const bottom = rowIndexes[rowIndexes.length - 1];
+      const steps = new Map(columns.map((col) => [col.id, numberSeries(rowIndexes.map((rowIndex) => rowVal(treeRows[rowIndex].row, col.id, col.sourcePath)))]));
+      const copies: CellCopy[] = [];
+      for (let rowIndex = bottom + 1; rowIndex <= to.rowIndex; rowIndex++) {
+        const offset = rowIndex - bottom - 1;
+        for (const col of columns) {
+          const series = steps.get(col.id);
+          copies.push({ from: { rowIndex: rowIndexes[offset % rowIndexes.length], col }, to: { rowIndex, col }, value: series ? series.last + series.step * (offset + 1) : undefined });
         }
       }
-    });
-    if (refused.size > 0) toast.warning(`Filled ${cellsLabel(written)}; left out: ${[...refused].slice(0, 3).join('; ')}.`, { id: 'fill-right' });
+      fillCells('Fill down', copies);
+      return;
+    }
+    const rightmost = selectableColumns.findIndex((col) => col.id === columns[columns.length - 1].id);
+    const targets = selectableColumns.slice(rightmost + 1, to.columnIndex + 1).filter((col) => col.id !== ROW_NUM_COL_ID && col.id !== ADD_COL_VIRTUAL_ID);
+    fillCells('Fill right', rowIndexes.flatMap((rowIndex) => targets.map((col, offset) => ({ from: { rowIndex, col: columns[offset % columns.length] }, to: { rowIndex, col } }))));
+  };
+
+  // ── Fill handle (Google Sheets): drag the selection's corner down or right to copy it there ──
+  const fillDragRef = useRef<{ source: CellBlock; to: FillTarget | null } | null>(null);
+  /** Corners of a block, as positions in selectableColumns. */
+  const blockCorners = (block: CellBlock) => ({
+    top: block.rowIndexes[0],
+    bottom: block.rowIndexes[block.rowIndexes.length - 1],
+    left: selectableColumns.findIndex((col) => col.id === block.columns[0].id),
+    right: selectableColumns.findIndex((col) => col.id === block.columns[block.columns.length - 1].id),
+  });
+  const fillHandleStart = () => {
+    const block = selectedCellBlock();
+    fillDragRef.current = block ? { source: block, to: null } : null;
+  };
+  /** Dragged over a cell: below the block fills down, right of it fills right (shown as the selection). */
+  const fillHandleOver = (key: string) => {
+    const drag = fillDragRef.current;
+    if (!drag) return;
+    const { top, bottom, left, right } = blockCorners(drag.source);
+    const rowIndex = rowIndexOfKey(key);
+    const columnIndex = selectableColumns.findIndex((col) => col.id === key.split(':').slice(2).join(':'));
+    drag.to = rowIndex > bottom ? { rowIndex } : columnIndex > right ? { columnIndex } : null;
+    const end = drag.to && 'rowIndex' in drag.to ? { row: drag.to.rowIndex, col: right } : { row: bottom, col: drag.to?.columnIndex ?? right };
+    selectBlock({ row: top, col: left }, end);
+  };
+  /** The selection's bottom-right cell, where the fill handle sits (value cells only, not while editing). */
+  const fillCornerKey = (() => {
+    if (editingCell || appSettings.valueCells !== 'sheet') return null;
+    const block = selectedCellBlock();
+    if (!block || !actsOnValues(block)) return null;
+    return cellKey(block.rowIndexes[block.rowIndexes.length - 1], block.columns[block.columns.length - 1].id);
+  })();
+  const fillHandleEnd = (cancelled: boolean) => {
+    const drag = fillDragRef.current;
+    fillDragRef.current = null;
+    if (!drag) return;
+    if (!cancelled && drag.to) {
+      fillOut(drag.source, drag.to);
+      return;
+    }
+    const { top, bottom, left, right } = blockCorners(drag.source);
+    selectBlock({ row: top, col: left }, { row: bottom, col: right });
   };
 
   /**
@@ -3673,12 +3761,13 @@ export default function TreeTable({
       .catch((err: unknown) => logger.error({ err }, 'add column: failed to load tables for reference picker'));
   }, [addColAfter, api]);
 
-  const handleDialogConfirm = useCallback((afterColId: string, payload: AddColumnPayload) => {
+  const handleDialogConfirm = useCallback((afterColId: string, chosen: AddColumnPayload) => {
     if (!api) return;
     setAddColAfter(null);
     setOpenMenuColumn(null);
     setMenuAnchor(null);
-    const id = payload.customId ?? nanoid();
+    const id = chosen.customId ?? nanoid();
+    const payload = joinDeviceGroup(tableId, id, chosen);
     const positionAfter = afterColId || null;
     const col = newColumnFromPayload(id, positionAfter, payload);
     const previousParents = new Map(
@@ -3731,10 +3820,29 @@ export default function TreeTable({
   }, [api, customColumns, recordChange, tableId, insertColumnAfter]);
 
   /** Columns setup: the new column goes into the table being set up (after its last column); the list reloads. */
-  const addTargetColumn = (afterColId: string, payload: AddColumnPayload) => {
+  /** Groups a new column can go under, as shown: the columns setup's group rows, else this view's groups. */
+  const newColumnGroupChoices = (): GroupChoice[] => (isColumnsSetup
+    ? setupAllRowsRef.current
+      .filter((row) => row[TYPE_COL_ID] === 'group')
+      .map((row) => ({ id: String(row['id'] ?? ''), label: String(row[FULL_NAME_COL_ID] || row['id'] || '') }))
+    : groupChoicesOf(columns));
+  /**
+   * A group kept only on this device is no column the server knows: the new column joins it here (its device
+   * groups), not through parent_ids. Returns the payload to send.
+   */
+  const joinDeviceGroup = (targetTableId: string, id: string, payload: AddColumnPayload): AddColumnPayload => {
+    const groupId = payload.parentGroupId;
+    if (!groupId || !localStore.getColumnGroups(targetTableId).some((group) => group.id === groupId)) return payload;
+    if (targetTableId === tableId) addToGroup(groupId, id);
+    else localStore.setColumnGroups(targetTableId, withColumnInGroup(localStore.getColumnGroups(targetTableId), groupId, id));
+    return { ...payload, parentGroupId: null };
+  };
+
+  const addTargetColumn = (afterColId: string, chosen: AddColumnPayload) => {
     if (!api || !columnsSetupForTableId) return;
     setAddColAfter(null);
-    const id = payload.customId ?? nanoid();
+    const id = chosen.customId ?? nanoid();
+    const payload = joinDeviceGroup(columnsSetupForTableId, id, chosen);
     const col = newColumnFromPayload(id, afterColId || null, payload);
     recordChange(`Create column "${col.title ?? id}"`);
     if (setupDataRef.current) showViewRows(setupView(setupDataWithColumn(columnsSetupForTableId, setupDataRef.current, col)));
@@ -4702,6 +4810,14 @@ export default function TreeTable({
           {/* Receives Ctrl+V (see pasteFromClipboard): only an editable element gets the clipboard's HTML. */}
           <div ref={pasteCatcherRef} className="paste-catcher" contentEditable suppressContentEditableWarning tabIndex={-1} aria-hidden onPaste={pasteFromClipboard} />
           {columnHighlightCss && <style>{columnHighlightCss}</style>}
+          <FillHandle
+            scrollerRef={wrapperRef}
+            cornerKey={fillCornerKey}
+            layoutKey={`${treeRows.length}:${tableWidth}:${JSON.stringify(columnWidths)}`}
+            onDragStart={fillHandleStart}
+            onDragOver={fillHandleOver}
+            onDragEnd={fillHandleEnd}
+          />
           <table className="tree-table" style={{ width: tableWidth }}>
             <colgroup>
               {showRowNumbers && (
@@ -4933,6 +5049,11 @@ export default function TreeTable({
                                   onProperties={column.id === CLASSES_COL_ID ? undefined : (colId) => {
                                     const cc = customColumns.find((c) => c.id === colId) ?? customColByColumnId.get(colId);
                                     if (cc) { menuActionTakesFocusRef.current = true; setPropertiesCol(cc); }
+                                    else {
+                                      const kind = columnGroups.some((group) => group.id === colId) ? 'a group kept only on this device' : 'not a stored column';
+                                      logger.info({ tableId, colId }, 'column properties: no stored column');
+                                      toast.info(`“${column.label || colId}” is ${kind}, so it has no properties to edit.`);
+                                    }
                                     setOpenMenuColumn(null); setMenuAnchor(null);
                                   }}
                                   availableClasses={rowClasses}
@@ -5344,6 +5465,7 @@ export default function TreeTable({
           afterColId={addColAfter}
           existingNames={isColumnsSetup ? new Set(targetColumnChoices.map((choice) => choice.id)) : existingColNames}
           existingColumns={isColumnsSetup ? targetCustomColsRef.current : customColumns}
+          groupChoices={newColumnGroupChoices()}
           tables={referenceTargetTables}
           currentTableId={columnsSetupForTableId ?? tableId}
           classes={treePickerItems}

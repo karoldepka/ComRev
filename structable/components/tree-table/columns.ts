@@ -1,6 +1,6 @@
 import type { ColumnGroup } from '../../hooks/useColumnPrefs';
 import type { ColumnDataType } from '../AddColumnDialog';
-import { matrixColumnTypes, type MatrixCell, type MatrixValueType } from './matrix';
+import { isMatrixTypes, matrixColumnTypes, type MatrixCell, type MatrixValueType } from './matrix';
 import { TRIANGULAR_TYPE } from './triangular';
 import { DEFAULT_RATING_MAX, isRatingColumnType, ratingTypes } from '../RatingStars';
 import type { ColType } from '../../utils/columnFilters';
@@ -201,11 +201,12 @@ export function isTimestampColumn(column: Column): boolean {
 
 /**
  * The value a click (or Enter) on a checkbox cell sets: three-state cells go not set → yes → no → not set;
- * two-state ones yes ↔ no (a matrix cell's "no" is no value).
+ * two-state ones start not set too, then yes ↔ no.
  */
 export function nextBooleanValue(column: Column, current: unknown): boolean | null {
   if (isTriStateColumn(column)) return current === true ? false : current === false ? null : true;
-  return current === true ? (column.matrix ? null : false) : true;
+  // Not set (a new cell) → yes, then yes ↔ no; Backspace clears it back to not set.
+  return current !== true;
 }
 
 export const NUMBER_TYPE = 'numeric';
@@ -390,6 +391,27 @@ export function buildHeaderRows(cols: Column[], maxDepth: number, hidden: Set<st
 /** A group column: made as one, or holding columns (e.g. one made before groups were saved as such). */
 export function isGroupColumn(column: ApiCustomColumn, all: readonly ApiCustomColumn[]): boolean {
   return Boolean(column.is_group) || all.some((other) => other.parent_ids?.at(-1) === column.id);
+}
+
+/** A group a new column can go under, named as on screen. */
+export type GroupChoice = { id: string; label: string };
+
+/** Every group of a shown column tree (a header holding columns; a matrix's sub-columns are its nodes, not a group). */
+export function groupChoicesOf(tree: readonly Column[]): GroupChoice[] {
+  return tree.flatMap((col) => {
+    const isGroup = col.isGroup || (Boolean(col.subColumns?.length) && !isMatrixTypes(col.types));
+    return [...(isGroup ? [{ id: col.id, label: col.label || col.id }] : []), ...groupChoicesOf(col.subColumns ?? [])];
+  });
+}
+
+/** Column `childId` in this device's group `groupId` (out of any other); groups left with under 2 columns dissolve. */
+export function withColumnInGroup(groups: ColumnGroup[], groupId: string, childId: string): ColumnGroup[] {
+  return groups
+    .map((group) => ({
+      ...group,
+      childIds: group.id === groupId ? [...group.childIds.filter((id) => id !== childId), childId] : group.childIds.filter((id) => id !== childId),
+    }))
+    .filter((group) => group.childIds.length >= 2);
 }
 
 /** Columns in this device's order (ids listed first, in that order; the rest after, as they were), inside groups too. */

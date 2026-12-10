@@ -125,6 +125,8 @@
 
   .tree-table-wrap {
     @apply flex-1 overflow-auto;
+    /* Positions the fill handle among the cells (it scrolls with them). */
+    position: relative;
   }
 
   .table-empty-state,
@@ -507,6 +509,40 @@
   .cell-selected {
     background: var(--selection-bg) !important;
     box-shadow: inset 0 0 0 2px var(--color-secondary) !important;
+  }
+
+  /* A yes / no cell nobody has answered yet: visible (still to decide), but quieter than an answer. */
+  .tree-table input[type='checkbox']:indeterminate {
+    opacity: 0.45;
+    transition: opacity 120ms ease-out;
+  }
+  .tree-table input[type='checkbox']:indeterminate:hover,
+  .tree-table input[type='checkbox']:indeterminate:focus-visible {
+    opacity: 1;
+  }
+
+  /* Google Sheets' fill handle on the selection's bottom-right corner; a wider invisible area for fingers. */
+  .fill-handle {
+    position: absolute;
+    z-index: 3;
+    width: 8px;
+    height: 8px;
+    margin: -6px 0 0 -6px;
+    border: 1px solid var(--surface);
+    border-radius: 2px;
+    background: var(--color-secondary);
+    cursor: crosshair;
+    touch-action: none;
+    transition: transform 120ms ease-out;
+  }
+  .fill-handle::before {
+    content: '';
+    position: absolute;
+    inset: -8px;
+  }
+  .fill-handle:hover,
+  .fill-handle-dragging {
+    transform: scale(1.3);
   }
 
   /* Controls beside the text (not above it), both centered on the same line through the cell. */

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { nanoid } from 'nanoid';
 import { localStore } from '../services/localStore';
 import type { StoredColumnGroup } from '../services/localStore';
+import { withColumnInGroup } from '../components/tree-table/columns';
 
 export type ColumnGroup = StoredColumnGroup;
 
@@ -70,16 +71,7 @@ export function useColumnPrefs(tableId: string) {
   }, []);
 
   const addToGroup = useCallback((groupId: string, childId: string) => {
-    setColumnGroups((prev) =>
-      prev
-        .map((g) => {
-          if (g.id === groupId) {
-            return { ...g, childIds: [...g.childIds.filter((id) => id !== childId), childId] };
-          }
-          return { ...g, childIds: g.childIds.filter((id) => id !== childId) };
-        })
-        .filter((g) => g.childIds.length >= 2),
-    );
+    setColumnGroups((prev) => withColumnInGroup(prev, groupId, childId));
   }, []);
 
   const removeColumnGroup = useCallback((groupId: string) => {
