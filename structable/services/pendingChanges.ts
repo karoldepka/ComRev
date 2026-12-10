@@ -2,6 +2,7 @@ import { principalLabel, TABLES_REGISTRY } from './sharing';
 import type { QueuedChange } from './syncClient';
 import type { RuleScope } from './validation';
 import { parseViewRuleField } from './viewRules';
+import { COLUMNS_SCOPE } from '../types/table';
 
 /** Names the UI knows, for describing queued changes in words instead of ids. */
 export type ChangeNames = {
@@ -32,6 +33,23 @@ const nodeName = (names: ChangeNames, rowId: string) => {
 };
 
 const columnName = (names: ChangeNames, columnId: string) => names.columnLabel(columnId) ?? columnId;
+
+/** What a column's setting is called in a sentence ("the formula of column Stars"). */
+const COLUMN_SETTING_WORDS: Record<string, string> = {
+  expression: 'the formula',
+  description: 'the description',
+  types: 'the type',
+  data_types: 'the kind of data',
+  source_path: 'the source',
+  is_group: 'whether it is a group',
+};
+
+/** 'Rename column Stars to "Stars (total)"', 'Change the formula of column Score'. */
+function describeColumnSetting(names: ChangeNames, columnId: string, setting: string, value: unknown): string {
+  const column = `column ${columnName(names, columnId)}`;
+  if (setting === 'full_name') return `Rename ${column} to ${preview(value)}`;
+  return `Change ${COLUMN_SETTING_WORDS[setting] ?? setting} of ${column}`;
+}
 
 /** 'Set the rule of column Stars to ">0"', 'Remove the rule of "Plan" and everything under it'. */
 function describeRuleChange(names: ChangeNames, scope: RuleScope, targetId: string, value: unknown): string {
@@ -108,6 +126,7 @@ export function describeQueuedChange(change: QueuedChange, names: ChangeNames): 
       const columnId = text(data['col_id']);
       const value = data['value'];
       const node = nodeName(names, rowId);
+      if (text(data['table_id']) === COLUMNS_SCOPE) return describeColumnSetting(names, rowId, columnId, value);
       const rule = text(data['table_id']) === TABLES_REGISTRY ? parseViewRuleField(columnId) : undefined;
       if (rule) return describeRuleChange(names, rule.scope, rule.targetId, value);
       if (columnId === 'full_name') return `Rename ${node} to ${preview(value)}`;

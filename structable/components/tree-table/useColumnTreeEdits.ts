@@ -97,8 +97,7 @@ export function useColumnTreeEdits({ api, tableId, customColumns, setCustomColum
     const setTitle = (value: string | null) => setCustomColumns((prev) => prev.map((candidate) => (candidate.id === columnId ? { ...candidate, title: value } : candidate)));
     setTitle(title);
     recordChange(`Rename group "${before ?? columnId}" to "${title}"`);
-    api.patchColumn(tableId, columnId, { title })
-      .then((saved) => setCustomColumns((prev) => prev.map((candidate) => (candidate.id === saved.id ? saved : candidate))))
+    api.setColumnSetting(columnId, 'full_name', title)
       .catch((err: unknown) => {
         logger.error({ err, columnId, title }, 'could not rename a group column');
         toast.error(`Could not rename the group "${before ?? columnId}": ${errMsg(err)}`);

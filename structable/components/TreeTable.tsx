@@ -58,7 +58,8 @@ import { ancestorIds, applyChildEdits, applyMove, cachedAllRows, childEditsForIt
 import { colFilterParam } from '../utils/columnFilters';
 import logger from '../utils/logger';
 
-import type { ApiCustomColumn, ApiRemark, ApiTable, CellTarget, PagedResponse, RemarkTarget, DataRow, RowClass, ViewRules } from '../types/table';
+import type { ApiCustomColumn, ApiRemark, ApiTable, CellTarget, ColumnSetting, PagedResponse, RemarkTarget, DataRow, RowClass, ViewRules } from '../types/table';
+import { COLUMN_SETTING_FIELDS, COLUMNS_SCOPE, columnSettingValue, withColumnSetting } from '../types/table';
 import {
   ADD_COL_VIRTUAL_ID,
   ADD_COL_HEADER_KEY,
@@ -467,6 +468,19 @@ export default function TreeTable({
           return col_id === POSITION_FIELD && isManualOrderRef.current ? sortByPosition(next) : next;
         });
         flashCell(row_id, col_id);
+      }
+      if ('cell_value' in ev && ev.cell_value.table_id === COLUMNS_SCOPE && ev.cell_value.col_id in COLUMN_SETTING_FIELDS) {
+        // A column's setting (its name, type, formula…) written here or on another device.
+        const { row_id: columnId, col_id, value } = ev.cell_value;
+        const setting = col_id as ColumnSetting;
+        setCustomColumns((prev) => {
+          const column = prev.find((candidate) => candidate.id === columnId);
+          if (!column) return prev;
+          const updated = withColumnSetting(column, setting, value);
+          const field = COLUMN_SETTING_FIELDS[setting];
+          if (JSON.stringify(updated[field] ?? null) === JSON.stringify(column[field] ?? null)) return prev;
+          return prev.map((candidate) => (candidate.id === columnId ? updated : candidate));
+        });
       }
       if ('row_deleted' in ev && ev.row_deleted.table_id === tableId) {
         removeLocalRow(ev.row_deleted.row_id);
@@ -3865,7 +3879,7 @@ export default function TreeTable({
   toggleColumnFrozenRef.current = toggleColumnFrozen;
 
   const setColumnFormulaRef = useRef<(columnId: string, formula: string) => void>(() => {});
-  /** A calculated column's new formula: on screen at once, then queued (the column upsert carries it; works offline). */
+  /** A calculated column's new formula: on screen at once, then queued as the column's Formula cell (works offline). */
   const setColumnFormula = useCallback((columnId: string, formula: string) => {
     const cc = customColumns.find((candidate) => candidate.id === columnId);
     const before = cc?.expression?.trim() ?? '';
@@ -3878,21 +3892,11 @@ export default function TreeTable({
     });
     setCustomColumns((prev) => prev.map((candidate) => candidate.id === columnId ? { ...candidate, expression: formula } : candidate));
     recordChange(label);
-    api.createCustomColumn(tableId, {
-      title: cc.title,
-      description: cc.description,
-      expression: formula,
-      position_before: cc.position_before,
-      position_after: cc.position_after,
-      types: cc.types,
-      data_types: cc.data_types,
-      ref_table_id: cc.ref_table_id,
-      ref_class_ids: cc.ref_class_ids ?? [],
-    }, columnId).catch((err: unknown) => {
+    api.setColumnSetting(columnId, 'expression', formula).catch((err: unknown) => {
       logger.error({ err, columnId, formula }, 'queueing the column formula failed');
       toast.error(`Failed to save the formula: ${errMsg(err)}`);
     });
-  }, [api, customColumns, recordChange, tableId, undoHistory]);
+  }, [api, customColumns, recordChange, undoHistory]);
   setColumnFormulaRef.current = setColumnFormula;
 
   const saveColumnProperties = useCallback((columnId: string, payload: ColumnPropertiesPayload) => {
@@ -3904,15 +3908,23 @@ export default function TreeTable({
       ? { types: [payload.freeformType.trim()], data_types: ['text'] }
       : payload.columnType ? columnTypesForDataType(payload.columnType, payload.matrixValueType) : null;
     const typeChanged = Boolean(typeMetadata && (JSON.stringify(typeMetadata.types) !== JSON.stringify(current?.types ?? ['text']) || JSON.stringify(typeMetadata.data_types) !== JSON.stringify(current?.data_types ?? ['text'])));
-    if (payload.title === undefined && !pathChanged && !typeChanged) return;
-    const patch: { source_path?: string[] | null; title?: string | null; types?: string[]; data_types?: string[] } = {};
-    if (pathChanged) patch.source_path = payload.source_path;
-    if (payload.title !== undefined) patch.title = payload.title;
-    if (typeChanged && typeMetadata) { patch.types = typeMetadata.types; patch.data_types = typeMetadata.data_types; }
-    api.patchColumn(tableId, columnId, patch)
-      .then((saved) => setCustomColumns((prev) => prev.map((cc) => cc.id === saved.id ? saved : cc)))
-      .catch((err: unknown) => toast.error(`Failed to update column: ${errMsg(err)}`));
-  }, [api, tableId, customColumns, setColumnFormula]);
+    const renamed = payload.title !== undefined && columnSettingValue('full_name', payload.title) !== (current?.title ?? null);
+    // Each changed setting is one cell of the column node, queued (works offline; the column stays in its group).
+    const changes: [ColumnSetting, unknown][] = [
+      ...(renamed ? [['full_name', payload.title] as [ColumnSetting, unknown]] : []),
+      ...(pathChanged ? [['source_path', payload.source_path] as [ColumnSetting, unknown]] : []),
+      ...(typeChanged && typeMetadata ? [['types', typeMetadata.types], ['data_types', typeMetadata.data_types]] as [ColumnSetting, unknown][] : []),
+    ];
+    if (changes.length === 0) return;
+    setCustomColumns((prev) => prev.map((cc) => (cc.id === columnId ? changes.reduce((column, [setting, value]) => withColumnSetting(column, setting, value), cc) : cc)));
+    recordChange(`Change the properties of column "${current ? columnLabel(current) : columnId}"`);
+    for (const [setting, value] of changes) {
+      api.setColumnSetting(columnId, setting, value).catch((err: unknown) => {
+        logger.error({ err, columnId, setting }, 'queueing a column setting failed');
+        toast.error(`Failed to update the column: ${errMsg(err)}`);
+      });
+    }
+  }, [api, customColumns, recordChange, setColumnFormula]);
 
   const deleteCustomColumn = useCallback((colId: string) => {
     const colMeta = customColByColumnId.get(colId);

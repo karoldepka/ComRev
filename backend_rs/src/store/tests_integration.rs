@@ -1994,6 +1994,40 @@ async fn integration_columns_reorder_among_siblings_like_items() {
 }
 
 #[tokio::test]
+async fn integration_column_settings_are_cells_of_the_column_node() {
+    // A column's settings are written one cell at a time (scope "columns"); it stays where it is in the tree.
+    let store = setup!();
+    let table_id = "table_column_setting_cells";
+    store.create_table(table_id, "Column setting cells", None, None, None).await.unwrap();
+    let group = crate::custom_column::CustomColumnInput { is_group: true, types: Some(vec!["text".to_owned()]), ..Default::default() };
+    store.upsert_custom_column(table_id, "setting_group", &group).await.unwrap();
+    let child = crate::custom_column::CustomColumnInput { parent_ids: vec!["setting_group".to_owned()], types: Some(vec!["text".to_owned()]), ..Default::default() };
+    store.upsert_custom_column(table_id, "setting_child", &child).await.unwrap();
+
+    for (setting, value) in [
+        ("full_name", serde_json::json!("Renamed")),
+        ("description", serde_json::json!("What it holds")),
+        ("types", serde_json::json!(["integer"])),
+        ("data_types", serde_json::json!(["numeric"])),
+    ] {
+        store.patch_row_value("columns", "setting_child", setting, value).await.unwrap();
+    }
+    let columns = store.list_custom_columns(table_id).await.unwrap();
+    let saved = columns.iter().find(|column| column.id == "setting_child").expect("column missing");
+    assert_eq!(saved.title.as_deref(), Some("Renamed"));
+    assert_eq!(saved.description.as_deref(), Some("What it holds"));
+    assert_eq!(saved.types, ["integer"]);
+    assert_eq!(saved.data_types, ["numeric"]);
+    assert_eq!(saved.parent_ids, ["setting_group"], "a setting write must not move the column out of its group");
+
+    for (setting, value) in [("when_done", serde_json::json!(true)), ("types", serde_json::json!(["no_such_type"]))] {
+        assert!(store.patch_row_value("columns", "setting_child", setting, value).await.is_err(), "{setting} must be refused");
+    }
+    let missing = store.patch_row_value("columns", "setting_no_such_column", "full_name", serde_json::json!("x")).await;
+    assert!(missing.is_err(), "a cell write must not create a column");
+}
+
+#[tokio::test]
 async fn integration_class_custom_columns_are_inherited_by_subclass_views() {
     let store = setup!();
     let (parent_id, child_id, unrelated_id) = (

@@ -253,6 +253,18 @@ fn validate_column_types(types: &[String], data_types: &[String]) -> Result<()> 
     Ok(())
 }
 
+/// A column's settings that are written as its cells (docs/columns-as-nodes.md, phase 3): `full_name` is its
+/// name, the others are kept in its `custom_vals`. Its place in the tree is moved, never written as a cell.
+const COLUMN_SETTING_CELLS: [&str; 7] = ["full_name", "description", "expression", "types", "data_types", "source_path", "is_group"];
+
+/// Strings of a list cell value, or a refusal naming the setting.
+fn column_setting_texts(col_id: &str, value: &serde_json::Value) -> Result<Vec<String>> {
+    value
+        .as_array()
+        .and_then(|items| items.iter().map(|item| item.as_str().map(str::to_owned)).collect::<Option<Vec<_>>>())
+        .ok_or_else(|| crate::store::Refusal(format!("column setting {col_id} must be a list of texts")).into())
+}
+
 /// Row JSON for a `tables` registry entry, shaped like a regular row.
 const TABLES_ROW_JSON: &str = "jsonb_build_object(
    'id', id,
@@ -2416,6 +2428,9 @@ impl DataStore for PgStore {
             .execute(&self.pool)
             .await?;
             return ensure_row_written(result, table_id, row_id).map(|()| CellWrite::Written);
+        }
+        if table_id == COLUMNS_SCOPE {
+            self.check_column_setting(row_id, col_id, &value).await?;
         }
         self.write_cell_at(table_id, row_id, col_id, value, base, hlc).await
     }

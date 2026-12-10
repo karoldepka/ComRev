@@ -1,4 +1,5 @@
-import type { ApiCustomColumn, ApiFlag, ApiHiddenColumn, ApiHiddenRow, ApiRemark, ApiTable, DataRow, PagedResponse, ViewOptions } from '../types/table';
+import type { ApiCustomColumn, ApiFlag, ApiHiddenColumn, ApiHiddenRow, ApiRemark, ApiTable, ColumnSetting, DataRow, PagedResponse, ViewOptions } from '../types/table';
+import { COLUMN_SETTING_FIELDS, COLUMNS_SCOPE, withColumnSetting } from '../types/table';
 import { parseViewRuleField, withViewRule } from './viewRules';
 import { withDirectGrant, type AccessLevel, type NodeSharing } from './sharing';
 import { moveRowInList, POSITION_FIELD } from './rowOrder';
@@ -120,10 +121,7 @@ export function overlayRows(page: PagedResponse, tableId: string, params: URLSea
   return { ...page, data: rows, total: Math.max(total, rows.length) };
 }
 
-/** A table's columns with queued column creations / deletions applied. */
-/** The node scope holding columns (docs/columns-as-nodes.md). */
-const COLUMNS_SCOPE = 'columns';
-
+/** A table's columns with queued column creations / deletions / moves / setting edits applied. */
 export function overlayColumns(columns: ApiCustomColumn[], tableId: string, queue: QueuedChange[]): ApiCustomColumn[] {
   let result = columns;
   for (const change of queue) {
@@ -139,6 +137,10 @@ export function overlayColumns(columns: ApiCustomColumn[], tableId: string, queu
       const to = text(data['row_id']);
       const intoGroup = result.some((column) => column.id === to);
       result = result.map((column) => (column.id === columnId ? { ...column, parent_ids: intoGroup ? [to] : [], tree_parent_id: to } : column));
+    } else if (change.kind === 'patch_cell' && text(data['table_id']) === COLUMNS_SCOPE && text(data['col_id']) in COLUMN_SETTING_FIELDS) {
+      // A column's setting, written as its cell.
+      const setting = text(data['col_id']) as ColumnSetting;
+      result = result.map((column) => (column.id === data['row_id'] ? withColumnSetting(column, setting, data['value']) : column));
     }
   }
   return result;

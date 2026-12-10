@@ -78,6 +78,35 @@ export type ApiCustomColumn = {
   is_editable?: boolean;
 };
 
+/** The node scope holding columns: a column is a node, its settings are its cells (docs/columns-as-nodes.md). */
+export const COLUMNS_SCOPE = 'columns';
+
+/** A column's settings written as its cells (scope `columns`), and the column field each one shows as. */
+export const COLUMN_SETTING_FIELDS = {
+  full_name: 'title',
+  description: 'description',
+  expression: 'expression',
+  types: 'types',
+  data_types: 'data_types',
+  source_path: 'source_path',
+  is_group: 'is_group',
+} as const satisfies Record<string, keyof ApiCustomColumn>;
+export type ColumnSetting = keyof typeof COLUMN_SETTING_FIELDS;
+
+/** A setting's value as it is stored: a blank name / text, or an empty source path, is none (null). */
+export function columnSettingValue(setting: ColumnSetting, value: unknown): unknown {
+  if (setting === 'full_name' || setting === 'description' || setting === 'expression') {
+    return typeof value === 'string' ? value.trim() || null : null;
+  }
+  if (setting === 'source_path') return Array.isArray(value) && value.length > 0 ? value : null;
+  return value;
+}
+
+/** Column `column` with setting `setting` set to `value`, as the server will show it. */
+export function withColumnSetting(column: ApiCustomColumn, setting: ColumnSetting, value: unknown): ApiCustomColumn {
+  return { ...column, [COLUMN_SETTING_FIELDS[setting]]: columnSettingValue(setting, value) };
+}
+
 export type ApiHiddenRow = {
   id: string;
   row_id: string;

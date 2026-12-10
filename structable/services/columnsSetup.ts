@@ -23,7 +23,8 @@ import { formulaError } from './formula';
 import { localStore } from './localStore';
 import { POSITION_FIELD, sortByPosition } from './rowOrder';
 import type { SyncClient } from './syncClient';
-import type { ApiCustomColumn, ApiHiddenColumn, DataRow, PagedResponse } from '../types/table';
+import type { ApiCustomColumn, ApiHiddenColumn, ColumnSetting, DataRow, PagedResponse } from '../types/table';
+import { withColumnSetting } from '../types/table';
 import logger from '../utils/logger';
 
 export { COLUMNS_SETUP_PREFIX } from './virtualTables';
@@ -443,6 +444,13 @@ export function isColumnSetupCellEditable(
   return false;
 }
 
+/** Cells of the columns setup that are a column's own settings (written as that cell of the column node). */
+const SETUP_COLUMN_SETTINGS: Record<string, ColumnSetting | undefined> = {
+  [FULL_NAME_COL_ID]: 'full_name',
+  [DESCRIPTION_COL_ID]: 'description',
+  [EXPRESSION_COL_ID]: 'expression',
+};
+
 export async function applyColumnSetupCellEdit(
   api: SyncClient,
   targetTableId: string,
@@ -485,41 +493,12 @@ export async function applyColumnSetupCellEdit(
   const existing = customColumns.find((cc) => cc.id === rowId);
   if (!existing) throw new Error(`Column "${rowId}" metadata cannot be edited here`);
 
-  const strValue = value == null ? '' : String(value);
-  let nextTitle = existing.title;
-  let nextDescription = existing.description;
-  let nextExpression = existing.expression;
-
-  if (colId === FULL_NAME_COL_ID) {
-    nextTitle = strValue.trim() || null;
-  } else if (colId === DESCRIPTION_COL_ID) {
-    nextDescription = strValue.trim() || null;
-  } else if (colId === EXPRESSION_COL_ID) {
-    const trimmed = strValue.trim();
-    if (trimmed) {
-      const err = formulaError(trimmed);
-      if (err) throw new Error(err);
-    }
-    nextExpression = trimmed || null;
-  } else {
-    throw new Error(`Column property "${colId}" is read-only`);
-  }
-
-  await api.createCustomColumn(targetTableId, {
-    title: nextTitle,
-    description: nextDescription,
-    expression: nextExpression,
-    position_before: existing.position_before,
-    position_after: existing.position_after,
-    types: existing.types,
-    data_types: existing.data_types,
-    ref_table_id: existing.ref_table_id,
-    ref_class_ids: existing.ref_class_ids ?? [],
-  }, rowId);
-
-  return customColumns.map((cc) => (
-    cc.id === rowId
-      ? { ...cc, title: nextTitle, description: nextDescription, expression: nextExpression }
-      : cc
-  ));
+  const setting = SETUP_COLUMN_SETTINGS[colId];
+  if (!setting) throw new Error(`Column property "${colId}" is read-only`);
+  const typed = value == null ? '' : String(value);
+  const formulaProblem = setting === 'expression' && typed.trim() ? formulaError(typed.trim()) : null;
+  if (formulaProblem) throw new Error(formulaProblem);
+  // One cell of the column node, queued (works offline; the column stays where it is in the column tree).
+  await api.setColumnSetting(rowId, setting, typed);
+  return customColumns.map((cc) => (cc.id === rowId ? withColumnSetting(cc, setting, typed) : cc));
 }

@@ -19,7 +19,8 @@ import { olderThanQueued, overlayColumns, overlayFlags, overlayGrants, overlayHi
 import { fetchLiveNodeSharing, sharingPath, type NodeSharing } from './sharing';
 import type { RuleScope } from './validation';
 import { viewRuleField } from './viewRules';
-import type { ApiCustomColumn, ApiFlag, ApiHiddenColumn, ApiHiddenRow, ApiRemark, PagedResponse } from '../types/table';
+import type { ApiCustomColumn, ApiFlag, ApiHiddenColumn, ApiHiddenRow, ApiRemark, ColumnSetting, PagedResponse } from '../types/table';
+import { COLUMNS_SCOPE, columnSettingValue } from '../types/table';
 import { isVirtualTableId } from './virtualTables';
 import { localStore } from './localStore';
 
@@ -166,8 +167,7 @@ interface WasmModule {
 // ── Singleton plumbing ─────────────────────────────────────────────────────────
 
 const GRPC_BASE = process.env.NEXT_PUBLIC_GRPC_URL ?? 'http://localhost:3002';
-/** The node scope holding columns, and the relation of the column tree (docs/columns-as-nodes.md). */
-const COLUMNS_SCOPE = 'columns';
+/** The relation of the column tree (docs/columns-as-nodes.md). */
 const PARENT_CHILD_FIELD = 'parent_child';
 const WASM_ASSET_VERSION = String(Date.now());
 
@@ -637,6 +637,14 @@ export class SyncClient {
    */
   moveColumn(columnId: string, fromParentId: string, toParentId: string, afterId: string, beforeId: string): Promise<void> {
     return this.moveRelationItem(COLUMNS_SCOPE, fromParentId, toParentId, PARENT_CHILD_FIELD, columnId, afterId, beforeId);
+  }
+
+  /**
+   * One setting of a column (Full Name, Description, Formula, Type…): that cell of the column node, queued like
+   * any cell (kept on this device first, works offline; the later edit wins). The column stays where it is.
+   */
+  setColumnSetting(columnId: string, setting: ColumnSetting, value: unknown): Promise<void> {
+    return this.inner.upsert_cell_value(COLUMNS_SCOPE, columnId, setting, JSON.stringify(columnSettingValue(setting, value)), undefined);
   }
 
   /** Moves an item from one row's list into another's (between neighbours) as one op. */

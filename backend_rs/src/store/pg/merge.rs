@@ -317,6 +317,33 @@ impl PgStore {
         Ok(MoveOutcome { applied: true, lists })
     }
 
+    /// A cell write on a column node: only its settings, each a valid value, and only on a column that exists
+    /// (a cell write never creates a column: it would belong to no class).
+    pub(super) async fn check_column_setting(&self, column_id: &str, col_id: &str, value: &serde_json::Value) -> Result<()> {
+        if !COLUMN_SETTING_CELLS.contains(&col_id) {
+            return Err(crate::store::Refusal(format!("'{col_id}' is not a column setting")).into());
+        }
+        match col_id {
+            "types" => validate_column_types(&column_setting_texts(col_id, value)?, &[])?,
+            "data_types" => validate_column_types(&["text".to_string()], &column_setting_texts(col_id, value)?)?,
+            "source_path" if !value.is_null() => {
+                column_setting_texts(col_id, value)?;
+            }
+            "is_group" if !value.is_boolean() => {
+                return Err(crate::store::Refusal("column setting is_group must be true or false".to_string()).into());
+            }
+            _ => {}
+        }
+        let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM columns WHERE id = $1 AND when_deleted IS NULL)")
+            .bind(column_id)
+            .fetch_one(&self.pool)
+            .await?;
+        if !exists {
+            return Err(crate::store::RowDeleted { table_id: COLUMNS_SCOPE.to_string(), row_id: column_id.to_string() }.into());
+        }
+        Ok(())
+    }
+
     /// Writes a cell (full name or a custom value) unless a later edit of it is stored.
     pub(super) async fn write_cell_at(
         &self,
@@ -333,7 +360,7 @@ impl PgStore {
                 return Ok(write);
             }
         }
-        let tname = user_table_ident(table_id);
+        let tname = row_table_ident(table_id);
         let is_full_name = col_id == "full_name";
         let (insert_columns, insert_value, set_value) = if is_full_name {
             ("full_name", "$3::jsonb #>> '{}'", format!("full_name = COALESCE(EXCLUDED.full_name, '')"))
@@ -384,7 +411,7 @@ impl PgStore {
     /// later by `hlc` wins there). The row is locked meanwhile, so concurrent merges see each other. None: not
     /// a text cell here (no row yet, or not text): written the usual way.
     async fn merge_text_cell(&self, table_id: &str, row_id: &str, col_id: &str, base: &str, edited: &str, hlc: &str) -> Result<Option<CellWrite>> {
-        let tname = user_table_ident(table_id);
+        let tname = row_table_ident(table_id);
         let is_full_name = col_id == "full_name";
         let mut transaction = self.pool.begin().await?;
         let stored: Option<(bool, serde_json::Value, Option<String>)> = sqlx::query_as(&format!(
