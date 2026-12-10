@@ -55,7 +55,7 @@ type Props = {
   existingNames: Set<string>;
   /** Existing custom columns that can be grouped. */
   existingColumns: ApiCustomColumn[];
-  /** Groups the new column can go under: every group shown (this device's own too), named as on screen. */
+  /** Group columns the new column can go under, named as on screen. */
   groupChoices: GroupChoice[];
   /** Tables a reference column can point to. */
   tables: { id: string; title: string }[];

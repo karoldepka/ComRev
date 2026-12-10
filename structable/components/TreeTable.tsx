@@ -84,7 +84,6 @@ import {
   orderColumns,
   isGroupColumn,
   groupChoicesOf,
-  withColumnInGroup,
   type GroupChoice,
   deriveColumns,
   isColumnReadOnly,
@@ -3761,13 +3760,12 @@ export default function TreeTable({
       .catch((err: unknown) => logger.error({ err }, 'add column: failed to load tables for reference picker'));
   }, [addColAfter, api]);
 
-  const handleDialogConfirm = useCallback((afterColId: string, chosen: AddColumnPayload) => {
+  const handleDialogConfirm = useCallback((afterColId: string, payload: AddColumnPayload) => {
     if (!api) return;
     setAddColAfter(null);
     setOpenMenuColumn(null);
     setMenuAnchor(null);
-    const id = chosen.customId ?? nanoid();
-    const payload = joinDeviceGroup(tableId, id, chosen);
+    const id = payload.customId ?? nanoid();
     const positionAfter = afterColId || null;
     const col = newColumnFromPayload(id, positionAfter, payload);
     const previousParents = new Map(
@@ -3820,29 +3818,20 @@ export default function TreeTable({
   }, [api, customColumns, recordChange, tableId, insertColumnAfter]);
 
   /** Columns setup: the new column goes into the table being set up (after its last column); the list reloads. */
-  /** Groups a new column can go under, as shown: the columns setup's group rows, else this view's groups. */
+  /**
+   * Group columns a new column can go under, named as shown. Only real group columns (Add column → Group): a
+   * group kept only on this device, or a matrix's node, holds no columns.
+   */
   const newColumnGroupChoices = (): GroupChoice[] => (isColumnsSetup
     ? setupAllRowsRef.current
-      .filter((row) => row[TYPE_COL_ID] === 'group')
+      .filter((row) => row[TYPE_COL_ID] === 'group' && targetCustomColIdsRef.current.has(String(row['id'] ?? '')))
       .map((row) => ({ id: String(row['id'] ?? ''), label: String(row[FULL_NAME_COL_ID] || row['id'] || '') }))
-    : groupChoicesOf(columns));
-  /**
-   * A group kept only on this device is no column the server knows: the new column joins it here (its device
-   * groups), not through parent_ids. Returns the payload to send.
-   */
-  const joinDeviceGroup = (targetTableId: string, id: string, payload: AddColumnPayload): AddColumnPayload => {
-    const groupId = payload.parentGroupId;
-    if (!groupId || !localStore.getColumnGroups(targetTableId).some((group) => group.id === groupId)) return payload;
-    if (targetTableId === tableId) addToGroup(groupId, id);
-    else localStore.setColumnGroups(targetTableId, withColumnInGroup(localStore.getColumnGroups(targetTableId), groupId, id));
-    return { ...payload, parentGroupId: null };
-  };
+    : groupChoicesOf(columns).filter((choice) => customColByColumnId.has(choice.id)));
 
-  const addTargetColumn = (afterColId: string, chosen: AddColumnPayload) => {
+  const addTargetColumn = (afterColId: string, payload: AddColumnPayload) => {
     if (!api || !columnsSetupForTableId) return;
     setAddColAfter(null);
-    const id = chosen.customId ?? nanoid();
-    const payload = joinDeviceGroup(columnsSetupForTableId, id, chosen);
+    const id = payload.customId ?? nanoid();
     const col = newColumnFromPayload(id, afterColId || null, payload);
     recordChange(`Create column "${col.title ?? id}"`);
     if (setupDataRef.current) showViewRows(setupView(setupDataWithColumn(columnsSetupForTableId, setupDataRef.current, col)));
