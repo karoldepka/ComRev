@@ -1,0 +1,26 @@
+# CLI deploys from the repo root (structable: npm run deploy:develop; the Vercel project's root is structable/):
+# upload only what the frontend build needs. The pnpm workspace needs the lockfile and every member's package.json.
+/*
+!/structable
+!/package.json
+!/pnpm-lock.yaml
+!/pnpm-workspace.yaml
+!/vercel.json
+!/fe
+/fe/*
+!/fe/package.json
+!/fe/scripts
+!/fe/wc
+/fe/wc/*
+!/fe/wc/package.json
+!/web
+/web/*
+!/web/package.json
+!/packages
+/packages/*
+!/packages/graphql
+/packages/graphql/*
+!/packages/graphql/package.json
+/structable/node_modules
+/structable/.next
+/structable/.vercel

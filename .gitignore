@@ -88,3 +88,4 @@ my-project
 
 # recorded videos (batch recorder output)
 /recordings/
+.vercel
