@@ -9,7 +9,6 @@ import {
   ROW_NUM_COL_ID,
   ROW_NUM_COLUMN,
   TABLES_TABLE_ID,
-  applyColumnGroups,
   columnsFromMetadata,
   deriveColumns,
   orderColumns,
@@ -199,7 +198,7 @@ function resolveTargetColumnTree(
     flat = flat.map((col, index) => (index < treeIndex ? { ...col, isFrozen: true, leftOfTree: true } : col));
   }
   flat = [...flat.filter((col) => col.isFrozen), ...flat.filter((col) => !col.isFrozen)];
-  return applyColumnGroups(flat, localStore.getColumnGroups(targetTableId));
+  return flat;
 }
 
 export function buildColumnSetupRows(

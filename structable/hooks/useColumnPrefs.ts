@@ -1,10 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { nanoid } from 'nanoid';
 import { localStore } from '../services/localStore';
-import type { StoredColumnGroup } from '../services/localStore';
-import { withColumnInGroup } from '../components/tree-table/columns';
-
-export type ColumnGroup = StoredColumnGroup;
 
 export function useColumnPrefs(tableId: string) {
   const [columnWidths, setColumnWidths] = useState<Record<string, number>>(
@@ -13,17 +8,10 @@ export function useColumnPrefs(tableId: string) {
   const [columnOrder, setColumnOrder] = useState<string[]>(
     () => localStore.getColumnOrder(tableId),
   );
-  const [columnGroups, setColumnGroups] = useState<ColumnGroup[]>(
-    () => localStore.getColumnGroups(tableId),
-  );
 
   useEffect(() => {
     if (Object.keys(columnWidths).length > 0) localStore.setColumnWidths(tableId, columnWidths);
   }, [tableId, columnWidths]);
-
-  useEffect(() => {
-    localStore.setColumnGroups(tableId, columnGroups);
-  }, [tableId, columnGroups]);
 
   const reorderColumns = useCallback((fromId: string, toId: string, allLeafIds: string[]) => {
     const next = allLeafIds.filter((id) => id !== fromId);
@@ -60,28 +48,6 @@ export function useColumnPrefs(tableId: string) {
     });
   }, [tableId]);
 
-  const addColumnGroup = useCallback((label: string, childIds: string[]) => {
-    setColumnGroups((prev) => {
-      // Remove these children from any existing groups; dissolve groups that drop below 2
-      const updated = prev
-        .map((g) => ({ ...g, childIds: g.childIds.filter((id) => !childIds.includes(id)) }))
-        .filter((g) => g.childIds.length >= 2);
-      return [...updated, { id: nanoid(), label, childIds }];
-    });
-  }, []);
-
-  const addToGroup = useCallback((groupId: string, childId: string) => {
-    setColumnGroups((prev) => withColumnInGroup(prev, groupId, childId));
-  }, []);
-
-  const removeColumnGroup = useCallback((groupId: string) => {
-    setColumnGroups((prev) => prev.filter((g) => g.id !== groupId));
-  }, []);
-
-  const updateGroupLabel = useCallback((groupId: string, label: string) => {
-    setColumnGroups((prev) => prev.map((g) => (g.id === groupId ? { ...g, label } : g)));
-  }, []);
-
   return {
     columnWidths, setColumnWidths,
     columnOrder, setColumnOrder,
@@ -89,10 +55,5 @@ export function useColumnPrefs(tableId: string) {
     moveColumnsToLeftEdge,
     restoreColumnOrder,
     insertColumnAfter,
-    columnGroups,
-    addColumnGroup,
-    addToGroup,
-    removeColumnGroup,
-    updateGroupLabel,
   };
 }

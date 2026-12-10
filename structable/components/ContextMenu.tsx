@@ -1,7 +1,7 @@
 'use client';
 
 import MenuIcon from './MenuIcon';
-import { ArrowDownWideNarrow, ArrowLeftToLine, ArrowRight, ArrowUpNarrowWide, Columns3, EyeOff, FilterX, Flag, Info, MessageSquare, Plus, ShieldCheck, Snowflake, StickyNote, Table2, Ungroup, X, Zap } from 'lucide-react';
+import { ArrowDownWideNarrow, ArrowLeftToLine, ArrowRight, ArrowUpNarrowWide, Columns3, EyeOff, FilterX, Flag, Info, MessageSquare, Plus, ShieldCheck, Snowflake, StickyNote, Table2, X, Zap } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { useEffect } from 'react';
 import { createPortal } from 'react-dom';
@@ -54,7 +54,6 @@ export type HeaderMenuProps = BaseProps & {
   onAddColClick:(colId: string) => void;
   onToggleFrozen?: (colId: string, next: boolean) => void;
   onDeleteCol:    (colId: string) => void;
-  onUngroup?:     (groupId: string) => void;
   onProperties?:  (colId: string) => void;
   /** Edit the column's validation rule (leaf columns of a view). */
   onValidationRule?: (colId: string) => void;
@@ -134,7 +133,7 @@ export default function ContextMenu(props: ContextMenuProps) {
       sort, filters, filterDraft, setFilterDraft,
       draftText, setDraftText,
       onSetMode, onSort, onApplyFilter, onClearFilter,
-      onHide, onMoveToLeftEdge, onAddColClick, onToggleFrozen, onDeleteCol, onUngroup, onProperties, onValidationRule, onOpenColumnsSetup,
+      onHide, onMoveToLeftEdge, onAddColClick, onToggleFrozen, onDeleteCol, onProperties, onValidationRule, onOpenColumnsSetup,
     } = props;
 
     const flagKey    = `header:${column.id}`;
@@ -247,14 +246,6 @@ export default function ContextMenu(props: ContextMenuProps) {
               onClick={(e) => { e.stopPropagation(); onDeleteCol(column.id); }}
             >
               <MenuIcon icon={X} />Delete column
-            </button>
-          )}
-          {!isLeaf && onUngroup && (
-            <button
-              type="button"
-              onClick={(e) => { e.stopPropagation(); onUngroup(column.id); }}
-            >
-              <MenuIcon icon={Ungroup} />Ungroup
             </button>
           )}
           {onProperties && (

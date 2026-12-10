@@ -1,4 +1,3 @@
-import type { ColumnGroup } from '../../hooks/useColumnPrefs';
 import type { ColumnDataType } from '../AddColumnDialog';
 import { isMatrixTypes, matrixColumnTypes, type MatrixCell, type MatrixValueType } from './matrix';
 import { TRIANGULAR_TYPE } from './triangular';
@@ -404,16 +403,6 @@ export function groupChoicesOf(tree: readonly Column[]): GroupChoice[] {
   });
 }
 
-/** Column `childId` in this device's group `groupId` (out of any other); groups left with under 2 columns dissolve. */
-export function withColumnInGroup(groups: ColumnGroup[], groupId: string, childId: string): ColumnGroup[] {
-  return groups
-    .map((group) => ({
-      ...group,
-      childIds: group.id === groupId ? [...group.childIds.filter((id) => id !== childId), childId] : group.childIds.filter((id) => id !== childId),
-    }))
-    .filter((group) => group.childIds.length >= 2);
-}
-
 /** Columns in this device's order (ids listed first, in that order; the rest after, as they were), inside groups too. */
 export function orderColumns(columns: Column[], order: string[]): Column[] {
   if (order.length === 0) return columns;
@@ -423,23 +412,4 @@ export function orderColumns(columns: Column[], order: string[]): Column[] {
     .map((column, index) => ({ column, index }))
     .sort((a, b) => rankOf(a.column) - rankOf(b.column) || a.index - b.index)
     .map(({ column }) => (column.subColumns?.length ? { ...column, subColumns: orderColumns(column.subColumns, order) } : column));
-}
-
-export function applyColumnGroups(flatCols: Column[], groups: ColumnGroup[]): Column[] {
-  if (groups.length === 0) return flatCols;
-  const groupByChild = new Map<string, ColumnGroup>();
-  for (const g of groups) {
-    for (const cid of g.childIds) groupByChild.set(cid, g);
-  }
-  const result: Column[] = [];
-  const processedGroups = new Set<string>();
-  for (const col of flatCols) {
-    const group = groupByChild.get(col.id);
-    if (!group) { result.push(col); continue; }
-    if (processedGroups.has(group.id)) continue;
-    processedGroups.add(group.id);
-    const children = flatCols.filter((c) => group.childIds.includes(c.id));
-    result.push({ id: group.id, label: group.label, subColumns: children });
-  }
-  return result;
 }

@@ -1966,6 +1966,34 @@ async fn integration_custom_column_group_with_sub_columns() {
 }
 
 #[tokio::test]
+async fn integration_columns_reorder_among_siblings_like_items() {
+    // A column's place among its siblings is the column tree's order (everyone's), set by after / before.
+    let store = setup!();
+    let table_id = "table_column_order";
+    store.create_table(table_id, "Column order", None, None, None).await.unwrap();
+    let text = || crate::custom_column::CustomColumnInput { types: Some(vec!["text".to_owned()]), ..Default::default() };
+    for id in ["order_a", "order_b", "order_c"] {
+        store.upsert_custom_column(table_id, id, &text()).await.unwrap();
+    }
+    let order = |cols: Vec<crate::custom_column::CustomColumn>| -> Vec<String> {
+        cols.into_iter().map(|c| c.id).filter(|id| id.starts_with("order_")).collect()
+    };
+    assert_eq!(order(store.list_custom_columns(table_id).await.unwrap()), ["order_a", "order_b", "order_c"]);
+
+    let before_a = crate::custom_column::CustomColumnInput { position_before: Some("order_a".to_owned()), ..text() };
+    store.upsert_custom_column(table_id, "order_c", &before_a).await.unwrap();
+    assert_eq!(order(store.list_custom_columns(table_id).await.unwrap()), ["order_c", "order_a", "order_b"]);
+
+    let after_b = crate::custom_column::CustomColumnInput { position_after: Some("order_b".to_owned()), ..text() };
+    store.upsert_custom_column(table_id, "order_c", &after_b).await.unwrap();
+    assert_eq!(order(store.list_custom_columns(table_id).await.unwrap()), ["order_a", "order_b", "order_c"]);
+
+    // No place given: upserting it again leaves it where it is.
+    store.upsert_custom_column(table_id, "order_a", &text()).await.unwrap();
+    assert_eq!(order(store.list_custom_columns(table_id).await.unwrap()), ["order_a", "order_b", "order_c"]);
+}
+
+#[tokio::test]
 async fn integration_class_custom_columns_are_inherited_by_subclass_views() {
     let store = setup!();
     let (parent_id, child_id, unrelated_id) = (

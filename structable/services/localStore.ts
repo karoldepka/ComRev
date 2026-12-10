@@ -2,7 +2,6 @@ import logger from '../utils/logger';
 
 const PREFIX = 'structable';
 
-export type StoredColumnGroup = { id: string; label: string; childIds: string[] };
 export type StoredSort = { col: string; dir: 'asc' | 'desc'; colType?: string };
 
 function tableKey(tableId: string, name: string): string {
@@ -54,8 +53,6 @@ export const localStore = {
   getColumnOrder: (tableId: string): string[]  => parse(tableKey(tableId, 'column-order'), []),
   setColumnOrder: (tableId: string, v: string[]) => store(tableKey(tableId, 'column-order'), v),
 
-  getColumnGroups: (tableId: string): StoredColumnGroup[] => parse(tableKey(tableId, 'column-groups'), []),
-  setColumnGroups: (tableId: string, v: StoredColumnGroup[]) => store(tableKey(tableId, 'column-groups'), v),
 
   getSort: (tableId: string): StoredSort | null => parse(tableKey(tableId, 'sort'), null),
   setSort: (tableId: string, v: StoredSort) => store(tableKey(tableId, 'sort'), v),

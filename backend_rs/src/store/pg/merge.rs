@@ -161,7 +161,8 @@ impl PgStore {
     /// Puts column `id` in the column tree (docs/columns-as-nodes.md) with the move every node uses: a new column
     /// under its group (`parent_ids`), else under the class / view `table_id`. An existing one moves only when its
     /// group changes: into another group, or out of its group back to the class it belongs to (the top of its
-    /// tree). So upserting it again, from any view, never takes it from its class.
+    /// tree), or when a place among its siblings is given (`position_after` / `position_before`: a reorder).
+    /// So upserting it again, from any view, never takes it from its class. A new column goes last.
     pub(super) async fn place_column(&self, table_id: &str, id: &str, input: &crate::custom_column::CustomColumnInput) -> Result<()> {
         let current: Option<String> = sqlx::query_scalar(
             "SELECT row_id FROM many_to_many_assignments WHERE table_id = $1 AND field_id = $2 AND item_id = $3 LIMIT 1",
@@ -172,14 +173,24 @@ impl PgStore {
         .fetch_optional(&self.pool)
         .await?;
         let group = input.parent_ids.last().filter(|group| !group.is_empty() && group.as_str() != id);
+        let placed = [&input.position_after, &input.position_before].iter().any(|sibling| sibling.as_deref().is_some_and(|s| !s.is_empty()));
+        // Staying under the same parent: moved only when a place among the siblings is given (a reorder).
+        let stay = |parent: &String| if placed { Some(parent.clone()) } else { None };
         let target = match (&current, group) {
-            (None, group) => group.cloned().unwrap_or_else(|| table_id.to_string()),
-            (Some(parent), Some(group)) if parent != group => group.clone(),
+            (None, group) => Some(group.cloned().unwrap_or_else(|| table_id.to_string())),
+            (Some(parent), Some(group)) if parent != group => Some(group.clone()),
+            (Some(parent), Some(_)) => stay(parent),
             (Some(parent), None) => match self.column_tree_owner(parent).await? {
-                Some(owner) if owner != *parent => owner,
-                _ => return Ok(()),
+                Some(owner) if owner != *parent => Some(owner),
+                _ => stay(parent),
             },
-            _ => return Ok(()),
+        };
+        let Some(target) = target else { return Ok(()) };
+        // Placed nowhere in particular: last among its new siblings (an empty "after" would put it first).
+        let after_id = match (&input.position_after, placed) {
+            (Some(after), true) => after.clone(),
+            (_, true) => String::new(),
+            (_, false) => self.last_column_under(&target).await?.unwrap_or_default(),
         };
         let change = RelationMove {
             table_id: COLUMNS_SCOPE.to_string(),
@@ -187,12 +198,25 @@ impl PgStore {
             item_id: id.to_string(),
             from_row_id: current.unwrap_or_default(),
             to_row_id: target,
-            after_id: input.position_after.clone().unwrap_or_default(),
+            after_id,
             before_id: input.position_before.clone().unwrap_or_default(),
             hlc: server_hlc(),
         };
         self.move_relation_item_in_tx(&change).await?;
         Ok(())
+    }
+
+    /// The last column in `parent_id`'s list of columns (a class's, a view's or a group's).
+    async fn last_column_under(&self, parent_id: &str) -> Result<Option<String>> {
+        Ok(sqlx::query_scalar(
+            "SELECT item_id FROM many_to_many_assignments WHERE table_id = $1 AND field_id = $2 AND row_id = $3
+             ORDER BY position COLLATE \"C\" DESC LIMIT 1",
+        )
+        .bind(COLUMNS_SCOPE)
+        .bind(TREE_FIELD)
+        .bind(parent_id)
+        .fetch_optional(&self.pool)
+        .await?)
     }
 
     /// The class / view at the top of the column tree above `parent_id` (itself when it is no column).

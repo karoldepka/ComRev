@@ -564,7 +564,7 @@ export class SyncClient {
     return JSON.parse(await this.inner.set_column_source_path(tableId, columnId, JSON.stringify(sourcePath)));
   }
 
-  async patchColumn(tableId: string, columnId: string, patch: { title?: string | null; source_path?: string[] | null; types?: string[]; data_types?: string[]; is_group?: boolean; parent_ids?: string[] }): Promise<import('../types/table').ApiCustomColumn> {
+  async patchColumn(tableId: string, columnId: string, patch: { title?: string | null; source_path?: string[] | null; types?: string[]; data_types?: string[]; is_group?: boolean; parent_ids?: string[]; position_after?: string; position_before?: string }): Promise<import('../types/table').ApiCustomColumn> {
     const res = await backendFetch(`${REST_BASE}/tables/${tableId}/custom-columns/${columnId}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },

@@ -33,7 +33,7 @@ import AiFillClassesDialog from './AiFillClassesDialog';
 import { useJobs } from '../hooks/useJobs';
 import CellContent from './CellContent';
 import NodeRemarkDot from './tree-table/NodeRemarkDot';
-import RatingStars, { ratingMaxOf } from './RatingStars';
+import RatingStars, { DEFAULT_RATING_MAX, ratingMaxOf } from './RatingStars';
 import BooleanCheckbox from './BooleanCheckbox';
 import SyncIndicator, { type RefusedChange } from './SyncIndicator';
 import { hasValue, rowVal } from '../utils/rowVal';
@@ -98,7 +98,6 @@ import {
   getVisibleLeafColumns,
   getColumnDepth,
   buildHeaderRows,
-  applyColumnGroups,
   sortParam,
   isReferenceColumn,
   REFERENCE_TYPE,
@@ -541,11 +540,6 @@ export default function TreeTable({
     moveColumnsToLeftEdge,
     restoreColumnOrder,
     insertColumnAfter,
-    columnGroups,
-    addColumnGroup,
-    addToGroup,
-    removeColumnGroup,
-    updateGroupLabel,
   } = useColumnPrefs(tableId);
   const wrapperRef = useRef<HTMLDivElement>(null);
   useFrozenColumnAxisLock(wrapperRef);
@@ -1047,8 +1041,8 @@ export default function TreeTable({
     const treeIndex = flat.findIndex((col) => col.id === FULL_NAME_COL_ID);
     if (treeIndex > 0) flat = flat.map((col, index) => (index < treeIndex ? { ...col, isFrozen: true, leftOfTree: true } : col));
     flat = [...flat.filter((col) => col.isFrozen), ...flat.filter((col) => !col.isFrozen)];
-    return applyColumnGroups(flat, columnGroups);
-  }, [rows, customColumns, columnOrder, columnGroups, tableId, referenceRows, classDataRows]);
+    return flat;
+  }, [rows, customColumns, columnOrder, tableId, referenceRows, classDataRows]);
 
   useEffect(() => {
     if (columns.length === 0) return;
@@ -2735,6 +2729,21 @@ export default function TreeTable({
     });
   };
 
+  /**
+   * A stored column dragged before a stored sibling (same group, or both at the top): that order is saved in the
+   * column tree for everyone (new devices open with it); this device's own column order shows it at once.
+   */
+  const saveColumnPlaceBefore = (columnId: string, beforeId: string) => {
+    if (!api) return;
+    const column = customColumns.find((candidate) => candidate.id === columnId);
+    const sibling = customColumns.find((candidate) => candidate.id === beforeId);
+    if (!column || !sibling || (column.parent_ids?.at(-1) ?? '') !== (sibling.parent_ids?.at(-1) ?? '')) return;
+    api.patchColumn(tableId, columnId, { position_before: beforeId }).catch((err: unknown) => {
+      logger.error({ err, columnId, beforeId, tableId }, 'could not save the order of a column');
+      toast.error(`Could not save the new place of ${columnNames([columnId])}: ${errMsg(err)}`);
+    });
+  };
+
   const reorderUndoably = (label: string, reorder: () => void) => {
     const before = allLeafColumns.map((col) => col.id);
     reorder();
@@ -3856,6 +3865,48 @@ export default function TreeTable({
     const viewOnly = columnOwnerClasses.some((owner) => owner.id === viewId) ? [] : [{ id: viewId, label: 'Only this view', isClass: false }];
     return [...classChoices, ...viewOnly];
   }, [columnOwnerClasses, columnsSetupForTableId, tableId]);
+
+  /** A column header dropped on the middle of another: both go into a new group column (saved for everyone), as Add column → Group would. */
+  const groupTwoColumns = (fromId: string, toId: string) => {
+    const stored = (id: string) => customColumns.find((candidate) => candidate.id === id);
+    const notGroupable = [fromId, toId].find((id) => !stored(id) || isGroupColumn(stored(id)!, customColumns));
+    if (notGroupable) {
+      toast.info(stored(notGroupable)
+        ? 'A group cannot go into another group.'
+        : `${columnNames([notGroupable])} is built in, so it cannot go into a group.`, { id: 'column-into-group' });
+      return;
+    }
+    const labelOf = (id: string) => allLeafColumns.find((candidate) => candidate.id === id)?.label ?? id;
+    handleDialogConfirm(toId, {
+      title: `${labelOf(fromId)} / ${labelOf(toId)}`,
+      columnType: 'group',
+      customId: null,
+      description: null,
+      expression: null,
+      refTableId: null,
+      refClassIds: [],
+      matrixValueType: 'text',
+      groupColumnIds: [toId, fromId],
+      parentGroupId: null,
+      ratingMax: DEFAULT_RATING_MAX,
+      ownerId: columnOwnerChoices[0]?.id ?? tableId,
+    });
+  };
+
+  /** A group column's header renamed in place (double-click its name): its Full Name, for everyone. */
+  const renameGroupColumn = (columnId: string, title: string) => {
+    if (!api) return;
+    const before = customColumns.find((candidate) => candidate.id === columnId)?.title ?? null;
+    setCustomColumns((prev) => prev.map((candidate) => (candidate.id === columnId ? { ...candidate, title } : candidate)));
+    recordChange(`Rename group "${before ?? columnId}" to "${title}"`);
+    api.patchColumn(tableId, columnId, { title })
+      .then((saved) => setCustomColumns((prev) => prev.map((candidate) => (candidate.id === saved.id ? saved : candidate))))
+      .catch((err: unknown) => {
+        logger.error({ err, columnId, title }, 'could not rename a group column');
+        toast.error(`Could not rename the group "${before ?? columnId}": ${errMsg(err)}`);
+        setCustomColumns((prev) => prev.map((candidate) => (candidate.id === columnId ? { ...candidate, title: before } : candidate)));
+      });
+  };
   const targetColumnChoices = useMemo<FormulaFieldChoice[]>(
     () => (isColumnsSetup
       ? setupAllRowsRef.current.map((row) => ({ id: String(row['id'] ?? ''), label: String(row[FULL_NAME_COL_ID] ?? row['id'] ?? '') }))
@@ -3999,8 +4050,9 @@ export default function TreeTable({
   });
 
   /**
-   * Columns setup: indent / outdent put a column into / out of a group column (saved for everyone); moves change
-   * the order (this device's column order, like dragging a header). Shown at once.
+   * Columns setup: indent / outdent / moves / drag and drop put a column into / out of a group column and among its
+   * siblings, as for items (the column tree, saved for everyone); built-in columns only follow this device's
+   * column order. Shown at once.
    */
   const applySetupTreeEdit = (edit: TreeEdit, description: string) => {
     const targetId = columnsSetupForTableId;
@@ -4045,10 +4097,15 @@ export default function TreeTable({
       : setup.customColumns.map((cc) => (cc.id === edit.rowId ? { ...cc, parent_ids: parentIds } : cc));
     showViewRows(setupView(setupDataWithColumns(targetId, setup, customColumns)));
     recordChange(`${description.replace(/ row$/, '')} column "${labelOf(edit.rowId)}"`);
-    if (newParentId === oldParentId) return;
-    api.patchColumn(targetId, edit.rowId, { parent_ids: parentIds }).catch((err: unknown) => {
+    const storedIds = new Set(setup.customColumns.map((cc) => cc.id));
+    const at = siblings.indexOf(edit.rowId);
+    const positionAfter = siblings.slice(0, Math.max(at, 0)).reverse().find((id) => storedIds.has(id)) ?? '';
+    const positionBefore = at < 0 ? '' : siblings.slice(at + 1).find((id) => storedIds.has(id)) ?? '';
+    if (!column || (newParentId === oldParentId && !positionAfter && !positionBefore)) return;
+    const place = { parent_ids: parentIds, position_after: positionAfter, position_before: positionBefore };
+    api.patchColumn(targetId, edit.rowId, place).catch((err: unknown) => {
       logger.error({ err, columnId: edit.rowId, tableId: targetId }, 'columns setup: could not change the group of a column');
-      toast.error(`Could not move "${labelOf(edit.rowId)}" ${newParentId ? `into "${labelOf(newParentId)}"` : 'out of its group'}: ${errMsg(err)}`);
+      toast.error(`Could not move "${labelOf(edit.rowId)}"${newParentId === oldParentId ? '' : newParentId ? ` into "${labelOf(newParentId)}"` : ' out of its group'}: ${errMsg(err)}`);
       setRetryKey((key) => key + 1);
     });
   };
@@ -4908,13 +4965,13 @@ export default function TreeTable({
                           if (!from || from === column.id || (column.isFrozen && !column.leftOfTree && column.id !== FULL_NAME_COL_ID)) return;
                           if (!dropsIntoGroup(e, isLeaf)) {
                             reorderUndoably(`Move ${columnNames([from])}`, () => reorderColumns(from, column.id, allLeafColumns.map((c) => c.id)));
+                            saveColumnPlaceBefore(from, column.id);
                           } else if (isSavedGroup(column.id)) {
                             moveColumnIntoGroup(from, column.id);
                           } else if (!isLeaf) {
-                            addToGroup(column.id, from);
+                            toast.info(`Columns go only under a group column, and "${column.label || column.id}" is not one (Add column → Group makes one).`, { id: 'column-into-group' });
                           } else {
-                            const fromLabel = allLeafColumns.find((c) => c.id === from)?.label ?? from;
-                            addColumnGroup(`${fromLabel} / ${column.label}`, [from, column.id]);
+                            groupTwoColumns(from, column.id);
                           }
                         }}
                         onDragEnd={() => { dragColRef.current = null; setDragOverCol(null); setDragGroupTarget(null); }}
@@ -4948,7 +5005,7 @@ export default function TreeTable({
                               onChange={(e) => setEditingGroupLabel((prev) => ({ ...prev, [column.id]: e.target.value }))}
                               onBlur={() => {
                                 const newLabel = editingGroupLabel[column.id];
-                                if (newLabel !== undefined) updateGroupLabel(column.id, newLabel);
+                                if (newLabel !== undefined && newLabel.trim() && newLabel !== column.label) renameGroupColumn(column.id, newLabel.trim());
                                 setEditingGroupLabel((prev) => { const { [column.id]: _, ...rest } = prev; return rest; });
                               }}
                               onKeyDown={(e) => {
@@ -4960,7 +5017,7 @@ export default function TreeTable({
                           ) : (
                             <span
                               className="col-label"
-                              onDoubleClick={!isLeaf ? (e) => {
+                              onDoubleClick={!isLeaf && isSavedGroup(column.id) ? (e) => {
                                 e.stopPropagation();
                                 setEditingGroupLabel((prev) => ({ ...prev, [column.id]: column.label }));
                               } : undefined}
@@ -5028,7 +5085,6 @@ export default function TreeTable({
                                   onAddColClick={(colId) => { setAddColAfter(colId || null); setOpenMenuColumn(null); setMenuAnchor(null); }}
                                   onToggleFrozen={column.id === CLASSES_COL_ID || column.leftOfTree ? undefined : toggleColumnFrozen}
                                   onDeleteCol={deleteCustomColumn}
-                                  onUngroup={!isLeaf ? (groupId) => { removeColumnGroup(groupId); setOpenMenuColumn(null); setMenuAnchor(null); } : undefined}
                                   onValidationRule={isLeaf && onViewRuleChange ? (colId) => {
                                     menuActionTakesFocusRef.current = true;
                                     setRuleEditor({ kind: 'column', targetId: colId });
@@ -5039,9 +5095,8 @@ export default function TreeTable({
                                     const cc = customColumns.find((c) => c.id === colId) ?? customColByColumnId.get(colId);
                                     if (cc) { menuActionTakesFocusRef.current = true; setPropertiesCol(cc); }
                                     else {
-                                      const kind = columnGroups.some((group) => group.id === colId) ? 'a group kept only on this device' : 'not a stored column';
                                       logger.info({ tableId, colId }, 'column properties: no stored column');
-                                      toast.info(`“${column.label || colId}” is ${kind}, so it has no properties to edit.`);
+                                      toast.info(`“${column.label || colId}” is not a stored column, so it has no properties to edit.`);
                                     }
                                     setOpenMenuColumn(null); setMenuAnchor(null);
                                   }}

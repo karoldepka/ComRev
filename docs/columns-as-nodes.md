@@ -11,7 +11,8 @@ Columns / sub-columns and items / sub-items share one structure, one code path a
   `parent_child` relation (`many_to_many_assignments`, `table_id = 'columns'`) with the same fractional
   `position`, `moved_hlc` and `came_from` as items: one move code (concurrent moves: the later wins; a column
   cannot go into itself or into a deleted group).
-- A **group** is a column of type `group` (it may be empty); a column with child columns is shown as a group.
+- A **group** is a column with `custom_vals.is_group` (it may be empty); a column with child columns is shown as a
+  group. Columns go only under a group column; there are no device-only groups.
 - **No conversion** of existing columns: the old `custom_columns` / `table_custom_columns` tables are dropped.
 
 ## Storage
@@ -42,6 +43,13 @@ Per-view, not per column: frozen columns (`tables.view_options.frozen_column_ids
 2. **Frontend tree**: the column tree is built by the same tree code as rows (`rowTree`); device-only column
    groups are removed; the columns setup's rows are the column nodes and indent / outdent / Alt+arrows /
    **drag and drop** go through the outliner and the relation move, as for items.
+   Done (2026-12-10): device-only groups are gone (a header dropped on the middle of another makes a real group
+   column; a group header renames its Full Name); the setup's indent / outdent / Alt+arrows / drag and drop and a
+   header dragged before a stored sibling save the place in the column tree (`PATCH …/custom-columns/{id}` with
+   `parent_ids` and `position_after` / `position_before`; the backend moves it with the items' move). The move
+   goes through the column op, not `move_relation_item` on the `columns` scope: columns carry no grants, the
+   table being set up is what is checked. Built-in columns (#, When Created…, Classes) still follow only this
+   device's column order. Still to do: the column tree built by `rowTree` itself.
 3. **Cells**: a column's settings are its cells: Type, Formula, Description… are edited like any cell
    (`write_cell_at`, undo, history, remarks); the columns setup stops being a special virtual table and is a
    view of the `columns` scope zoomed into the class.

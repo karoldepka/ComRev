@@ -127,6 +127,10 @@ pub struct PatchTableColumn {
     pub is_group: Option<bool>,
     /// `None` = no change; `Some([])` = remove the column from any group.
     pub parent_ids: Option<Vec<String>>,
+    /// Place among its siblings (in its group, or at the top of its class): right after this column
+    /// (if gone: right before `position_before`). Like moving an item; the order is everyone's.
+    pub position_after: Option<String>,
+    pub position_before: Option<String>,
 }
 
 pub async fn list(_state: axum::extract::State<AppState>) -> (StatusCode, String) {
@@ -330,6 +334,8 @@ pub async fn patch_for_table(
         || body.data_types.is_some()
         || body.is_group.is_some()
         || body.parent_ids.is_some()
+        || body.position_after.is_some()
+        || body.position_before.is_some()
     {
         let current = state.store.list_custom_columns(&table_id).await
             .map_err(|e| db_err("custom_column.patch_for_table", e))?;
@@ -338,8 +344,8 @@ pub async fn patch_for_table(
         input.title = current.title;
         input.description = current.description;
         input.expression = current.expression;
-        input.position_before = current.position_before;
-        input.position_after = current.position_after;
+        input.position_before = body.position_before;
+        input.position_after = body.position_after;
         input.read_only = current.read_only;
         input.is_group = body.is_group.unwrap_or(current.is_group);
         input.parent_ids = body.parent_ids.unwrap_or(current.parent_ids);
