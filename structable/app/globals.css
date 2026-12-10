@@ -1134,6 +1134,46 @@
     @apply max-w-[640px] outline-none;
   }
 
+  /* Export: the formats as a list of choices, each with what it is for in a quieter line. */
+  .export-dialog {
+    @apply outline-none;
+  }
+
+  .export-scope {
+    @apply flex flex-wrap gap-x-4 gap-y-1 text-sm;
+  }
+
+  .export-scope label,
+  .export-format {
+    @apply flex cursor-pointer items-start gap-2;
+  }
+
+  .export-formats {
+    @apply flex flex-col gap-1;
+  }
+
+  .export-format {
+    @apply rounded-[5px] px-2 py-1.5;
+    transition: background-color 120ms ease-out;
+  }
+
+  .export-format:hover,
+  .export-format:has(input:checked) {
+    background: color-mix(in srgb, var(--color-primary) 8%, transparent);
+  }
+
+  .export-format input {
+    @apply mt-1;
+  }
+
+  .export-format-label {
+    @apply block text-sm font-medium;
+  }
+
+  .export-format-hint {
+    @apply block text-xs text-app-muted;
+  }
+
   .shortcuts-section-title {
     @apply mb-1 mt-1 text-xs font-semibold uppercase tracking-wide text-app-muted;
   }

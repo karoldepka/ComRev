@@ -129,6 +129,8 @@ import { DndContext, DragOverlay } from '@dnd-kit/core';
 import OutlinerToolbar from './tree-table/OutlinerToolbar';
 import ShareDialog from './ShareDialog';
 import ShortcutsHelpDialog from './tree-table/ShortcutsHelpDialog';
+import ExportDialog from './tree-table/ExportDialog';
+import type { ExportInput } from '../services/exportOutline';
 import ItemLink from './ItemLink';
 import { isPinned, refreshPins, togglePin, toolbarPins$, type PinLook } from '../services/toolbarPins';
 import { settings$ } from '../services/settings';
@@ -601,6 +603,7 @@ export default function TreeTable({
   /** The open history: of the table, a node, or a cell (with its subject in words). */
   const [historyView, setHistoryView] = useState<{ scope: HistoryScope; subject: string } | null>(null);
   const [shortcutsHelpOpen, setShortcutsHelpOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
   /**
    * The node picker (searchable, whole table): `move` the nodes `rowIds` into the picked node, or `add-child`:
    * put the picked existing node under `rowIds[0]` too (it then shows in both places).
@@ -1963,11 +1966,13 @@ export default function TreeTable({
         return;
       }
     }
-    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.code === 'KeyD') {
+    // Ctrl/Cmd+R fills the left value right, as in Google Sheets (the browser's reload stays on F5).
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (e.code === 'KeyD' || e.code === 'KeyR')) {
       const block = selectedCellBlock();
       if (block && settings$.value.valueCells === 'sheet') {
         e.preventDefault();
-        fillDown(block);
+        if (e.code === 'KeyD') fillDown(block);
+        else fillRight(block);
         return;
       }
     }
@@ -3048,6 +3053,30 @@ export default function TreeTable({
     return [...allRows.map((row) => shown.get(idOf(row)) ?? row), ...rowsRef.current.filter((row) => !read.has(idOf(row)))];
   }, [api, tableId]);
 
+  /**
+   * What Export writes: every node of the table (or under the zoomed node), collapsed ones too, without the rows
+   * and columns hidden here; values as they are copied to a spreadsheet.
+   */
+  const prepareExport = useCallback(async (onlyZoomed: boolean): Promise<ExportInput> => {
+    const allRows = (await wholeTableRows('export')).filter((row) => !hiddenRowIds.has(String(row['id'] ?? '')));
+    const byId = new Map(allRows.map((row) => [String(row['id'] ?? ''), row]));
+    const nameOf = (id: string) => { const row = byId.get(id); return row ? rowTitle(row) : undefined; };
+    const columnById = new Map(visibleLeafColumns.map((col) => [col.id, col]));
+    const nameColumn = allLeafColumns.find((col) => col.id === FULL_NAME_COL_ID);
+    return {
+      rows: allRows,
+      rootId: onlyZoomed ? zoomRowId ?? null : null,
+      columns: visibleLeafColumns.filter((col) => col.id !== FULL_NAME_COL_ID).map((col) => ({ id: col.id, label: col.label })),
+      nameLabel: nameColumn?.label ?? 'Full Name',
+      nameOf: (row) => cellCopyText(rowVal(row, FULL_NAME_COL_ID), nameOf),
+      cellText: (row, columnId) => {
+        const col = columnById.get(columnId);
+        return cellCopyText(rowVal(row, columnId, col?.sourcePath), nameOf);
+      },
+      isDone,
+    };
+  }, [wholeTableRows, hiddenRowIds, visibleLeafColumns, allLeafColumns, zoomRowId]);
+
   /** "Move into…": pick a new parent (searchable, whole table) for one or several nodes. */
   const openMoveRows = useCallback((rowIds: string[], anchor: { top: number; left: number }, purpose: 'move' | 'add-child' = 'move') => {
     if (!api || rowIds.length === 0) return;
@@ -3416,6 +3445,33 @@ export default function TreeTable({
         persistCellValue(rowId, col.id, rowVal(treeRows[top].row, col.id, col.sourcePath) ?? null);
       }
     });
+  };
+
+  /**
+   * Each row's leftmost value into the cells right of it in the block. Columns differ in type, so the value goes
+   * as its text (as if pasted); a cell that cannot take it is left as it is, and said so.
+   */
+  const fillRight = (block: { rowIndexes: number[]; columns: Column[] }) => {
+    if (block.columns.length < 2) {
+      toast.info('Select the cells to fill: the leftmost one is copied into those right of it.', { id: 'fill-right' });
+      return;
+    }
+    const [left, ...right] = block.columns;
+    const refused = new Set<string>();
+    let written = 0;
+    undoHistory.group(`Fill right ${cellsLabel(block.rowIndexes.length * right.length)}`, () => {
+      for (const rowIndex of block.rowIndexes) {
+        const leftValue = rowVal(treeRows[rowIndex].row, left.id, left.sourcePath);
+        const text = cellCopyText(leftValue, nameOfNode);
+        for (const { rowId, col } of writableCells({ rowIndexes: [rowIndex], columns: right })) {
+          const parsed = col.id === left.id ? { ok: true as const, value: leftValue } : parseCellText(col, text);
+          if (!parsed.ok) { refused.add(parsed.reason); continue; }
+          persistCellValue(rowId, col.id, parsed.value ?? (col.id === FULL_NAME_COL_ID ? '' : null));
+          written += 1;
+        }
+      }
+    });
+    if (refused.size > 0) toast.warning(`Filled ${cellsLabel(written)}; left out: ${[...refused].slice(0, 3).join('; ')}.`, { id: 'fill-right' });
   };
 
   /**
@@ -4973,6 +5029,7 @@ export default function TreeTable({
         onChildClassIdsChange={onChildClassIdsChange && ((ids) => { onChildClassIdsChange(ids); setRetryKey((key) => key + 1); })}
         onOpenRecycleBin={deletion.openBin}
         onOpenHistory={() => openHistory()}
+        onOpenExport={() => setExportOpen(true)}
         doneFilter={doneFilter}
         onDoneFilterChange={setDoneFilter}
         total={total}
@@ -5414,6 +5471,19 @@ export default function TreeTable({
             handleClassEditorConfirm(classEditorState.rowId, selectedIds, newClasses)
           }
           onClose={() => setClassEditorState(null)}
+        />
+      )}
+      {exportOpen && (
+        <ExportDialog
+          open
+          onOpenChange={(open) => { setExportOpen(open); if (!open) wrapperRef.current?.focus({ preventScroll: true }); }}
+          tableTitle={viewTitle ?? tableId}
+          zoomName={zoomRowId && zoomPath[0] ? rowTitle(zoomPath[0]) : undefined}
+          leftOut={[
+            hiddenColumns.length > 0 ? `${hiddenColumns.length} hidden column${hiddenColumns.length === 1 ? '' : 's'}` : '',
+            hiddenRowIds.size > 0 ? `${hiddenRowIds.size} hidden row${hiddenRowIds.size === 1 ? '' : 's'}` : '',
+          ].filter(Boolean).join(' and ')}
+          prepare={prepareExport}
         />
       )}
       <ShortcutsHelpDialog
