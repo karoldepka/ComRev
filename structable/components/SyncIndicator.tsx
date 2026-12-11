@@ -69,6 +69,17 @@ function formatAge(timestamp: number): string {
   return `${Math.floor(secs / 60)}m ago`;
 }
 
+function canRetry(change: RefusedChange): boolean {
+  return !change.reason.startsWith('not stored:');
+}
+
+function refusalReason(change: RefusedChange): string {
+  if (change.reason.startsWith('not stored: __columns__:')) {
+    return 'Columns setup is local-only and cannot be saved to the server.';
+  }
+  return change.reason;
+}
+
 export default function SyncIndicator({
   pendingUploads, isDownloading, pendingChanges = [], refusedChanges = [], onRetryRefused, onDiscardRefused,
 }: Props) {
@@ -192,7 +203,7 @@ function RefusedList({ changes, onRetry, onDiscard }: {
     const detailText = change.details?.map((detail) => `${detail.label}: ${detail.value}`).join('\n');
     const text = [
       change.description,
-      `Refused: ${change.reason}`,
+      `Refused: ${refusalReason(change)}`,
       detailText,
     ].filter(Boolean).join('\n');
     try {
@@ -216,11 +227,12 @@ function RefusedList({ changes, onRetry, onDiscard }: {
           <ExpandableChange details={change.details}>
             <span className="sync-panel-desc">{change.description}</span>
           </ExpandableChange>
-          <div className="sync-panel-reason">{change.reason}</div>
+          <div className="sync-panel-reason">{refusalReason(change)}</div>
+          {!canRetry(change) && <div className="sync-panel-reason">This change cannot be retried. Copy it before discarding.</div>}
           <div className="sync-panel-refused-actions">
             <span className="sync-panel-age">{formatAge(change.timestamp)}</span>
             <button type="button" onClick={() => void copyChange(change)}>{copiedId === change.id ? 'Copied' : 'Copy'}</button>
-            {onRetry && <button type="button" onClick={() => onRetry(change.id)}>Retry</button>}
+            {canRetry(change) && onRetry && <button type="button" onClick={() => onRetry(change.id)}>Retry</button>}
             {onDiscard && <button type="button" onClick={() => onDiscard(change.id)}>Discard</button>}
           </div>
         </div>

@@ -601,8 +601,13 @@ pub async fn authorize<B: SyncBackend + ?Sized>(backend: &B, payload: &OpPayload
         OpPayload::CreateRow(p) => Some(p.table_id.as_str()),
         _ => None,
     };
-    if let Some(table_id) = needs.iter().map(|need| need.table_id.as_str()).chain(created_in).find(|id| id.starts_with(crate::access::VIRTUAL_TABLE_PREFIX)) {
-        return Err(refused(format!("not stored: {table_id} is made on the device (a change to it is never saved)")));
+    if needs
+        .iter()
+        .map(|need| need.table_id.as_str())
+        .chain(created_in)
+        .any(|id| id.starts_with(crate::access::VIRTUAL_TABLE_PREFIX))
+    {
+        return Err(refused("not stored: columns setup is local-only and cannot be saved"));
     }
     for need in needs {
         let has = backend.access_level(&principals, &need.table_id, need.row_id.as_deref()).await?;
@@ -1055,7 +1060,7 @@ mod tests {
         });
         for op in [create, place] {
             let error = authorize(&DummyBackend, &op).await.unwrap_err().to_string();
-            assert!(error.contains("made on the device"), "{error}");
+            assert!(error.contains("columns setup is local-only"), "{error}");
         }
     }
 

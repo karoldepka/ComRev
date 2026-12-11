@@ -546,6 +546,7 @@ export class SyncClient {
   }
   /** Undo a soft delete (queued); the row comes back where it was. */
   async restoreRow(tableId: string, rowId: string): Promise<void> {
+    await refuseVirtualTable(tableId, 'restore rows in');
     await this.inner.restore_row(tableId, rowId);
   }
   async deleteRow(tableId: string, rowId: string): Promise<void> {
@@ -562,6 +563,7 @@ export class SyncClient {
   }
   /** One matrix cell (row × instance); queued. Null deletes it. */
   async setMatrixCell(tableId: string, rowId: string, colId: string, instanceId: string, value: unknown): Promise<void> {
+    await refuseVirtualTable(tableId, 'edit matrix cells in');
     await this.inner.set_matrix_cell(tableId, rowId, colId, instanceId, JSON.stringify(value ?? null));
   }
   /** Who has access to a node: the server's answer (or its offline copy) with this device's queued changes on top. */
@@ -610,14 +612,17 @@ export class SyncClient {
   }
 
   async createRowClass(tableId: string, id: string, name: string, color?: string | null): Promise<void> {
+    await refuseVirtualTable(tableId, 'create row classes in');
     await this.inner.create_row_class(tableId, id, name, color ?? '');
   }
 
   async deleteRowClass(tableId: string, classId: string): Promise<void> {
+    await refuseVirtualTable(tableId, 'delete row classes from');
     await this.inner.delete_row_class(tableId, classId);
   }
 
   async setManyToMany(tableId: string, rowId: string, fieldId: string, itemIds: string[]): Promise<void> {
+    await refuseVirtualTable(tableId, 'edit relations in');
     await this.inner.set_many_to_many(tableId, rowId, fieldId, JSON.stringify(itemIds));
   }
 
