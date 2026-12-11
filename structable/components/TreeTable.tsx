@@ -2570,11 +2570,14 @@ export default function TreeTable({
           const rowId = String(row['id'] ?? '');
           const hash = `#${encodeURIComponent(rowId)}--${encodeURIComponent(colId)}`;
           appliedHashRef.current = hash.slice(1);
-          history.replaceState(
-            null,
-            '',
-            tableId === TABLES_TABLE_ID ? `${TABLES_TABLE_PATH}${hash}` : hash,
-          );
+          const targetUrl = tableId === TABLES_TABLE_ID ? `${TABLES_TABLE_PATH}${hash}` : hash;
+          const target = new URL(targetUrl, window.location.href);
+          // Cell selection is navigation: Back should return to the previously selected cell.
+          if (target.hash !== window.location.hash) {
+            window.history.pushState(null, '', targetUrl);
+          } else if (target.href !== window.location.href) {
+            window.history.replaceState(null, '', targetUrl);
+          }
         }
       }
     }
