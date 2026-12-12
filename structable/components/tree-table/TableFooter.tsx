@@ -4,8 +4,8 @@ import React, { useState } from 'react';
 import * as Popover from '@radix-ui/react-popover';
 import { Download, History, SlidersHorizontal, Trash2 } from 'lucide-react';
 import JobsIndicator from '../JobsIndicator';
-import SearchField from '../SearchField';
 import { actionMatches } from '../MenuFilter';
+import SearchFilterPopup, { type SearchFilterItemProps } from '../SearchFilterPopup';
 import type { useJobs } from '../../hooks/useJobs';
 import { MAX_CELL_LINES_OPTIONS } from './cellLines';
 import type { RowClass } from '../../types/table';
@@ -215,27 +215,47 @@ function ChildClassesSection({ classes, childClassIds, onChange }: {
     <div className="view-settings-section">
       <span className="view-settings-heading">Children may be</span>
       {classes.length > 5 && (
-        <SearchField
-          value={query}
-          onChange={setQuery}
+        <SearchFilterPopup
+          query={query}
+          onQueryChange={setQuery}
           placeholder="Find a class"
           label="Find a class allowed as children"
-          onSubmit={() => { if (shown[0]) toggle(shown[0].id); }}
+          items={shown}
+          itemKey={(cls) => cls.id}
+          ItemComponent={ChildClassFilterItem}
+          context={{ childClassIds, toggle }}
+          onSelect={(cls) => toggle(cls.id)}
+          selectable={false}
+          activateOnClick={false}
+          listClassName="view-settings-classes"
+          emptyContent={<span className="view-settings-hint">No class matches “{query}”.</span>}
         />
       )}
-      <ul className="view-settings-classes" aria-label="Classes allowed as children">
-        {shown.length === 0 && <li className="view-settings-hint">No class matches “{query}”.</li>}
-        {shown.map((cls) => (
-          <li key={cls.id}>
-            <label className="view-settings-class">
-              <input type="checkbox" checked={childClassIds.includes(cls.id)} onChange={() => toggle(cls.id)} />
-              <span className="row-class-chip" style={{ background: cls.color ?? undefined }}>{cls.name}</span>
-            </label>
-          </li>
-        ))}
-      </ul>
+      {classes.length <= 5 && (
+        <ul className="view-settings-classes" aria-label="Classes allowed as children">
+          {shown.map((cls) => (
+            <li key={cls.id}>
+              <label className="view-settings-class">
+                <input type="checkbox" checked={childClassIds.includes(cls.id)} onChange={() => toggle(cls.id)} />
+                <span className="row-class-chip" style={{ background: cls.color ?? undefined }}>{cls.name}</span>
+              </label>
+            </li>
+          ))}
+        </ul>
+      )}
       <span className="view-settings-hint">A new child gets the first one; children without a class always show.</span>
     </div>
+  );
+}
+
+type ChildClassFilterContext = { childClassIds: string[]; toggle: (classId: string) => void };
+
+function ChildClassFilterItem({ item, context }: SearchFilterItemProps<RowClass, ChildClassFilterContext>) {
+  return (
+    <label className="view-settings-class">
+      <input type="checkbox" checked={context.childClassIds.includes(item.id)} onChange={() => context.toggle(item.id)} />
+      <span className="row-class-chip" style={{ background: item.color ?? undefined }}>{item.name}</span>
+    </label>
   );
 }
 
@@ -271,6 +291,10 @@ function FooterSelect({ title, label, inPopover = false, value, options, onChang
 /** One "N hidden" button; the chips to re-show columns live in a popover so they never eat table height. */
 type HiddenColumnChip = { id: string; label: string; show: () => void };
 
+function HiddenColumnFilterItem({ item }: SearchFilterItemProps<HiddenColumnChip>) {
+  return <span>{item.label}</span>;
+}
+
 function HiddenColumnsControls({
   hiddenColumnIds, allLeafColumns, showRowNumbers, onShowRowNumbers, showAddColumn, onShowAddColumn,
   onShowColumn, onShowAll, onHideAllExceptTree, onOpenColumnsSetup,
@@ -298,23 +322,29 @@ function HiddenColumnsControls({
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Content side="top" align="start" sideOffset={6} collisionPadding={16} className="hidden-columns-popover">
-          {hiddenCount > 5 && (
-            <div className="hidden-columns-search">
-              <SearchField
-                value={query}
-                onChange={setQuery}
-                placeholder="Find a hidden column"
-                label="Find a hidden column"
-                onSubmit={() => shown[0]?.show()}
-              />
-            </div>
+          {hiddenCount > 5 ? (
+            <SearchFilterPopup
+              query={query}
+              onQueryChange={setQuery}
+              placeholder="Find a hidden column"
+              label="Find a hidden column"
+              items={shown}
+              itemKey={(chip) => chip.id}
+              ItemComponent={HiddenColumnFilterItem}
+              context={undefined}
+              onSelect={(chip) => chip.show()}
+              optionClassName="show-column-button"
+              className="hidden-columns-results"
+              listClassName="hidden-columns-results-list"
+              emptyContent={<span className="hidden-columns-empty">No hidden column matches</span>}
+            />
+          ) : (
+            shown.map((chip) => (
+              <button key={chip.id} type="button" className="show-column-button" title="Show this column" onClick={chip.show}>
+                {chip.label}
+              </button>
+            ))
           )}
-          {shown.map((chip) => (
-            <button key={chip.id} type="button" className="show-column-button" title="Show this column" onClick={chip.show}>
-              {chip.label}
-            </button>
-          ))}
-          {hiddenCount > 0 && shown.length === 0 && <span className="hidden-columns-empty">No hidden column matches</span>}
           <div className="hidden-columns-actions">
             {onOpenColumnsSetup && (
               <button type="button" className="show-all-button" onClick={onOpenColumnsSetup}>Columns setup…</button>

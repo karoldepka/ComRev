@@ -3,7 +3,7 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { useVisibleViewport, type VisibleViewport } from '../hooks/useVisibleViewport';
-import SearchField from './SearchField';
+import SearchFilterPopup, { type SearchFilterItemProps } from './SearchFilterPopup';
 
 export type PickerItem = {
   id: string;
@@ -46,6 +46,51 @@ type Props = {
 
 /** A shown row: an item at a place in the tree (`key`: its path there; an item may show more than once). */
 type PickerRow = { item: PickerItem; depth: number; key: string; open: boolean; isMatch?: boolean };
+type PickerRowContext = {
+  selected: ReadonlySet<string>;
+  hasChildren: ReadonlySet<string>;
+  single: boolean;
+  toggleOpen: (row: PickerRow) => void;
+  toggle: (id: string) => void;
+};
+
+function PickerResult({ item: row, context }: SearchFilterItemProps<PickerRow, PickerRowContext>) {
+  const { item } = row;
+  const hasChildren = context.hasChildren.has(item.id);
+  return (
+    <div
+      className={item.disabled ? 'item-picker-item item-picker-item--disabled' : 'item-picker-item'}
+      style={{ paddingLeft: row.depth * 14 + 2 }}
+      title={item.disabled ? item.disabledReason : undefined}
+    >
+      <button
+        type="button"
+        className="item-picker-tree-toggle"
+        style={{ visibility: hasChildren ? 'visible' : 'hidden' }}
+        onClick={(event) => { event.stopPropagation(); context.toggleOpen(row); }}
+        aria-label={row.open ? 'Collapse' : 'Expand'}
+      >
+        {row.open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+      </button>
+      <input
+        type={context.single ? 'radio' : 'checkbox'}
+        name={context.single ? 'item-picker-choice' : undefined}
+        id={`pick-${row.key}`}
+        checked={context.selected.has(item.id)}
+        disabled={item.disabled}
+        onChange={() => context.toggle(item.id)}
+      />
+      <label htmlFor={`pick-${row.key}`} className="item-picker-label-wrap">
+        {item.color != null ? (
+          <span className="row-class-chip" style={{ background: item.color }}>{item.label}</span>
+        ) : (
+          <span className="item-picker-label">{item.label}</span>
+        )}
+        {row.isMatch && item.path && <span className="item-picker-path">{item.path}</span>}
+      </label>
+    </div>
+  );
+}
 
 /** Gap kept between the panel and the edges of the visible viewport. */
 const EDGE_GAP = 8;
@@ -95,12 +140,9 @@ export default function ItemPicker({
   /** While searching: the result rows opened to show what is under them (by row key; all start closed). */
   const [openSearchRows, setOpenSearchRows] = useState<Set<string>>(new Set());
   const panelRef = useRef<HTMLDivElement>(null);
-  const searchRef = useRef<HTMLInputElement>(null);
 
   const viewport = useVisibleViewport();
   const [panelHeight, setPanelHeight] = useState(400);
-
-  useEffect(() => { searchRef.current?.focus({ preventScroll: true }); }, []);
 
   // Re-place the panel when its height changes (search narrows the list, items arrive).
   useLayoutEffect(() => {
@@ -196,12 +238,6 @@ export default function ItemPicker({
     });
   }
 
-  /** Enter in the search: the first pickable match (single: picked at once; several: ticked). */
-  function pickFirstMatch() {
-    const first = visibleRows.find((row) => !row.item.disabled);
-    if (first) toggle(first.item.id);
-  }
-
   function toggleOpen(row: PickerRow) {
     const flip = (prev: Set<string>, key: string) => {
       const next = new Set(prev);
@@ -233,69 +269,28 @@ export default function ItemPicker({
         </div>
         {subject && <div className="item-picker-subject">{subject}</div>}
 
-        <div className="item-picker-search-wrap">
-          <SearchField
-            inputRef={searchRef}
-            placeholder="Search…"
-            label={`Search ${title.replace(/…$/, '')}`}
-            value={search}
-            onChange={setSearch}
-            onSubmit={pickFirstMatch}
-            onArrowDown={() => panelRef.current?.querySelector<HTMLInputElement>('.item-picker-list input:not(:disabled)')?.focus()}
-            onEscape={onClose}
-          />
-        </div>
-        {options && <div className="item-picker-options">{options}</div>}
-
-        <div className="item-picker-list">
-          {visibleRows.length === 0 && (
-            <div className="item-picker-empty">
-              {emptyText(loading, search, allowCreate)}
-            </div>
-          )}
-          {visibleRows.map((row) => {
-            const { item } = row;
-            const hasChildren = hasChildrenSet.has(item.id);
-            const isExpanded = row.open;
-            const indent = row.depth * 14;
-            return (
-              <div
-                key={row.key}
-                className={item.disabled ? 'item-picker-item item-picker-item--disabled' : 'item-picker-item'}
-                style={{ paddingLeft: indent + 2 }}
-                title={item.disabled ? item.disabledReason : undefined}
-              >
-                <button
-                  type="button"
-                  className="item-picker-tree-toggle"
-                  style={{ visibility: hasChildren ? 'visible' : 'hidden' }}
-                  onClick={() => toggleOpen(row)}
-                  aria-label={isExpanded ? 'Collapse' : 'Expand'}
-                >
-                  {isExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-                </button>
-                <input
-                  type={single ? 'radio' : 'checkbox'}
-                  name={single ? 'item-picker-choice' : undefined}
-                  id={`pick-${row.key}`}
-                  checked={selected.has(item.id)}
-                  disabled={item.disabled}
-                  onChange={() => toggle(item.id)}
-                />
-                <label htmlFor={`pick-${row.key}`} className="item-picker-label-wrap">
-                  {item.color != null ? (
-                    <span className="row-class-chip" style={{ background: item.color }}>
-                      {item.label}
-                    </span>
-                  ) : (
-                    <span className="item-picker-label">{item.label}</span>
-                  )}
-                  {row.isMatch && item.path && <span className="item-picker-path">{item.path}</span>}
-                </label>
-              </div>
-            );
-          })}
-        </div>
+        <SearchFilterPopup
+          query={search}
+          onQueryChange={setSearch}
+          placeholder="Search…"
+          label={`Search ${title.replace(/…$/, '')}`}
+          items={visibleRows}
+          itemKey={(row) => row.key}
+          ItemComponent={PickerResult}
+          context={{ selected, hasChildren: hasChildrenSet, single, toggleOpen, toggle }}
+          onSelect={(row) => {
+            const pickableRow = row.item.disabled ? visibleRows.find((candidate) => !candidate.item.disabled) : row;
+            if (pickableRow) toggle(pickableRow.item.id);
+          }}
+          selectable={false}
+          activateOnClick={false}
+          autoFocus
+          onEscape={onClose}
+          searchClassName="item-picker-search-wrap"
+          afterSearch={options && <div className="item-picker-options">{options}</div>}
+          listClassName="item-picker-list"
+          emptyContent={<div className="item-picker-empty">{emptyText(loading, search, allowCreate)}</div>}
+        />
 
         {allowCreate && createItem && (
           <div className="item-picker-add">

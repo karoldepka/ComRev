@@ -22,6 +22,24 @@ export function looksLikeMarkdown(text: string): boolean {
   return MARKDOWN_SIGNS.some((sign) => sign.test(text));
 }
 
+/** A safe inline link for a locally stored image reference. */
+export function fileImageLink(name: string, id: string): HTMLAnchorElement {
+  const src = fileUrl({ id });
+  const link = document.createElement('a');
+  link.className = 'markdown-image-link';
+  link.href = src;
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  const image = document.createElement('img');
+  image.className = 'markdown-image';
+  image.src = src;
+  image.alt = name;
+  image.loading = 'lazy';
+  image.decoding = 'async';
+  link.append(image);
+  return link;
+}
+
 const MARKDOWN_TAGS = [
   'b', 'strong', 'i', 'em', 'u', 's', 'del', 'br', 'code', 'pre', 'a', 'p',
   'ul', 'ol', 'li', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote', 'hr', 'input', 'img',
@@ -41,8 +59,22 @@ function sanitize(html: string): string {
   // An image pasted into a cell: its file (the copy on this device until uploaded, then the server's).
   clean.querySelectorAll('img').forEach((image) => {
     const source = image.getAttribute('src') ?? '';
-    if (source.startsWith(FILE_LINK_PREFIX)) image.setAttribute('src', fileUrl({ id: source.slice(FILE_LINK_PREFIX.length) }));
+    const resolvedSource = source.startsWith(FILE_LINK_PREFIX)
+      ? fileUrl({ id: source.slice(FILE_LINK_PREFIX.length) })
+      : source;
+    image.setAttribute('src', resolvedSource);
+    image.setAttribute('class', 'markdown-image');
     image.setAttribute('loading', 'lazy');
+    image.setAttribute('decoding', 'async');
+    if (!image.closest('a')) {
+      const link = document.createElement('a');
+      link.className = 'markdown-image-link';
+      link.href = resolvedSource;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      image.replaceWith(link);
+      link.append(image);
+    }
   });
   clean.querySelectorAll('input').forEach((box) => {
     if (box.getAttribute('type') === 'checkbox') box.setAttribute('disabled', '');

@@ -4,6 +4,7 @@ import CopilotProvider from '../components/CopilotProvider';
 import ServiceWorkerRegistrar from '../components/ServiceWorkerRegistrar';
 import AuthGate from '../components/AuthGate';
 import VisibleViewportVars from '../components/VisibleViewportVars';
+import 'yet-another-react-lightbox/styles.css';
 import './globals.css';
 
 // Android Chrome: the on-screen keyboard shrinks the layout, so bottom bars (outliner toolbar) stay above it.

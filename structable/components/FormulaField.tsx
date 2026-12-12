@@ -1,11 +1,15 @@
 'use client';
 
 import { useRef, useState } from 'react';
-import SearchField from './SearchField';
 import { FORMULA_FUNCTIONS, compileFormula, formulaError, formulaFieldRef } from '../services/formula';
 import { actionMatches } from './MenuFilter';
+import SearchFilterPopup, { type SearchFilterItemProps } from './SearchFilterPopup';
 
 export type FormulaFieldChoice = { id: string; label: string };
+
+function FormulaFieldItem({ item }: SearchFilterItemProps<FormulaFieldChoice>) {
+  return <span className="formula-field-chip" title={formulaFieldRef(item.id)}>{item.label}</span>;
+}
 
 type Props = {
   value: string;
@@ -67,22 +71,30 @@ export default function FormulaField({ value, onChange, fields, onSubmit, autoFo
         <div className="formula-fields">
           <span className="dialog-hint">Insert a field:</span>
           {fields.length >= SEARCH_FROM && (
-            <SearchField
-              value={query}
-              onChange={setQuery}
+            <SearchFilterPopup
+              query={query}
+              onQueryChange={setQuery}
               placeholder="Find a field…"
               label="Find a field to insert"
-              onSubmit={() => { if (shown[0]) insertField(shown[0]); }}
+              items={shown}
+              itemKey={(field) => field.id}
+              ItemComponent={FormulaFieldItem}
+              context={undefined}
+              onSelect={insertField}
+              listClassName="formula-field-chips"
+              emptyContent={<span className="dialog-hint">No field matches.</span>}
             />
           )}
-          <div className="formula-field-chips">
-            {shown.map((field) => (
+          {fields.length < SEARCH_FROM && (
+            <div className="formula-field-chips">
+              {shown.map((field) => (
               <button key={field.id} type="button" className="formula-field-chip" title={formulaFieldRef(field.id)} onClick={() => insertField(field)}>
                 {field.label}
               </button>
-            ))}
-            {shown.length === 0 && <span className="dialog-hint">No field matches.</span>}
-          </div>
+              ))}
+              {shown.length === 0 && <span className="dialog-hint">No field matches.</span>}
+            </div>
+          )}
         </div>
       )}
       <span className="dialog-hint">Functions: {FORMULA_FUNCTIONS.join(', ')}. Text in quotes; <code>+</code> joins text.</span>

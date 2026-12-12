@@ -1,7 +1,9 @@
 import DOMPurify from 'dompurify';
+import { fileImageLink } from './markdown';
 import { settings$ } from '../services/settings';
 import { looksLikeMarkdown, markdownWords } from './markdown';
 import { showEditorImages, withImageLinks } from './editorImages';
+import { imageLinkPattern } from '../services/fileStore';
 
 /**
  * Basic formatting inside cell text: bold, italic, underline, strikethrough and line breaks, stored as those
@@ -21,6 +23,31 @@ export const hasFormatting = (text: string): boolean => HAS_FORMATTING.test(text
 /** Only the formatting tags, no attributes: everything else (scripts, links, styles, pasted markup) is dropped. */
 export function sanitizeFormatting(html: string): string {
   return DOMPurify.sanitize(html, { ALLOWED_TAGS: FORMAT_TAGS, ALLOWED_ATTR: [] });
+}
+
+/** Rich text can also contain image links inserted by the cell editor; convert only those text nodes after sanitizing. */
+export function sanitizeFormattingWithImages(html: string): string {
+  const holder = document.createElement('div');
+  holder.innerHTML = sanitizeFormatting(html);
+  const walker = document.createTreeWalker(holder, NodeFilter.SHOW_TEXT);
+  const textNodes: Text[] = [];
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) textNodes.push(node as Text);
+  for (const node of textNodes) {
+    if (node.parentElement?.closest('code')) continue;
+    const matches = [...node.data.matchAll(imageLinkPattern())];
+    if (matches.length === 0) continue;
+    const parts = document.createDocumentFragment();
+    let end = 0;
+    for (const match of matches) {
+      const index = match.index ?? 0;
+      if (index > end) parts.append(node.data.slice(end, index));
+      parts.append(fileImageLink(match[1], match[2]));
+      end = index + match[0].length;
+    }
+    parts.append(node.data.slice(end));
+    node.replaceWith(parts);
+  }
+  return holder.innerHTML;
 }
 
 /** What a cell editor holds, as the cell's value: formatted HTML, or plain text when nothing is formatted. */

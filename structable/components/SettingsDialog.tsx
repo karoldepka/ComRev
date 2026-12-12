@@ -5,8 +5,8 @@ import { createPortal } from 'react-dom';
 import { useBehaviorSubject } from '../hooks/useBehaviorSubject';
 import { DEFAULT_SETTINGS, settings$, updateSetting, type Settings } from '../services/settings';
 import { previewTapSound } from '../services/tapSound';
-import SearchField from './SearchField';
 import { actionMatches } from './MenuFilter';
+import SearchFilterPopup, { type SearchFilterItemProps } from './SearchFilterPopup';
 
 function Setting({ label, description, children }: { label: string; description: string; children: ReactNode }) {
   return (
@@ -60,6 +60,10 @@ function Choice<K extends 'nameEditing' | 'valueCells'>({ name, label, choices }
 }
 
 type SettingEntry = { label: string; description: string; control: ReactNode };
+
+function SettingItem({ item }: SearchFilterItemProps<SettingEntry>) {
+  return <Setting label={item.label} description={item.description}>{item.control}</Setting>;
+}
 
 /** Every setting, in the order shown; the search matches words of the label and the description. */
 const SETTINGS: SettingEntry[] = [
@@ -136,13 +140,21 @@ export default function SettingsDialog({ onClose }: { onClose: () => void }) {
       <div className="dialog settings-dialog" role="dialog" aria-modal="true" aria-label="Settings" onMouseDown={(e) => e.stopPropagation()}>
         <h2 className="dialog-title">Settings</h2>
         <p className="dialog-context">For this device; changes apply at once.</p>
-        <SearchField value={query} onChange={setQuery} placeholder="Find a setting" label="Find a setting" onEscape={onClose} autoFocus />
-        <div className="settings-list">
-          {shown.map((setting) => (
-            <Setting key={setting.label} label={setting.label} description={setting.description}>{setting.control}</Setting>
-          ))}
-          {shown.length === 0 && <p className="settings-description">No setting matches “{query}”.</p>}
-        </div>
+        <SearchFilterPopup
+          query={query}
+          onQueryChange={setQuery}
+          placeholder="Find a setting"
+          label="Find a setting"
+          items={shown}
+          itemKey={(setting) => setting.label}
+          ItemComponent={SettingItem}
+          context={undefined}
+          selectable={false}
+          autoFocus
+          onEscape={onClose}
+          listClassName="settings-list"
+          emptyContent={shown.length === 0 ? <p className="settings-description">No setting matches “{query}”.</p> : null}
+        />
         <div className="dialog-actions">
           <button type="button" className="dialog-btn-secondary" onClick={onClose}>Close</button>
         </div>

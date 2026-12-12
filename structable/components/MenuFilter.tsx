@@ -108,6 +108,7 @@ export function useMenuFilter(menuRef: RefObject<HTMLElement | null>, { enabled 
           onSubmit={() => firstMatch()?.click()}
           onArrowDown={() => firstMatch()?.focus({ preventScroll: true })}
           onEscape={onClose}
+          escapeClearsFirst={false}
         />
       </div>
     ),

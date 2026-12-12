@@ -51,6 +51,7 @@
     "sonner": "^2.0.7",
     "tailwind-merge": "^3.6.0",
     "wavesurfer.js": "^7.9.0",
+    "yet-another-react-lightbox": "^3.33.2",
     "zod": "^3.25.76"
   },
   "devDependencies": {

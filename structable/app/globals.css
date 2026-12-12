@@ -912,6 +912,43 @@
     @apply flex gap-1 border-b border-app-border px-3 py-1.5;
   }
 
+  .search-filter-popup-search {
+    @apply flex min-w-0 items-center border-b border-app-border;
+  }
+
+  .search-filter-popup {
+    @apply flex min-h-0 flex-col;
+  }
+
+  .search-filter-popup-icon {
+    @apply ml-3 flex shrink-0 items-center text-app-subtle;
+  }
+
+  .search-filter-popup-search > .search-field {
+    @apply min-w-0 flex-1 border-0 bg-transparent outline-none;
+  }
+
+  .search-filter-popup-list {
+    @apply max-h-[50vh] overflow-y-auto overflow-x-hidden;
+  }
+
+  .search-filter-popup-option {
+    @apply grid cursor-pointer grid-cols-[minmax(0,1fr)] grid-rows-2 rounded-app px-3 py-2 text-sm outline-none;
+    border: 1px solid transparent;
+  }
+
+  .search-filter-popup-option[aria-selected='true'],
+  .search-filter-popup-option[data-active='true'] {
+    background: color-mix(in srgb, var(--color-primary) 20%, var(--surface));
+    border-color: color-mix(in srgb, var(--color-primary) 72%, var(--border-strong));
+    box-shadow: inset 3px 0 0 var(--color-primary);
+    color: var(--app-fg);
+  }
+
+  .search-filter-popup-group {
+    @apply px-2 py-1.5 text-xs font-semibold uppercase text-app-secondary;
+  }
+
   /* Rows first / Columns first: at the right end of the scope bar. */
   .search-order {
     @apply ml-auto flex gap-1 border-l border-app-border pl-2;
@@ -950,13 +987,25 @@
     @apply z-50 flex max-h-[50vh] max-w-[min(32rem,calc(100vw-2rem))] flex-wrap gap-1.5 overflow-auto rounded-app border border-app-border bg-app-raised p-2 shadow-popover;
   }
 
-  .hidden-columns-search,
+  .hidden-columns-results,
   .hidden-columns-actions {
     @apply flex basis-full gap-1.5;
   }
 
-  .hidden-columns-search > .search-field {
+  .hidden-columns-results {
+    @apply flex-row flex-wrap;
+  }
+
+  .hidden-columns-results > .search-filter-popup-search {
     @apply w-full;
+  }
+
+  .hidden-columns-results-list {
+    @apply flex flex-wrap gap-1.5;
+  }
+
+  .hidden-columns-results .search-filter-popup-option {
+    @apply flex items-center;
   }
 
   .hidden-columns-empty {
@@ -1662,8 +1711,23 @@
   }
 
   /* An image pasted into a cell or note: inline, never wider than the cell, a few lines high. */
-  .markdown-text img {
+  .markdown-text img,
+  .formatted-text img.markdown-image {
     @apply inline-block max-h-40 max-w-full rounded-app align-middle;
+    cursor: zoom-in;
+  }
+
+  .markdown-text .markdown-image-link,
+  .formatted-text .markdown-image-link {
+    @apply inline-block max-w-full align-middle;
+    cursor: zoom-in;
+    text-decoration: none;
+  }
+
+  .markdown-text .markdown-image-link:focus-visible,
+  .formatted-text .markdown-image-link:focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 2px;
   }
 
   /* In the '#' cell: left of the (right-aligned) number, so the column still just fits the number. */
@@ -1730,6 +1794,14 @@
 
   .item-picker-search-wrap {
     @apply flex-shrink-0 px-2.5 pb-1 pt-1.5;
+  }
+
+  .item-picker-search-wrap > .search-field {
+    @apply rounded-app border border-app-border-strong;
+  }
+
+  .item-picker > .search-filter-popup {
+    @apply flex-1;
   }
 
   /* What the pick applies to (the nodes being moved): a short list under the title. */
