@@ -1,10 +1,10 @@
 'use client';
 
 import React, { useRef, useState } from 'react';
-import { Paperclip, X } from 'lucide-react';
+import { X } from 'lucide-react';
 import { toast } from 'sonner';
-import AudioPlayer from './AudioPlayer';
-import { addFile, fileUrl, formatBytes, type FileRef } from '../services/fileStore';
+import { addFile, type FileRef } from '../services/fileStore';
+import MediaPreviewList from './MediaPreviewList';
 
 type Props = {
   files: FileRef[];
@@ -12,25 +12,7 @@ type Props = {
   onChange: (files: FileRef[]) => void;
 };
 
-function FilePreview({ file }: { file: FileRef }) {
-  const url = fileUrl(file);
-  if (file.mime_type.startsWith('audio/')) return <AudioPlayer src={url} name={file.name} />;
-  if (file.mime_type.startsWith('image/')) {
-    return (
-      <a href={url} target="_blank" rel="noopener noreferrer" title={file.name} onClick={(e) => e.stopPropagation()}>
-        {/* eslint-disable-next-line @next/next/no-img-element -- user file served by our API */}
-        <img className="file-thumb" src={url} alt={file.name} />
-      </a>
-    );
-  }
-  return (
-    <a className="file-chip" href={url} target="_blank" rel="noopener noreferrer" download={file.name} onClick={(e) => e.stopPropagation()}>
-      <Paperclip size={12} /> <span className="file-chip-name">{file.name}</span> <span className="file-chip-size">{formatBytes(file.size_bytes)}</span>
-    </a>
-  );
-}
-
-/** Cell holding a list of files: audio gets a waveform player; add via button or drag & drop. */
+/** Cell holding files and media; add via button or drag & drop. */
 export default function FileCell({ files, editable, onChange }: Props) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [dragOver, setDragOver] = useState(false);
@@ -57,10 +39,11 @@ export default function FileCell({ files, editable, onChange }: Props) {
       }}
     >
       {files.length === 0 && !editable && '-'}
-      {files.map((file) => (
-        <div key={file.id} className="file-item">
-          <FilePreview file={file} />
-          {editable && (
+      {files.length > 0 && (
+        <MediaPreviewList
+          files={files}
+          compact
+          renderActions={editable ? (file) => (
             <button
               type="button"
               className="file-remove"
@@ -69,9 +52,9 @@ export default function FileCell({ files, editable, onChange }: Props) {
             >
               <X size={12} />
             </button>
-          )}
-        </div>
-      ))}
+          ) : undefined}
+        />
+      )}
       {editable && (
         <>
           <button type="button" className="file-add" onClick={(e) => { e.stopPropagation(); inputRef.current?.click(); }}>

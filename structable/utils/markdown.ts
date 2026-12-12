@@ -31,7 +31,7 @@ export function fileImageLink(name: string, id: string): HTMLAnchorElement {
   link.target = '_blank';
   link.rel = 'noopener noreferrer';
   const image = document.createElement('img');
-  image.className = 'markdown-image';
+  image.className = 'media-preview-image markdown-image';
   image.src = src;
   image.alt = name;
   image.loading = 'lazy';
@@ -63,7 +63,7 @@ function sanitize(html: string): string {
       ? fileUrl({ id: source.slice(FILE_LINK_PREFIX.length) })
       : source;
     image.setAttribute('src', resolvedSource);
-    image.setAttribute('class', 'markdown-image');
+    image.setAttribute('class', 'media-preview-image markdown-image');
     image.setAttribute('loading', 'lazy');
     image.setAttribute('decoding', 'async');
     if (!image.closest('a')) {

@@ -1,0 +1,72 @@
+'use client';
+
+import { Paperclip } from 'lucide-react';
+import AudioPlayer from './AudioPlayer';
+import { fileUrl, formatBytes } from '../services/fileStore';
+
+export type MediaReference = {
+  id: string;
+  name: string;
+  mime_type?: string;
+  size_bytes?: number;
+};
+
+type Props = {
+  file: MediaReference;
+  compact?: boolean;
+};
+
+export default function MediaPreview({ file, compact = false }: Props) {
+  const url = fileUrl(file);
+  const mimeType = (file.mime_type ?? 'application/octet-stream').toLowerCase();
+
+  if (mimeType.startsWith('image/')) {
+    return (
+      <a
+        className="markdown-image-link"
+        href={url}
+        target="_blank"
+        rel="noopener noreferrer"
+        title={file.name}
+        aria-label={`View ${file.name}`}
+      >
+        {/* eslint-disable-next-line @next/next/no-img-element -- user media is served by our API */}
+        <img
+          className={`media-preview-image${compact ? ' media-preview-image-compact' : ''}`}
+          src={url}
+          alt={file.name}
+          loading="lazy"
+          decoding="async"
+        />
+      </a>
+    );
+  }
+
+  if (mimeType.startsWith('audio/')) return <AudioPlayer src={url} name={file.name} />;
+
+  if (mimeType.startsWith('video/')) {
+    return (
+      <video className="media-preview-video" controls preload="metadata" aria-label={file.name}>
+        <source src={url} type={mimeType} />
+        <a href={url} target="_blank" rel="noopener noreferrer" download={file.name}>Open {file.name}</a>
+      </video>
+    );
+  }
+
+  if (mimeType === 'application/pdf') {
+    return (
+      <div className="media-preview-document">
+        <iframe src={url} title={`Preview ${file.name}`} loading="lazy" />
+        <a href={url} target="_blank" rel="noopener noreferrer">Open {file.name}</a>
+      </div>
+    );
+  }
+
+  return (
+    <a className="file-chip" href={url} target="_blank" rel="noopener noreferrer" download={file.name} title={file.name}>
+      <Paperclip size={12} />
+      <span className="file-chip-name">{file.name}</span>
+      {typeof file.size_bytes === 'number' && <span className="file-chip-size">{formatBytes(file.size_bytes)}</span>}
+    </a>
+  );
+}

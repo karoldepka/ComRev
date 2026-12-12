@@ -38,6 +38,7 @@ export const SHORTCUT_SECTIONS: Section[] = [
     title: 'Edit',
     shortcuts: [
       { keys: 'Enter or F2', action: 'Edit the cell (a yes/no cell toggles)' },
+      { keys: 'Ctrl+S', action: 'Save the edit without leaving the editor' },
       { keys: 'Alt+Enter or Menu key', action: 'The cell’s / node’s menu' },
       { keys: 'Delete', action: 'Delete the selected nodes (asks first)' },
       { keys: SHORTCUT_HINTS.undo, action: 'Undo your last change (edits, moves, indents, adding, deleting, completing)' },

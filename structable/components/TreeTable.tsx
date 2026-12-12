@@ -250,6 +250,8 @@ type Props = {
   onDeleteTable?: (tableId: string) => void;
 };
 
+type ParsedEditorValue = { ok: true; value: unknown; base?: unknown } | { ok: false };
+
 export default function TreeTable({
   tableId, onRowClick, onOpenRowAsTable, onOpenClass, searchOpenRequest = 0, childClassIds = [], viewClassIds = [tableId], columnOwnerClasses = [],
   onChildClassIdsChange, viewTitle, viewRules, onViewRuleChange, columnsSetupForTableId, onOpenColumnsSetup, onDeleteTable,
@@ -2402,7 +2404,6 @@ export default function TreeTable({
     warnIfRuleBroken(rowIndex, colId, value);
   }, [restoreEditCursor, persistCellValue, warnIfRuleBroken]);
 
-  /** Saves the open editor's text; false when it cannot be saved (not a number in a number column) and stays open. */
   /**
    * The edit Escape cancelled: moving focus back to the table blurs the editor before it is gone, and that
    * blur must not save what Escape threw away.
@@ -2413,6 +2414,37 @@ export default function TreeTable({
   /** What is typed in the open editor, so an editor re-created mid-edit (its row moved) gets it back. */
   const editDraftRef = useRef<{ edit: EditingCell; text: string } | null>(null);
 
+  const parseEditorValue = useCallback((colId: string, text: string, base: string): ParsedEditorValue => {
+    const col = allLeafColumns.find((candidate) => candidate.id === colId);
+    if (col && isTriangularTypes(col.types)) {
+      const parsed = parseTriangular(text);
+      if (!parsed.ok) {
+        toast.error(parsed.error, { id: 'triangular-cell-invalid' });
+        return { ok: false };
+      }
+      return { ok: true, value: parsed.value };
+    }
+    if (col && isTimestampColumn(col)) {
+      const parsed = parseTimestampInput(text);
+      if (parsed === undefined) {
+        toast.error(`"${text.trim()}" is not a date — try 2026-12-09 14:03, 9.12.2026, today or now`, { id: 'timestamp-cell-invalid' });
+        return { ok: false };
+      }
+      return { ok: true, value: parsed };
+    }
+    if (col && isNumberColumn(col)) {
+      const parsed = parseNumberInput(text);
+      if (!parsed.ok) {
+        toast.error(`"${text.trim()}" is not a number`, { id: 'number-cell-invalid' });
+        return { ok: false };
+      }
+      return { ok: true, value: parsed.value };
+    }
+    // Text edits carry their original value so concurrent changes can be merged.
+    return { ok: true, value: text, base };
+  }, [allLeafColumns]);
+
+  /** Saves the open editor's text; false when a typed value is invalid. */
   const commitEdit = useCallback((): boolean => {
     if (!editingCell || cancelledEditRef.current === editingCell) return true;
     const { rowIndex, rowId, colId, value } = editingCell;
@@ -2423,45 +2455,31 @@ export default function TreeTable({
       restoreEditCursor(rowIndex, colId);
       return true;
     }
-    const col = allLeafColumns.find((candidate) => candidate.id === colId);
-    if (col && isTriangularTypes(col.types)) {
-      const parsed = parseTriangular(committed);
-      if (!parsed.ok) {
-        // Keep what was typed on screen: the user fixes it (or presses Escape to cancel).
-        toast.error(parsed.error, { id: 'triangular-cell-invalid' });
-        return false;
-      }
-      setEditingCell(null);
-      saveCellValue(rowIndex, rowId, colId, parsed.value);
-      return true;
-    }
-    if (col && isTimestampColumn(col)) {
-      const parsed = parseTimestampInput(committed);
-      if (parsed === undefined) {
-        // Keep what was typed on screen: the user fixes it (or presses Escape to cancel).
-        toast.error(`"${committed.trim()}" is not a date — try 2026-12-09 14:03, 9.12.2026, today or now`, { id: 'timestamp-cell-invalid' });
-        return false;
-      }
-      setEditingCell(null);
-      saveCellValue(rowIndex, rowId, colId, parsed);
-      return true;
-    }
-    if (col && isNumberColumn(col)) {
-      const parsed = parseNumberInput(committed);
-      if (!parsed.ok) {
-        // Keep what was typed on screen: the user fixes it (or presses Escape to cancel).
-        toast.error(`"${committed.trim()}" is not a number`, { id: 'number-cell-invalid' });
-        return false;
-      }
-      setEditingCell(null);
-      saveCellValue(rowIndex, rowId, colId, parsed.value);
-      return true;
-    }
+    const parsed = parseEditorValue(colId, committed, value);
+    if (!parsed.ok) return false;
     setEditingCell(null);
-    // Text: sent with what it was when editing started, so an edit made meanwhile elsewhere merges with it.
-    saveCellValue(rowIndex, rowId, colId, committed, value);
+    saveCellValue(rowIndex, rowId, colId, parsed.value, parsed.base);
     return true;
-  }, [editingCell, saveCellValue, restoreEditCursor, allLeafColumns]);
+  }, [editingCell, parseEditorValue, saveCellValue, restoreEditCursor]);
+
+  const saveEditInPlace = useCallback((): boolean => {
+    if (!editingCell || cancelledEditRef.current === editingCell) return true;
+    const { rowIndex, rowId, colId, value } = editingCell;
+    const committed = cellEditorRef.current ? editorValue(cellEditorRef.current) : value;
+    if (committed === (hasFormatting(value) ? sanitizeFormatting(value) : value)) {
+      setEditorTyped(false);
+      return true;
+    }
+    const parsed = parseEditorValue(colId, committed, value);
+    if (!parsed.ok) return false;
+    persistCellValue(rowId, colId, parsed.value, parsed.base);
+    warnIfRuleBroken(rowIndex, colId, parsed.value);
+    const nextEdit = { ...editingCell, value: committed };
+    editDraftRef.current = { edit: nextEdit, text: committed };
+    setEditingCell(nextEdit);
+    setEditorTyped(false);
+    return true;
+  }, [editingCell, parseEditorValue, persistCellValue, warnIfRuleBroken]);
 
   const cancelEdit = useCallback(() => {
     if (!editingCell) return;
@@ -4661,6 +4679,11 @@ export default function TreeTable({
                     }}
                     onBlur={commitEdit}
                     onKeyDown={(e) => {
+                      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.code === 'KeyS') {
+                        e.preventDefault();
+                        saveEditInPlace();
+                        return;
+                      }
                       if (outliner.handleEditorKey(e)) return;
                       if (outlinerNameKey(e)) return;
                       if (settings$.value.closeBrackets && handleAutoClosePair(e)) return;

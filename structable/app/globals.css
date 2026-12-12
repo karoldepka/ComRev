@@ -789,6 +789,10 @@
     @apply flex items-center gap-1;
   }
 
+  .media-preview-list {
+    @apply flex min-w-0 flex-col gap-1;
+  }
+
   .file-remove,
   .file-add {
     @apply inline-flex cursor-pointer items-center rounded-app border border-transparent bg-transparent text-xs text-app-muted;
@@ -821,8 +825,25 @@
     @apply shrink-0 text-app-subtle;
   }
 
-  .file-thumb {
-    @apply max-h-16 max-w-full rounded-app object-contain;
+  .media-preview-image {
+    @apply inline-block max-h-40 max-w-full rounded-app object-contain align-middle;
+    cursor: zoom-in;
+  }
+
+  .media-preview-image-compact {
+    @apply max-h-16;
+  }
+
+  .media-preview-video {
+    @apply block max-h-40 w-full max-w-lg rounded-app;
+  }
+
+  .media-preview-document {
+    @apply flex w-full max-w-lg min-w-0 flex-col gap-1;
+  }
+
+  .media-preview-document iframe {
+    @apply h-40 w-full rounded-app border border-app-border;
   }
 
   .audio-player {

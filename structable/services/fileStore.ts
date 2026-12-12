@@ -3,7 +3,7 @@ import { nanoid } from 'nanoid';
 import { backendFetch, REST_BASE } from './apiBase';
 import logger from '../utils/logger';
 
-/** What a file cell stores per file (the bytes live on the server under `id`). */
+/** File metadata stored in a cell; the bytes live in the server database under `id`. */
 export type FileRef = { id: string; name: string; mime_type: string; size_bytes: number };
 
 type PendingFile = { ref: FileRef; blob: Blob };

@@ -112,6 +112,13 @@ for *changes since cursor* so nothing broadcast while away is missed.
 Efficiency: coalescing and batching on the client, cursors instead of refetching, indexes on every
 column, subtree reads for zoomed views, connection-pool caps per database.
 
+**Cell media:** a cell stores a `FileRef` (id, name, MIME type and size); the client keeps the
+bytes in IndexedDB while offline or uploading. `PUT /files/:id` retries idempotently, and the
+server stores the bytes in the database `files` table. Reads use `GET /files/:id` (including byte
+ranges for seeking media). In TreeTable, file cells use the shared media preview for images,
+audio, video and PDFs; inline image references use the same zoomable viewer. Other files remain
+openable/downloadable.
+
 ## 5. Verification
 
 Fault-injection tests: offline for hours with hundreds of ops; reload/crash between persist and send;
