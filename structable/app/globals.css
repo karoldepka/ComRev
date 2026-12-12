@@ -928,6 +928,12 @@
     @apply min-w-0 flex-1 border-0 bg-transparent outline-none;
   }
 
+  .global-search-dialog .search-filter-popup-search > .search-field {
+    width: auto;
+    max-width: 30rem;
+    margin-right: 0.5rem;
+  }
+
   .search-filter-popup-list {
     @apply max-h-[50vh] overflow-y-auto overflow-x-hidden;
   }

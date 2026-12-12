@@ -80,6 +80,7 @@ export default function GlobalSearchDialog({
   return (
     <CommandDialog
       open
+      className="global-search-dialog"
       onOpenChange={(open) => { if (!open) onClose(); }}
       onCloseAutoFocus={(event) => { event.preventDefault(); restoreFocus(); }}
       onOpenAutoFocus={focusSearchBox}
@@ -99,7 +100,7 @@ export default function GlobalSearchDialog({
         icon={<Search size={16} aria-hidden="true" />}
         resetKey={`${query}:${scope}:${rowsFirst}`}
         specialControls={
-          <span className="ml-auto mr-3 hidden rounded-app border border-app-border bg-app-soft px-2 py-1 text-xs font-semibold tracking-normal text-app-subtle sm:inline-block">
+          <span className="ml-2 mr-3 hidden rounded-app border border-app-border bg-app-soft px-2 py-1 text-xs font-semibold tracking-normal text-app-subtle sm:inline-block">
             Ctrl Alt F
           </span>
         }
