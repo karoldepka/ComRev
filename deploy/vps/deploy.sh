@@ -58,16 +58,38 @@ remote "umask 077 && cat > $remote_dir/databases.secrets.toml" < "$secrets_file"
 # since emulated cross-builds of Rust are very slow.
 docker_arch() { case "$1" in x86_64|amd64) echo amd64 ;; aarch64|arm64) echo arm64 ;; *) echo "$1" ;; esac; }
 server_arch="$(docker_arch "$(remote uname -m)")"
-local_arch="$(docker_arch "$(docker version --format '{{.Server.Arch}}' 2>/dev/null || uname -m)")"
+# Empty when Docker isn't running here (`docker version` then fails, printing nothing usable).
+local_arch="$(docker_arch "$(docker version --format '{{.Server.Arch}}' 2>/dev/null)")"
+if [[ -z "$local_arch" ]]; then
+  echo "  Docker isn't running on this machine: building on the server (slow on a small VM; start Docker to build here)" >&2
+fi
+binary_source=build
 if [[ "$server_arch" == "$local_arch" ]]; then
-  phase "building image locally ($local_arch)"
-  docker build --platform "linux/$local_arch" -f "$repo_root/deploy/backend.Dockerfile" -t structable-backend:latest "$repo_root"
-  phase "streaming image to the server"
-  docker save structable-backend:latest | gzip -1 | remote "gunzip | sg docker -c 'docker load'"
-  build_flag="--no-build"
+  phase "building the backend locally ($local_arch)"
+  docker build --platform "linux/$local_arch" -f "$repo_root/deploy/backend.Dockerfile" -t structable-backend:built-here "$repo_root"
+  # Only the binary goes over the network (~5 MB compressed, not the ~150 MB image): the server builds the
+  # runtime image around it, from its cached base layers. A dropped connection is retried.
+  phase "uploading the backend binary"
+  binary_file="$(mktemp)"
+  container="$(docker create structable-backend:built-here)"
+  docker cp "$container:/app/backend_rs" "$binary_file" >/dev/null
+  docker rm "$container" >/dev/null
+  xz -9 -T0 -f "$binary_file"
+  echo "  $(( $(wc -c < "$binary_file.xz") / 1024 )) KB compressed"
+  uploaded=""
+  for attempt in 1 2 3 4 5; do
+    if remote "mkdir -p $remote_dir/src/backend_rs/prebuilt && xz -d > $remote_dir/src/backend_rs/prebuilt/backend_rs" < "$binary_file.xz"; then
+      uploaded=1
+      break
+    fi
+    echo "  upload attempt $attempt failed; retrying in $((attempt * 5))s" >&2
+    sleep $((attempt * 5))
+  done
+  rm -f "$binary_file.xz"
+  [[ -n "$uploaded" ]] || { echo "could not upload the backend binary" >&2; exit 1; }
+  binary_source=prebuilt
 else
-  echo "  server is $server_arch, this machine $local_arch: building on the server (first build: several minutes)"
-  build_flag="--build"
+  echo "  server is $server_arch, this machine ${local_arch:-unknown}: building on the server (first build: several minutes)"
 fi
 
 phase "starting containers"
@@ -76,7 +98,8 @@ remote "cd $remote_dir/src/deploy/vps && sg docker -c '
   export DOMAIN=$DOMAIN
   export OWNER_EMAIL=${OWNER_EMAIL:-}
   export DATABASES_SECRETS_TOML_CONTENT=\"\$(cat $remote_dir/databases.secrets.toml)\"
-  docker compose up -d $build_flag --remove-orphans && docker image prune -f >/dev/null'"
+  export BINARY_SOURCE=$binary_source
+  docker compose up -d --build --remove-orphans && docker image prune -f >/dev/null'"
 
 # Startup replays pending ops before serving (~1 s per op from a far region), so allow a long wait.
 health_wait_min="${HEALTH_WAIT_MIN:-60}"

@@ -7,6 +7,9 @@ services:
     build:
       context: ../..
       dockerfile: deploy/backend.Dockerfile
+      args:
+        # prebuilt: the binary deploy.sh built on the deploying machine (no compiling on the VM).
+        BINARY_SOURCE: ${BINARY_SOURCE:-build}
     image: structable-backend:latest
     restart: unless-stopped
     environment:

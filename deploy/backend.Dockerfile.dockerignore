@@ -7,4 +7,5 @@
 !backend_rs/build.rs
 !backend_rs/src/**
 !backend_rs/databases.toml
+!backend_rs/prebuilt/backend_rs
 **/target/**
