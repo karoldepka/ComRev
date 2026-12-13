@@ -2,7 +2,7 @@
 
 import React, { useState } from 'react';
 import * as Popover from '@radix-ui/react-popover';
-import { Download, History, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { Download, History, Replace, SlidersHorizontal, Trash2 } from 'lucide-react';
 import JobsIndicator from '../JobsIndicator';
 import { actionMatches } from '../MenuFilter';
 import SearchFilterPopup, { type SearchFilterItemProps } from '../SearchFilterPopup';
@@ -52,6 +52,8 @@ type Props = {
   onOpenHistory: () => void;
   /** Download or copy the table as CSV, Markdown, OPML or text. */
   onOpenExport: () => void;
+  /** Find and replace in the cells shown (Ctrl+H). */
+  onOpenFindReplace: () => void;
   /** All classes, and the ones this view allows as children of its nodes (none offered when not a node view). */
   classes: RowClass[];
   childClassIds: string[];
@@ -117,6 +119,9 @@ export default function TableFooter(props: Props) {
       </button>
       <button type="button" className="view-settings-button" aria-label="History" title="History: who changed what, and when" onClick={props.onOpenHistory}>
         <History size={14} aria-hidden />
+      </button>
+      <button type="button" className="view-settings-button" aria-label="Find and replace" title="Find and replace (Ctrl+H)" onClick={props.onOpenFindReplace}>
+        <Replace size={14} aria-hidden />
       </button>
       <button type="button" className="view-settings-button" aria-label="Export" title="Export: download or copy as CSV, Markdown, OPML or text" onClick={props.onOpenExport}>
         <Download size={14} aria-hidden />

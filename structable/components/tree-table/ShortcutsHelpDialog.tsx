@@ -50,6 +50,7 @@ export const SHORTCUT_SECTIONS: Section[] = [
       { keys: 'Backspace in other columns', action: 'Clear the selected cells' },
       { keys: 'Ctrl+D', action: 'Fill down: the top selected value into the selected cells below it' },
       { keys: 'Ctrl+R', action: 'Fill right: the leftmost selected value into the selected cells right of it' },
+      { keys: 'Ctrl+H', action: 'Find and replace (in the selected cells, or all shown)' },
     ],
   },
   {

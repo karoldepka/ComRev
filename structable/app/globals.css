@@ -1247,6 +1247,19 @@
     @apply mb-1 mt-0 text-base font-semibold;
   }
 
+  /* Find and replace: beside the table (not over it), so the matches it moves to stay in sight. */
+  .find-replace-dialog {
+    @apply fixed right-4 top-16 z-[300] max-h-[calc(100dvh-5rem)] max-w-[380px] border border-app-border;
+  }
+
+  .find-replace-options {
+    @apply flex flex-wrap gap-x-4 gap-y-1 text-sm;
+  }
+
+  .find-replace-summary {
+    @apply m-0 min-h-[1.25rem] text-sm text-app-muted;
+  }
+
   .dialog-context {
     @apply -mt-2 text-sm text-app-muted;
   }

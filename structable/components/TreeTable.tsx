@@ -136,6 +136,8 @@ import { DndContext, DragOverlay } from '@dnd-kit/core';
 import OutlinerToolbar from './tree-table/OutlinerToolbar';
 import ShareDialog from './ShareDialog';
 import ShortcutsHelpDialog from './tree-table/ShortcutsHelpDialog';
+import FindReplaceDialog from './tree-table/FindReplaceDialog';
+import { useFindReplace } from './tree-table/useFindReplace';
 import ExportDialog from './tree-table/ExportDialog';
 import FillHandle from './tree-table/FillHandle';
 import { numberSeries, type FillTarget } from './tree-table/fill';
@@ -622,6 +624,7 @@ export default function TreeTable({
   /** The open history: of the table, a node, or a cell (with its subject in words). */
   const [historyView, setHistoryView] = useState<{ scope: HistoryScope; subject: string } | null>(null);
   const [shortcutsHelpOpen, setShortcutsHelpOpen] = useState(false);
+  const [findReplaceOpen, setFindReplaceOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   /**
    * The node picker (searchable, whole table): `move` the nodes `rowIds` into the picked node, or `add-child`:
@@ -2021,6 +2024,12 @@ export default function TreeTable({
         clearValues(block);
         return;
       }
+    }
+    // Ctrl/Cmd+H: Find and replace, as in Google Sheets and Docs.
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.code === 'KeyH') {
+      e.preventDefault();
+      setFindReplaceOpen(true);
+      return;
     }
     // Ctrl/Cmd+R fills the left value right, as in Google Sheets (the browser's reload stays on F5).
     if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (e.code === 'KeyD' || e.code === 'KeyR')) {
@@ -3515,6 +3524,18 @@ export default function TreeTable({
     if (refused.size > 0) toast.warning(`Filled ${cellsLabel(written)}; left out: ${[...refused].slice(0, 3).join('; ')}.`, { id: 'fill-cells' });
     else if (written === 0 && copies.length > 0) toast.info('Nothing filled: those cells cannot be edited.', { id: 'fill-cells' });
   };
+
+  const findReplace = useFindReplace({
+    treeRows,
+    columns: selectableColumns,
+    cursor: cursorPos,
+    selectedBlock: selectedCellBlock,
+    isCellEditable,
+    persistCellValue,
+    groupUndo: undoHistory.group,
+    nameOfNode,
+    selectCell: selectSearchCell,
+  });
 
   /** Each column's top value into the cells below it in the block. */
   const fillDown = (block: CellBlock) => {
@@ -5213,6 +5234,7 @@ export default function TreeTable({
         onOpenRecycleBin={deletion.openBin}
         onOpenHistory={() => openHistory()}
         onOpenExport={() => setExportOpen(true)}
+        onOpenFindReplace={() => setFindReplaceOpen(true)}
         doneFilter={doneFilter}
         onDoneFilterChange={setDoneFilter}
         total={total}
@@ -5671,6 +5693,17 @@ export default function TreeTable({
             hiddenRowIds.size > 0 ? `${hiddenRowIds.size} hidden row${hiddenRowIds.size === 1 ? '' : 's'}` : '',
           ].filter(Boolean).join(' and ')}
           prepare={prepareExport}
+        />
+      )}
+      {findReplaceOpen && (
+        <FindReplaceDialog
+          open
+          onOpenChange={(open) => { setFindReplaceOpen(open); if (!open) wrapperRef.current?.focus({ preventScroll: true }); }}
+          hasSelection={(selectedCellBlock()?.rowIndexes.length ?? 0) * (selectedCellBlock()?.columns.length ?? 0) > 1}
+          summarize={findReplace.summarize}
+          onFindNext={findReplace.findNext}
+          onReplace={findReplace.replaceCurrent}
+          onReplaceAll={findReplace.replaceAll}
         />
       )}
       <ShortcutsHelpDialog
