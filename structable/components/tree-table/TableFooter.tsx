@@ -3,7 +3,7 @@
 import SelectionStatsButton, { type SelectionSummary } from './SelectionStatsButton';
 import React, { useState } from 'react';
 import * as Popover from '@radix-ui/react-popover';
-import { Download, Ellipsis, History, Replace, SlidersHorizontal, Trash2, type LucideIcon } from 'lucide-react';
+import { Download, Ellipsis, EyeOff, History, Replace, SlidersHorizontal, Trash2, type LucideIcon } from 'lucide-react';
 import JobsIndicator from '../JobsIndicator';
 import { actionMatches } from '../MenuFilter';
 import SearchFilterPopup, { type SearchFilterItemProps } from '../SearchFilterPopup';
@@ -121,54 +121,54 @@ export default function TableFooter(props: Props) {
         )}
       </span>
       <div className="table-note-actions">
-        <div className="table-note-action-buttons table-note-action-buttons--desktop">
-          <TableActionButtons props={props} />
-        </div>
         <JobsIndicator jobs={props.jobs} actions={props.jobActions} />
-        <MobileActionsMenu props={props} />
+        <TableActionsMenu props={props} />
       </div>
       {hiddenRowCount > 0 && (
         <span className="text-[0.81rem] text-app-muted md:ml-4">
           {hiddenRowCount} row{hiddenRowCount !== 1 ? 's' : ''} hidden
         </span>
       )}
-      <HiddenColumnsControls {...props} />
     </div>
   );
 }
 
-function TableActionButtons({ props, menuItem = false, onClose }: { props: Props; menuItem?: boolean; onClose?: () => void }) {
+function TableActionButtons({ props, onClose }: { props: Props; onClose: () => void }) {
   const run = (action: () => void) => () => {
-    if (menuItem) onClose?.();
+    onClose();
     action();
   };
   return (
     <>
-      <AiMenu
-        onAiFill={props.onAiFill}
-        onAiFillClasses={props.onAiFillClasses}
-        menuItem={menuItem}
-        onActionSelected={onClose}
-      />
-      <ViewSettings {...props} menuItem={menuItem} />
-      <FooterAction label="Recycle bin" title="Recycle bin: deleted nodes" Icon={Trash2} menuItem={menuItem} onClick={run(props.onOpenRecycleBin)} />
-      <FooterAction label="History" title="History: who changed what, and when" Icon={History} menuItem={menuItem} onClick={run(props.onOpenHistory)} />
-      <FooterAction label="Find and replace" title="Find and replace (Ctrl+H)" Icon={Replace} menuItem={menuItem} onClick={run(props.onOpenFindReplace)} />
-      <FooterAction label="Export" title="Export: download or copy as CSV, Markdown, OPML or text" Icon={Download} menuItem={menuItem} onClick={run(props.onOpenExport)} />
+      <AiMenu onAiFill={props.onAiFill} onAiFillClasses={props.onAiFillClasses} onActionSelected={onClose} />
+      <ViewSettings {...props} />
+      <FooterAction label="Recycle bin" title="Recycle bin: deleted nodes" Icon={Trash2} onClick={run(props.onOpenRecycleBin)} />
+      <FooterAction label="History" title="History: who changed what, and when" Icon={History} onClick={run(props.onOpenHistory)} />
+      <FooterAction label="Find and replace" title="Find and replace (Ctrl+H)" Icon={Replace} onClick={run(props.onOpenFindReplace)} />
+      <FooterAction label="Export" title="Export: download or copy as CSV, Markdown, OPML or text" Icon={Download} onClick={run(props.onOpenExport)} />
+      <HiddenColumnsControls {...props} />
     </>
   );
 }
 
-function MobileActionsMenu({ props }: { props: Props }) {
+/** The table's actions (AI, view settings, recycle bin, history, find and replace, export) behind one button. */
+function TableActionsMenu({ props }: { props: Props }) {
   const [open, setOpen] = useState(false);
   const activeFilter = DONE_FILTER_OPTIONS.find((option) => option.value === props.doneFilter && option.value !== 'all');
+  // Hidden nodes and columns are named on the button, so missing data never looks lost.
+  const hiddenColumns = hiddenColumnChips(props).length;
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger asChild>
-        <button type="button" className="mobile-table-actions-trigger" aria-label="Table actions" title="Table actions">
+        <button type="button" className="table-actions-trigger" title="Table actions: AI, view settings, recycle bin, history, find and replace, export, hidden columns">
           <Ellipsis size={16} aria-hidden />
           <span>Actions</span>
-          {activeFilter && <span className="mobile-table-actions-filter">{activeFilter.label}</span>}
+          {activeFilter && <span className="table-actions-filter">{activeFilter.label}</span>}
+          {hiddenColumns > 0 && (
+            <span className="table-actions-filter" title={`${hiddenColumns} hidden column${hiddenColumns === 1 ? '' : 's'}`}>
+              {hiddenColumns} hidden
+            </span>
+          )}
         </button>
       </Popover.Trigger>
       <Popover.Portal>
@@ -177,54 +177,41 @@ function MobileActionsMenu({ props }: { props: Props }) {
           align="end"
           sideOffset={6}
           collisionPadding={16}
-          className="mobile-table-actions-popover"
+          className="table-actions-popover"
           aria-label="Table actions"
         >
-          <TableActionButtons props={props} menuItem onClose={() => setOpen(false)} />
+          <TableActionButtons props={props} onClose={() => setOpen(false)} />
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>
   );
 }
 
-function FooterAction({ label, title, Icon, menuItem = false, onClick }: {
+function FooterAction({ label, title, Icon, onClick }: {
   label: string;
   title: string;
   Icon: LucideIcon;
-  menuItem?: boolean;
   onClick: () => void;
 }) {
   return (
-    <button
-      type="button"
-      className={menuItem ? 'mobile-table-action' : 'view-settings-button'}
-      aria-label={label}
-      title={title}
-      onClick={onClick}
-    >
+    <button type="button" className="table-actions-item" title={title} onClick={onClick}>
       <Icon size={14} aria-hidden />
-      {menuItem && <span>{label}</span>}
+      <span>{label}</span>
     </button>
   );
 }
 
-/** The AI actions behind one button, so they don't crowd the footer. */
-function AiMenu({ onAiFill, onAiFillClasses, menuItem = false, onActionSelected }: Pick<Props, 'onAiFill' | 'onAiFillClasses'> & {
-  menuItem?: boolean;
-  onActionSelected?: () => void;
+/** The AI actions, one item of the table's actions. */
+function AiMenu({ onAiFill, onAiFillClasses, onActionSelected }: Pick<Props, 'onAiFill' | 'onAiFillClasses'> & {
+  onActionSelected: () => void;
 }) {
   const [open, setOpen] = React.useState(false);
-  const run = (action: () => void) => () => { setOpen(false); onActionSelected?.(); action(); };
+  const run = (action: () => void) => () => { setOpen(false); onActionSelected(); action(); };
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger asChild>
-        <button
-          type="button"
-          className={menuItem ? 'mobile-table-action' : 'ai-fill-trigger-button'}
-          title="AI actions"
-          aria-label="AI actions"
-        >
-          {menuItem ? <><span aria-hidden>✦</span><span>AI actions</span></> : '✦ AI'}
+        <button type="button" className="table-actions-item" title="AI actions">
+          <span aria-hidden>✦</span><span>AI actions</span>
         </button>
       </Popover.Trigger>
       <Popover.Portal>
@@ -241,29 +228,23 @@ function AiMenu({ onAiFill, onAiFillClasses, menuItem = false, onActionSelected 
   );
 }
 
-/** Less-used view settings, behind one icon so they don't crowd the footer. */
-/** View settings: which nodes show (filters) and how cells display. An active filter is named on the button. */
+/** View settings: which nodes show (filters) and how cells display. An active filter is named on the item. */
 function ViewSettings({
   maxCellLines, onMaxCellLinesChange, doneFilter, onDoneFilterChange, classes, childClassIds,
-  onChildClassIdsChange, inheritanceTreeView = false, onInheritanceTreeViewChange, menuItem = false,
-}: Props & { menuItem?: boolean }) {
+  onChildClassIdsChange, inheritanceTreeView = false, onInheritanceTreeViewChange,
+}: Props) {
   const activeFilter = DONE_FILTER_OPTIONS.find((option) => option.value === doneFilter && option.value !== 'all');
   return (
     <Popover.Root>
       <Popover.Trigger asChild>
         <button
           type="button"
-          className={menuItem ? 'mobile-table-action' : activeFilter ? 'view-settings-button view-settings-button--filtered' : 'view-settings-button'}
-          aria-label={activeFilter ? `View settings (showing ${activeFilter.label.toLowerCase()} only)` : 'View settings'}
+          className="table-actions-item"
           title={activeFilter ? `Showing ${activeFilter.label.toLowerCase()} nodes only` : 'View settings'}
         >
           <SlidersHorizontal size={14} aria-hidden />
-          {menuItem ? (
-            <>
-              <span>View settings</span>
-              {activeFilter && <span className="mobile-table-actions-filter">{activeFilter.label}</span>}
-            </>
-          ) : activeFilter && <span className="view-settings-filter-label">{activeFilter.label}</span>}
+          <span>View settings</span>
+          {activeFilter && <span className="table-actions-filter">{activeFilter.label}</span>}
         </button>
       </Popover.Trigger>
       <Popover.Portal>
@@ -402,29 +383,34 @@ function HiddenColumnFilterItem({ item }: SearchFilterItemProps<HiddenColumnChip
   return <span>{item.label}</span>;
 }
 
-function HiddenColumnsControls({
-  hiddenColumnIds, allLeafColumns, showRowNumbers, onShowRowNumbers, showAddColumn, onShowAddColumn,
-  onShowColumn, onShowAll, onHideAllExceptTree, onOpenColumnsSetup,
-}: Props) {
-  const [query, setQuery] = useState('');
+/** The columns hidden here, each with how to show it again. */
+function hiddenColumnChips({
+  hiddenColumnIds, allLeafColumns, showRowNumbers, onShowRowNumbers, showAddColumn, onShowAddColumn, onShowColumn,
+}: Props): HiddenColumnChip[] {
   // Hidden-column prefs are not per table; only offer columns that exist in this one.
-  const chips: HiddenColumnChip[] = [
+  return [
     ...(showRowNumbers ? [] : [{ id: '#', label: '# (row numbers)', show: onShowRowNumbers }]),
     ...allLeafColumns
       .filter((col) => hiddenColumnIds.includes(col.id))
       .map((col) => ({ id: col.id, label: col.label, show: () => onShowColumn(col.id) })),
     ...(showAddColumn ? [] : [{ id: '+', label: '+ (add column)', show: onShowAddColumn }]),
   ];
+}
+
+function HiddenColumnsControls(props: Props) {
+  const { onShowAll, onHideAllExceptTree, onOpenColumnsSetup } = props;
+  const [query, setQuery] = useState('');
+  const chips = hiddenColumnChips(props);
   const shown = chips.filter((chip) => actionMatches(chip.label, query));
   const hiddenCount = chips.length;
   if (hiddenCount === 0 && !onHideAllExceptTree && !onOpenColumnsSetup) return null;
   return (
     <Popover.Root onOpenChange={(open) => { if (!open) setQuery(''); }}>
       <Popover.Trigger asChild>
-        <button type="button" className="show-column-button" title="Hidden columns">
-          {hiddenCount > 0
-            ? <>{hiddenCount} hidden<span className="hidden md:inline"> column{hiddenCount !== 1 ? 's' : ''}</span></>
-            : 'Columns'} ▾
+        <button type="button" className="table-actions-item" title="Hidden columns: show them again">
+          <EyeOff size={14} aria-hidden />
+          <span>{hiddenCount > 0 ? 'Hidden columns' : 'Columns'}</span>
+          {hiddenCount > 0 && <span className="table-actions-filter">{hiddenCount}</span>}
         </button>
       </Popover.Trigger>
       <Popover.Portal>

@@ -156,51 +156,37 @@
     @apply flex items-center gap-1.5 md:ml-auto;
   }
 
-  .table-note-action-buttons {
-    @apply flex items-center gap-1.5;
+  .table-actions-trigger {
+    @apply inline-flex min-h-9 cursor-pointer items-center gap-1 rounded-app border border-app-border bg-app-soft px-2 text-sm text-app-fg;
   }
 
-  .mobile-table-actions-trigger {
-    @apply hidden min-h-9 cursor-pointer items-center gap-1 rounded-app border border-app-border bg-app-soft px-2 text-sm text-app-fg;
-  }
-
-  .mobile-table-actions-popover {
+  .table-actions-popover {
     @apply z-50 flex max-h-[min(70vh,34rem)] min-w-52 flex-col gap-1 overflow-y-auto overscroll-contain rounded-app border border-app-border bg-app-raised p-1.5 text-sm text-app-fg shadow-popover;
   }
 
-  .mobile-table-action {
+  .table-actions-item {
     @apply inline-flex min-h-11 w-full cursor-pointer items-center gap-2 rounded-app border-none bg-transparent px-3 text-left text-sm text-app-fg;
   }
 
-  .mobile-table-action:hover,
-  .mobile-table-action:focus-visible,
-  .mobile-table-actions-trigger:hover,
-  .mobile-table-actions-trigger:focus-visible,
-  .mobile-table-actions-trigger[data-state='open'] {
+  .table-actions-item:hover,
+  .table-actions-item:focus-visible,
+  .table-actions-trigger:hover,
+  .table-actions-trigger:focus-visible,
+  .table-actions-trigger[data-state='open'] {
     background: color-mix(in srgb, var(--color-primary) 10%, transparent);
     color: var(--color-primary);
   }
 
-  .mobile-table-action:focus-visible,
-  .mobile-table-actions-trigger:focus-visible {
+  .table-actions-item:focus-visible,
+  .table-actions-trigger:focus-visible {
     outline: 2px solid var(--color-primary);
     outline-offset: 2px;
   }
 
-  .mobile-table-actions-filter {
+  .table-actions-filter {
     @apply ml-auto rounded-full px-1.5 py-0.5 text-xs;
     background: color-mix(in srgb, var(--color-primary) 12%, transparent);
     color: var(--color-primary);
-  }
-
-  @media (max-width: 767px) {
-    .table-note-action-buttons--desktop {
-      display: none;
-    }
-
-    .mobile-table-actions-trigger {
-      @apply inline-flex;
-    }
   }
 
   .table-pager {
@@ -645,6 +631,40 @@
     @apply block;
   }
 
+  /* A node shown without its parents: where it is, in a small line above its name. */
+  .tree-cell-content-with-path {
+    @apply flex-col items-stretch;
+  }
+
+  .row-ancestor-path {
+    display: flex;
+    align-items: center;
+    gap: 1px;
+    overflow: hidden;
+    white-space: nowrap;
+    font-size: 11px;
+    line-height: 16px;
+    color: var(--text-subtle);
+  }
+
+  .row-ancestor-path .row-ancestor-link {
+    flex: 0 1 auto;
+    max-width: 14em;
+    padding: 0 2px;
+    color: var(--text-subtle);
+  }
+
+  .row-ancestor-path .row-ancestor-link:hover,
+  .row-ancestor-path .row-ancestor-link:focus-visible {
+    color: var(--color-secondary);
+  }
+
+  .row-ancestor-separator,
+  .row-ancestor-folded {
+    flex: none;
+    color: var(--text-subtle);
+  }
+
   /* Mouse users don't need the bigger touch targets. */
   @media (min-width: 768px) and (pointer: fine) {
     .tree-expand-button,
@@ -818,8 +838,7 @@
   }
 
   .add-col-button:hover,
-  .add-row-tr:hover .add-row-td,
-  .ai-fill-trigger-button:hover {
+  .add-row-tr:hover .add-row-td {
     background: color-mix(in srgb, var(--color-primary) 10%, transparent);
     color: var(--color-primary);
   }
@@ -979,16 +998,6 @@
     @apply shrink-0 text-[0.7rem] tabular-nums text-app-muted;
   }
 
-  .view-settings-button {
-    @apply inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-app border border-app-border bg-app-soft text-app-muted;
-    transition: color 0.15s, border-color 0.15s;
-  }
-
-  .view-settings-button:hover,
-  .view-settings-button[data-state='open'] {
-    @apply border-app-border-strong text-app-fg;
-  }
-
   .view-settings-popover {
     @apply z-50 flex min-w-48 flex-col gap-2 rounded-app border border-app-border bg-app-raised p-3 text-sm text-app-fg shadow-popover;
   }
@@ -1022,17 +1031,6 @@
 
   .view-settings-heading {
     @apply text-xs font-semibold text-app-muted;
-  }
-
-  /* A filter is on: the button says which, so hidden nodes never look like lost data. */
-  .view-settings-button--filtered {
-    @apply w-auto gap-1 px-1.5;
-    border-color: var(--color-primary);
-    color: var(--app-fg);
-  }
-
-  .view-settings-filter-label {
-    @apply text-xs;
   }
 
   .search-scope {
@@ -2479,15 +2477,6 @@
     font-size: 0.72rem;
     color: var(--color-text-muted, #888);
     padding: 2px 0;
-  }
-
-  /* ── AI fill trigger button ───────────────────────────────────────────────── */
-
-  .ai-fill-trigger-button {
-    @apply cursor-pointer whitespace-nowrap rounded-app border px-2.5 py-0.5 text-xs font-semibold;
-    border-color: color-mix(in srgb, var(--color-primary) 42%, transparent);
-    background: color-mix(in srgb, var(--color-primary) 8%, transparent);
-    color: var(--color-primary);
   }
 
   .ai-fill-dialog {

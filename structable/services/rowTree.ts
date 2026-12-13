@@ -22,6 +22,17 @@ export async function fetchAllRows(api: SyncClient, tableId: string): Promise<Da
   return (await collectAllRows((params) => api.fetchDataRows(tableId, params)))!;
 }
 
+/**
+ * The nodes of a class (not those of its subclasses): the rows of its default view (which has the class's id)
+ * that carry it; the view also lists their unclassed children.
+ */
+export async function classInstanceRows(api: SyncClient, classId: string): Promise<DataRow[]> {
+  return (await fetchAllRows(api, classId)).filter((row) => {
+    const classes = row['classes'];
+    return Array.isArray(classes) && classes.includes(classId);
+  });
+}
+
 /** Every row from this device's copies (RAM, else IndexedDB); undefined when a page has no copy. */
 export function cachedAllRows(api: SyncClient, tableId: string): Promise<DataRow[] | undefined> {
   return collectAllRows((params) => api.cachedDataRows(tableId, params));
@@ -339,15 +350,38 @@ export function subtreeView(rows: DataRow[], focusId: string): SubtreeView | nul
     .map((id) => rowById.get(id))
     .filter((row): row is DataRow => !!row && rowId(row) !== focusId);
 
+  const path = [...ancestorPath(rowById, firstParents(rows), focusId), focus];
+  return { rows: [...path, ...descendants], path };
+}
+
+/** Each node's first parent (a multi-parent node's path follows its first). */
+function firstParents(rows: DataRow[]): Map<string, string> {
   const parentById = new Map<string, string>();
   for (const row of rows) for (const childId of childIdsOf(row)) if (!parentById.has(childId)) parentById.set(childId, rowId(row));
-  const path = [focus];
-  const seen = new Set([focusId]);
-  for (let parentId = parentById.get(focusId); parentId && !seen.has(parentId); parentId = parentById.get(parentId)) {
+  return parentById;
+}
+
+/** Top-down ancestors of `id` (not `id` itself), cycle-safe; stops at a parent not in `rowById`. */
+function ancestorPath(rowById: Map<string, DataRow>, parentById: Map<string, string>, id: string): DataRow[] {
+  const path: DataRow[] = [];
+  const seen = new Set([id]);
+  for (let parentId = parentById.get(id); parentId && !seen.has(parentId); parentId = parentById.get(parentId)) {
     seen.add(parentId);
     const parent = rowById.get(parentId);
     if (!parent) break;
     path.unshift(parent);
   }
-  return { rows: [...path, ...descendants], path };
+  return path;
+}
+
+/** Top-down ancestors of each of `ids` that has any (e.g. a search match shown without its parents). */
+export function ancestorPaths(rows: DataRow[], ids: string[]): Map<string, DataRow[]> {
+  const rowById = new Map(rows.map((row) => [rowId(row), row]));
+  const parentById = firstParents(rows);
+  const paths = new Map<string, DataRow[]>();
+  for (const id of ids) {
+    const path = ancestorPath(rowById, parentById, id);
+    if (path.length > 0) paths.set(id, path);
+  }
+  return paths;
 }

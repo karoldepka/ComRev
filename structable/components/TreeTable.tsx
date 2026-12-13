@@ -125,6 +125,9 @@ import { useNodeZoom } from './tree-table/useNodeZoom';
 import NodeBreadcrumb from './tree-table/NodeBreadcrumb';
 import AddNodeButton from './tree-table/AddNodeButton';
 import RowBulletButton from './tree-table/RowBulletButton';
+import RowAncestorPath from './tree-table/RowAncestorPath';
+import ClassInstancesSummary from './tree-table/ClassInstancesSummary';
+import { useAncestorPaths } from './tree-table/useAncestorPaths';
 import TimerChip from './tree-table/TimerChip';
 import RecycleBinDialog from './tree-table/RecycleBinDialog';
 import HistoryDialog from './tree-table/HistoryDialog';
@@ -1259,6 +1262,16 @@ export default function TreeTable({
   rowsRef.current = rows;
   const treeRowsRef = useRef(treeRows);
   treeRowsRef.current = treeRows;
+  /**
+   * Nodes shown without their parents (filter and search matches, a child whose parent is on another page) show
+   * where they are in the table: their ancestors above their names.
+   */
+  const topLevelRowIds = useMemo(() => treeRows.filter((treeRow) => treeRow.depth === 0).map((treeRow) => treeRow.rowId), [treeRows]);
+  const ancestorPathOf = useAncestorPaths(
+    isColumnsSetup ? null : api, tableId, rows, topLevelRowIds,
+    !zoomRowId && !wholeOutline && (Object.keys(filters).length > 0 || total > rows.length),
+  );
+  const ancestorPathKey = (rowId: string) => (ancestorPathOf.get(rowId) ?? []).map((row) => `${String(row['id'] ?? '')}:${rowRichTitle(row)}`).join('/');
 
   // ── Class picker items: tree-ordered PickerItem[] from /t/classes ──────────
   /** How each class shows on node handles (icon, else initial in its colour). */
@@ -4726,6 +4739,7 @@ export default function TreeTable({
     rowDrag.dropIndicator?.pathKey === treeRow.pathKey ? rowDrag.dropIndicator.edge : null,
     timeTracking.isRunning(treeRow.rowId),
     trackedLabel(treeRow.rowId),
+    treeRow.depth === 0 ? ancestorPathKey(treeRow.rowId) : '',
     rowIndex === editingRowIndex ? everyRender : null,
   ];
 
@@ -4783,6 +4797,7 @@ export default function TreeTable({
   /** One row of the table body (rendered through MemoRow: only when its bodyRowDeps changed). */
   const renderBodyRow = (treeRow: TreeRow, rowIndex: number) => {
     const { row, rowId } = treeRow;
+    const ancestorPath = treeRow.depth === 0 ? ancestorPathOf.get(rowId) : undefined;
     const treeMotionStyle = { viewTransitionName: `tree-row-${rowId.replace(/[^a-zA-Z0-9_-]/g, '_')}` } as React.CSSProperties;
     return (
       <tr
@@ -4901,7 +4916,10 @@ export default function TreeTable({
                   />
                 </span>
               )}
-              <span className={isTreeControlCell ? 'tree-cell-content' : undefined}>
+              <span className={isTreeControlCell ? `tree-cell-content${ancestorPath ? ' tree-cell-content-with-path' : ''}` : undefined}>
+                {isTreeControlCell && ancestorPath && (
+                  <RowAncestorPath tableId={tableId} path={ancestorPath} badgesOf={rowClassBadges} />
+                )}
                 {isClassesColumn ? (
                   <div className="classes-cell-chips">
                     {rowClassIds(row).map((classId) => {
@@ -5848,13 +5866,21 @@ export default function TreeTable({
       {deletion.pending && (
         <RowDeleteConfirmDialog
           heading={deletion.pending.rootIds.length === 1
-            ? `Delete ${isTableItem(deletion.pending.rootIds[0]) ? 'Table' : 'node'}?`
-            : `Delete ${deletion.pending.rootIds.length} ${deletion.pending.rootIds.every(isTableItem) ? 'tables' : 'nodes'}?`}
+            ? `Delete ${isTableItem(deletion.pending.rootIds[0]) ? 'Table' : tableId === CLASSES_TABLE_ID ? 'class' : 'node'}?`
+            : `Delete ${deletion.pending.rootIds.length} ${deletion.pending.rootIds.every(isTableItem) ? 'tables' : tableId === CLASSES_TABLE_ID ? 'classes' : 'nodes'}?`}
           busy={!deletion.pending.deleteIds}
           onConfirm={() => { deletion.confirm(); focusTableCell(); }}
           onCancel={() => { deletion.cancel(); focusTableCell(); }}
         >
-          <DeletionSummary pending={deletion.pending} label={deletion.nodesLabel(deletion.pending.titles)} />
+          <DeletionSummary pending={deletion.pending} label={deletion.nodesLabel(deletion.pending.titles)}>
+            {tableId === CLASSES_TABLE_ID && (
+              <ClassInstancesSummary
+                api={api}
+                classes={deletion.pending.rootIds.map((id, index) => ({ id, title: deletion.pending!.titles[index] ?? id }))}
+                badgesOf={rowClassBadges}
+              />
+            )}
+          </DeletionSummary>
         </RowDeleteConfirmDialog>
       )}
       {showAddRowDialog && (
@@ -6117,7 +6143,7 @@ function MenuShortcut({ keys }: { keys: string }) {
 }
 
 /** What a node deletion removes, in words (saying so when nothing is under it), and that it can be undone. */
-function DeletionSummary({ pending, label }: { pending: PendingDeletion; label: string }) {
+function DeletionSummary({ pending, label, children }: { pending: PendingDeletion; label: string; children?: React.ReactNode }) {
   const under = pending.deleteIds ? pending.deleteIds.length - pending.rootIds.length : null;
   const it = pending.rootIds.length === 1 ? 'it' : 'them';
   return (
@@ -6134,6 +6160,7 @@ function DeletionSummary({ pending, label }: { pending: PendingDeletion; label: 
           {pending.titles.slice(0, 5).map((title) => `"${title}"`).join(', ')}{pending.titles.length > 5 ? ', …' : ''}
         </p>
       )}
+      {children}
       <p className="dialog-context">You can undo this: Undo in the message that follows, or Ctrl+Z.</p>
     </>
   );
