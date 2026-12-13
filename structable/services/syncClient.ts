@@ -535,36 +535,33 @@ export class SyncClient {
   }
 
   // ── Row / cell operations ─────────────────────────────────────────────────────
+  // Each op is queued at once, in the call (no await before it): ops made one after another stay in that order
+  // (a row's create before its placement), or the server meets a placement of a row it doesn't have yet.
 
-  async createRow(tableId: string, rowId: string, values: Record<string, unknown> = {}): Promise<void> {
-    await refuseVirtualTable(tableId, 'add rows to');
-    await this.inner.create_row(tableId, rowId, JSON.stringify(values));
+  createRow(tableId: string, rowId: string, values: Record<string, unknown> = {}): Promise<void> {
+    return refuseVirtualTable(tableId, 'add rows to') ?? this.inner.create_row(tableId, rowId, JSON.stringify(values));
   }
   /** Put a row in the manual order after `afterId` / before `beforeId` (queued; the server computes the key). */
   placeRow(tableId: string, rowId: string, afterId: string, beforeId: string): Promise<void> {
     return refuseVirtualTable(tableId, 'place rows in') ?? this.inner.place_row(tableId, rowId, afterId, beforeId);
   }
   /** Undo a soft delete (queued); the row comes back where it was. */
-  async restoreRow(tableId: string, rowId: string): Promise<void> {
-    await refuseVirtualTable(tableId, 'restore rows in');
-    await this.inner.restore_row(tableId, rowId);
+  restoreRow(tableId: string, rowId: string): Promise<void> {
+    return refuseVirtualTable(tableId, 'restore rows in') ?? this.inner.restore_row(tableId, rowId);
   }
-  async deleteRow(tableId: string, rowId: string): Promise<void> {
-    await refuseVirtualTable(tableId, 'delete rows of');
-    await this.inner.delete_row(tableId, rowId);
+  deleteRow(tableId: string, rowId: string): Promise<void> {
+    return refuseVirtualTable(tableId, 'delete rows of') ?? this.inner.delete_row(tableId, rowId);
   }
   /**
    * One cell; queued. `base`: the cell's value when the user started editing it: a text edited meanwhile on
    * another device then gets both edits merged (word by word) instead of one replacing the other.
    */
-  async upsertCellValue(rowId: string, colId: string, value: unknown, tableId: string, base?: unknown): Promise<void> {
-    await refuseVirtualTable(tableId, 'edit cells of');
-    await this.inner.upsert_cell_value(tableId, rowId, colId, JSON.stringify(value), base === undefined ? undefined : JSON.stringify(base));
+  upsertCellValue(rowId: string, colId: string, value: unknown, tableId: string, base?: unknown): Promise<void> {
+    return refuseVirtualTable(tableId, 'edit cells of') ?? this.inner.upsert_cell_value(tableId, rowId, colId, JSON.stringify(value), base === undefined ? undefined : JSON.stringify(base));
   }
   /** One matrix cell (row × instance); queued. Null deletes it. */
-  async setMatrixCell(tableId: string, rowId: string, colId: string, instanceId: string, value: unknown): Promise<void> {
-    await refuseVirtualTable(tableId, 'edit matrix cells in');
-    await this.inner.set_matrix_cell(tableId, rowId, colId, instanceId, JSON.stringify(value ?? null));
+  setMatrixCell(tableId: string, rowId: string, colId: string, instanceId: string, value: unknown): Promise<void> {
+    return refuseVirtualTable(tableId, 'edit matrix cells in') ?? this.inner.set_matrix_cell(tableId, rowId, colId, instanceId, JSON.stringify(value ?? null));
   }
   /** Who has access to a node: the server's answer (or its offline copy) with this device's queued changes on top. */
   async fetchNodeSharing(tableId: string, rowId: string): Promise<NodeSharing> {
@@ -611,19 +608,16 @@ export class SyncClient {
     });
   }
 
-  async createRowClass(tableId: string, id: string, name: string, color?: string | null): Promise<void> {
-    await refuseVirtualTable(tableId, 'create row classes in');
-    await this.inner.create_row_class(tableId, id, name, color ?? '');
+  createRowClass(tableId: string, id: string, name: string, color?: string | null): Promise<void> {
+    return refuseVirtualTable(tableId, 'create row classes in') ?? this.inner.create_row_class(tableId, id, name, color ?? '');
   }
 
-  async deleteRowClass(tableId: string, classId: string): Promise<void> {
-    await refuseVirtualTable(tableId, 'delete row classes from');
-    await this.inner.delete_row_class(tableId, classId);
+  deleteRowClass(tableId: string, classId: string): Promise<void> {
+    return refuseVirtualTable(tableId, 'delete row classes from') ?? this.inner.delete_row_class(tableId, classId);
   }
 
-  async setManyToMany(tableId: string, rowId: string, fieldId: string, itemIds: string[]): Promise<void> {
-    await refuseVirtualTable(tableId, 'edit relations in');
-    await this.inner.set_many_to_many(tableId, rowId, fieldId, JSON.stringify(itemIds));
+  setManyToMany(tableId: string, rowId: string, fieldId: string, itemIds: string[]): Promise<void> {
+    return refuseVirtualTable(tableId, 'edit relations in') ?? this.inner.set_many_to_many(tableId, rowId, fieldId, JSON.stringify(itemIds));
   }
 
   /** Put one item of a relation list (e.g. a child) after `afterId` (else before `beforeId`); queued. */

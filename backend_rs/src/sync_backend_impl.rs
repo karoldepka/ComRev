@@ -155,7 +155,8 @@ impl SyncBackend for AppState {
     }
 
     async fn place_row(&self, op: PlaceRowOp) -> anyhow::Result<String> {
-        Ok(self.store.place_row(&op.table_id, &op.row_id, &op.after_id, &op.before_id).await?)
+        // A deleted (or unknown) row is a "no", kept as refused, not a failure retried for ever.
+        self.store.place_row(&op.table_id, &op.row_id, &op.after_id, &op.before_id).await.map_err(refusal_of)
     }
 
     async fn restore_row(&self, table_id: &str, row_id: &str) -> anyhow::Result<serde_json::Value> {
