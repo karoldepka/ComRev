@@ -1,17 +1,38 @@
+import { formatDuration, formatNumber, formatUnit, quantityOf } from '../../utils/quantity';
+import { asTriangular, meanOf, modeOf } from './triangular';
+
 /**
  * What the bottom bar says about the selected cells, as in Google Sheets: how many hold something, and for the
- * numbers among them their sum, average, minimum and maximum.
+ * numbers among them their sum, average, minimum and maximum. Numbers with units add up too (1h + 30m = 90m;
+ * "3 kg" + "5 kg"), as do three-point estimates (min – most likely – max, added part by part). Which of these
+ * show is a setting.
  */
+export const STAT_KINDS = ['sum', 'average', 'min', 'max', 'count', 'words', 'characters'] as const;
+export type StatKind = (typeof STAT_KINDS)[number];
+
+export const STAT_LABELS: Record<StatKind, string> = {
+  sum: 'Sum',
+  average: 'Average',
+  min: 'Min',
+  max: 'Max',
+  count: 'Count',
+  words: 'Words',
+  characters: 'Characters',
+};
+
+/** Totals of one kind of number (plain, durations, or one unit), shown with `format`. */
+type Totals = { count: number; sum: number; min: number; max: number; format: (value: number) => string };
+
+/** Three-point estimates added up part by part; `mean` = the sum of their means. */
+type TriangularTotals = { count: number; min: number; mode: number; max: number; mean: number };
+
 export type SelectionStats = {
   /** Cells holding a value (empty ones are not counted). */
   count: number;
-  /** Cells holding a number; the rest is only there when there is at least one. */
-  numbers: number;
-  sum?: number;
-  average?: number;
-  min?: number;
-  max?: number;
-  /** Words and characters in the text among them (as Google Docs' word count); 0 when none is text. */
+  /** One per kind of number, plain numbers first. */
+  totals: Totals[];
+  triangular: TriangularTotals | null;
+  /** Words and characters in the text that is not a number (as Google Docs' word count). */
   words: number;
   characters: number;
 };
@@ -19,52 +40,115 @@ export type SelectionStats = {
 const isEmpty = (value: unknown) =>
   value === null || value === undefined || value === '' || (Array.isArray(value) && value.length === 0);
 
-/** Words and characters of the text values (already plain text: no formatting tags). */
-function textCounts(texts: readonly string[]) {
-  return {
-    words: texts.reduce((total, text) => total + (text.match(/[\p{L}\p{N}][\p{L}\p{N}'’_-]*/gu)?.length ?? 0), 0),
-    characters: texts.reduce((total, text) => total + [...text].length, 0),
+const WORD = /[\p{L}\p{N}][\p{L}\p{N}'’_-]*/gu;
+
+type Group = { values: number[]; format: (value: number) => string };
+
+/** The values grouped by kind of number (plain, durations in seconds, each other unit), plain numbers first. */
+function numberGroups(values: readonly unknown[]): Group[] {
+  const groups = new Map<string, Group>();
+  let unitSeconds = Infinity;
+  const add = (key: string, value: number, format: (value: number) => string) => {
+    const group = groups.get(key) ?? { values: [], format };
+    group.values.push(value);
+    groups.set(key, group);
   };
+  for (const value of values) {
+    const quantity = quantityOf(value);
+    if (!quantity) continue;
+    if (quantity.kind === 'number') add('number', quantity.value, formatNumber);
+    else if (quantity.kind === 'time') {
+      // Shown in the smallest unit typed among them (1h + 30m = 90m).
+      unitSeconds = Math.min(unitSeconds, quantity.unitSeconds);
+      add('time', quantity.seconds, (seconds) => formatDuration(seconds, unitSeconds));
+    } else {
+      const { unit, prefix } = quantity;
+      add(`unit:${prefix ? 'before' : 'after'}:${unit}`, quantity.value, (amount) => formatUnit(amount, unit, prefix));
+    }
+  }
+  return [...groups.values()];
+}
+
+function totalsOf({ values, format }: Group): Totals {
+  return {
+    count: values.length,
+    sum: values.reduce((total, value) => total + value, 0),
+    min: Math.min(...values),
+    max: Math.max(...values),
+    format,
+  };
+}
+
+function triangularTotals(values: readonly unknown[]): TriangularTotals | null {
+  const estimates = values.map(asTriangular).filter((estimate) => estimate !== null);
+  if (estimates.length === 0) return null;
+  const add = (part: (estimate: (typeof estimates)[number]) => number) => estimates.reduce((total, estimate) => total + part(estimate), 0);
+  return { count: estimates.length, min: add((e) => e.min), mode: add(modeOf), max: add((e) => e.max), mean: add(meanOf) };
 }
 
 export function selectionStats(values: readonly unknown[]): SelectionStats {
   const filled = values.filter((value) => !isEmpty(value));
-  const numbers = filled.filter((value): value is number => typeof value === 'number' && Number.isFinite(value));
-  const text = textCounts(filled.filter((value): value is string => typeof value === 'string'));
-  if (numbers.length === 0) return { count: filled.length, numbers: 0, ...text };
-  const sum = numbers.reduce((total, value) => total + value, 0);
+  const texts = filled.filter((value): value is string => typeof value === 'string' && quantityOf(value) === null);
   return {
-    ...text,
     count: filled.length,
-    numbers: numbers.length,
-    sum,
-    average: sum / numbers.length,
-    min: Math.min(...numbers),
-    max: Math.max(...numbers),
+    totals: numberGroups(filled).map(totalsOf),
+    triangular: triangularTotals(filled),
+    words: texts.reduce((total, text) => total + (text.match(WORD)?.length ?? 0), 0),
+    characters: texts.reduce((total, text) => total + [...text].length, 0),
   };
 }
 
-const NUMBER = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
+/** "Sum 90m (1h 30m) · Average 45m · Min 30m · Max 1h" (average / min / max only for two or more). */
+function totalsText(totals: Totals, shown: ReadonlySet<StatKind>): string {
+  const parts: string[] = [];
+  if (shown.has('sum')) parts.push(`Sum ${totals.format(totals.sum)}`);
+  if (totals.count > 1) {
+    if (shown.has('average')) parts.push(`Average ${totals.format(totals.sum / totals.count)}`);
+    if (shown.has('min')) parts.push(`Min ${totals.format(totals.min)}`);
+    if (shown.has('max')) parts.push(`Max ${totals.format(totals.max)}`);
+  }
+  return parts.join(' · ');
+}
 
-/** "Words 12 · Characters 70" for the text among the cells, or nothing when none is text. */
-function textStatsParts(stats: SelectionStats): string[] {
-  if (stats.characters === 0) return [];
-  return [`Words ${NUMBER.format(stats.words)}`, `Characters ${NUMBER.format(stats.characters)}`];
+/** "Sum 6 – 11 – 20 (mean 12.33)", and the same per estimate for the average. */
+function triangularText(totals: TriangularTotals, shown: ReadonlySet<StatKind>): string {
+  const estimate = (divisor: number) =>
+    `${formatNumber(totals.min / divisor)} – ${formatNumber(totals.mode / divisor)} – ${formatNumber(totals.max / divisor)} (mean ${formatNumber(totals.mean / divisor)})`;
+  const parts: string[] = [];
+  if (shown.has('sum')) parts.push(`Sum ${estimate(1)}`);
+  if (shown.has('average') && totals.count > 1) parts.push(`Average ${estimate(totals.count)}`);
+  return parts.join(' · ');
+}
+
+/** The totals of every kind of number among the values, one text each (none when there is nothing to show). */
+export function numberStatsTexts(stats: SelectionStats, shown: readonly StatKind[]): string[] {
+  const kinds = new Set(shown);
+  return [
+    ...stats.totals.map((totals) => totalsText(totals, kinds)),
+    ...(stats.triangular ? [triangularText(stats.triangular, kinds)] : []),
+  ].filter(Boolean);
+}
+
+/** "Words 12 · Characters 70" for the text, or nothing when there is none. */
+function textStatsText(stats: SelectionStats, shown: ReadonlySet<StatKind>): string {
+  if (stats.characters === 0) return '';
+  const parts: string[] = [];
+  if (shown.has('words')) parts.push(`Words ${formatNumber(stats.words)}`);
+  if (shown.has('characters')) parts.push(`Characters ${formatNumber(stats.characters)}`);
+  return parts.join(' · ');
 }
 
 /**
- * "Sum 42 · Average 10.5 · Min 1 · Max 20 · Count 4", then the words and characters of any text; with `single`
- * (one cell) only the words and characters, as a count of 1 says nothing.
+ * The bottom bar's line for selected cells: the totals, the count, then words and characters. With `single` (one
+ * cell) no totals or count, as for one value they say nothing new.
  */
-export function selectionStatsText(stats: SelectionStats, single = false): string {
-  const text = textStatsParts(stats);
-  if (single) return text.join(' · ');
-  const parts: string[] = [];
-  if (stats.numbers > 0 && stats.sum !== undefined) {
-    parts.push(`Sum ${NUMBER.format(stats.sum)}`);
-    if (stats.numbers > 1) {
-      parts.push(`Average ${NUMBER.format(stats.average ?? 0)}`, `Min ${NUMBER.format(stats.min ?? 0)}`, `Max ${NUMBER.format(stats.max ?? 0)}`);
-    }
-  }
-  return [...parts, `Count ${stats.count}`, ...text].join(' · ');
+export function selectionStatsText(stats: SelectionStats, shown: readonly StatKind[], single = false): string {
+  const kinds = new Set(shown);
+  const text = textStatsText(stats, kinds);
+  if (single) return text;
+  return [
+    ...numberStatsTexts(stats, shown),
+    kinds.has('count') ? `Count ${stats.count}` : '',
+    text,
+  ].filter(Boolean).join(' · ');
 }

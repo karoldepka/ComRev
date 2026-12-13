@@ -75,6 +75,7 @@ import {
   PARENT_CHILD_FIELD_ID,
   TABLES_TABLE_ID,
   TABLES_TABLE_PATH,
+  NOT_TOTALLED_COLUMNS,
   OPENABLE_TABLE_CELL_COLUMNS,
   type Column,
   CLASSES_COLUMN,
@@ -138,7 +139,8 @@ import ShareDialog from './ShareDialog';
 import ShortcutsHelpDialog from './tree-table/ShortcutsHelpDialog';
 import FindReplaceDialog from './tree-table/FindReplaceDialog';
 import { useFindReplace } from './tree-table/useFindReplace';
-import { selectionStats, selectionStatsText } from './tree-table/selectionStats';
+import { numberStatsTexts, selectionStats, selectionStatsText, STAT_KINDS } from './tree-table/selectionStats';
+import type { SelectionSummary } from './tree-table/SelectionStatsButton';
 import FilterChips, { activeFilters } from './tree-table/FilterChips';
 import { TagClickContext } from './TaggedText';
 import ExportDialog from './tree-table/ExportDialog';
@@ -153,7 +155,7 @@ import { placeAsIn } from '../services/childPlace';
 import { parseTsv, toTsv } from '../services/tsv';
 import { describeFailures, ruleOptions, type RuleScope } from '../services/validation';
 import { nodeHasRule, nodeRuleLabel, viewRule } from '../services/viewRules';
-import { useCellRules } from './tree-table/useCellRules';
+import { cellRuleValue, useCellRules } from './tree-table/useCellRules';
 import ValidationRuleDialog, { type RuleReach } from './ValidationRuleDialog';
 import ColumnRuleBadge from './tree-table/ColumnRuleBadge';
 import RuleOptions from './tree-table/RuleOptions';
@@ -3589,18 +3591,31 @@ export default function TreeTable({
   });
 
   /**
-   * The selected cells' count and, for numbers, sum / average / min / max (as in Sheets), and the words and
-   * characters of their text (as Docs' word count; also for a single cell).
+   * What the bottom bar says about the selection (which stats: a setting). Two or more nodes (their names
+   * selected): how many, and each column's totals over them. Cells: their count, the totals of their numbers (with
+   * units, and three-point estimates), as in Sheets, and the words and characters of their text, as Docs' word
+   * count (also for a single cell).
    */
-  const selectionSummary = useMemo(() => {
+  const selectionSummary = useMemo((): SelectionSummary | null => {
     const block = selectedCellBlock();
     if (!block) return null;
-    const values = block.rowIndexes.flatMap((rowIndex) => block.columns.map((col) => {
-      const value = rowVal(treeRows[rowIndex].row, col.id, col.sourcePath);
-      return typeof value === 'string' ? plainText(value) : value;
-    }));
-    return selectionStatsText(selectionStats(values), values.length === 1) || null;
-  }, [selectedKeys, cursorPos, treeRows, selectableColumns]); // eslint-disable-line react-hooks/exhaustive-deps
+    const shown = appSettings.selectionStats;
+    if (block.rowIndexes.length > 1 && block.columns.some((col) => col.id === FULL_NAME_COL_ID)) {
+      const nodes = block.rowIndexes.map((rowIndex) => treeRows[rowIndex]);
+      const columnLines = visibleLeafColumns
+        .filter((col) => !NOT_TOTALLED_COLUMNS.has(col.id))
+        .map((col) => {
+          const texts = numberStatsTexts(selectionStats(nodes.map(({ row }) => cellRuleValue(row, col, compiledExprs))), shown);
+          return texts.length > 0 ? `${col.label}: ${texts.join(' · ')}` : null;
+        })
+        .filter((line): line is string => line !== null);
+      const lines = [...(shown.includes('count') ? [`${nodes.length} nodes`] : []), ...columnLines];
+      return lines.length > 0 || shown.length < STAT_KINDS.length ? { text: lines.join(' · '), lines } : null;
+    }
+    const values = block.rowIndexes.flatMap((rowIndex) => block.columns.map((col) => cellRuleValue(treeRows[rowIndex].row, col, compiledExprs)));
+    const text = selectionStatsText(selectionStats(values), shown, values.length === 1);
+    return text ? { text, lines: text.split(' · ') } : null;
+  }, [selectedKeys, cursorPos, treeRows, selectableColumns, visibleLeafColumns, compiledExprs, appSettings.selectionStats]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** Each column's top value into the cells below it in the block. */
   const fillDown = (block: CellBlock) => {

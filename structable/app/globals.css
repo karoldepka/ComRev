@@ -1108,9 +1108,10 @@
     @apply bg-app-border;
   }
 
-  /* max-w keeps the 8px window margin useClampedMenuPosition aims for on narrow screens. */
+  /* As wide as its longest action, but never more than 22rem (longer ones wrap); within the window's 8px margin
+     (useClampedMenuPosition) on narrow screens. */
   .context-menu {
-    @apply z-[9999] min-w-40 max-w-[calc(100vw-16px)] overflow-hidden rounded-xl py-1;
+    @apply z-[9999] min-w-40 max-w-[min(22rem,calc(100vw-16px))] overflow-hidden rounded-xl py-1;
   }
 
   .context-menu button,
@@ -1303,8 +1304,39 @@
   }
 
   /* The selected cells' count / sum / average in the bottom bar (as in Google Sheets). */
+  .selection-stats-root {
+    @apply relative min-w-0;
+  }
+
+  /* One line in the bar; long ones end in … (all of it in the panel a click opens). */
   .selection-stats {
-    @apply whitespace-nowrap rounded-md bg-app-raised px-2 py-0.5 text-[0.81rem] tabular-nums text-app-muted;
+    @apply block max-w-[min(48rem,60vw)] cursor-pointer overflow-hidden text-ellipsis whitespace-nowrap rounded-md border-0 bg-app-raised px-2 py-0.5 text-left text-[0.81rem] tabular-nums text-app-muted;
+  }
+
+  .selection-stats:hover,
+  .selection-stats[aria-expanded='true'] {
+    @apply text-app-fg;
+  }
+
+  /* Above the bar; scrolls when many columns have totals. */
+  .selection-stats-panel {
+    @apply absolute bottom-full left-0 z-[300] mb-2 flex max-h-[60dvh] w-max min-w-64 max-w-[min(32rem,calc(100vw-16px))] flex-col gap-2 overflow-y-auto rounded-lg border border-app-border bg-app-raised p-3 text-sm shadow-panel;
+  }
+
+  .selection-stats-lines {
+    @apply m-0 flex list-none flex-col gap-1 p-0 tabular-nums;
+  }
+
+  .selection-stats-kinds {
+    @apply m-0 flex flex-wrap gap-x-3 gap-y-1 border-0 border-t border-solid border-app-border p-0 pt-2 text-app-muted;
+  }
+
+  .selection-stats-kinds legend {
+    @apply float-left mr-2 p-0;
+  }
+
+  .selection-stats-kinds label {
+    @apply flex cursor-pointer items-center gap-1;
   }
 
   .find-replace-summary {

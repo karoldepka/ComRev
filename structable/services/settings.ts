@@ -1,5 +1,6 @@
 import { BehaviorSubject } from 'rxjs';
 import logger from '../utils/logger';
+import { STAT_KINDS, type StatKind } from '../components/tree-table/selectionStats';
 
 /**
  * Preferences for behaviour that helps some people and distracts others. Kept on this device (each device
@@ -32,6 +33,8 @@ export type Settings = {
   wholeOutline: boolean;
   /** After sharing with people by email, your email app opens a message to them with the link. */
   shareNotifyByEmail: boolean;
+  /** What the bottom bar shows about the selected cells / nodes: sum, average, min, max, count, words, characters. */
+  selectionStats: StatKind[];
 };
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -45,6 +48,7 @@ export const DEFAULT_SETTINGS: Settings = {
   closeBrackets: true,
   wholeOutline: true,
   shareNotifyByEmail: true,
+  selectionStats: [...STAT_KINDS],
 };
 
 const STORAGE_KEY = 'structable.settings';

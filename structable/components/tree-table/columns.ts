@@ -33,6 +33,11 @@ export const CLASSES_COL_ID = 'classes';
 export const FULL_NAME_COL_ID = 'full_name';
 export const ID_COL_ID = 'id';
 export const PARENT_CHILD_FIELD_ID = 'parent_child';
+
+/** Columns holding the node itself or its structure, never numbers to add up (the bottom bar's totals skip them). */
+export const NOT_TOTALLED_COLUMNS: ReadonlySet<string> = new Set([
+  FULL_NAME_COL_ID, ID_COL_ID, CLASSES_COL_ID, PARENT_CHILD_FIELD_ID, ROW_NUM_COL_ID, ADD_COL_VIRTUAL_ID,
+]);
 export const TABLES_TABLE_ID = 'tables';
 export const TABLES_TABLE_PATH = '/tables';
 export const OPENABLE_TABLE_CELL_COLUMNS = new Set([ID_COL_ID, FULL_NAME_COL_ID]);

@@ -1,5 +1,6 @@
 'use client';
 
+import SelectionStatsButton, { type SelectionSummary } from './SelectionStatsButton';
 import React, { useState } from 'react';
 import * as Popover from '@radix-ui/react-popover';
 import { Download, History, Replace, SlidersHorizontal, Trash2 } from 'lucide-react';
@@ -55,7 +56,7 @@ type Props = {
   /** Find and replace in the cells shown (Ctrl+H). */
   onOpenFindReplace: () => void;
   /** About the selected cells (count, and sum / average… of numbers), when more than one is selected. */
-  selectionSummary?: string | null;
+  selectionSummary?: SelectionSummary | null;
   /** The filters in force, each removable (rows left out must never look lost). */
   filterChips?: React.ReactNode;
   /** All classes, and the ones this view allows as children of its nodes (none offered when not a node view). */
@@ -94,7 +95,7 @@ export default function TableFooter(props: Props) {
         </span>
         {props.filterChips}
         {props.selectionSummary && (
-          <span className="selection-stats" aria-live="polite" title="The selected cells">{props.selectionSummary}</span>
+          <SelectionStatsButton summary={props.selectionSummary} />
         )}
         {paged && (
           <>
