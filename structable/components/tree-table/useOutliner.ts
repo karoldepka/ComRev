@@ -4,6 +4,7 @@ import { useEffect, useRef, type Dispatch, type KeyboardEvent, type SetStateActi
 import { nanoid } from 'nanoid';
 import { toast } from 'sonner';
 import { errMsg } from './dom';
+import { NO_NAME, rowTitle } from './search';
 import { FULL_NAME_COL_ID, PARENT_CHILD_FIELD_ID, relationshipIds, type Column, type TreeRow } from './columns';
 import {
   childRelation,
@@ -151,7 +152,8 @@ export function useOutliner(deps: Deps) {
     } else updateRows();
     if (edit.newParentId) deps.expandRows([edit.newParentId]);
     deps.recordChange(description);
-    const title = String(deps.rows.find((row) => String(row['id'] ?? '') === edit.rowId)?.[FULL_NAME_COL_ID] ?? '') || 'Untitled';
+    const movedRow = deps.rows.find((row) => String(row['id'] ?? '') === edit.rowId);
+    const title = movedRow ? rowTitle(movedRow) : NO_NAME;
     const before = new Map([...edit.childLists.keys()].map((parentId) => [parentId, childIdsOf(parentId)]));
     deps.pushMoveUndo(`${description.replace(/ row$/, '')} "${title}"`, edit.rowId, before, edit.childLists);
     pendingFocusRef.current = focus;

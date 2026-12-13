@@ -7,7 +7,7 @@ import { CommandDialog } from '../ui/command';
 import type { AllRowSearchState } from '../../hooks/useAllRowSearch';
 import SearchFilterPopup, { type SearchFilterItemProps } from '../SearchFilterPopup';
 import MatchText from './MatchText';
-import ClassBadgeIcon from './ClassBadgeIcon';
+import NodeLabel from '../NodeLabel';
 import type { ClassBadge } from './classBadges';
 import { SEARCH_SCOPES, type GlobalSearchResult, type SearchScope } from './search';
 
@@ -30,8 +30,7 @@ function ResultItem({ item, query, context }: SearchFilterItemProps<GlobalSearch
   return (
     <>
       <span className="search-result-title">
-        {'classIds' in item && context.badgesFor(item.classIds).slice(0, 2).map((badge) => <ClassBadgeIcon key={badge.id} badge={badge} />)}
-        <span className="item-link-title"><MatchText text={item.title} needle={needle} /></span>
+        <NodeLabel title={item.title} badges={'classIds' in item ? context.badgesFor(item.classIds) : []} needle={needle} />
       </span>
       <span className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-xs text-app-muted"><MatchText text={item.detail} needle={needle} /></span>
     </>

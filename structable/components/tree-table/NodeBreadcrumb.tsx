@@ -3,11 +3,11 @@
 import { ChevronRight, Home } from 'lucide-react';
 import { useLayoutEffect, useRef } from 'react';
 import type { DataRow } from '../../types/table';
-import ClassBadgeIcon from './ClassBadgeIcon';
 import type { ClassBadge } from './classBadges';
-import { rowTitle, rowTitleValue } from './search';
+import { rowRichTitle, rowTitle } from './search';
 import { SHORTCUT_HINTS } from './outliner';
-import RichText, { hasRichTextMarkup } from '../RichText';
+import { hasRichTextMarkup } from '../RichText';
+import NodeLabel from '../NodeLabel';
 
 type Props = {
   /** Zoomed in: top-down path to the zoomed node (last = the node shown; empty while it loads). */
@@ -20,9 +20,6 @@ type Props = {
   onNavigate: (rowId: string | null) => void;
 };
 
-/** Class icons shown before a crumb's name (as ItemLink shows). */
-const MAX_BADGES = 2;
-
 const rowIdOf = (row: DataRow) => String(row['id'] ?? '');
 
 function Crumb({ row, className, badges, current, onNavigate }: {
@@ -32,18 +29,10 @@ function Crumb({ row, className, badges, current, onNavigate }: {
   current?: 'page' | 'location';
   onNavigate?: (rowId: string) => void;
 }) {
-  const titleValue = rowTitleValue(row);
-  const title = rowTitle(row) || 'Untitled';
-  const titleNode = typeof titleValue === 'string' ? <RichText text={titleValue} interactive={false} /> : title;
-  const tooltip = typeof titleValue === 'string' && hasRichTextMarkup(titleValue)
-    ? 'Zoom into this item'
-    : `Zoom into “${title}”`;
-  const label = (
-    <>
-      {badges.slice(0, MAX_BADGES).map((badge) => <ClassBadgeIcon key={badge.id} badge={badge} />)}
-      <span className="item-link-title">{titleNode}</span>
-    </>
-  );
+  const richTitle = rowRichTitle(row);
+  const title = rowTitle(row);
+  const tooltip = richTitle && hasRichTextMarkup(richTitle) ? 'Zoom into this item' : `Zoom into “${title}”`;
+  const label = <NodeLabel title={title} richTitle={richTitle} badges={badges} />;
   return (
     <span className="node-breadcrumb-step">
       <ChevronRight size={14} aria-hidden className="node-breadcrumb-separator" />

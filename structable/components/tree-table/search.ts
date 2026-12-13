@@ -65,9 +65,19 @@ export function rowTitleValue(row: DataRow): unknown {
   return rowVal(row, FULL_NAME_COL_ID) ?? rowVal(row, 'fullName') ?? rowVal(row, 'name') ?? rowVal(row, 'title');
 }
 
+/** What a node with no name is called (wherever it shows). */
+export const NO_NAME = 'Untitled';
+
+/** The node's name as plain text (`NO_NAME` when it has none). */
 export function rowTitle(row: DataRow): string {
   const text = searchText(rowTitleValue(row)).trim();
-  return text || 'Untitled row';
+  return text || NO_NAME;
+}
+
+/** The node's name as stored, when it is text (it may hold formatting or pictures). */
+export function rowRichTitle(row: DataRow): string | undefined {
+  const value = rowTitleValue(row);
+  return typeof value === 'string' && value.trim() ? value : undefined;
 }
 
 export function truncateText(text: string, max = 96): string {

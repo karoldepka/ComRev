@@ -6,8 +6,8 @@ import { createPortal } from 'react-dom';
 import type { DataRow } from '../../types/table';
 import { childIdsOf } from '../../services/rowTree';
 import { nodesToRestore } from '../../services/nodeDeletion';
-import { rowTitle } from './search';
-import ClassBadgeIcon from './ClassBadgeIcon';
+import { rowRichTitle, rowTitle } from './search';
+import NodeLabel from '../NodeLabel';
 import type { ClassBadge } from './classBadges';
 
 type Props = {
@@ -81,8 +81,7 @@ export default function RecycleBinDialog({ deletedRows, error, onRestore, badges
                   <label className="recycle-bin-item">
                     <input type="checkbox" checked={checked.has(rowId)} onChange={() => toggle(rowId)} />
                     <span className="recycle-bin-title">
-                      {badgesOf(row).slice(0, 2).map((badge) => <ClassBadgeIcon key={badge.id} badge={badge} />)}
-                      <span className="item-link-title">{rowTitle(row) || 'Untitled'}</span>
+                      <NodeLabel title={rowTitle(row)} richTitle={rowRichTitle(row)} badges={badgesOf(row)} />
                     </span>
                     {under > 0 && <span className="recycle-bin-meta">+{under} under it</span>}
                     <span className="recycle-bin-meta">{deletedAgo(row)}</span>

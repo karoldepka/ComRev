@@ -4,10 +4,14 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 're
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { useVisibleViewport, type VisibleViewport } from '../hooks/useVisibleViewport';
 import SearchFilterPopup, { type SearchFilterItemProps } from './SearchFilterPopup';
+import NodeLabel from './NodeLabel';
+import type { ClassBadge } from './tree-table/classBadges';
 
 export type PickerItem = {
   id: string;
   label: string;
+  /** A node: shown as everywhere else (class icons, then its name as stored, with formatting). */
+  node?: { badges: ClassBadge[]; richLabel?: string };
   color?: string | null;
   depth?: number;
   parentId?: string | null;
@@ -50,6 +54,8 @@ type PickerRowContext = {
   selected: ReadonlySet<string>;
   hasChildren: ReadonlySet<string>;
   single: boolean;
+  /** The search (lower case): marked in matching names. */
+  needle: string;
   toggleOpen: (row: PickerRow) => void;
   toggle: (id: string) => void;
 };
@@ -83,6 +89,10 @@ function PickerResult({ item: row, context }: SearchFilterItemProps<PickerRow, P
       <label htmlFor={`pick-${row.key}`} className="item-picker-label-wrap">
         {item.color != null ? (
           <span className="row-class-chip" style={{ background: item.color }}>{item.label}</span>
+        ) : item.node ? (
+          <span className="item-picker-label item-picker-node">
+            <NodeLabel title={item.label} richTitle={item.node.richLabel} badges={item.node.badges} needle={row.isMatch ? context.needle : undefined} />
+          </span>
         ) : (
           <span className="item-picker-label">{item.label}</span>
         )}
@@ -277,7 +287,7 @@ export default function ItemPicker({
           items={visibleRows}
           itemKey={(row) => row.key}
           ItemComponent={PickerResult}
-          context={{ selected, hasChildren: hasChildrenSet, single, toggleOpen, toggle }}
+          context={{ selected, hasChildren: hasChildrenSet, single, needle, toggleOpen, toggle }}
           onSelect={(row) => {
             const pickableRow = row.item.disabled ? visibleRows.find((candidate) => !candidate.item.disabled) : row;
             if (pickableRow) toggle(pickableRow.item.id);

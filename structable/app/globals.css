@@ -1075,8 +1075,14 @@
     @apply flex flex-wrap gap-1.5;
   }
 
-  .hidden-columns-results .search-filter-popup-option {
+  /* One-line options (no detail line under the name). */
+  .hidden-columns-results .search-filter-popup-option,
+  .item-picker-list .search-filter-popup-option {
     @apply flex items-center;
+  }
+
+  .item-picker-list .search-filter-popup-option {
+    @apply px-0 py-0;
   }
 
   .hidden-columns-empty {
@@ -1590,8 +1596,22 @@
     background: var(--highlight);
   }
 
+  /* A node's name (NodeLabel): one line, however it is formatted; pictures in it shrink to a thumbnail. */
   .item-link-title {
     @apply truncate;
+    min-width: 0;
+    max-height: 1.5em;
+    vertical-align: middle;
+  }
+
+  .item-link-title br {
+    display: none;
+  }
+
+  .item-link-title img.media-preview-image {
+    max-width: 2rem;
+    max-height: 1.25rem;
+    cursor: inherit;
   }
 
 
@@ -1969,11 +1989,12 @@
   }
 
   .item-picker-subject li {
-    @apply truncate;
+    @apply flex min-w-0 items-center gap-1 py-px;
   }
 
-  .item-picker-subject li::before {
-    content: '• ';
+  /* A node in a picker: class icons + name, one line (NodeLabel). */
+  .item-picker-node {
+    @apply inline-flex min-w-0 items-center gap-1;
   }
 
   /* Choices about what happens after picking ("Go to its new place"). */
@@ -3522,23 +3543,7 @@ button.history-who:hover {
 
 .node-breadcrumb .item-link-title {
   display: inline-block;
-  min-width: 0;
   max-width: 100%;
-  max-height: 1.5em;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  vertical-align: middle;
-}
-
-.node-breadcrumb .item-link-title br {
-  display: none;
-}
-
-.node-breadcrumb .item-link-title img.media-preview-image {
-  max-width: 2rem;
-  max-height: 1.25rem;
-  cursor: inherit;
 }
 
 /* Always-visible "add node" button (bottom-right; lifted above the outliner toolbar on touch screens). */

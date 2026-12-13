@@ -4,11 +4,8 @@ import type { ReactNode } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import type { ClassBadge } from './tree-table/classBadges';
-import ClassBadgeIcon from './tree-table/ClassBadgeIcon';
 import { requestZoom, ZOOM_PARAM } from './tree-table/useNodeZoom';
-
-/** Class icons shown before the name; the rest are named in the tooltip. */
-const MAX_BADGES = 2;
+import NodeLabel, { nodeTooltip } from './NodeLabel';
 
 /** Address of an item: its table, zoomed into it. */
 export const itemHref = (tableId: string, rowId: string): string =>
@@ -24,6 +21,8 @@ type Props = {
   tableId: string;
   rowId: string;
   title: string;
+  /** The name as stored (may hold formatting or pictures): shown instead of `title` when given. */
+  richTitle?: string;
   /** The item's classes (their icons show before the name). */
   badges?: ClassBadge[];
   /** Shown instead when the item has no classes. */
@@ -38,14 +37,13 @@ type Props = {
  * zoomed into it). Within the same table it zooms in place, without loading the page; Ctrl/Cmd/Shift-click
  * opens it in a new tab or window as usual.
  */
-export default function ItemLink({ tableId, rowId, title, badges = [], fallbackIcon, className, onNavigate }: Props) {
+export default function ItemLink({ tableId, rowId, title, richTitle, badges = [], fallbackIcon, className, onNavigate }: Props) {
   const currentTableId = tableIdOfPath(usePathname());
-  const classNames = badges.map((badge) => badge.name).join(', ');
   return (
     <Link
       href={itemHref(tableId, rowId)}
       className={['item-link', className].filter(Boolean).join(' ')}
-      title={[title, classNames && `(${classNames})`].filter(Boolean).join(' ')}
+      title={nodeTooltip(title, badges)}
       onClick={(event) => {
         if (event.ctrlKey || event.metaKey || event.shiftKey || event.button !== 0) return;
         onNavigate?.();
@@ -54,10 +52,7 @@ export default function ItemLink({ tableId, rowId, title, badges = [], fallbackI
         requestZoom(rowId);
       }}
     >
-      {badges.length > 0
-        ? badges.slice(0, MAX_BADGES).map((badge) => <ClassBadgeIcon key={badge.id} badge={badge} />)
-        : fallbackIcon}
-      <span className="item-link-title">{title || '(no name)'}</span>
+      <NodeLabel title={title} richTitle={richTitle} badges={badges} fallbackIcon={fallbackIcon} />
     </Link>
   );
 }

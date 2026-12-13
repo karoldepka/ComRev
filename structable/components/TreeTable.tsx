@@ -49,6 +49,7 @@ import { cellMaxHeightStyle, DEFAULT_MAX_CELL_LINES } from './tree-table/cellLin
 import TableFooter from './tree-table/TableFooter';
 import RowClassEditor from './RowClassEditor';
 import ItemPicker, { type PickerItem } from './ItemPicker';
+import NodeLabel from './NodeLabel';
 import { useReferenceRows } from '../hooks/useReferenceRows';
 import { instancesFor } from './tree-table/classInstances';
 import { expandMatrixColumns, isMatrixTypes, matrixValueOf, withMatrixValue, type MatrixCell } from './tree-table/matrix';
@@ -176,7 +177,7 @@ import {
 import { columnCreateBody, newColumnFromPayload } from './tree-table/newColumn';
 import { formatPx, parseCssLength } from '../utils/cssLength';
 import { addFileNow, clipboardImages, fileRefsOf, imagesMarkdown, resumePendingUploads, subscribePendingFiles } from '../services/fileStore';
-import { type GlobalSearchResult, type SearchScope, rowTitle, buildGlobalSearchResults, truncateText } from './tree-table/search';
+import { type GlobalSearchResult, type SearchScope, NO_NAME, rowRichTitle, rowTitle, buildGlobalSearchResults, truncateText } from './tree-table/search';
 import {
   COLUMNS_SETUP_COLUMNS,
   TYPE_COL_ID,
@@ -1223,6 +1224,14 @@ export default function TreeTable({
   useEffect(() => { if (classBadgeById.size > 0) knownClassBadges$.next(classBadgeById); }, [classBadgeById]);
   const classIdsBadges = (classIds: string[]): ClassBadge[] => badgesOfClasses(classBadgeById, classIds);
   const rowClassBadges = (row: DataRow): ClassBadge[] => classIdsBadges(rowClassIds(row));
+  /** A node as a picker item: shown as everywhere else (class icons, name with its formatting). */
+  const nodePickerLook = (row: DataRow): PickerItem['node'] => ({ badges: rowClassBadges(row), richLabel: rowRichTitle(row) });
+  /** The nodes as a tree to pick from (`excluded` left out, `disabled` shown greyed with the reason). */
+  const nodePickerItems = (allRows: DataRow[], excluded: Set<string>, disabled?: ReadonlyMap<string, string>): PickerItem[] => {
+    const rowById = new Map(allRows.map((row) => [String(row['id'] ?? ''), row]));
+    return treePickerItemsFor(allRows, excluded, rowTitle, disabled)
+      .map((item) => ({ ...item, node: nodePickerLook(rowById.get(item.id) ?? {}) }));
+  };
   const isTableItem = (rowId: string) => rowClassIds(rows.find((row) => String(row['id'] ?? '') === rowId)).includes(TABLES_TABLE_ID);
 
   const treePickerItems = useMemo((): PickerItem[] => {
@@ -1822,7 +1831,7 @@ export default function TreeTable({
   /** Opens the history of the table, of node `rowId`, or of its cell in column `columnId`. */
   const openHistory = (rowId?: string, columnId?: string) => {
     const row = rowId ? rowsRef.current.find((candidate) => String(candidate['id'] ?? '') === rowId) : undefined;
-    const node = `“${(row && rowTitle(row)) || 'Untitled'}”`;
+    const node = `“${row ? rowTitle(row) : NO_NAME}”`;
     if (columnsSetupForTableId) {
       // The columns setup is a view of the table's columns: a row's history is its column's (every change to
       // it), logged under the table itself; the setup has no history of its own.
@@ -2356,7 +2365,7 @@ export default function TreeTable({
   /** Undo step for a cell edit: the value before comes back (merged, like any text edit, with edits made since). */
   const pushCellUndo = useCallback((rowId: string, colId: string, before: unknown, after: unknown, row: DataRow | undefined) => {
     if (JSON.stringify(before ?? null) === JSON.stringify(after ?? null)) return;
-    const title = row ? `"${rowTitle(row) || 'Untitled'}"` : 'a node';
+    const title = row ? `"${rowTitle(row)}"` : 'a node';
     const column = allLeafColumns.find((candidate) => candidate.id === colId)?.label ?? 'a cell';
     undoHistory.push({
       label: colId === FULL_NAME_COL_ID ? `Rename ${title}` : `Edit ${column} of ${title}`,
@@ -3059,7 +3068,7 @@ export default function TreeTable({
         return;
       }
       setRows((prev) => prev.map((row) => String(row['id'] ?? '') === parentId ? { ...row, [PARENT_CHILD_FIELD_ID]: childIds } : row));
-      pushMoveUndo(`Reorder "${rowTitle(treeRow.row) || 'Untitled'}"`, rowId,
+      pushMoveUndo(`Reorder "${rowTitle(treeRow.row)}"`, rowId,
         new Map([[parentId, relationshipIds(parentRow, PARENT_CHILD_FIELD_ID)]]), new Map([[parentId, childIds]]));
       recordChange('Reorder row');
       applyChildEdits(api, tableId, childEditsForItem(rowId, new Map([[parentId, childIds]]), () => relationshipIds(parentRow, PARENT_CHILD_FIELD_ID)))
@@ -3079,7 +3088,7 @@ export default function TreeTable({
       return;
     }
     const was = siblings.indexOf(treeRow);
-    pushTopLevelPlaceUndo(`Reorder "${rowTitle(treeRow.row) || 'Untitled'}"`, rowId,
+    pushTopLevelPlaceUndo(`Reorder "${rowTitle(treeRow.row)}"`, rowId,
       [siblings[was - 1]?.rowId ?? '', siblings[was + 1]?.rowId ?? ''], [afterId, beforeId]);
     recordChange('Reorder row');
     placeTopLevelRow(rowId, afterId, beforeId);
@@ -3128,7 +3137,7 @@ export default function TreeTable({
   const shareSubject = (rowIds: string[]): string => {
     if (rowIds.length !== 1) return `${rowIds.length} nodes`;
     const row = rows.find((candidate) => String(candidate['id'] ?? '') === rowIds[0]);
-    return row ? `“${rowTitle(row) || 'Untitled'}”` : 'this node';
+    return row ? `“${rowTitle(row)}”` : 'this node';
   };
 
   /**
@@ -5792,7 +5801,7 @@ export default function TreeTable({
               single
               title={parent ? `Add under "${truncateText(rowTitle(parent), 30)}"…` : 'Add existing node as child…'}
               loading={!allRows}
-              items={allRows ? treePickerItemsFor(allRows, new Set(), rowTitle, disabled) : []}
+              items={allRows ? nodePickerItems(allRows, new Set(), disabled) : []}
               selectedIds={[]}
               anchor={moveRowState.anchor}
               onConfirm={([childId]) => {
@@ -5814,13 +5823,17 @@ export default function TreeTable({
               <ul aria-label="Moving">
                 {shownMoving.map((rowId) => {
                   const row = movingRowById.get(rowId);
-                  return <li key={rowId}>{row ? rowTitle(row) || '(no name)' : '(not loaded)'}</li>;
+                  return (
+                    <li key={rowId}>
+                      {row ? <NodeLabel title={rowTitle(row)} richTitle={rowRichTitle(row)} badges={rowClassBadges(row)} /> : '(not loaded)'}
+                    </li>
+                  );
                 })}
                 {rowIds.length > shownMoving.length && <li>and {rowIds.length - shownMoving.length} more</li>}
               </ul>
             )}
             loading={!allRows}
-            items={allRows ? [{ id: MOVE_TO_TOP_LEVEL, label: '⤒ Top level' }, ...treePickerItemsFor(allRows, excluded, rowTitle)] : []}
+            items={allRows ? [{ id: MOVE_TO_TOP_LEVEL, label: '⤒ Top level' }, ...nodePickerItems(allRows, excluded)] : []}
             selectedIds={[]}
             anchor={moveRowState.anchor}
             options={(
@@ -5858,7 +5871,7 @@ export default function TreeTable({
           <ItemPicker
             single={!multiple}
             title={col.label}
-            items={referenceChoices(col).map((target) => ({ id: String(target['id'] ?? ''), label: rowTitle(target) }))}
+            items={referenceChoices(col).map((target) => ({ id: String(target['id'] ?? ''), label: rowTitle(target), node: nodePickerLook(target) }))}
             selectedIds={row ? referenceIds(rowVal(row, col.id, col.sourcePath)) : []}
             anchor={referenceEditor.anchor}
             onConfirm={(pickedIds) => {
