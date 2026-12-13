@@ -17,8 +17,8 @@ import {
 } from '../services/appClipboard';
 import { localStore } from '../services/localStore';
 import { cellKeyRowId, useTableSelection } from '../hooks/useTableSelection';
-import { editorValue, fillEditor, hasFormatting, plainText, sanitizeFormatting } from '../utils/richText';
-import { insertEditorImages } from '../utils/editorImages';
+import { editorValue, hasFormatting, plainText, sanitizeFormatting } from '../utils/richText';
+import CellEditor from './CellEditor';
 import { placeCellEditor } from './tree-table/cellEditorPlacement';
 import type { MenuAnchor } from '../hooks/useClampedMenuPosition';
 import AnchoredMenu from './AnchoredMenu';
@@ -175,7 +175,6 @@ import {
 } from 'lucide-react';
 import { columnCreateBody, newColumnFromPayload } from './tree-table/newColumn';
 import { formatPx, parseCssLength } from '../utils/cssLength';
-import { handleAutoClosePair } from './tree-table/autoClosePairs';
 import { addFileNow, clipboardImages, fileRefsOf, imagesMarkdown, resumePendingUploads, subscribePendingFiles } from '../services/fileStore';
 import { type GlobalSearchResult, type SearchScope, rowTitle, buildGlobalSearchResults, truncateText } from './tree-table/search';
 import {
@@ -2434,8 +2433,6 @@ export default function TreeTable({
    * blur must not save what Escape threw away.
    */
   const cancelledEditRef = useRef<EditingCell | null>(null);
-  /** The editor element already filled and focused (once per element; later renders leave the typing alone). */
-  const preparedEditorRef = useRef<HTMLElement | null>(null);
   /** What is typed in the open editor, so an editor re-created mid-edit (its row moved) gets it back. */
   const editDraftRef = useRef<{ edit: EditingCell; text: string } | null>(null);
 
@@ -4739,73 +4736,34 @@ export default function TreeTable({
                   </div>
                 ) : editingCell && rowIndex === editingRowIndex && editingCell.colId === col.id ? (
                   <>
-                  <div
+                  <CellEditor
                     key={`editor:${editingCell.rowId}:${editingCell.colId}`}
-                    ref={(el) => {
-                      cellEditorRef.current = el;
-                      // Set up once per editor element: this callback runs again on every re-render
-                      // (sync events, queue count…), and refilling then would throw away the typing.
-                      // An editor re-created mid-edit gets back what was typed, not the original.
-                      if (!el || preparedEditorRef.current === el) return;
-                      preparedEditorRef.current = el;
-                      const draft = editDraftRef.current?.edit === editingCell ? editDraftRef.current.text : null;
-                      fillEditor(el, draft ?? editingCell.value);
-                      // Over the cell, its text exactly where the cell's was (tree column: after the indent).
+                    // An editor re-created mid-edit gets back what was typed, not the original.
+                    value={(editDraftRef.current?.edit === editingCell ? editDraftRef.current.text : null) ?? editingCell.value}
+                    elementRef={(el) => { cellEditorRef.current = el; }}
+                    // Over the cell, its text exactly where the cell's was (tree column: after the indent).
+                    onPrepared={(el) => {
                       const td = el.closest('td') as HTMLTableCellElement | null;
                       if (td) placeCellEditor(el, td);
-                      el.focus();
-                      // Move cursor to end.
-                      const range = document.createRange();
-                      const sel = window.getSelection();
-                      if (sel) {
-                        range.selectNodeContents(el);
-                        range.collapse(false);
-                        sel.removeAllRanges();
-                        sel.addRange(range);
-                      }
                     }}
-                    contentEditable
-                    suppressContentEditableWarning
-                    className="cell-editor"
-                    // A click in the editor places the caret; it is not a click on the cell (which
-                    // would select the cell and end the edit).
-                    onClick={(e) => e.stopPropagation()}
-                    onDoubleClick={(e) => e.stopPropagation()}
-                    onInput={(e) => { editDraftRef.current = { edit: editingCell, text: editorValue(e.currentTarget) }; }}
-                    onPaste={(e) => {
-                      // An image goes into the text where the caret is (kept on the device, then uploaded).
-                      const images = clipboardImages(e.clipboardData);
-                      if (images.length === 0) return;
-                      e.preventDefault();
-                      if (imagePasteKind(col) !== 'text') { toast.info(`${col.label} can't hold images.`); return; }
-                      insertEditorImages(images);
-                    }}
+                    imagesRefused={imagePasteKind(col) === 'text' ? undefined : `${col.label} can't hold images.`}
+                    timestamp={isTimestampColumn(col)}
+                    onInput={(text) => { editDraftRef.current = { edit: editingCell, text }; }}
                     onBlur={commitEdit}
+                    onSave={saveEditInPlace}
                     onKeyDown={(e) => {
-                      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.code === 'KeyS') {
-                        e.preventDefault();
-                        saveEditInPlace();
-                        return;
-                      }
-                      const now = nowShortcut(e);
-                      if (now) {
-                        // At the caret, as typed (so it is one more edit of the text, undone with it).
-                        e.preventDefault();
-                        document.execCommand('insertText', false, nowText(now, isTimestampColumn(col)));
-                        return;
-                      }
-                      if (outliner.handleEditorKey(e)) return;
-                      if (outlinerNameKey(e)) return;
-                      if (settings$.value.closeBrackets && handleAutoClosePair(e)) return;
+                      if (outliner.handleEditorKey(e)) return true;
+                      if (outlinerNameKey(e)) return true;
                       if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey
                         && editingCell.colId === FULL_NAME_COL_ID && settings$.value.nameEditing === 'outliner') {
                         e.preventDefault();
                         outliner.addBelowFromEditor();
-                        return;
+                        return true;
                       }
-                      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (commitEdit()) wrapperRef.current?.focus({ preventScroll: true }); }
-                      if (e.key === 'Escape') { e.preventDefault(); cancelEdit(); wrapperRef.current?.focus({ preventScroll: true }); }
+                      return false;
                     }}
+                    onCommit={() => { if (commitEdit()) wrapperRef.current?.focus({ preventScroll: true }); }}
+                    onCancel={() => { cancelEdit(); wrapperRef.current?.focus({ preventScroll: true }); }}
                   />
                   {editingRuleOptions && <RuleOptions options={editingRuleOptions} onPick={pickRuleOption} />}
                   </>

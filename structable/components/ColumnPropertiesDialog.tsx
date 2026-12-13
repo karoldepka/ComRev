@@ -1,5 +1,7 @@
 'use client';
 
+import CellEditor from './CellEditor';
+import { plainText } from '../utils/richText';
 import DialogCloseButton from './ui/DialogCloseButton';
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -110,12 +112,15 @@ export default function ColumnPropertiesDialog({ column, formulaFields, onSave, 
 
         <label className="dialog-field">
           <span className="dialog-label">Full Name</span>
-          <input
-            autoFocus
+          <CellEditor
             value={titleStr}
-            onChange={(e) => setTitleStr(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter' && isDirty) handleSave(); }}
+            className="dialog-cell-editor"
+            aria-label="Full Name"
             placeholder="Column display name"
+            imagesRefused="A column's name can't hold images."
+            onInput={(text) => setTitleStr(plainText(text))}
+            onCommit={() => { if (isDirty) handleSave(); }}
+            onCancel={onClose}
           />
         </label>
 

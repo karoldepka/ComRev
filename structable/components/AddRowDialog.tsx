@@ -1,5 +1,7 @@
 'use client';
 
+import CellEditor from './CellEditor';
+import { plainText } from '../utils/richText';
 import DialogCloseButton from './ui/DialogCloseButton';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -46,7 +48,7 @@ type Props = {
 };
 
 function titleToId(t: string): string {
-  return t.trim().replace(/\s+/g, '_');
+  return plainText(t).trim().replace(/\s+/g, '_');
 }
 
 export default function AddRowDialog({
@@ -54,14 +56,14 @@ export default function AddRowDialog({
 }: Props) {
   const [parentChoiceIndex, setParentChoiceIndex] = useState(0);
   const [title, setTitle]         = useState('');
-  useUnloadWarning(title.trim() !== '');
-  const similarRows = useSimilarRows(api, tableId, title);
+  useUnloadWarning(plainText(title).trim() !== '');
+  const similarRows = useSimilarRows(api, tableId, plainText(title));
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [customId, setCustomId]   = useState('');
   const [idEdited, setIdEdited]   = useState(false);
   const [goToLocationAfterCreating, setGoToLocationAfterCreating] = useState(true);
 
-  const canSubmit = title.trim().length > 0;
+  const canSubmit = plainText(title).trim().length > 0;
   const chosenParent = parentChoices?.[parentChoiceIndex];
   const isChild = parentRows.length > 0 || Boolean(chosenParent?.id);
   const headingText = isChild ? 'Add child row' : 'Add row';
@@ -140,16 +142,18 @@ export default function AddRowDialog({
           </label>
         )}
 
-        <label className="dialog-field">
+        <div className="dialog-field">
           <span className="dialog-label">Full Name</span>
-          <input
-            autoFocus
+          <CellEditor
             value={title}
-            onChange={(e) => handleTitleChange(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter' && canSubmit) handleSubmit(); }}
+            className="dialog-cell-editor"
+            aria-label="Full Name"
             placeholder="e.g. My project"
+            onInput={handleTitleChange}
+            onCommit={() => { if (canSubmit) handleSubmit(); }}
+            onCancel={onClose}
           />
-        </label>
+        </div>
 
         {classChoices && (
           <div className="dialog-field">

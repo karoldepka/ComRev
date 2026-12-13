@@ -1,5 +1,7 @@
 'use client';
 
+import CellEditor from './CellEditor';
+import { plainText } from '../utils/richText';
 import DialogCloseButton from './ui/DialogCloseButton';
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -78,12 +80,15 @@ export default function AddTableDialog({ onConfirm, onClose }: Props) {
 
         <label className="dialog-field">
           <span className="dialog-label">Full Name</span>
-          <input
-            autoFocus
+          <CellEditor
             value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter' && canSubmit) handleSubmit(); }}
+            className="dialog-cell-editor"
+            aria-label="Full Name"
             placeholder="e.g. My comparison"
+            imagesRefused="A table's name can't hold images."
+            onInput={(text) => setTitle(plainText(text))}
+            onCommit={() => { if (canSubmit) handleSubmit(); }}
+            onCancel={onClose}
           />
         </label>
 

@@ -1670,6 +1670,27 @@
     max-height: 60vh;
   }
 
+  /* The same editor as a dialog's field (e.g. a Full Name): in the flow, not over a cell. */
+  .cell-editor.dialog-cell-editor {
+    position: static;
+    min-height: 2.75rem;
+    max-height: 30vh;
+    resize: none;
+    border-width: 1px;
+    border-color: var(--border);
+  }
+
+  .cell-editor.dialog-cell-editor:focus {
+    border-color: var(--color-primary);
+    box-shadow: 0 0 0 1px var(--color-primary);
+  }
+
+  .cell-editor[data-placeholder]:empty::before {
+    content: attr(data-placeholder);
+    color: var(--text-muted);
+    pointer-events: none;
+  }
+
   /* An image in the text being edited: a thumbnail, one piece of the text (stored as its ![name](files/id) link). */
   .cell-editor-image {
     display: inline-block;

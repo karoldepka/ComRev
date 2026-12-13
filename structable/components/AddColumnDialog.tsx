@@ -1,5 +1,7 @@
 'use client';
 
+import CellEditor from './CellEditor';
+import { plainText } from '../utils/richText';
 import DialogCloseButton from './ui/DialogCloseButton';
 import { DEFAULT_RATING_MAX, MAX_RATING_MAX } from './RatingStars';
 import { idCharsOf, idFromName } from '../utils/ids';
@@ -160,12 +162,15 @@ export default function AddColumnDialog({ afterColId, existingNames, existingCol
 
         <label className="dialog-field">
           <span className="dialog-label">Full Name</span>
-          <input
-            autoFocus
+          <CellEditor
             value={label}
-            onChange={(e) => setLabel(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter' && canSubmit) handleSubmit(); }}
+            className="dialog-cell-editor"
+            aria-label="Full Name"
             placeholder="e.g. My rating"
+            imagesRefused="A column's name can't hold images."
+            onInput={(text) => setLabel(plainText(text))}
+            onCommit={() => { if (canSubmit) handleSubmit(); }}
+            onCancel={onClose}
           />
         </label>
 
