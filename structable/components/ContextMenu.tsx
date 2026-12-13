@@ -18,6 +18,25 @@ type Column = { id: string; label: string; readOnly?: boolean; isFrozen?: boolea
 
 // ── Discriminated props ────────────────────────────────────────────────────────
 
+/** An entry of a cell's menu given by the table (outliner commands, history, object actions). */
+type MenuAction = { id: string; label: string; icon?: LucideIcon; run: () => void };
+
+/** One such entry: runs it, then closes the menu. */
+function ActionButton({ action, onClose }: { action: MenuAction; onClose: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={(e) => {
+        e.stopPropagation();
+        action.run();
+        onClose();
+      }}
+    >
+      <MenuIcon icon={action.icon ?? Zap} />{action.label}
+    </button>
+  );
+}
+
 type BaseProps = {
   anchor: { top: number; left: number };
   focusOnOpen?: boolean;
@@ -73,7 +92,9 @@ export type CellMenuProps = BaseProps & {
   /** Open the target row as its own table (e.g. a class → table of its instances). */
   onOpenRowAsTable?: () => void;
   /** Object actions the row's class enables (e.g. "Render audiobook (Voicebox)"). */
-  rowActions?: { id: string; label: string; icon?: LucideIcon; run: () => void }[];
+  rowActions?: MenuAction[];
+  /** Shown last, after Properties (e.g. the history of the cell and of the node). */
+  endActions?: MenuAction[];
   onHideCols:   (colIds: string[]) => void;
   onHideRows:   (rowIds: string[]) => void;
   /** Show the target node's properties (last item, as in Windows). */
@@ -354,7 +375,7 @@ export default function ContextMenu(props: ContextMenuProps) {
     const {
       targets, mode, draftText,
       setDraftText, onSetMode,
-      onOpenTarget, onOpenRowAsTable, rowActions, onHideCols, onHideRows, onShowProperties,
+      onOpenTarget, onOpenRowAsTable, rowActions, endActions, onHideCols, onHideRows, onShowProperties,
     } = props;
 
     const n = targets.length;
@@ -399,19 +420,7 @@ export default function ContextMenu(props: ContextMenuProps) {
                 <MenuIcon icon={Table2} />Open as table
               </button>
             )}
-            {isSingle && rowActions?.map((action) => (
-              <button
-                key={action.id}
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  action.run();
-                  onClose();
-                }}
-              >
-                <MenuIcon icon={action.icon ?? Zap} />{action.label}
-              </button>
-            ))}
+            {isSingle && rowActions?.map((action) => <ActionButton key={action.id} action={action} onClose={onClose} />)}
             <button
               type="button"
               onClick={(e) => {
@@ -474,6 +483,12 @@ export default function ContextMenu(props: ContextMenuProps) {
                 >
                   <MenuIcon icon={Info} />Properties
                 </button>
+              </>
+            )}
+            {isSingle && endActions && endActions.length > 0 && (
+              <>
+                <div className="menu-divider" />
+                {endActions.map((action) => <ActionButton key={action.id} action={action} onClose={onClose} />)}
               </>
             )}
           </>

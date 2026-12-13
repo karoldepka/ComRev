@@ -1850,7 +1850,6 @@ export default function TreeTable({
       { id: 'node-move-into', icon: FolderInput, label: 'Move into…', run: takeFocus(() => openMoveRows(rowWithSelection(rowId), anchor)) },
       { id: 'node-add-existing-child', icon: ListPlus, label: 'Add existing node as child…', run: takeFocus(() => openMoveRows([rowId], anchor, 'add-child')) },
       { id: 'node-share', icon: Share2, label: 'Share…', run: takeFocus(() => setShareRowIds(rowWithSelection(rowId))) },
-      { id: 'node-history', icon: History, label: 'History of this node…', run: takeFocus(() => openHistory(rowId)) },
       { id: 'node-pin-toggle', icon: Pin, label: pinLabel(rowId), run: () => togglePinned(rowId) },
       { id: 'node-copy', icon: Copy, label: 'Copy', run: () => copyNodes(rowWithSelection(rowId), 'copy') },
       { id: 'node-cut', icon: Scissors, label: 'Cut', run: () => copyNodes(rowWithSelection(rowId), 'cut') },
@@ -5331,18 +5330,26 @@ export default function TreeTable({
             ? () => openRowAsTable(cellMenu.targets[0].rowId)
             : undefined}
           rowActions={[
-            ...(cellMenu.targets.length === 1 ? [{
-              id: 'cell-history',
-              icon: History,
-              label: 'History of this cell…',
-              run: () => { menuActionTakesFocusRef.current = true; openHistory(cellMenu.targets[0].rowId, cellMenu.targets[0].colId); },
-            }] : []),
             ...outlinerMenuActions(cellMenu.targets[0].rowId, cellMenu.anchor),
             ...objectActions.map((action) => ({
               id: action.id,
               label: action.label,
               run: () => runObjectAction(action, cellMenu.targets[0].rowId),
             })),
+          ]}
+          endActions={[
+            {
+              id: 'cell-history',
+              icon: History,
+              label: 'History of this cell…',
+              run: () => { menuActionTakesFocusRef.current = true; openHistory(cellMenu.targets[0].rowId, cellMenu.targets[0].colId); },
+            },
+            {
+              id: 'node-history',
+              icon: History,
+              label: 'History of this node…',
+              run: () => { menuActionTakesFocusRef.current = true; openHistory(cellMenu.targets[0].rowId); },
+            },
           ]}
           availableClasses={rowClasses}
           onShowProperties={() => { menuActionTakesFocusRef.current = true; setPropertiesRowId(cellMenu.targets[0].rowId); }}
