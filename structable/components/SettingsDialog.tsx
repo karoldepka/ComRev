@@ -1,5 +1,6 @@
 'use client';
 
+import DialogCloseButton from './ui/DialogCloseButton';
 import { useEffect, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useBehaviorSubject } from '../hooks/useBehaviorSubject';
@@ -144,6 +145,7 @@ export default function SettingsDialog({ onClose }: { onClose: () => void }) {
   return createPortal(
     <div className="dialog-backdrop" onMouseDown={onClose}>
       <div className="dialog settings-dialog" role="dialog" aria-modal="true" aria-label="Settings" onMouseDown={(e) => e.stopPropagation()}>
+        <DialogCloseButton onClose={onClose} />
         <h2 className="dialog-title">Settings</h2>
         <p className="dialog-context">For this device; changes apply at once.</p>
         <SearchFilterPopup

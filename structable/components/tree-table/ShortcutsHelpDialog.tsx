@@ -1,5 +1,6 @@
 'use client';
 
+import DialogCloseButton from '../ui/DialogCloseButton';
 import * as Dialog from '@radix-ui/react-dialog';
 import { SHORTCUT_HINTS } from './outliner';
 
@@ -83,6 +84,7 @@ export default function ShortcutsHelpDialog({ open, onOpenChange }: { open: bool
       <Dialog.Portal>
         <Dialog.Overlay className="dialog-backdrop">
           <Dialog.Content className="dialog shortcuts-dialog">
+            <Dialog.Close asChild><DialogCloseButton /></Dialog.Close>
             <Dialog.Title className="dialog-title">Keyboard shortcuts</Dialog.Title>
             <Dialog.Description className="dialog-context">On a Mac, Cmd works where Ctrl is shown.</Dialog.Description>
             {SHORTCUT_SECTIONS.map((section) => (

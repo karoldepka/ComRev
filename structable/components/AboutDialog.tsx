@@ -1,5 +1,6 @@
 'use client';
 
+import DialogCloseButton from './ui/DialogCloseButton';
 import { useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { Check, ChevronRight, Copy, GitCommitHorizontal } from 'lucide-react';
@@ -70,6 +71,7 @@ export default function AboutDialog({ open, onOpenChange }: { open: boolean; onO
         <Dialog.Overlay className="dialog-backdrop">
           <Dialog.Content className="dialog about-dialog">
             <div className="about-header">
+              <Dialog.Close asChild><DialogCloseButton /></Dialog.Close>
               <Dialog.Title className="dialog-title">About Structable</Dialog.Title>
               <span className="about-version">v{version}</span>
             </div>

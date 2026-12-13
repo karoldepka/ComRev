@@ -1,5 +1,6 @@
 'use client';
 
+import DialogCloseButton from './ui/DialogCloseButton';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
@@ -44,6 +45,7 @@ export default function NukeDbDialog({
         aria-label={title}
         onMouseDown={(e) => e.stopPropagation()}
       >
+        <DialogCloseButton onClose={onCancel} />
         <h2 className="dialog-title" style={{ color: 'var(--danger, #dc2626)' }}>
           {title}
         </h2>

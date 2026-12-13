@@ -1,5 +1,6 @@
 'use client';
 
+import DialogCloseButton from '../ui/DialogCloseButton';
 import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -133,6 +134,7 @@ export default function HistoryDialog({ scope, subject, columnTitle, badgesFor, 
   return createPortal(
     <div className="dialog-backdrop" onMouseDown={onClose}>
       <div className="dialog history-dialog" role="dialog" aria-modal="true" aria-label="History" onMouseDown={(e) => e.stopPropagation()}>
+        <DialogCloseButton onClose={onClose} />
         <h2 className="dialog-title">History</h2>
         <p className="dialog-context">
           Every change to {where}{person ? ` by ${person.label}` : ''}, newest first.

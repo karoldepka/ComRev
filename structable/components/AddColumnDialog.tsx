@@ -1,5 +1,6 @@
 'use client';
 
+import DialogCloseButton from './ui/DialogCloseButton';
 import { DEFAULT_RATING_MAX, MAX_RATING_MAX } from './RatingStars';
 import { idCharsOf, idFromName } from '../utils/ids';
 import { useEffect, useState } from 'react';
@@ -154,6 +155,7 @@ export default function AddColumnDialog({ afterColId, existingNames, existingCol
         aria-label="Add column"
         onMouseDown={(e) => e.stopPropagation()}
       >
+        <DialogCloseButton onClose={onClose} />
         <h2 className="dialog-title">Add column</h2>
 
         <label className="dialog-field">

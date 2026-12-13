@@ -1,5 +1,6 @@
 'use client';
 
+import DialogCloseButton from './ui/DialogCloseButton';
 import { useEffect } from 'react';
 import { createPortal } from 'react-dom';
 
@@ -41,6 +42,7 @@ export default function ColumnDeleteConfirmDialog({
         aria-label={plural ? 'Delete columns' : 'Delete column'}
         onMouseDown={(e) => e.stopPropagation()}
       >
+        <DialogCloseButton onClose={onCancel} />
         <h2 className="dialog-title">{plural ? `Delete ${columnCount} columns?` : 'Delete column?'}</h2>
         <p className="dialog-body">
           Do you want to delete the {plural ? 'columns' : 'column'} <strong>{columnLabel}</strong>?

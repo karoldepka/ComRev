@@ -1270,10 +1270,27 @@
   /* Phone-width by default; tall dialogs scroll instead of running off-screen. */
   .dialog {
     @apply flex max-h-full w-full max-w-[480px] flex-col gap-3 overflow-y-auto rounded-lg bg-app-raised p-4 text-app-fg shadow-panel backdrop-blur-md md:min-w-[360px] md:p-6;
+    position: relative; /* for the close button */
   }
 
   .dialog-title {
     @apply mb-1 mt-0 text-base font-semibold;
+  }
+
+  /* Every dialog's ✕ (top-right); the title leaves it room. 44px touch target, a calm glyph. */
+  .dialog-close-x {
+    @apply absolute right-2 top-2 flex h-11 w-11 items-center justify-center rounded-[5px] border-0 bg-transparent text-base text-app-muted;
+    cursor: pointer;
+  }
+
+  .dialog-close-x:hover,
+  .dialog-close-x:focus-visible {
+    background: var(--surface-soft);
+    color: var(--color-primary);
+  }
+
+  .dialog-close-x + .dialog-title {
+    padding-right: 2.5rem;
   }
 
   /* Find and replace: beside the table (not over it), so the matches it moves to stay in sight. */

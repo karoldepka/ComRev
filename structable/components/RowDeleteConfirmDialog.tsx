@@ -1,5 +1,6 @@
 'use client';
 
+import DialogCloseButton from './ui/DialogCloseButton';
 import { useEffect, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 
@@ -32,6 +33,7 @@ export default function RowDeleteConfirmDialog({ heading, children, busy = false
         aria-label={heading}
         onMouseDown={(e) => e.stopPropagation()}
       >
+        <DialogCloseButton onClose={onCancel} />
         <h2 className="dialog-title">{heading}</h2>
         <div className="dialog-body">{children}</div>
         <div className="dialog-actions">

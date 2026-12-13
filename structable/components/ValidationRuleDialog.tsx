@@ -1,5 +1,6 @@
 'use client';
 
+import DialogCloseButton from './ui/DialogCloseButton';
 import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { breakingSamples, compileRule, isEmptyValue, type RuleSample, type RuleScope } from '../services/validation';
@@ -83,6 +84,7 @@ export default function ValidationRuleDialog({ targetLabel, reaches, samplesFor,
         aria-label={`Validation rule of ${targetLabel}`}
         onMouseDown={(e) => e.stopPropagation()}
       >
+        <DialogCloseButton onClose={onClose} />
         <h2 className="dialog-title">Validation rule of {targetLabel}</h2>
         <p className="dialog-context">
           Checks {reach.appliesTo}. A cell that breaks it is marked, never changed or refused.

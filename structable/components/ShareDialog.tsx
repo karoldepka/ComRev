@@ -1,5 +1,6 @@
 'use client';
 
+import DialogCloseButton from './ui/DialogCloseButton';
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { toast } from 'sonner';
@@ -128,6 +129,7 @@ export default function ShareDialog({ api, tableId, rowIds, subject, onClose }: 
   return createPortal(
     <div className="dialog-backdrop share-backdrop" onMouseDown={onClose}>
       <div className="dialog share-dialog" role="dialog" aria-modal="true" aria-label={`Share ${subject}`} onMouseDown={(e) => e.stopPropagation()}>
+        <DialogCloseButton onClose={onClose} />
         <h2 className="dialog-title">Share {subject}</h2>
         <p className="dialog-context">
           {tableId === TABLES_REGISTRY ? 'Everyone you add sees the whole table.' : 'Everyone you add also sees everything under it, including what is added later.'}

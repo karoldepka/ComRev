@@ -1,5 +1,6 @@
 'use client';
 
+import DialogCloseButton from './ui/DialogCloseButton';
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { ApiCustomColumn } from '../types/table';
@@ -104,6 +105,7 @@ export default function ColumnPropertiesDialog({ column, formulaFields, onSave, 
         aria-label="Column properties"
         onMouseDown={(e) => e.stopPropagation()}
       >
+        <DialogCloseButton onClose={onClose} />
         <h2 className="dialog-title">Column properties</h2>
 
         <label className="dialog-field">

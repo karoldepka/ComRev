@@ -1,5 +1,6 @@
 'use client';
 
+import DialogCloseButton from '../ui/DialogCloseButton';
 import { useMemo, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import type { FindOptions } from './findReplace';
@@ -53,6 +54,7 @@ export default function FindReplaceDialog({ open, onOpenChange, hasSelection, su
           // Escape clears what is typed first, then closes.
           onEscapeKeyDown={(e) => { if (query) { e.preventDefault(); setQuery(''); } }}
         >
+          <Dialog.Close asChild><DialogCloseButton /></Dialog.Close>
           <Dialog.Title className="dialog-title">Find and replace</Dialog.Title>
           <Dialog.Description className="dialog-context">In the cells shown (names and values); formatting and images are kept.</Dialog.Description>
           <label className="dialog-field">

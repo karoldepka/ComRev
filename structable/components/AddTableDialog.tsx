@@ -1,5 +1,6 @@
 'use client';
 
+import DialogCloseButton from './ui/DialogCloseButton';
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 
@@ -72,6 +73,7 @@ export default function AddTableDialog({ onConfirm, onClose }: Props) {
         aria-label="New table"
         onMouseDown={(e) => e.stopPropagation()}
       >
+        <DialogCloseButton onClose={onClose} />
         <h2 className="dialog-title">New table</h2>
 
         <label className="dialog-field">

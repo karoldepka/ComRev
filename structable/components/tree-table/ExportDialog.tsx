@@ -1,5 +1,6 @@
 'use client';
 
+import DialogCloseButton from '../ui/DialogCloseButton';
 import { useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { toast } from 'sonner';
@@ -74,6 +75,7 @@ export default function ExportDialog({ open, onOpenChange, tableTitle, zoomName,
       <Dialog.Portal>
         <Dialog.Overlay className="dialog-backdrop">
           <Dialog.Content className="dialog export-dialog" onKeyDown={(e) => e.stopPropagation()}>
+            <Dialog.Close asChild><DialogCloseButton /></Dialog.Close>
             <Dialog.Title className="dialog-title">Export</Dialog.Title>
             <Dialog.Description className="dialog-context">
               Every node with the columns shown, collapsed ones included{leftOut ? ` (${leftOut} left out)` : ''}.

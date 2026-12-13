@@ -1,5 +1,6 @@
 'use client';
 
+import DialogCloseButton from './ui/DialogCloseButton';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { nanoid } from 'nanoid';
@@ -124,6 +125,7 @@ export default function AddRowDialog({
         aria-label={headingText}
         onMouseDown={(e) => e.stopPropagation()}
       >
+        <DialogCloseButton onClose={onClose} />
         <h2 className="dialog-title">{headingText}</h2>
         {parentSummary && !parentChoices && <p className="dialog-context">{parentSummary}</p>}
 

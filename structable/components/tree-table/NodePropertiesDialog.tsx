@@ -1,5 +1,6 @@
 'use client';
 
+import DialogCloseButton from '../ui/DialogCloseButton';
 import { useEffect, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { toast } from 'sonner';
@@ -77,6 +78,7 @@ export default function NodePropertiesDialog(props: Props) {
   return createPortal(
     <div className="dialog-backdrop" onMouseDown={onClose}>
       <div className="dialog properties-dialog" role="dialog" aria-modal="true" aria-label={`Properties of ${title}`} onMouseDown={(e) => e.stopPropagation()}>
+        <DialogCloseButton onClose={onClose} />
         <h2 className="dialog-title">{title}</h2>
         <p className="dialog-context">Properties</p>
 

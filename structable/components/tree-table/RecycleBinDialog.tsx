@@ -1,5 +1,6 @@
 'use client';
 
+import DialogCloseButton from '../ui/DialogCloseButton';
 import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { DataRow } from '../../types/table';
@@ -64,6 +65,7 @@ export default function RecycleBinDialog({ deletedRows, error, onRestore, badges
   return createPortal(
     <div className="dialog-backdrop" onMouseDown={onClose}>
       <div className="dialog recycle-bin-dialog" role="dialog" aria-modal="true" aria-label="Recycle bin" onMouseDown={(e) => e.stopPropagation()}>
+        <DialogCloseButton onClose={onClose} />
         <h2 className="dialog-title">Recycle bin</h2>
         <p className="dialog-context">Deleted nodes of this table. Restoring a node brings back what was under it, in its place.</p>
         {error && <p className="dialog-error">Could not load the recycle bin: {error}</p>}
