@@ -47,6 +47,7 @@ export const SHORTCUT_HINTS = {
   moveInto: 'Ctrl+Shift+M',
   addExistingChild: 'Alt+Shift+A',
   share: 'Alt+S',
+  duplicate: 'Ctrl+Shift+D',
   copy: 'Ctrl+C',
   cut: 'Ctrl+X',
   pasteInside: 'Ctrl+V',

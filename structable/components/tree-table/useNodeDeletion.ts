@@ -135,7 +135,9 @@ export function useNodeDeletion(deps: Deps) {
     const entry: UndoEntry = { ids, rows: ids.map((rowId) => snapshotRef.current.get(rowId)).filter((row): row is DataRow => !!row), label };
     const step = { label: `Delete ${label}`, undo: () => restore(entry, false), redo: () => remove(ids, label) };
     deps.undoHistory.push(step);
-    toast(`Deleted ${label}${ids.length > pending.rootIds.length ? ` and ${ids.length - pending.rootIds.length} nodes under it` : ''}`, {
+    const below = ids.length - pending.rootIds.length;
+    const under = below > 0 ? ` and ${below} ${below === 1 ? 'node' : 'nodes'} under ${pending.rootIds.length === 1 ? 'it' : 'them'}` : '';
+    toast(`Deleted ${label}${under}`, {
       duration: 10_000,
       action: {
         label: 'Undo',

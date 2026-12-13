@@ -173,7 +173,7 @@ import type { FormulaFieldChoice } from './FormulaField';
 import MemoRow from './tree-table/MemoRow';
 import MenuIcon from './MenuIcon';
 import {
-  ArrowDown, ArrowRight, ArrowUp, ChevronDown, ChevronRight, CircleCheck, ClipboardPaste, Columns3, Copy, CornerDownRight, EyeOff, FolderInput,
+  ArrowDown, ArrowRight, ArrowUp, ChevronDown, ChevronRight, CircleCheck, ClipboardPaste, Columns3, Copy, CopyPlus, CornerDownRight, EyeOff, FolderInput,
   History, Info, ListPlus, ListTree, MessageSquare, Pin, Plus, Scissors, Shapes, Share2, ShieldCheck, StickyNote,
   Table2, Timer, X, Zap, ZoomIn,
 } from 'lucide-react';
@@ -388,15 +388,19 @@ export default function TreeTable({
    * fades; once gone it can be removed again (a read made before the delete reached the server may bring it back).
    */
   const removedRowIdsRef = useRef(new Set<string>());
+  /** Removals already taken off the row total (a node on another page counts too, but only once). */
+  const countedRemovalsRef = useRef(new Set<string>());
   const removeLocalRow = useCallback((rowId: string) => {
     if (removedRowIdsRef.current.has(rowId)) return;
     removedRowIdsRef.current.add(rowId);
     setDeletingRows((prev) => new Set([...prev, rowId]));
     setTimeout(() => {
-      // Counted once: the server's echo of our own delete arrives after the row is gone (it must not count again).
+      // Counted once: the server's echo of our own delete arrives after the row is gone (it must not count again);
+      // a row on another page is not shown but still counted in the total.
       const shown = rowsRef.current.some((r) => String(r['id'] ?? '') === rowId);
       setRows((prev) => prev.filter((r) => String(r['id'] ?? '') !== rowId));
-      if (shown) setTotal((t) => Math.max(0, t - 1));
+      if (shown || !countedRemovalsRef.current.has(rowId)) setTotal((t) => Math.max(0, t - 1));
+      countedRemovalsRef.current.add(rowId);
       setDeletingRows((prev) => { const next = new Set(prev); next.delete(rowId); return next; });
       removedRowIdsRef.current.delete(rowId);
     }, 330);
@@ -1880,6 +1884,7 @@ export default function TreeTable({
       { id: 'node-add-existing-child', icon: ListPlus, label: 'Add existing node as child…', run: takeFocus(() => openMoveRows([rowId], anchor, 'add-child')) },
       { id: 'node-share', icon: Share2, label: 'Share…', run: takeFocus(() => setShareRowIds(rowWithSelection(rowId))) },
       { id: 'node-pin-toggle', icon: Pin, label: pinLabel(rowId), run: () => togglePinned(rowId) },
+      { id: 'node-duplicate', icon: CopyPlus, label: 'Duplicate', run: takeFocus(() => duplicateNodes(rowWithSelection(rowId))) },
       { id: 'node-copy', icon: Copy, label: 'Copy', run: () => copyNodes(rowWithSelection(rowId), 'copy') },
       { id: 'node-cut', icon: Scissors, label: 'Cut', run: () => copyNodes(rowWithSelection(rowId), 'cut') },
       ...(pasteLabel ? [{ id: 'node-paste-inside', icon: ClipboardPaste, label: pasteLabel, run: takeFocus(() => pasteInsideChecked(rowId)) }] : []),
@@ -2020,6 +2025,15 @@ export default function TreeTable({
     if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.code === 'KeyA') {
       e.preventDefault(); // not the browser's select-all-text
       selectAllChildren();
+      return;
+    }
+
+    // Ctrl+Shift+D: duplicate the node(s) under the cursor (each copy right below its original).
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && e.shiftKey && e.code === 'KeyD') {
+      const cursorRowId = cursorPos ? treeRows[cursorPos.row]?.rowId : undefined;
+      if (!cursorRowId) return;
+      e.preventDefault(); // not the browser's bookmark-all-tabs
+      duplicateNodes(rowWithSelection(cursorRowId));
       return;
     }
 
@@ -3328,6 +3342,48 @@ export default function TreeTable({
       });
   }, [api, tableId]);
 
+  /**
+   * Fresh copies of `rootIds` (with everything under them, from `nodes`) under `parentId` (null: the top level),
+   * right after `afterId` ('' = first): shown at once, then queued. `otherTable`: the copies take this table's class.
+   */
+  const addCopies = useCallback((nodes: DataRow[], rootIds: string[], parentId: string | null, afterId: string, otherTable: boolean) => {
+    // Matrix cells are their own records.
+    const skip = new Set([
+      ...allLeafColumns.filter((col) => col.matrix).map((col) => col.id),
+      ...(otherTable ? [CLASSES_COL_ID] : []),
+    ]);
+    const copy = copySubtrees(nodes, rootIds, nanoid, skip);
+    const now = new Date().toISOString();
+    const created: DataRow[] = copy.rows.map((row) => ({ ...row, when_created: now, when_last_modified: now }));
+    setRows((prev) => {
+      const withParent = parentId === null ? prev : prev.map((row) => {
+        if (String(row['id'] ?? '') !== parentId) return row;
+        const children = childIdsOf(row);
+        const at = afterId ? children.indexOf(afterId) + 1 : 0;
+        return { ...row, [PARENT_CHILD_FIELD_ID]: [...children.slice(0, at), ...copy.rootIds, ...children.slice(at)] };
+      });
+      // Top level: the copies show right after `afterId` until the server's order arrives.
+      const after = parentId === null && afterId ? withParent.findIndex((row) => String(row['id'] ?? '') === afterId) : -1;
+      return after < 0 ? [...withParent, ...created] : [...withParent.slice(0, after + 1), ...created, ...withParent.slice(after + 1)];
+    });
+    setTotal((count) => count + created.length);
+    for (const row of created) {
+      const { id, ...values } = row;
+      api?.createRow(tableId, String(id), values)
+        .catch((error: unknown) => logger.error({ error: String(error), rowId: id }, 'copy: could not queue a copied node'));
+    }
+    let previousId = afterId;
+    for (const rootId of copy.rootIds) {
+      if (parentId === null) placeTopLevelRow(rootId, previousId, '');
+      else {
+        api?.placeRelationItem(tableId, parentId, PARENT_CHILD_FIELD_ID, rootId, previousId, '')
+          .catch((error: unknown) => logger.error({ error: String(error), rootId }, 'copy: could not queue placing a copied node'));
+      }
+      previousId = rootId;
+    }
+    return { rootIds: copy.rootIds, ids: created.map((row) => String(row['id'] ?? '')) };
+  }, [api, tableId, allLeafColumns, placeTopLevelRow]);
+
   /** Paste inside `targetId` (as its last children): cut nodes move, copied ones are copied. */
   const pasteInside = useCallback((targetId: string, clipboard: NodeClipboard | null = appClipboard$.value) => {
     if (!api || !clipboard) return;
@@ -3348,38 +3404,42 @@ export default function TreeTable({
     }
     const target = rowsRef.current.find((row) => String(row['id'] ?? '') === targetId);
     if (!target) return;
-    // Matrix cells are their own records, and in another table the copies take that table's class.
-    const skip = new Set([
-      ...allLeafColumns.filter((col) => col.matrix).map((col) => col.id),
-      ...(clipboard.tableId === tableId ? [] : [CLASSES_COL_ID]),
-    ]);
-    const copy = copySubtrees(clipboard.nodes, clipboard.rootIds, nanoid, skip);
-    const now = new Date().toISOString();
     const existingChildren = childIdsOf(target);
-    setRows((prev) => [
-      ...prev.map((row) => (String(row['id'] ?? '') === targetId
-        ? { ...row, [PARENT_CHILD_FIELD_ID]: [...existingChildren, ...copy.rootIds] }
-        : row)),
-      ...copy.rows.map((row) => ({ ...row, when_created: now, when_last_modified: now })),
-    ]);
-    setTotal((count) => count + copy.rows.length);
-    for (const row of copy.rows) {
-      const { id, ...values } = row;
-      api.createRow(tableId, String(id), { ...values, when_created: now, when_last_modified: now })
-        .catch((error: unknown) => logger.error({ error: String(error), rowId: id }, 'paste: could not queue a copied node'));
-    }
-    let afterId = existingChildren[existingChildren.length - 1] ?? '';
-    for (const rootId of copy.rootIds) {
-      api.placeRelationItem(tableId, targetId, PARENT_CHILD_FIELD_ID, rootId, afterId, '')
-        .catch((error: unknown) => logger.error({ error: String(error), rootId }, 'paste: could not queue placing a copied node'));
-      afterId = rootId;
-    }
+    // In another table the copies take that table's class.
+    const copy = addCopies(clipboard.nodes, clipboard.rootIds, targetId, existingChildren[existingChildren.length - 1] ?? '', clipboard.tableId !== tableId);
     setCollapsedRowIds((prev) => { const next = new Set(prev); next.delete(targetId); return next; });
-    const pasted = `Paste ${copy.rows.length === 1 ? 'a node' : `${copy.rows.length} nodes`} inside "${rowTitle(target)}"`;
+    const pasted = `Paste ${copy.ids.length === 1 ? 'a node' : `${copy.ids.length} nodes`} inside "${rowTitle(target)}"`;
     recordChange(pasted);
-    pushCreatedUndo(pasted, copy.rows.map((row) => String(row['id'] ?? '')));
+    pushCreatedUndo(pasted, copy.ids);
     putCursorOnRow(copy.rootIds[0], targetId);
-  }, [api, tableId, moveRowsInto, wholeTableRows, allLeafColumns, recordChange, putCursorOnRow, pushCreatedUndo]);
+  }, [api, tableId, moveRowsInto, wholeTableRows, addCopies, recordChange, putCursorOnRow, pushCreatedUndo]);
+
+  /**
+   * Duplicate nodes (with everything under them), Workflowy style: each copy lands right below its original,
+   * under the same parent (the one it shows under here). From this device's copy of the table, at once.
+   */
+  const duplicateNodes = useCallback((rowIds: string[]) => {
+    if (!api || rowIds.length === 0) return;
+    const duplicate = (allRows: DataRow[]) => {
+      const { nodes } = subtreeRows(allRows, rowIds);
+      const created: string[] = [];
+      let firstCopy: { rowId: string; parentId: string | undefined } | null = null;
+      for (const rowId of rowIds) {
+        const shown = treeRowsRef.current.find((treeRow) => treeRow.rowId === rowId);
+        const parentId = shown?.parentId ?? null;
+        const copy = addCopies(nodes, [rowId], parentId, rowId, false);
+        created.push(...copy.ids);
+        firstCopy ??= { rowId: copy.rootIds[0], parentId: parentId ?? undefined };
+      }
+      const what = rowIds.length === 1 ? `"${rowTitle(nodes[0] ?? {})}"` : `${rowIds.length} nodes`;
+      recordChange(`Duplicate ${what}`);
+      pushCreatedUndo(`Duplicate ${what}`, created);
+      if (firstCopy) putCursorOnRow(firstCopy.rowId, firstCopy.parentId);
+    };
+    const now = wholeTableRowsNow(api, tableId, rowsRef.current);
+    if (now) duplicate(now);
+    else void wholeTableRows('duplicate nodes').then(duplicate);
+  }, [api, tableId, addCopies, wholeTableRows, recordChange, pushCreatedUndo, putCursorOnRow]);
 
   /**
    * Paste, but first warn when the target already has a pasted node (the same node, or a child of the same
@@ -4152,7 +4212,7 @@ export default function TreeTable({
     setTotal,
     isLockedRow: isColumnsSetup ? () => true : isLockedRow,
     removeLocalRow,
-    forgetRemoved: (rowId) => { removedRowIdsRef.current.delete(rowId); },
+    forgetRemoved: (rowId) => { removedRowIdsRef.current.delete(rowId); countedRemovalsRef.current.delete(rowId); },
     recordChange,
     undoHistory,
   });
@@ -5577,6 +5637,13 @@ export default function TreeTable({
             onClick={() => { setRowMenu(null); togglePinned(rowMenu.rowId); }}
           >
             <MenuIcon icon={Pin} />{pinLabel(rowMenu.rowId)}
+          </button>
+          <button
+            type="button"
+            title={`Duplicate, right below (${SHORTCUT_HINTS.duplicate})`}
+            onClick={() => { setRowMenu(null); menuActionTakesFocusRef.current = true; duplicateNodes(rowWithSelection(rowMenu.rowId)); }}
+          >
+            <MenuIcon icon={CopyPlus} />Duplicate<MenuShortcut keys={SHORTCUT_HINTS.duplicate} />
           </button>
           <button
             type="button"

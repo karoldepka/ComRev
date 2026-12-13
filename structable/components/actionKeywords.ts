@@ -12,6 +12,7 @@ const ACTION_SYNONYMS: Record<string, string[]> = {
   move: ['reparent', 'relocate', 'drag', 'put into'],
   into: ['under', 'inside', 'parent'],
   copy: ['duplicate', 'clone', 'clipboard'],
+  duplicate: ['copy', 'clone', 'repeat'],
   cut: ['clipboard', 'move'],
   paste: ['clipboard', 'insert'],
   share: ['invite', 'access', 'permission', 'collaborate', 'grant'],

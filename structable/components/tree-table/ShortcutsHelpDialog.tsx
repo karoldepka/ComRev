@@ -44,6 +44,7 @@ export const SHORTCUT_SECTIONS: Section[] = [
       { keys: 'Delete', action: 'Delete the selected nodes (asks first)' },
       { keys: SHORTCUT_HINTS.undo, action: 'Undo your last change (edits, moves, indents, adding, deleting, completing)' },
       { keys: SHORTCUT_HINTS.redo, action: 'Redo what was undone' },
+      { keys: SHORTCUT_HINTS.duplicate, action: 'Duplicate the nodes (each copy right below its original)' },
       { keys: SHORTCUT_HINTS.copy, action: 'Copy the nodes' },
       { keys: SHORTCUT_HINTS.cut, action: 'Cut the nodes' },
       { keys: SHORTCUT_HINTS.pasteInside, action: 'Paste inside the node (copied nodes, lines of text as an indented outline, or OPML from Workflowy)' },
