@@ -484,6 +484,72 @@ struct PageRows<'a> {
     rows: &'a HashMap<String, serde_json::Value>,
 }
 
+/// How often a table's totals mismatch may start a whole-table comparison (it reads every row of both stores).
+const WHOLE_TABLE_RECONCILE_INTERVAL: Duration = Duration::from_secs(300);
+const WHOLE_TABLE_PAGE: u32 = 200;
+/// A whole table holds at most this many pages (guards against a store that keeps answering full pages).
+const WHOLE_TABLE_MAX_PAGES: u32 = 10_000;
+
+/// When each table's whole-table comparison last started (by table id).
+static WHOLE_TABLE_RECONCILED: std::sync::LazyLock<std::sync::Mutex<HashMap<String, Instant>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// Whether `table_id` may be compared whole now (and if so, marks it started).
+fn whole_table_reconcile_due(table_id: &str) -> bool {
+    let mut started = WHOLE_TABLE_RECONCILED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let due = started.get(table_id).map_or(true, |at| at.elapsed() >= WHOLE_TABLE_RECONCILE_INTERVAL);
+    if due {
+        started.insert(table_id.to_string(), Instant::now());
+    }
+    due
+}
+
+/// Every live row of `table_id` in `store`, by id (oldest first, page by page).
+async fn whole_table_rows(store: &Arc<dyn DataStore>, table_id: &str) -> Result<HashMap<String, serde_json::Value>> {
+    let mut rows = HashMap::new();
+    for page in 1..=WHOLE_TABLE_MAX_PAGES {
+        let query = RowQuery { page, per_page: WHOLE_TABLE_PAGE, sort: Some("when_created:asc".to_string()), ..Default::default() };
+        let response = store.list_data_rows(table_id, &query).await?;
+        let count = response.data.len();
+        rows.extend(response.data.into_iter().map(|row| (paged_item_id(&row), row)));
+        if count < WHOLE_TABLE_PAGE as usize || rows.len() as i64 >= response.total {
+            break;
+        }
+    }
+    Ok(rows)
+}
+
+/// Totals differ though no write was on its way: a row one store lacks may lie outside the page that was read
+/// (so the page repair never sees it, and every read reports the mismatch again). Compares and repairs the
+/// whole table, as a page (at most once per WHOLE_TABLE_RECONCILE_INTERVAL per table).
+async fn reconcile_whole_table(method: &str, report: DivergenceReport<'_>, repair: &PagedRepair, first_idx: usize, other_idx: usize) {
+    let Some((stores, names, table_id)) = repair else { return };
+    let (Some(first_store), Some(other_store)) = (stores.get(first_idx), stores.get(other_idx)) else { return };
+    if !whole_table_reconcile_due(table_id) {
+        return;
+    }
+    let started = Instant::now();
+    let (first_rows, other_rows) = match tokio::join!(whole_table_rows(first_store, table_id), whole_table_rows(other_store, table_id)) {
+        (Ok(first_rows), Ok(other_rows)) => (first_rows, other_rows),
+        (Err(e), _) | (_, Err(e)) => {
+            tracing::warn!("{method}: whole-table comparison of {table_id} skipped (could not read): {e}");
+            return;
+        }
+    };
+    let first_name = names.get(first_idx).map_or("?", String::as_str);
+    let other_name = names.get(other_idx).map_or("?", String::as_str);
+    tracing::info!(
+        "{method}: comparing all of {table_id}: store[{first_name}] {} rows, store[{other_name}] {} rows (read in {:?})",
+        first_rows.len(),
+        other_rows.len(),
+        started.elapsed()
+    );
+    let first = PageRows { index: first_idx, name: first_name, rows: &first_rows };
+    let other = PageRows { index: other_idx, name: other_name, rows: &other_rows };
+    repair_page(method, report, repair, &first, &other).await;
+    tracing::info!("{method}: whole-table comparison of {table_id} done in {:?}", started.elapsed());
+}
+
 /// Compares two stores' answers to one paged read and repairs both: rows one lacks are copied into it (or,
 /// held deleted there, deleted in the other), rows both have are brought to the same cells (`row_repair`).
 async fn repair_page(
@@ -723,6 +789,9 @@ impl MultiStore {
                                 page.total
                             );
                             report.send(method, &msg, "", &msg);
+                            if !report.settling {
+                                reconcile_whole_table(method, report, &repair, first_idx, other_idx).await;
+                            }
                         }
                         let other_rows: HashMap<String, serde_json::Value> =
                             page.data.iter().map(|r| (paged_item_id(r), r.clone())).collect();

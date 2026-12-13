@@ -428,15 +428,24 @@ impl PgStore {
         // Serverless Postgres (Neon) suspends idle compute and silently drops sockets; a pooled
         // connection that outlived that hangs until acquire_timeout ("pool timed out ...") forever.
         // Close idle connections before the ~5 min suspend and recycle all of them periodically.
-        let pool = PgPoolOptions::new()
+        let options = PgPoolOptions::new()
             .max_connections(max_conn)
             .acquire_timeout(Duration::from_secs(acquire_secs))
             .idle_timeout(Some(Duration::from_secs(60)))
             .max_lifetime(Some(Duration::from_secs(15 * 60)))
-            .test_before_acquire(true)
-            .connect(url)
-            .await
-            .map_err(|e| anyhow::anyhow!("PgStore({db_id}): failed to connect to {short}: {e}"))?;
+            .test_before_acquire(true);
+        // A database that does not answer at start (Neon waking up, a network blip) stays one of the stores and
+        // connects on first use: dropping it would send every write of this run to the others only, and the
+        // stores would diverge until a restart. Its failed writes are logged, and reads repair it from the others.
+        let pool = match options.clone().connect(url).await {
+            Ok(pool) => pool,
+            Err(e) => {
+                tracing::error!(db_id, url = short, error = %e, "PgStore: cannot connect now; kept, connecting on first use");
+                options
+                    .connect_lazy(url)
+                    .map_err(|e| anyhow::anyhow!("PgStore({db_id}): bad address {short}: {e}"))?
+            }
+        };
         tracing::info!(
             db_id,
             url = short,
@@ -2013,8 +2022,10 @@ impl DataStore for PgStore {
         .await?
         .into_iter()
         .filter(|column| column.id != "full_name"));
-        // Audit fields last, after the user's own columns.
-        columns.extend(super::audit_columns());
+        // Audit fields last, after the user's own columns; one the user has moved is stored (with its place) and
+        // already listed, so it is not added a second time.
+        let listed: HashSet<String> = columns.iter().map(|column| column.id.clone()).collect();
+        columns.extend(super::audit_columns().into_iter().filter(|column| !listed.contains(&column.id)));
         Ok(columns)
     }
 
