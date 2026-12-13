@@ -155,8 +155,6 @@ function TableActionButtons({ props, onClose }: { props: Props; onClose: () => v
 function TableActionsMenu({ props }: { props: Props }) {
   const [open, setOpen] = useState(false);
   const activeFilter = DONE_FILTER_OPTIONS.find((option) => option.value === props.doneFilter && option.value !== 'all');
-  // Hidden nodes and columns are named on the button, so missing data never looks lost.
-  const hiddenColumns = hiddenColumnChips(props).length;
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger asChild>
@@ -164,11 +162,6 @@ function TableActionsMenu({ props }: { props: Props }) {
           <Ellipsis size={16} aria-hidden />
           <span>Actions</span>
           {activeFilter && <span className="table-actions-filter">{activeFilter.label}</span>}
-          {hiddenColumns > 0 && (
-            <span className="table-actions-filter" title={`${hiddenColumns} hidden column${hiddenColumns === 1 ? '' : 's'}`}>
-              {hiddenColumns} hidden
-            </span>
-          )}
         </button>
       </Popover.Trigger>
       <Popover.Portal>
