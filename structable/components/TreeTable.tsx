@@ -4740,15 +4740,7 @@ export default function TreeTable({
                     trackedLabel={trackedLabel(rowId)}
                     onClick={(e) => {
                       e.stopPropagation();
-                      const rect = e.currentTarget.getBoundingClientRect();
-                      setRowMenu({
-                        rowId,
-                        anchor: {
-                          top: rect.bottom + window.scrollY + 6,
-                          left: rect.left + window.scrollX,
-                          flipBottom: rect.top + window.scrollY - 6,
-                        },
-                      });
+                      openRowMenuAt(rowId, e.currentTarget.getBoundingClientRect());
                     }}
                   />
                 </span>
@@ -4916,6 +4908,7 @@ export default function TreeTable({
         selectedPath={selectedPath}
         badgesOf={rowClassBadges}
         onNavigate={(rowId) => rowId !== zoomRowId && zoomTo(rowId)}
+        onNodeMenu={(rowId, rect) => openRowMenuAt(rowId, rect)}
       />
       {rows.length === 0 && columns.length === 0 ? (
         fetchError

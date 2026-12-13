@@ -3640,6 +3640,22 @@ button.history-who:hover {
   color: var(--text-muted);
 }
 
+/* A crumb's class icons: they open the node's menu (as in the table). */
+.node-breadcrumb-classes {
+  display: inline-flex;
+  flex: none;
+  gap: 2px;
+  align-items: center;
+  min-height: 28px;
+  padding: 2px 3px;
+  border-radius: 5px;
+}
+
+.node-breadcrumb-classes:hover,
+.node-breadcrumb-classes:focus-visible {
+  background: var(--highlight);
+}
+
 .node-breadcrumb-item:hover,
 .node-breadcrumb-item:focus-visible {
   background: var(--highlight);

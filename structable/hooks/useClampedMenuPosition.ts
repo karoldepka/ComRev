@@ -31,7 +31,8 @@ export type MenuAnchor = {
  * (left edge wins when the menu is wider than the window). A menu that doesn't fit below its
  * anchor opens upward from `flipBottom` when given and that fits; otherwise it is clamped.
  * align 'end' puts the menu's right edge at anchor.left. Hidden until measured, so it never
- * flashes at an off-screen spot. Placed again when the visible viewport changes (keyboard, resize).
+ * flashes at an off-screen spot. Placed again when the visible viewport changes (keyboard, resize) and when the
+ * menu's own size changes (e.g. its list of actions gives way to a note's editor: it stays by its anchor).
  */
 export function useClampedMenuPosition(anchor: MenuAnchor, align: 'start' | 'end' = 'start') {
   const ref = useRef<HTMLDivElement>(null);
@@ -46,6 +47,8 @@ export function useClampedMenuPosition(anchor: MenuAnchor, align: 'start' | 'end
   useLayoutEffect(() => {
     const element = ref.current;
     if (!element) return;
+    let placedSize = '';
+    const place = () => {
     // Measure at the page origin: near the right edge the browser would shrink the menu to fit,
     // and it would widen again (past the edge) once moved left.
     element.style.left = '0px';
@@ -56,6 +59,7 @@ export function useClampedMenuPosition(anchor: MenuAnchor, align: 'start' | 'end
     element.style.maxHeight = `${maxHeight}px`;
     element.style.overflowY = 'auto';
     const { width, height } = element.getBoundingClientRect();
+    placedSize = `${Math.round(width)}x${Math.round(height)}`;
     const viewportLeft = (align === 'end' ? anchor.left - width : anchor.left) - window.scrollX;
     let viewportTop = anchor.top - window.scrollY;
     const fitsBelow = viewportTop + height <= bottomLimit;
@@ -69,6 +73,14 @@ export function useClampedMenuPosition(anchor: MenuAnchor, align: 'start' | 'end
     element.style.top = `${top}px`;
     element.style.left = `${left}px`;
     setStyle({ position: 'absolute', top, left, maxHeight, overflowY: 'auto', visibility: 'visible' });
+    };
+    place();
+    const observer = new ResizeObserver(([entry]) => {
+      const box = entry.target.getBoundingClientRect();
+      if (`${Math.round(box.width)}x${Math.round(box.height)}` !== placedSize) place();
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
   }, [anchor.top, anchor.left, anchor.flipBottom, align, viewport]);
 
   return { ref, style };
