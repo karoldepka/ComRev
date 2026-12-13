@@ -158,6 +158,7 @@ import ValidationRuleDialog, { type RuleReach } from './ValidationRuleDialog';
 import ColumnRuleBadge from './tree-table/ColumnRuleBadge';
 import RuleOptions from './tree-table/RuleOptions';
 import { cellCopyText, cellEditText, imagePasteKind, parseCellText } from './tree-table/cellText';
+import { NOW_LABELS, nowShortcut, nowText, type NowKind } from './tree-table/insertNow';
 import { useBehaviorSubject } from '../hooks/useBehaviorSubject';
 import FileCell from './FileCell';
 import { actionsForClass, type ObjectAction } from '../services/objectActions';
@@ -2033,6 +2034,16 @@ export default function TreeTable({
       setFindReplaceOpen(true);
       return;
     }
+    // Ctrl/Cmd+; today's date, with Shift the time, with Alt+Shift both, into the selected cells (as in Sheets).
+    const now = nowShortcut(e);
+    if (now) {
+      const block = selectedCellBlock();
+      if (block) {
+        e.preventDefault();
+        insertNow(block, now);
+        return;
+      }
+    }
     // Ctrl/Cmd+R fills the left value right, as in Google Sheets (the browser's reload stays on F5).
     if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (e.code === 'KeyD' || e.code === 'KeyR')) {
       const block = selectedCellBlock();
@@ -3545,6 +3556,26 @@ export default function TreeTable({
     else if (written === 0 && copies.length > 0) toast.info('Nothing filled: those cells cannot be edited.', { id: 'fill-cells' });
   };
 
+  /** Today's date / the time into every editable cell of the block, as one undo step. */
+  const insertNow = (block: CellBlock, kind: NowKind) => {
+    const refused = new Set<string>();
+    let written = 0;
+    undoHistory.group(`Insert ${NOW_LABELS[kind]}`, () => {
+      for (const rowIndex of block.rowIndexes) {
+        const target = treeRows[rowIndex];
+        for (const col of block.columns) {
+          if (!target || !isCellEditable(col.id, target.rowId)) continue;
+          const parsed = parseCellText(col, nowText(kind, isTimestampColumn(col)));
+          if (!parsed.ok) { refused.add(parsed.reason); continue; }
+          persistCellValue(target.rowId, col.id, parsed.value);
+          written += 1;
+        }
+      }
+    });
+    if (refused.size > 0) toast.warning(`Inserted ${NOW_LABELS[kind]} into ${cellsLabel(written)}; left out: ${[...refused].slice(0, 3).join('; ')}.`, { id: 'insert-now' });
+    else if (written === 0) toast.info('Nothing inserted: those cells cannot be edited.', { id: 'insert-now' });
+  };
+
   const findReplace = useFindReplace({
     treeRows,
     columns: selectableColumns,
@@ -4739,6 +4770,13 @@ export default function TreeTable({
                       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.code === 'KeyS') {
                         e.preventDefault();
                         saveEditInPlace();
+                        return;
+                      }
+                      const now = nowShortcut(e);
+                      if (now) {
+                        // At the caret, as typed (so it is one more edit of the text, undone with it).
+                        e.preventDefault();
+                        document.execCommand('insertText', false, nowText(now, isTimestampColumn(col)));
                         return;
                       }
                       if (outliner.handleEditorKey(e)) return;
