@@ -139,6 +139,8 @@ import ShortcutsHelpDialog from './tree-table/ShortcutsHelpDialog';
 import FindReplaceDialog from './tree-table/FindReplaceDialog';
 import { useFindReplace } from './tree-table/useFindReplace';
 import { selectionStats, selectionStatsText } from './tree-table/selectionStats';
+import FilterChips, { activeFilters } from './tree-table/FilterChips';
+import { TagClickContext } from './TaggedText';
 import ExportDialog from './tree-table/ExportDialog';
 import FillHandle from './tree-table/FillHandle';
 import { numberSeries, type FillTarget } from './tree-table/fill';
@@ -2664,6 +2666,24 @@ export default function TreeTable({
     setMenuAnchor(null);
   };
 
+  /** One filter removed (its chip's ✕ in the bottom bar). */
+  const removeFilter = (key: string) => {
+    setFilters((prev) => { const { [key]: _, ...rest } = prev; return rest; });
+    setFilterDraft((prev) => {
+      const columnId = key === 'q' ? allLeafColumns.find((col) => colFilterParam(col) === 'q')?.id : key.replace(/_min$/, '');
+      if (!columnId) return prev;
+      const { [columnId]: _, ...rest } = prev;
+      return rest;
+    });
+    setPage(1);
+  };
+
+  /** A #tag or @mention clicked: only the nodes that have it (Workflowy); its chip below says so and removes it. */
+  const filterByTag = useCallback((tag: string) => {
+    setFilters((prev) => ({ ...prev, q: tag }));
+    setPage(1);
+  }, []);
+
   const clearColFilter = (colId: string) => {
     const col = allLeafColumns.find((c) => c.id === colId) ?? { id: colId };
     const param = colFilterParam(col);
@@ -4831,6 +4851,7 @@ export default function TreeTable({
             : <div className="table-empty-state">No rows yet. Use the column menu to add a column.</div>
       ) : (
       <>
+      <TagClickContext.Provider value={filterByTag}>
       <DndContext
         sensors={rowDrag.sensors}
         autoScroll={ROW_DRAG_AUTO_SCROLL}
@@ -5236,6 +5257,7 @@ export default function TreeTable({
         {rowDrag.activeRow && <div className="row-drag-chip">{rowTitle(rowDrag.activeRow.row)}</div>}
       </DragOverlay>
       </DndContext>
+      </TagClickContext.Provider>
       <TableFooter
         classes={rowClasses}
         childClassIds={childClassIds}
@@ -5245,6 +5267,7 @@ export default function TreeTable({
         onOpenExport={() => setExportOpen(true)}
         onOpenFindReplace={() => setFindReplaceOpen(true)}
         selectionSummary={selectionSummary}
+        filterChips={<FilterChips filters={activeFilters(filters, (columnId) => shownColumnLabel(columnId) ?? columnId)} onClear={removeFilter} />}
         doneFilter={doneFilter}
         onDoneFilterChange={setDoneFilter}
         total={total}

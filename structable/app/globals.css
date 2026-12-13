@@ -791,6 +791,35 @@
     background: color-mix(in srgb, var(--color-secondary) 14%, transparent);
   }
 
+  /* A #tag or @mention in text (Workflowy): a click shows only the nodes that have it. */
+  .tag-chip {
+    @apply inline rounded-app px-1 font-[inherit] text-[length:inherit] leading-[inherit];
+    color: var(--color-secondary);
+    background: color-mix(in srgb, var(--color-secondary) 10%, transparent);
+  }
+
+  button.tag-chip {
+    @apply cursor-pointer border-0 p-0 px-1;
+  }
+
+  button.tag-chip:hover {
+    background: color-mix(in srgb, var(--color-secondary) 22%, transparent);
+  }
+
+  /* Filters in force, in the bottom bar: each says what it hides and has a ✕. */
+  .filter-chips {
+    @apply inline-flex flex-wrap items-center gap-1;
+  }
+
+  .filter-chip {
+    @apply inline-flex items-center gap-1 whitespace-nowrap rounded-app py-0.5 pl-2 pr-1 text-[0.81rem];
+    background: color-mix(in srgb, var(--color-primary) 14%, transparent);
+  }
+
+  .filter-chip button {
+    @apply inline-flex cursor-pointer rounded-sm border-0 bg-transparent p-0.5 text-inherit hover:bg-app-raised;
+  }
+
   .file-cell {
     @apply flex min-h-6 flex-col gap-1 rounded-app;
   }
