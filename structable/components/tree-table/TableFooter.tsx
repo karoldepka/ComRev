@@ -3,7 +3,7 @@
 import SelectionStatsButton, { type SelectionSummary } from './SelectionStatsButton';
 import React, { useState } from 'react';
 import * as Popover from '@radix-ui/react-popover';
-import { Download, History, Replace, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { Download, Ellipsis, History, Replace, SlidersHorizontal, Trash2, type LucideIcon } from 'lucide-react';
 import JobsIndicator from '../JobsIndicator';
 import { actionMatches } from '../MenuFilter';
 import SearchFilterPopup, { type SearchFilterItemProps } from '../SearchFilterPopup';
@@ -118,23 +118,13 @@ export default function TableFooter(props: Props) {
           </>
         )}
       </span>
-      <span className="table-note-actions">
-        <AiMenu onAiFill={props.onAiFill} onAiFillClasses={props.onAiFillClasses} />
+      <div className="table-note-actions">
+        <div className="table-note-action-buttons table-note-action-buttons--desktop">
+          <TableActionButtons props={props} />
+        </div>
         <JobsIndicator jobs={props.jobs} actions={props.jobActions} />
-      </span>
-      <ViewSettings {...props} />
-      <button type="button" className="view-settings-button" aria-label="Recycle bin" title="Recycle bin: deleted nodes" onClick={props.onOpenRecycleBin}>
-        <Trash2 size={14} aria-hidden />
-      </button>
-      <button type="button" className="view-settings-button" aria-label="History" title="History: who changed what, and when" onClick={props.onOpenHistory}>
-        <History size={14} aria-hidden />
-      </button>
-      <button type="button" className="view-settings-button" aria-label="Find and replace" title="Find and replace (Ctrl+H)" onClick={props.onOpenFindReplace}>
-        <Replace size={14} aria-hidden />
-      </button>
-      <button type="button" className="view-settings-button" aria-label="Export" title="Export: download or copy as CSV, Markdown, OPML or text" onClick={props.onOpenExport}>
-        <Download size={14} aria-hidden />
-      </button>
+        <MobileActionsMenu props={props} />
+      </div>
       {hiddenRowCount > 0 && (
         <span className="text-[0.81rem] text-app-muted md:ml-4">
           {hiddenRowCount} row{hiddenRowCount !== 1 ? 's' : ''} hidden
@@ -145,15 +135,94 @@ export default function TableFooter(props: Props) {
   );
 }
 
-/** The AI actions behind one button, so they don't crowd the footer. */
-function AiMenu({ onAiFill, onAiFillClasses }: Pick<Props, 'onAiFill' | 'onAiFillClasses'>) {
-  const [open, setOpen] = React.useState(false);
-  const run = (action: () => void) => () => { setOpen(false); action(); };
+function TableActionButtons({ props, menuItem = false, onClose }: { props: Props; menuItem?: boolean; onClose?: () => void }) {
+  const run = (action: () => void) => () => {
+    if (menuItem) onClose?.();
+    action();
+  };
+  return (
+    <>
+      <AiMenu
+        onAiFill={props.onAiFill}
+        onAiFillClasses={props.onAiFillClasses}
+        menuItem={menuItem}
+        onActionSelected={onClose}
+      />
+      <ViewSettings {...props} menuItem={menuItem} />
+      <FooterAction label="Recycle bin" title="Recycle bin: deleted nodes" Icon={Trash2} menuItem={menuItem} onClick={run(props.onOpenRecycleBin)} />
+      <FooterAction label="History" title="History: who changed what, and when" Icon={History} menuItem={menuItem} onClick={run(props.onOpenHistory)} />
+      <FooterAction label="Find and replace" title="Find and replace (Ctrl+H)" Icon={Replace} menuItem={menuItem} onClick={run(props.onOpenFindReplace)} />
+      <FooterAction label="Export" title="Export: download or copy as CSV, Markdown, OPML or text" Icon={Download} menuItem={menuItem} onClick={run(props.onOpenExport)} />
+    </>
+  );
+}
+
+function MobileActionsMenu({ props }: { props: Props }) {
+  const [open, setOpen] = useState(false);
+  const activeFilter = DONE_FILTER_OPTIONS.find((option) => option.value === props.doneFilter && option.value !== 'all');
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger asChild>
-        <button type="button" className="ai-fill-trigger-button" title="AI actions" aria-haspopup="menu">
-          ✦ AI
+        <button type="button" className="mobile-table-actions-trigger" aria-label="Table actions" title="Table actions">
+          <Ellipsis size={16} aria-hidden />
+          <span>Actions</span>
+          {activeFilter && <span className="mobile-table-actions-filter">{activeFilter.label}</span>}
+        </button>
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content
+          side="top"
+          align="end"
+          sideOffset={6}
+          collisionPadding={16}
+          className="mobile-table-actions-popover"
+          aria-label="Table actions"
+        >
+          <TableActionButtons props={props} menuItem onClose={() => setOpen(false)} />
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
+  );
+}
+
+function FooterAction({ label, title, Icon, menuItem = false, onClick }: {
+  label: string;
+  title: string;
+  Icon: LucideIcon;
+  menuItem?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      className={menuItem ? 'mobile-table-action' : 'view-settings-button'}
+      aria-label={label}
+      title={title}
+      onClick={onClick}
+    >
+      <Icon size={14} aria-hidden />
+      {menuItem && <span>{label}</span>}
+    </button>
+  );
+}
+
+/** The AI actions behind one button, so they don't crowd the footer. */
+function AiMenu({ onAiFill, onAiFillClasses, menuItem = false, onActionSelected }: Pick<Props, 'onAiFill' | 'onAiFillClasses'> & {
+  menuItem?: boolean;
+  onActionSelected?: () => void;
+}) {
+  const [open, setOpen] = React.useState(false);
+  const run = (action: () => void) => () => { setOpen(false); onActionSelected?.(); action(); };
+  return (
+    <Popover.Root open={open} onOpenChange={setOpen}>
+      <Popover.Trigger asChild>
+        <button
+          type="button"
+          className={menuItem ? 'mobile-table-action' : 'ai-fill-trigger-button'}
+          title="AI actions"
+          aria-label="AI actions"
+        >
+          {menuItem ? <><span aria-hidden>✦</span><span>AI actions</span></> : '✦ AI'}
         </button>
       </Popover.Trigger>
       <Popover.Portal>
@@ -172,19 +241,24 @@ function AiMenu({ onAiFill, onAiFillClasses }: Pick<Props, 'onAiFill' | 'onAiFil
 
 /** Less-used view settings, behind one icon so they don't crowd the footer. */
 /** View settings: which nodes show (filters) and how cells display. An active filter is named on the button. */
-function ViewSettings({ maxCellLines, onMaxCellLinesChange, doneFilter, onDoneFilterChange, classes, childClassIds, onChildClassIdsChange }: Props) {
+function ViewSettings({ maxCellLines, onMaxCellLinesChange, doneFilter, onDoneFilterChange, classes, childClassIds, onChildClassIdsChange, menuItem = false }: Props & { menuItem?: boolean }) {
   const activeFilter = DONE_FILTER_OPTIONS.find((option) => option.value === doneFilter && option.value !== 'all');
   return (
     <Popover.Root>
       <Popover.Trigger asChild>
         <button
           type="button"
-          className={activeFilter ? 'view-settings-button view-settings-button--filtered' : 'view-settings-button'}
+          className={menuItem ? 'mobile-table-action' : activeFilter ? 'view-settings-button view-settings-button--filtered' : 'view-settings-button'}
           aria-label={activeFilter ? `View settings (showing ${activeFilter.label.toLowerCase()} only)` : 'View settings'}
           title={activeFilter ? `Showing ${activeFilter.label.toLowerCase()} nodes only` : 'View settings'}
         >
           <SlidersHorizontal size={14} aria-hidden />
-          {activeFilter && <span className="view-settings-filter-label">{activeFilter.label}</span>}
+          {menuItem ? (
+            <>
+              <span>View settings</span>
+              {activeFilter && <span className="mobile-table-actions-filter">{activeFilter.label}</span>}
+            </>
+          ) : activeFilter && <span className="view-settings-filter-label">{activeFilter.label}</span>}
         </button>
       </Popover.Trigger>
       <Popover.Portal>

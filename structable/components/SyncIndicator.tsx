@@ -1,5 +1,5 @@
 'use client';
-import { ChevronRight, CloudOff } from 'lucide-react';
+import { ChevronRight, CloudCheck, CloudOff } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { HAS_BACKEND } from '../services/apiBase';
 import { useOnline } from '../hooks/useOnline';
@@ -32,7 +32,7 @@ function deriveState(offline: boolean, uploads: boolean, downloading: boolean, r
 }
 
 const LABELS: Record<SyncState, string> = {
-  synced:      'All changes synced',
+  synced:      'All Changes Synced!',
   uploading:   'Syncing…',
   // What is on screen stays usable meanwhile (this device's copy), so not "Loading…".
   downloading: 'Updating…',
@@ -54,12 +54,14 @@ function stateLabel(state: SyncState, pendingUploads: number, refused: number): 
 function panelHeading(state: SyncState, pendingUploads: number, label: string): string {
   const changes = `${pendingUploads} change${pendingUploads !== 1 ? 's' : ''}`;
   if (state === 'local') return label;
+  if (state === 'attention') return pendingUploads === 0 ? label : `${changes} not synced yet:`;
+  if (state === 'synced' || state === 'downloading') return label;
   if (state === 'offline') {
     return pendingUploads === 0
       ? "Offline. Changes you make are saved on this device and sync when you're back online."
       : `Offline. ${changes} saved on this device, not synced yet; they sync when you're back online:`;
   }
-  return pendingUploads === 0 ? 'All changes synced' : `${changes} not synced yet:`;
+  return `${changes} not synced yet:`;
 }
 
 function formatAge(timestamp: number): string {
@@ -115,7 +117,7 @@ export default function SyncIndicator({
   const state = deriveState(isOffline, pendingUploads > 0, isDownloading, refusedChanges.length > 0);
   const label = stateLabel(state, pendingUploads, refusedChanges.length);
   // No server is a permanent state, not news: a quiet icon, with the wording in the panel.
-  const iconOnly = state === 'local';
+  const iconOnly = state === 'local' || state === 'synced';
   const className = [
     'sync-indicator',
     `sync-indicator--${state}`,
@@ -125,24 +127,19 @@ export default function SyncIndicator({
 
   return (
     <div className="sync-indicator-wrapper" ref={wrapperRef}>
-      <div
+      <button
+        type="button"
         className={className}
         title={isOpen ? undefined : label}
         aria-label={label}
         aria-haspopup="dialog"
         aria-expanded={isOpen}
         aria-live="polite"
-        role="button"
-        tabIndex={0}
         onClick={() => setIsOpen((o) => !o)}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            setIsOpen((o) => !o);
-          }
-        }}
       >
-        {iconOnly ? (
+        {state === 'synced' ? (
+          <CloudCheck size={16} aria-hidden />
+        ) : iconOnly ? (
           <CloudOff size={14} aria-hidden />
         ) : (
           <>
@@ -153,7 +150,7 @@ export default function SyncIndicator({
         {state === 'uploading' && (
           <span className="sync-count">{pendingUploads}</span>
         )}
-      </div>
+      </button>
 
       {isOpen && (
         <div className="sync-panel" role="dialog" aria-label="Pending changes">
@@ -161,7 +158,7 @@ export default function SyncIndicator({
             <RefusedList changes={refusedChanges} onRetry={onRetryRefused} onDiscard={onDiscardRefused} />
           )}
           <div className="sync-panel-header">
-            <span>{panelHeading(state === 'attention' ? deriveState(isOffline, pendingUploads > 0, isDownloading, false) : state, pendingUploads, label)}</span>
+            <span>{panelHeading(state, pendingUploads, label)}</span>
             <button
               type="button"
               className="sync-panel-close"
@@ -172,9 +169,9 @@ export default function SyncIndicator({
             </button>
           </div>
           <div className="sync-panel-list">
-            {pendingChanges.length === 0 ? (
+            {pendingChanges.length === 0 && state !== 'synced' ? (
               <div className="sync-panel-empty">Nothing to show</div>
-            ) : (
+            ) : pendingChanges.length > 0 ? (
               pendingChanges.map((c) => (
                 <ExpandableChange key={c.id} details={c.details}>
                   <span className="sync-panel-dot" />
@@ -182,7 +179,7 @@ export default function SyncIndicator({
                   <span className="sync-panel-age">{formatAge(c.timestamp)}</span>
                 </ExpandableChange>
               ))
-            )}
+            ) : null}
           </div>
         </div>
       )}
