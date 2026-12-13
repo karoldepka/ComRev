@@ -4230,6 +4230,7 @@ export default function TreeTable({
     focusGrid: () => wrapperRef.current?.focus({ preventScroll: true }),
     isCellEditable,
     selectedTreeRowIds,
+    toggleDone: completion.toggleDone,
     insertRow,
     openAddRowDialog: (relation) => {
       setAddRowRelation(relation);
@@ -5596,6 +5597,7 @@ export default function TreeTable({
         <OutlinerToolbar
           enabled={outliner.toolbar.enabled}
           editing={outliner.toolbar.editing}
+          completionLabel={completion.doneLabel(selectedTreeRowIds())}
           onAction={outliner.toolbar.onAction}
         />
       )}

@@ -1,16 +1,17 @@
 'use client';
 
 import type { ComponentType, MouseEvent } from 'react';
-import { ArrowDown, ArrowUp, Bold, Check, CornerDownRight, Focus, IndentDecrease, IndentIncrease, Italic, Pencil, Plus, Redo2, Underline, Undo2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, Bold, Check, CircleCheck, CornerDownRight, Focus, IndentDecrease, IndentIncrease, Italic, Pencil, Plus, Redo2, Underline, Undo2 } from 'lucide-react';
 import { SHORTCUT_HINTS } from './outliner';
 
 export type OutlinerToolbarAction =
-  | 'add-sibling' | 'add-child' | 'indent' | 'outdent' | 'move-up' | 'move-down' | 'zoom-in' | 'undo' | 'redo' | 'edit' | 'done';
+  | 'add-sibling' | 'add-child' | 'indent' | 'outdent' | 'move-up' | 'move-down' | 'zoom-in' | 'toggle-complete' | 'undo' | 'redo' | 'edit' | 'done';
 
 type Props = {
   /** Which actions apply to the current row (others render disabled). */
   enabled: Partial<Record<OutlinerToolbarAction, boolean>>;
   editing: boolean;
+  completionLabel: string;
   onAction: (action: OutlinerToolbarAction) => void;
 };
 
@@ -24,6 +25,7 @@ const BUTTONS: ButtonSpec[] = [
   { action: 'move-up', label: 'Move up', hint: SHORTCUT_HINTS.moveUp, Icon: ArrowUp },
   { action: 'move-down', label: 'Move down', hint: SHORTCUT_HINTS.moveDown, Icon: ArrowDown },
   { action: 'zoom-in', label: 'Zoom in', hint: SHORTCUT_HINTS.zoomIn, Icon: Focus },
+  { action: 'toggle-complete', label: 'Mark complete', hint: SHORTCUT_HINTS.toggleDone, Icon: CircleCheck },
   { action: 'undo', label: 'Undo', hint: SHORTCUT_HINTS.undo, Icon: Undo2 },
   { action: 'redo', label: 'Redo', hint: SHORTCUT_HINTS.redo, Icon: Redo2 },
 ];
@@ -66,14 +68,24 @@ function ToolbarButton({ label, hint, Icon, disabled, onPress }: {
 }
 
 /** Touch-screen outliner commands for the row under the cursor (keyboard users have shortcuts); formatting while editing. */
-export default function OutlinerToolbar({ enabled, editing, onAction }: Props) {
+export default function OutlinerToolbar({ enabled, editing, completionLabel, onAction }: Props) {
   const editButton: ButtonSpec = editing
     ? { action: 'done', label: 'Done', Icon: Check }
     : { action: 'edit', label: 'Edit name', Icon: Pencil };
   const outline = BUTTONS.filter(({ action }) => !editing || !HIDDEN_WHILE_EDITING.has(action));
-  const actionButton = ({ action, label, hint, Icon }: ButtonSpec) => (
-    <ToolbarButton key={action} label={label} hint={hint} Icon={Icon} disabled={action !== 'done' && !enabled[action]} onPress={() => onAction(action)} />
-  );
+  const actionButton = ({ action, label, hint, Icon }: ButtonSpec) => {
+    const accessibleLabel = action === 'toggle-complete' ? completionLabel : label;
+    return (
+      <ToolbarButton
+        key={action}
+        label={accessibleLabel}
+        hint={hint}
+        Icon={Icon}
+        disabled={action !== 'done' && !enabled[action]}
+        onPress={() => onAction(action)}
+      />
+    );
+  };
 
   return (
     <div className="outliner-toolbar" role="toolbar" aria-label="Outline">

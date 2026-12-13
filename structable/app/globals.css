@@ -3444,7 +3444,9 @@ button.history-who:hover {
     bottom: var(--keyboard-inset, 0px);
     z-index: 40;
     display: flex;
-    justify-content: space-around;
+    justify-content: flex-start;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
     gap: 2px;
     padding: 4px max(8px, env(safe-area-inset-left, 0px)) calc(4px + env(safe-area-inset-bottom, 0px));
     background: var(--surface-raised);
@@ -3456,8 +3458,7 @@ button.history-who:hover {
 
   .outliner-toolbar-button {
     display: inline-flex;
-    flex: 1 1 0;
-    max-width: 56px;
+    flex: 0 0 44px;
     min-height: 44px;
     align-items: center;
     justify-content: center;

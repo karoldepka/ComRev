@@ -54,6 +54,7 @@ type Deps = {
   focusGrid: () => void;
   isCellEditable: (colId: string, rowId?: string) => boolean;
   selectedTreeRowIds: () => string[];
+  toggleDone: (rowIds: string[]) => void;
   insertRow: (payload: AddRowPayload, relation: RowRelation | null) => void;
   openAddRowDialog: (relation: RowRelation) => void;
   moveRowBy: (rowId: string, delta: MoveDelta) => void;
@@ -254,6 +255,7 @@ export function useOutliner(deps: Deps) {
     outdent: availability.outdent,
     'move-up': availability.moveUp,
     'move-down': availability.moveDown,
+    'toggle-complete': availability.row && Boolean(deps.api),
     undo: true,
     redo: true,
     edit: availability.row && deps.isCellEditable(FULL_NAME_COL_ID, toolbarRowId),
@@ -292,6 +294,10 @@ export function useOutliner(deps: Deps) {
         deps.zoomIntoRow(toolbarRowId);
         return;
       }
+      case 'toggle-complete':
+        if (editing) commitEditorText();
+        deps.toggleDone(deps.selectedTreeRowIds());
+        return;
       case 'undo':
       case 'redo': return deps.undoOrRedo(action);
       case 'edit': return startEditingName(toolbarRowIndex);
