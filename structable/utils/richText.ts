@@ -26,7 +26,7 @@ export function sanitizeFormatting(html: string): string {
 }
 
 /** Rich text can also contain image links inserted by the cell editor; convert only those text nodes after sanitizing. */
-export function sanitizeFormattingWithImages(html: string): string {
+export function sanitizeFormattingWithImages(html: string, interactive = true): string {
   const holder = document.createElement('div');
   holder.innerHTML = sanitizeFormatting(html);
   const walker = document.createTreeWalker(holder, NodeFilter.SHOW_TEXT);
@@ -41,7 +41,7 @@ export function sanitizeFormattingWithImages(html: string): string {
     for (const match of matches) {
       const index = match.index ?? 0;
       if (index > end) parts.append(node.data.slice(end, index));
-      parts.append(fileImageLink(match[1], match[2]));
+      parts.append(fileImageLink(match[1], match[2], interactive));
       end = index + match[0].length;
     }
     parts.append(node.data.slice(end));

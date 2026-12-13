@@ -60,10 +60,13 @@ export function searchText(value: unknown): string {
   return String(value);
 }
 
-export function rowTitle(row: DataRow): string {
+export function rowTitleValue(row: DataRow): unknown {
   // Never the id: ids are not shown by default (only in the address and the advanced properties).
-  const title = rowVal(row, FULL_NAME_COL_ID) ?? rowVal(row, 'fullName') ?? rowVal(row, 'name') ?? rowVal(row, 'title');
-  const text = searchText(title).trim();
+  return rowVal(row, FULL_NAME_COL_ID) ?? rowVal(row, 'fullName') ?? rowVal(row, 'name') ?? rowVal(row, 'title');
+}
+
+export function rowTitle(row: DataRow): string {
+  const text = searchText(rowTitleValue(row)).trim();
   return text || 'Untitled row';
 }
 

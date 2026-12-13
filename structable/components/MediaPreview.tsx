@@ -14,30 +14,28 @@ export type MediaReference = {
 type Props = {
   file: MediaReference;
   compact?: boolean;
+  interactive?: boolean;
 };
 
-export default function MediaPreview({ file, compact = false }: Props) {
+export default function MediaPreview({ file, compact = false, interactive = true }: Props) {
   const url = fileUrl(file);
   const mimeType = (file.mime_type ?? 'application/octet-stream').toLowerCase();
 
   if (mimeType.startsWith('image/')) {
+    const image = (
+      // eslint-disable-next-line @next/next/no-img-element -- user media is served by our API
+      <img
+        className={`media-preview-image${compact ? ' media-preview-image-compact' : ''}`}
+        src={url}
+        alt={file.name}
+        loading="lazy"
+        decoding="async"
+      />
+    );
+    if (!interactive) return image;
     return (
-      <a
-        className="markdown-image-link"
-        href={url}
-        target="_blank"
-        rel="noopener noreferrer"
-        title={file.name}
-        aria-label={`View ${file.name}`}
-      >
-        {/* eslint-disable-next-line @next/next/no-img-element -- user media is served by our API */}
-        <img
-          className={`media-preview-image${compact ? ' media-preview-image-compact' : ''}`}
-          src={url}
-          alt={file.name}
-          loading="lazy"
-          decoding="async"
-        />
+      <a className="markdown-image-link" href={url} target="_blank" rel="noopener noreferrer" title={file.name} aria-label={`View ${file.name}`}>
+        {image}
       </a>
     );
   }

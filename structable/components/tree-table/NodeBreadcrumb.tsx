@@ -5,8 +5,9 @@ import { useLayoutEffect, useRef } from 'react';
 import type { DataRow } from '../../types/table';
 import ClassBadgeIcon from './ClassBadgeIcon';
 import type { ClassBadge } from './classBadges';
-import { rowTitle } from './search';
+import { rowTitle, rowTitleValue } from './search';
 import { SHORTCUT_HINTS } from './outliner';
+import RichText, { hasRichTextMarkup } from '../RichText';
 
 type Props = {
   /** Zoomed in: top-down path to the zoomed node (last = the node shown; empty while it loads). */
@@ -31,18 +32,23 @@ function Crumb({ row, className, badges, current, onNavigate }: {
   current?: 'page' | 'location';
   onNavigate?: (rowId: string) => void;
 }) {
+  const titleValue = rowTitleValue(row);
   const title = rowTitle(row) || 'Untitled';
+  const titleNode = typeof titleValue === 'string' ? <RichText text={titleValue} interactive={false} /> : title;
+  const tooltip = typeof titleValue === 'string' && hasRichTextMarkup(titleValue)
+    ? 'Zoom into this item'
+    : `Zoom into “${title}”`;
   const label = (
     <>
       {badges.slice(0, MAX_BADGES).map((badge) => <ClassBadgeIcon key={badge.id} badge={badge} />)}
-      <span className="item-link-title">{title}</span>
+      <span className="item-link-title">{titleNode}</span>
     </>
   );
   return (
     <span className="node-breadcrumb-step">
       <ChevronRight size={14} aria-hidden className="node-breadcrumb-separator" />
       {onNavigate ? (
-        <button type="button" className={className} aria-current={current} title={`Zoom into “${title}”`} onClick={() => onNavigate(rowIdOf(row))}>
+        <button type="button" className={className} aria-current={current} title={tooltip} onClick={() => onNavigate(rowIdOf(row))}>
           {label}
         </button>
       ) : (

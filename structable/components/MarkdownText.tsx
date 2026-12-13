@@ -9,7 +9,7 @@ import { renderMarkdown } from '../utils/markdown';
 import { useInlineImageViewer } from './InlineImageViewer';
 import MediaPreview from './MediaPreview';
 
-function plainTextWithImages(text: string): React.ReactNode[] {
+function plainTextWithImages(text: string, interactive: boolean): React.ReactNode[] {
   const parts: React.ReactNode[] = [];
   let end = 0;
   for (const match of text.matchAll(imageLinkPattern())) {
@@ -17,7 +17,7 @@ function plainTextWithImages(text: string): React.ReactNode[] {
     const [source, alt, id] = match;
     if (index > end) parts.push(text.slice(end, index));
     parts.push(
-      <MediaPreview key={`image-${index}`} file={{ id, name: alt, mime_type: 'image/*' }} />,
+      <MediaPreview key={`image-${index}`} file={{ id, name: alt, mime_type: 'image/*' }} interactive={interactive} />,
     );
     end = index + source.length;
   }
@@ -26,20 +26,20 @@ function plainTextWithImages(text: string): React.ReactNode[] {
 }
 
 /** Cell text written in Markdown, shown formatted (or as typed, with the "Markdown" setting off). */
-export default function MarkdownText({ text }: { text: string }) {
+export default function MarkdownText({ text, interactive = true }: { text: string; interactive?: boolean }) {
   const { markdown } = useBehaviorSubject(settings$, DEFAULT_SETTINGS);
   const hasImages = useMemo(() => imageLinkPattern().test(text), [text]);
-  const html = useMemo(() => (markdown && canFormat() ? renderMarkdown(text) : null), [markdown, text]);
+  const html = useMemo(() => (markdown && canFormat() ? renderMarkdown(text, { interactive }) : null), [markdown, text, interactive]);
   const hasRenderedImages = hasImages || Boolean(html?.includes('media-preview-image'));
-  const imageViewer = useInlineImageViewer(hasRenderedImages);
+  const imageViewer = useInlineImageViewer(interactive && hasRenderedImages);
 
   if (html === null && !hasImages) return <>{text}</>;
   return (
     <>
       {html !== null ? (
-        <span className="markdown-text" onClick={imageViewer.onClick} dangerouslySetInnerHTML={{ __html: html }} />
+        <span className="markdown-text" onClick={interactive ? imageViewer.onClick : undefined} dangerouslySetInnerHTML={{ __html: html }} />
       ) : (
-        <span className="markdown-text" onClick={imageViewer.onClick}>{plainTextWithImages(text)}</span>
+        <span className="markdown-text" onClick={interactive ? imageViewer.onClick : undefined}>{plainTextWithImages(text, interactive)}</span>
       )}
       {imageViewer.lightbox}
     </>

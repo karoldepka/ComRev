@@ -22,20 +22,21 @@ export function looksLikeMarkdown(text: string): boolean {
   return MARKDOWN_SIGNS.some((sign) => sign.test(text));
 }
 
-/** A safe inline link for a locally stored image reference. */
-export function fileImageLink(name: string, id: string): HTMLAnchorElement {
+/** A safe inline image for a locally stored file reference. */
+export function fileImageLink(name: string, id: string, interactive = true): HTMLElement {
   const src = fileUrl({ id });
-  const link = document.createElement('a');
-  link.className = 'markdown-image-link';
-  link.href = src;
-  link.target = '_blank';
-  link.rel = 'noopener noreferrer';
   const image = document.createElement('img');
   image.className = 'media-preview-image markdown-image';
   image.src = src;
   image.alt = name;
   image.loading = 'lazy';
   image.decoding = 'async';
+  if (!interactive) return image;
+  const link = document.createElement('a');
+  link.className = 'markdown-image-link';
+  link.href = src;
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
   link.append(image);
   return link;
 }
@@ -46,15 +47,19 @@ const MARKDOWN_TAGS = [
 ];
 
 /** Links open in a new tab, never `javascript:` (DOMPurify drops those); task-list boxes are read-only. */
-function sanitize(html: string): string {
+function sanitize(html: string, interactive: boolean): string {
   const clean = DOMPurify.sanitize(html, {
     ALLOWED_TAGS: MARKDOWN_TAGS,
     ALLOWED_ATTR: ['href', 'title', 'type', 'checked', 'disabled', 'src', 'alt'],
     RETURN_DOM_FRAGMENT: true,
   });
   clean.querySelectorAll('a').forEach((link) => {
-    link.setAttribute('target', '_blank');
-    link.setAttribute('rel', 'noopener noreferrer');
+    if (interactive) {
+      link.setAttribute('target', '_blank');
+      link.setAttribute('rel', 'noopener noreferrer');
+    } else {
+      link.replaceWith(...Array.from(link.childNodes));
+    }
   });
   // An image pasted into a cell: its file (the copy on this device until uploaded, then the server's).
   clean.querySelectorAll('img').forEach((image) => {
@@ -66,7 +71,7 @@ function sanitize(html: string): string {
     image.setAttribute('class', 'media-preview-image markdown-image');
     image.setAttribute('loading', 'lazy');
     image.setAttribute('decoding', 'async');
-    if (!image.closest('a')) {
+    if (interactive && !image.closest('a')) {
       const link = document.createElement('a');
       link.className = 'markdown-image-link';
       link.href = resolvedSource;
@@ -97,9 +102,9 @@ const markdown = new Marked({
 });
 
 /** One line stays inline (no paragraph); several lines may hold lists, headings, quotes. Line breaks are kept. */
-export function renderMarkdown(text: string): string {
+export function renderMarkdown(text: string, options: { interactive?: boolean } = {}): string {
   const html = text.includes('\n') ? markdown.parse(text) : markdown.parseInline(text);
-  return sanitize(html as string);
+  return sanitize(html as string, options.interactive ?? true);
 }
 
 /** The words of Markdown text, for titles, search and history (no `**`, no link targets). */

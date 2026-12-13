@@ -3354,6 +3354,12 @@ button.history-who:hover {
   color: var(--text-subtle);
 }
 
+.node-breadcrumb .media-preview-image {
+  max-width: 2rem;
+  max-height: 1.25rem;
+  cursor: inherit;
+}
+
 /* Always-visible "add node" button (bottom-right; lifted above the outliner toolbar on touch screens). */
 .add-node-button {
   position: fixed;
