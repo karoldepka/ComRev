@@ -33,13 +33,13 @@ export default function MarkdownText({ text, interactive = true }: { text: strin
   const html = useMemo(() => (markdown && canFormat() ? renderMarkdown(text, { interactive }) : null), [markdown, text, interactive]);
   const hasRenderedImages = hasImages || Boolean(html?.includes('media-preview-image'));
   const imageViewer = useInlineImageViewer(interactive && hasRenderedImages);
-  const previewsRef = useUrlPreviews(html);
+  const previews = useUrlPreviews(html);
 
   if (html === null && !hasImages) return <>{text}</>;
   return (
     <>
       {html !== null ? (
-        <span ref={previewsRef} className="markdown-text" onClick={interactive ? imageViewer.onClick : undefined} dangerouslySetInnerHTML={{ __html: html }} />
+        <span ref={previews.ref} className="markdown-text" onClick={interactive ? imageViewer.onClick : undefined} dangerouslySetInnerHTML={previews.innerHtml} />
       ) : (
         <span className="markdown-text" onClick={interactive ? imageViewer.onClick : undefined}>{plainTextWithImages(text, interactive)}</span>
       )}

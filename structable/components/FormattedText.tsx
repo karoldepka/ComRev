@@ -12,11 +12,11 @@ export default function FormattedText({ text, interactive = true }: { text: stri
   const hasImages = formatted && imageLinkPattern().test(text);
   const html = useMemo(() => formatted ? sanitizeFormattingWithImages(text, interactive) : null, [formatted, text, interactive]);
   const imageViewer = useInlineImageViewer(interactive && hasImages);
-  const previewsRef = useUrlPreviews(html);
+  const previews = useUrlPreviews(html);
   if (html === null) return <>{text}</>;
   return (
     <>
-      <span ref={previewsRef} className="formatted-text" onClick={interactive ? imageViewer.onClick : undefined} dangerouslySetInnerHTML={{ __html: html }} />
+      <span ref={previews.ref} className="formatted-text" onClick={interactive ? imageViewer.onClick : undefined} dangerouslySetInnerHTML={previews.innerHtml} />
       {imageViewer.lightbox}
     </>
   );

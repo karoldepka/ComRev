@@ -1,11 +1,16 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { fillUrlPreviews } from '../utils/embeddedCells';
 
-/** A ref for rendered cell text (`html`): its page previews get their pictures once shown. */
+/**
+ * Rendered cell text (`html`) whose page previews get their pictures and titles once shown: a ref for its element
+ * and its `dangerouslySetInnerHTML`. The latter stays the same object while `html` does: React 19 rewrites the
+ * element's HTML whenever that object changes, which would wipe the filled-in previews on every render.
+ */
 export function useUrlPreviews(html: string | null) {
   const ref = useRef<HTMLSpanElement>(null);
+  const innerHtml = useMemo(() => ({ __html: html ?? '' }), [html]);
   useEffect(() => {
     if (ref.current && html?.includes('url-preview-cell')) fillUrlPreviews(ref.current);
   }, [html]);
-  return ref;
+  return { ref, innerHtml };
 }
