@@ -54,6 +54,8 @@ type Props = {
   onOpenExport: () => void;
   /** Find and replace in the cells shown (Ctrl+H). */
   onOpenFindReplace: () => void;
+  /** About the selected cells (count, and sum / average… of numbers), when more than one is selected. */
+  selectionSummary?: string | null;
   /** All classes, and the ones this view allows as children of its nodes (none offered when not a node view). */
   classes: RowClass[];
   childClassIds: string[];
@@ -88,6 +90,9 @@ export default function TableFooter(props: Props) {
         <span className="table-note-count">
           {total.toLocaleString()} rows{paged && <span className="hidden md:inline"> — page {page} of {totalPages}</span>}
         </span>
+        {props.selectionSummary && (
+          <span className="selection-stats" aria-live="polite" title="The selected cells">{props.selectionSummary}</span>
+        )}
         {paged && (
           <>
             <span className="table-pager">

@@ -138,6 +138,7 @@ import ShareDialog from './ShareDialog';
 import ShortcutsHelpDialog from './tree-table/ShortcutsHelpDialog';
 import FindReplaceDialog from './tree-table/FindReplaceDialog';
 import { useFindReplace } from './tree-table/useFindReplace';
+import { selectionStats, selectionStatsText } from './tree-table/selectionStats';
 import ExportDialog from './tree-table/ExportDialog';
 import FillHandle from './tree-table/FillHandle';
 import { numberSeries, type FillTarget } from './tree-table/fill';
@@ -3537,6 +3538,14 @@ export default function TreeTable({
     selectCell: selectSearchCell,
   });
 
+  /** The selected cells' count and, for numbers, sum / average / min / max, for the bottom bar (as in Sheets). */
+  const selectionSummary = useMemo(() => {
+    const block = selectedCellBlock();
+    if (!block || block.rowIndexes.length * block.columns.length < 2) return null;
+    const values = block.rowIndexes.flatMap((rowIndex) => block.columns.map((col) => rowVal(treeRows[rowIndex].row, col.id, col.sourcePath)));
+    return selectionStatsText(selectionStats(values));
+  }, [selectedKeys, cursorPos, treeRows, selectableColumns]); // eslint-disable-line react-hooks/exhaustive-deps
+
   /** Each column's top value into the cells below it in the block. */
   const fillDown = (block: CellBlock) => {
     if (block.rowIndexes.length < 2) {
@@ -5235,6 +5244,7 @@ export default function TreeTable({
         onOpenHistory={() => openHistory()}
         onOpenExport={() => setExportOpen(true)}
         onOpenFindReplace={() => setFindReplaceOpen(true)}
+        selectionSummary={selectionSummary}
         doneFilter={doneFilter}
         onDoneFilterChange={setDoneFilter}
         total={total}
