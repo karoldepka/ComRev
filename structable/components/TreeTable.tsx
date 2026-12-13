@@ -2714,6 +2714,13 @@ export default function TreeTable({
     setPage(1);
   };
 
+  /** Every filter removed (Clear all, next to the chips). */
+  const clearAllFilters = () => {
+    setFilters({});
+    setFilterDraft({});
+    setPage(1);
+  };
+
   /** A #tag or @mention clicked: only the nodes that have it (Workflowy); its chip below says so and removes it. */
   const filterByTag = useCallback((tag: string) => {
     setFilters((prev) => ({ ...prev, q: tag }));
@@ -5332,7 +5339,7 @@ export default function TreeTable({
         onOpenExport={() => setExportOpen(true)}
         onOpenFindReplace={() => setFindReplaceOpen(true)}
         selectionSummary={selectionSummary}
-        filterChips={<FilterChips filters={activeFilters(filters, (columnId) => shownColumnLabel(columnId) ?? columnId)} onClear={removeFilter} />}
+        filterChips={<FilterChips filters={activeFilters(filters, (columnId) => shownColumnLabel(columnId) ?? columnId)} onClear={removeFilter} onClearAll={clearAllFilters} />}
         doneFilter={doneFilter}
         onDoneFilterChange={setDoneFilter}
         total={total}

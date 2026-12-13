@@ -7,7 +7,12 @@ export type ActiveFilter = { key: string; label: string };
 /**
  * The filters in force, each with a ✕ to remove it: rows left out by a filter must never look like lost rows.
  */
-export default function FilterChips({ filters, onClear }: { filters: ActiveFilter[]; onClear: (key: string) => void }) {
+export default function FilterChips({ filters, onClear, onClearAll }: {
+  filters: ActiveFilter[];
+  onClear: (key: string) => void;
+  /** Removes every filter at once (offered when there are several). */
+  onClearAll?: () => void;
+}) {
   if (filters.length === 0) return null;
   return (
     <span className="filter-chips" role="group" aria-label="Filters in force">
@@ -19,6 +24,11 @@ export default function FilterChips({ filters, onClear }: { filters: ActiveFilte
           </button>
         </span>
       ))}
+      {onClearAll && filters.length > 1 && (
+        <button type="button" className="filter-chips-clear" title="Remove every filter" onClick={onClearAll}>
+          Clear all
+        </button>
+      )}
     </span>
   );
 }

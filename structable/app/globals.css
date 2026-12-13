@@ -816,6 +816,10 @@
     background: color-mix(in srgb, var(--color-primary) 14%, transparent);
   }
 
+  .filter-chips-clear {
+    @apply cursor-pointer rounded-app border-0 bg-transparent px-1.5 py-0.5 text-[0.81rem] text-app-muted underline-offset-2 hover:text-app-fg hover:underline;
+  }
+
   .filter-chip button {
     @apply inline-flex cursor-pointer rounded-sm border-0 bg-transparent p-0.5 text-inherit hover:bg-app-raised;
   }
@@ -1194,6 +1198,19 @@
 
   .menu-filter input {
     @apply min-w-0 flex-1 rounded-app border border-app-border-strong bg-app-surface px-2 py-1 text-sm text-app-fg outline-none;
+  }
+
+  /* The filter box with its × (clear) inside, on the right. */
+  .menu-filter-field {
+    @apply relative flex min-w-0 flex-1;
+  }
+
+  .menu-filter-field input {
+    @apply pr-7;
+  }
+
+  .menu-filter .menu-filter-clear {
+    @apply absolute right-1 top-1/2 -translate-y-1/2 border-0 bg-transparent p-0.5 text-app-muted hover:text-app-fg;
   }
 
   .menu-filter input:focus,

@@ -231,16 +231,41 @@ export default function ContextMenu(props: ContextMenuProps) {
                 <div className="menu-divider" />
                 <div className="menu-section-label">Filter</div>
                 <div className="menu-filter">
-                  <input
-                    type={colType(column) === 'numeric' ? 'number' : 'text'}
-                    placeholder={colFilterPlaceholder(column)}
-                    value={filterDraft[column.id] ?? ''}
-                    onChange={(e) =>
-                      setFilterDraft((prev) => ({ ...prev, [column.id]: e.target.value }))
-                    }
-                    onKeyDown={(e) => { if (e.key === 'Enter') onApplyFilter(column.id); }}
-                    onClick={(e) => e.stopPropagation()}
-                  />
+                  <span className="menu-filter-field">
+                    <input
+                      type={colType(column) === 'numeric' ? 'number' : 'text'}
+                      placeholder={colFilterPlaceholder(column)}
+                      value={filterDraft[column.id] ?? ''}
+                      onChange={(e) =>
+                        setFilterDraft((prev) => ({ ...prev, [column.id]: e.target.value }))
+                      }
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') onApplyFilter(column.id);
+                        // Escape clears first (and the filter with it), then closes the menu.
+                        if (e.key === 'Escape' && (filterDraft[column.id] || colHasFilter())) {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          onClearFilter(column.id);
+                        }
+                      }}
+                      onClick={(e) => e.stopPropagation()}
+                    />
+                    {(filterDraft[column.id] || colHasFilter()) && (
+                      <button
+                        type="button"
+                        className="menu-filter-clear"
+                        aria-label="Clear the filter"
+                        title="Clear the filter (Esc)"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onClearFilter(column.id);
+                          (e.currentTarget.previousElementSibling as HTMLInputElement | null)?.focus();
+                        }}
+                      >
+                        <X size={14} aria-hidden />
+                      </button>
+                    )}
+                  </span>
                   <button
                     type="button"
                     onClick={(e) => { e.stopPropagation(); onApplyFilter(column.id); }}
