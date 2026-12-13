@@ -3125,6 +3125,40 @@ button.history-who:hover {
   min-height: 44px;
 }
 
+/* Off when nobody should be emailed; remembered on this device (Settings: Email when sharing). */
+.share-notify {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-muted);
+  font-size: 0.8125rem;
+}
+
+.share-icon-btn {
+  min-width: 44px;
+  min-height: 44px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.share-icon-btn:hover,
+.share-icon-btn:focus-visible {
+  background: var(--surface-soft);
+  color: var(--color-primary);
+}
+
+.share-general-warning {
+  flex-basis: 100%;
+}
+
+.share-copy-link {
+  margin-right: auto;
+}
+
 .share-people[aria-busy='true'] {
   /* Room for the list while loading, so the sheet does not jump when it arrives. */
   min-height: 2.5rem;

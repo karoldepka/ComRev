@@ -13,6 +13,11 @@ use crate::{data_row::AppState, error::db_err};
 pub struct RemarkTarget {
     pub row_id: String, // '' = column-header remark
     pub column_id: String,
+    /// The table (view) the remark is being made in, whose sharing decides who may add it; only checked when
+    /// writing, not stored ('' = not checked).
+    #[serde(default)]
+    #[sqlx(default)]
+    pub table_id: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

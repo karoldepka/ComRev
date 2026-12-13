@@ -12,6 +12,8 @@ export type ToastMessage = {
 export type RemarkTarget = {
   row_id: string;   // '' = column-header remark
   column_id: string;
+  /** The table (view) the remark is made in, whose sharing decides who may add it (sent, not stored). */
+  table_id?: string;
 };
 
 /** Unified note or comment. kind='note' has no resolve button; kind='comment' does. */

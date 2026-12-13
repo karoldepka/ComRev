@@ -6,6 +6,9 @@
 pub enum AccessLevel {
     None,
     View,
+    /// Can add notes (remarks that need no answer), not comments.
+    Note,
+    /// Can add notes and comments (remarks that ask for an answer or action).
     Comment,
     Edit,
     /// Can change who has access (except owners).
@@ -14,13 +17,14 @@ pub enum AccessLevel {
 }
 
 impl AccessLevel {
-    pub const GRANTABLE: [AccessLevel; 5] =
-        [AccessLevel::View, AccessLevel::Comment, AccessLevel::Edit, AccessLevel::Admin, AccessLevel::Owner];
+    pub const GRANTABLE: [AccessLevel; 6] =
+        [AccessLevel::View, AccessLevel::Note, AccessLevel::Comment, AccessLevel::Edit, AccessLevel::Admin, AccessLevel::Owner];
 
     pub fn as_str(self) -> &'static str {
         match self {
             AccessLevel::None => "none",
             AccessLevel::View => "view",
+            AccessLevel::Note => "note",
             AccessLevel::Comment => "comment",
             AccessLevel::Edit => "edit",
             AccessLevel::Admin => "admin",
@@ -32,7 +36,7 @@ impl AccessLevel {
         Self::GRANTABLE.into_iter().chain([AccessLevel::None]).find(|level| level.as_str() == text)
     }
 
-    /// Same numbering as the SQL function `access_rank` (none = 0 … owner = 5).
+    /// Same numbering as the SQL function `access_rank` (none = 0 … owner = 6).
     pub fn rank(self) -> i32 {
         self as i32
     }
@@ -119,7 +123,7 @@ mod tests {
             assert_eq!(AccessLevel::parse(level.as_str()), Some(level));
             assert_eq!(AccessLevel::from_rank(level.rank()), level);
         }
-        assert!(AccessLevel::View < AccessLevel::Comment && AccessLevel::Admin < AccessLevel::Owner);
+        assert!(AccessLevel::View < AccessLevel::Note && AccessLevel::Note < AccessLevel::Comment && AccessLevel::Admin < AccessLevel::Owner);
         assert_eq!(AccessLevel::parse("root"), None);
     }
 

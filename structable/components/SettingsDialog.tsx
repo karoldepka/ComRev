@@ -121,6 +121,12 @@ const SETTINGS: SettingEntry[] = [
       'A table in manual order, without filters, shows every node under its parent on one page, as in an outliner. Off: in pages of rows, as when sorted or filtered (a very large table opens quicker).',
     control: <Toggle name="wholeOutline" label="Whole outline" />,
   },
+  {
+    label: 'Email when sharing',
+    description:
+      'After you share with people by email, your email app opens a message to them with the link and what they can do (you send it). Off: they find it under “Shared with me”.',
+    control: <Toggle name="shareNotifyByEmail" label="Email when sharing" />,
+  },
 ];
 
 /** Preferences for behaviour that suits some people and distracts others; kept on this device. */

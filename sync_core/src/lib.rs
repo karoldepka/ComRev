@@ -197,6 +197,7 @@ impl QueuedOp {
                                 Some(RemarkTarget {
                                     row_id: t["row_id"].as_str().unwrap_or("").to_string(),
                                     column_id: t["column_id"].as_str()?.to_string(),
+                                    table_id: t["table_id"].as_str().unwrap_or("").to_string(),
                                 })
                             })
                             .collect()
@@ -1947,9 +1948,10 @@ impl serde::Serialize for Flag {
 impl serde::Serialize for RemarkTarget {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
-        let mut st = s.serialize_struct("RemarkTarget", 2)?;
+        let mut st = s.serialize_struct("RemarkTarget", 3)?;
         st.serialize_field("row_id", &self.row_id)?;
         st.serialize_field("column_id", &self.column_id)?;
+        st.serialize_field("table_id", &self.table_id)?;
         st.end()
     }
 }

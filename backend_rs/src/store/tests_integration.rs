@@ -1352,10 +1352,12 @@ async fn integration_remark_with_targets() {
         crate::remark::RemarkTarget {
             row_id: "row_1".into(),
             column_id: "stars".into(),
+            table_id: String::new(),
         },
         crate::remark::RemarkTarget {
             row_id: "row_2".into(),
             column_id: "forks".into(),
+            table_id: String::new(),
         },
     ];
 
@@ -2224,6 +2226,7 @@ async fn integration_ops_log_full_payload_for_remark() {
     let targets = vec![crate::remark::RemarkTarget {
         row_id: "row1".into(),
         column_id: "stars".into(),
+        table_id: String::new(),
     }];
     store
         .upsert_remark(
@@ -2558,7 +2561,7 @@ async fn integration_sharing_a_node_shares_everything_under_it() {
 
     // The highest grant up the tree wins, and the dialog sees where each comes from.
     store.set_node_grant(table_id, "child", "user:ana", Some("edit")).await.unwrap();
-    assert_eq!(store.access_rank(&principals(&ana), table_id, Some("later")).await.unwrap(), 3);
+    assert_eq!(store.access_rank(&principals(&ana), table_id, Some("later")).await.unwrap(), sync_core::access::AccessLevel::Edit.rank());
     assert_eq!(store.access_rank(&principals(&ana), table_id, Some("root")).await.unwrap(), 1);
     let grants = store.grants_up_tree(table_id, Some("later")).await.unwrap();
     let mut found: Vec<(String, String, String)> =
@@ -2575,8 +2578,8 @@ async fn integration_sharing_a_node_shares_everything_under_it() {
     // Sharing the table (with the public) opens every row; removing it closes them again.
     store.set_node_grant("tables", table_id, "public", Some("edit")).await.unwrap();
     assert_eq!(readable_ids(&**store, table_id, &bob).await.len(), 5);
-    assert_eq!(store.access_rank(&principals(&bob), table_id, Some("sibling")).await.unwrap(), 3);
-    assert_eq!(store.access_rank(&principals(&bob), "tables", Some(table_id)).await.unwrap(), 3, "the table node itself");
+    assert_eq!(store.access_rank(&principals(&bob), table_id, Some("sibling")).await.unwrap(), sync_core::access::AccessLevel::Edit.rank());
+    assert_eq!(store.access_rank(&principals(&bob), "tables", Some(table_id)).await.unwrap(), sync_core::access::AccessLevel::Edit.rank(), "the table node itself");
     store.set_node_grant("tables", table_id, "public", None).await.unwrap();
     assert!(readable_ids(&**store, table_id, &bob).await.is_empty());
 }
@@ -2596,7 +2599,7 @@ async fn integration_sharing_cycles_and_multi_parent_nodes_terminate() {
     store.set_node_grant(table_id, "c", "user:ana", Some("comment")).await.unwrap();
     let ana = ["public", "user:ana"];
     assert_eq!(readable_ids(&**store, table_id, &ana).await, vec!["a", "b", "c"]);
-    assert_eq!(store.access_rank(&principals(&ana), table_id, Some("a")).await.unwrap(), 2);
+    assert_eq!(store.access_rank(&principals(&ana), table_id, Some("a")).await.unwrap(), sync_core::access::AccessLevel::Comment.rank());
 }
 
 #[tokio::test]

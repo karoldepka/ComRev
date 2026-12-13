@@ -519,7 +519,7 @@ pub trait DataStore: Send + Sync {
     /// Grants on the node and on every ancestor (parent rows up the tree, then its table and the
     /// tables above it); `row_id` None = start at the table.
     async fn grants_up_tree(&self, table_id: &str, row_id: Option<&str>) -> Result<Vec<crate::sharing::NodeGrant>>;
-    /// Highest `access_rank` (0 none … 5 owner) any of `principals` has on the node, inherited from ancestors.
+    /// Highest `access_rank` (0 none … 6 owner) any of `principals` has on the node, inherited from ancestors.
     async fn access_rank(&self, principals: &[String], table_id: &str, row_id: Option<&str>) -> Result<i32>;
     /// Tables in which `principals` can see the whole table or at least one node.
     async fn readable_table_ids(&self, principals: &[String]) -> Result<Vec<String>>;

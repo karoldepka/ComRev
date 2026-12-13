@@ -4379,7 +4379,7 @@ export default function TreeTable({
       }
       return next;
     });
-    api.upsertRemark(rid, kind, body, targets);
+    api.upsertRemark(rid, kind, body, targets.map((target) => ({ ...target, table_id: tableId })));
   }, [api, recordChange, undoHistory]);
   saveRemarkRef.current = saveRemark;
 

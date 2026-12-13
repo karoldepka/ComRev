@@ -655,8 +655,8 @@ pub const POSTGRES_SCHEMA: &[&str] = &[
     // Same numbering as sync_core::access::AccessLevel::rank.
     r#"
     CREATE OR REPLACE FUNCTION access_rank(level TEXT) RETURNS INTEGER LANGUAGE sql IMMUTABLE AS $$
-      SELECT CASE level WHEN 'view' THEN 1 WHEN 'comment' THEN 2 WHEN 'edit' THEN 3
-                        WHEN 'admin' THEN 4 WHEN 'owner' THEN 5 ELSE 0 END
+      SELECT CASE level WHEN 'view' THEN 1 WHEN 'note' THEN 2 WHEN 'comment' THEN 3 WHEN 'edit' THEN 4
+                        WHEN 'admin' THEN 5 WHEN 'owner' THEN 6 ELSE 0 END
     $$;
     "#,
     // One-off when sharing arrived: every existing table stays editable by anyone (as before sign-in),

@@ -587,8 +587,20 @@ pub fn access_needs(payload: &OpPayload) -> Vec<AccessNeed> {
             .filter(|row_id| !row_id.is_empty())
             .map(|row_id| need(&p.table_id, Some(row_id), Edit))
             .collect(),
+        OpPayload::UpsertRemark(p) => remark_needs(p),
         _ => vec![],
     }
+}
+
+/// A note needs note access to what it is attached to, a comment comment access. Targets with no table id
+/// (made outside a table) are not checked.
+fn remark_needs(op: &UpsertRemarkOp) -> Vec<AccessNeed> {
+    let level = if op.kind == "comment" { AccessLevel::Comment } else { AccessLevel::Note };
+    op.targets
+        .iter()
+        .filter(|target| !target.table_id.is_empty())
+        .map(|target| need(&target.table_id, Some(target.row_id.as_str()).filter(|row_id| !row_id.is_empty()), level))
+        .collect()
 }
 
 /// Refuses an op the current user may not apply; returns grants to add once it is applied
@@ -901,6 +913,17 @@ mod tests {
         });
         assert!(authorize_as(person("ana"), place("other")).await.is_err());
         assert!(authorize_as(person("owner"), place("other")).await.is_ok());
+    }
+
+    #[test]
+    fn a_note_needs_note_access_and_a_comment_comment_access() {
+        let remark = |kind: &str, table_id: &str| OpPayload::UpsertRemark(UpsertRemarkOp {
+            id: "r".into(), body: "b".into(), kind: kind.into(), user_ids_can_read: vec![],
+            targets: vec![RemarkTarget { row_id: "n1".into(), column_id: "full_name".into(), table_id: table_id.into() }],
+        });
+        assert_eq!(access_needs(&remark("note", "t")), vec![need("t", Some("n1"), AccessLevel::Note)]);
+        assert_eq!(access_needs(&remark("comment", "t")), vec![need("t", Some("n1"), AccessLevel::Comment)]);
+        assert!(access_needs(&remark("comment", "")).is_empty(), "made outside a table: not checked");
     }
 
     #[tokio::test]

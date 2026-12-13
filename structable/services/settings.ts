@@ -30,6 +30,8 @@ export type Settings = {
    * outliner); off: in pages of rows, as when sorted or filtered (quicker to open for a very large table).
    */
   wholeOutline: boolean;
+  /** After sharing with people by email, your email app opens a message to them with the link. */
+  shareNotifyByEmail: boolean;
 };
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -42,6 +44,7 @@ export const DEFAULT_SETTINGS: Settings = {
   markdown: true,
   closeBrackets: true,
   wholeOutline: true,
+  shareNotifyByEmail: true,
 };
 
 const STORAGE_KEY = 'structable.settings';
