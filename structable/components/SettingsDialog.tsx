@@ -117,6 +117,12 @@ const SETTINGS: SettingEntry[] = [
     control: <Toggle name="closeBrackets" label="Close brackets" />,
   },
   {
+    label: 'Link previews',
+    description:
+      'Pasting a web address into a cell inserts the page as a preview: its title (which you can edit) and picture. Ctrl+Shift+V pastes the address as typed.',
+    control: <Toggle name="urlPreviewOnPaste" label="Link previews" />,
+  },
+  {
     label: 'Whole outline',
     description:
       'A table in manual order, without filters, shows every node under its parent on one page, as in an outliner. Off: in pages of rows, as when sorted or filtered (a very large table opens quicker).',

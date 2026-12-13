@@ -2,7 +2,7 @@ import DOMPurify from 'dompurify';
 import { fileImageLink } from './markdown';
 import { settings$ } from '../services/settings';
 import { looksLikeMarkdown, markdownWords } from './markdown';
-import { showEditorImages, withImageLinks } from './editorImages';
+import { showEmbeddedCells, showUrlPreviews, urlLinkPattern, withEmbeddedLinks } from './embeddedCells';
 import { imageLinkPattern } from '../services/fileStore';
 
 /**
@@ -25,7 +25,7 @@ export function sanitizeFormatting(html: string): string {
   return DOMPurify.sanitize(html, { ALLOWED_TAGS: FORMAT_TAGS, ALLOWED_ATTR: [] });
 }
 
-/** Rich text can also contain image links inserted by the cell editor; convert only those text nodes after sanitizing. */
+/** Rich text can also contain image and page links (embedded cells); convert only those text nodes after sanitizing. */
 export function sanitizeFormattingWithImages(html: string, interactive = true): string {
   const holder = document.createElement('div');
   holder.innerHTML = sanitizeFormatting(html);
@@ -47,12 +47,13 @@ export function sanitizeFormattingWithImages(html: string, interactive = true): 
     parts.append(node.data.slice(end));
     node.replaceWith(parts);
   }
+  showUrlPreviews(holder, interactive);
   return holder.innerHTML;
 }
 
 /** What a cell editor holds, as the cell's value: formatted HTML, or plain text when nothing is formatted. */
 export function editorValue(editor: HTMLElement): string {
-  const content = withImageLinks(editor);
+  const content = withEmbeddedLinks(editor);
   const html = sanitizeFormatting(content.innerHTML);
   return hasFormatting(html) ? html : content.textContent ?? '';
 }
@@ -61,7 +62,7 @@ export function editorValue(editor: HTMLElement): string {
 export function fillEditor(editor: HTMLElement, value: string): void {
   if (hasFormatting(value)) editor.innerHTML = sanitizeFormatting(value);
   else editor.textContent = value;
-  showEditorImages(editor);
+  showEmbeddedCells(editor);
 }
 
 /** The words only (titles, menus, search, toasts): formatting tags and Markdown signs removed, entities decoded. */
@@ -69,5 +70,6 @@ export function plainText(text: string): string {
   if (!canFormat()) return text;
   if (!hasFormatting(text)) return settings$.value.markdown && looksLikeMarkdown(text) ? markdownWords(text) : text;
   const html = sanitizeFormatting(text).replace(/<br\s*\/?>/gi, ' ');
-  return new DOMParser().parseFromString(html, 'text/html').body.textContent ?? '';
+  const words = new DOMParser().parseFromString(html, 'text/html').body.textContent ?? '';
+  return words.replace(urlLinkPattern(), (_link, title: string) => title);
 }

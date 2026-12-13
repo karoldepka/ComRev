@@ -1711,6 +1711,80 @@
     pointer-events: none;
   }
 
+  /* A cell inside a cell's text (ImageCell, UrlPreviewCell): one piece of the text whose name is editable. */
+  .embedded-cell {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    max-width: 100%;
+    margin: 0 0.125rem;
+    padding: 1px 4px;
+    vertical-align: middle;
+    border: 1px solid var(--border, transparent);
+    border-radius: 5px;
+    background: color-mix(in srgb, var(--color-secondary) 8%, transparent);
+    user-select: none;
+  }
+
+  .embedded-cell-title {
+    min-width: 1ch;
+    padding: 0 2px;
+    border-radius: 3px;
+    outline: none;
+    user-select: text;
+    cursor: text;
+  }
+
+  .embedded-cell-title:focus,
+  .embedded-cell-title:hover {
+    background: var(--highlight);
+  }
+
+  .image-cell {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .image-cell .embedded-cell-title {
+    font-size: 0.75rem;
+    color: var(--text-muted);
+  }
+
+  /* A web page in a cell's text (UrlPreviewCell): its picture, then its title, as one link. */
+  .url-preview-cell {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    max-width: 100%;
+    padding: 0 4px 0 2px;
+    vertical-align: middle;
+    border-radius: 5px;
+    color: var(--color-secondary);
+    text-decoration: none;
+    background: color-mix(in srgb, var(--color-secondary) 8%, transparent);
+  }
+
+  a.url-preview-cell:hover,
+  a.url-preview-cell:focus-visible {
+    background: var(--highlight);
+    text-decoration: underline;
+  }
+
+  .url-preview-image {
+    flex: none;
+    width: 2.5rem;
+    height: 1.4rem;
+    object-fit: cover;
+    border-radius: 3px;
+  }
+
+  .url-preview-title {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
   /* An image in the text being edited: a thumbnail, one piece of the text (stored as its ![name](files/id) link). */
   .cell-editor-image {
     display: inline-block;

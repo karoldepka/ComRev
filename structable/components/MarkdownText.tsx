@@ -8,6 +8,7 @@ import { canFormat } from '../utils/richText';
 import { renderMarkdown } from '../utils/markdown';
 import { useInlineImageViewer } from './InlineImageViewer';
 import MediaPreview from './MediaPreview';
+import { useUrlPreviews } from '../hooks/useUrlPreviews';
 
 function plainTextWithImages(text: string, interactive: boolean): React.ReactNode[] {
   const parts: React.ReactNode[] = [];
@@ -32,12 +33,13 @@ export default function MarkdownText({ text, interactive = true }: { text: strin
   const html = useMemo(() => (markdown && canFormat() ? renderMarkdown(text, { interactive }) : null), [markdown, text, interactive]);
   const hasRenderedImages = hasImages || Boolean(html?.includes('media-preview-image'));
   const imageViewer = useInlineImageViewer(interactive && hasRenderedImages);
+  const previewsRef = useUrlPreviews(html);
 
   if (html === null && !hasImages) return <>{text}</>;
   return (
     <>
       {html !== null ? (
-        <span className="markdown-text" onClick={interactive ? imageViewer.onClick : undefined} dangerouslySetInnerHTML={{ __html: html }} />
+        <span ref={previewsRef} className="markdown-text" onClick={interactive ? imageViewer.onClick : undefined} dangerouslySetInnerHTML={{ __html: html }} />
       ) : (
         <span className="markdown-text" onClick={interactive ? imageViewer.onClick : undefined}>{plainTextWithImages(text, interactive)}</span>
       )}

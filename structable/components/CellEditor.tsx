@@ -4,7 +4,7 @@ import { useRef, type KeyboardEvent } from 'react';
 import { toast } from 'sonner';
 import { clipboardImages } from '../services/fileStore';
 import { settings$ } from '../services/settings';
-import { insertEditorImages } from '../utils/editorImages';
+import { insertEditorImages, insertUrlPreview, singleUrl } from '../utils/embeddedCells';
 import { editorValue, fillEditor } from '../utils/richText';
 import { handleAutoClosePair } from './tree-table/autoClosePairs';
 import { nowShortcut, nowText } from './tree-table/insertNow';
@@ -48,6 +48,8 @@ export default function CellEditor({
 }: Props) {
   /** Set up once per element: the ref runs again on every re-render, and refilling then would lose the typing. */
   const preparedRef = useRef<HTMLDivElement | null>(null);
+  /** The paste comes from Ctrl+Shift+V (paste as typed: a web address stays an address). */
+  const plainPasteRef = useRef(false);
 
   const prepare = (element: HTMLDivElement | null) => {
     elementRef?.(element);
@@ -68,6 +70,7 @@ export default function CellEditor({
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    plainPasteRef.current = (event.ctrlKey || event.metaKey) && event.shiftKey && event.code === 'KeyV';
     if (onSave && (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.code === 'KeyS') {
       event.preventDefault();
       onSave();
@@ -110,10 +113,17 @@ export default function CellEditor({
       onPaste={(event) => {
         // An image goes into the text where the caret is (kept on the device, then uploaded).
         const images = clipboardImages(event.clipboardData);
-        if (images.length === 0) return;
+        if (images.length > 0) {
+          event.preventDefault();
+          if (imagesRefused) { toast.info(imagesRefused); return; }
+          insertEditorImages(images);
+          return;
+        }
+        // A web address becomes the page's preview (its title and picture); Ctrl+Shift+V pastes it as typed.
+        const url = singleUrl(event.clipboardData.getData('text/plain'));
+        if (!url || plainPasteRef.current || imagesRefused || !settings$.value.urlPreviewOnPaste) return;
         event.preventDefault();
-        if (imagesRefused) { toast.info(imagesRefused); return; }
-        insertEditorImages(images);
+        insertUrlPreview(event.currentTarget, url);
       }}
       onBlur={onBlur}
       onKeyDown={handleKeyDown}

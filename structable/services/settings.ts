@@ -26,6 +26,8 @@ export type Settings = {
   markdown: boolean;
   /** Typing ( [ { in a cell also types the closing ) ] } after the caret. */
   closeBrackets: boolean;
+  /** Pasting a web address into a cell inserts the page's preview (title and picture); off: the address as typed. */
+  urlPreviewOnPaste: boolean;
   /**
    * A table in manual order without filters shows as one whole outline (every node under its parent, like an
    * outliner); off: in pages of rows, as when sorted or filtered (quicker to open for a very large table).
@@ -46,6 +48,7 @@ export const DEFAULT_SETTINGS: Settings = {
   ruleWarnings: false,
   markdown: true,
   closeBrackets: true,
+  urlPreviewOnPaste: true,
   wholeOutline: true,
   shareNotifyByEmail: true,
   selectionStats: [...STAT_KINDS],

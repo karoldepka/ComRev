@@ -20,6 +20,7 @@ mod sync_backend_impl;
 mod sync_service;
 mod table;
 mod types;
+mod url_preview;
 mod voicebox;
 mod write_errors;
 
@@ -231,6 +232,7 @@ async fn main() -> anyhow::Result<()> {
                 .layer(axum::extract::DefaultBodyLimit::max(file::MAX_FILE_BYTES)),
         )
         .route("/voicebox/render", axum::routing::post(voicebox::render))
+        .route("/url-preview", get(url_preview::get))
         .route("/tables", get(table::list).post(table::create))
         .route(
             "/tables/:id",

@@ -1,6 +1,7 @@
 import DOMPurify from 'dompurify';
 import { Marked, type Tokens } from 'marked';
 import { FILE_LINK_PREFIX, fileUrl } from '../services/fileStore';
+import { urlPreviewElement } from './embeddedCells';
 
 /**
  * Markdown in cell text (names, values): shown formatted, kept and edited as typed (the cell holds the Markdown
@@ -54,6 +55,13 @@ function sanitize(html: string, interactive: boolean): string {
     RETURN_DOM_FRAGMENT: true,
   });
   clean.querySelectorAll('a').forEach((link) => {
+    // A named link to a page ([title](https://…)) shows as the page's preview (UrlPreviewCell).
+    const href = link.getAttribute('href') ?? '';
+    const title = link.textContent ?? '';
+    if (/^https?:\/\//i.test(href) && title !== href && !link.querySelector('img')) {
+      link.replaceWith(urlPreviewElement(title, href, interactive));
+      return;
+    }
     if (interactive) {
       link.setAttribute('target', '_blank');
       link.setAttribute('rel', 'noopener noreferrer');
@@ -62,7 +70,7 @@ function sanitize(html: string, interactive: boolean): string {
     }
   });
   // An image pasted into a cell: its file (the copy on this device until uploaded, then the server's).
-  clean.querySelectorAll('img').forEach((image) => {
+  clean.querySelectorAll('img:not(.url-preview-image)').forEach((image) => {
     const source = image.getAttribute('src') ?? '';
     const resolvedSource = source.startsWith(FILE_LINK_PREFIX)
       ? fileUrl({ id: source.slice(FILE_LINK_PREFIX.length) })

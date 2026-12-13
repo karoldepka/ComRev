@@ -50,6 +50,8 @@ import TableFooter from './tree-table/TableFooter';
 import RowClassEditor from './RowClassEditor';
 import ItemPicker, { type PickerItem } from './ItemPicker';
 import NodeLabel from './NodeLabel';
+import { singleUrl, urlLink, urlShortName } from '../utils/embeddedCells';
+import { urlPreview } from '../services/urlPreview';
 import { useReferenceRows } from '../hooks/useReferenceRows';
 import { instancesFor } from './tree-table/classInstances';
 import { expandMatrixColumns, isMatrixTypes, matrixValueOf, withMatrixValue, type MatrixCell } from './tree-table/matrix';
@@ -3716,6 +3718,20 @@ export default function TreeTable({
    * cell; a block goes right and down from the selection's top-left cell. Cells that cannot take a value are
    * left as they are, and said so.
    */
+  /**
+   * A web address pasted into a text cell: the page's preview (UrlPreviewCell), at once named after the address,
+   * then after the page's title when it arrives (unless the cell changed meanwhile).
+   */
+  const pasteUrlPreview = (rowId: string, colId: string, url: string) => {
+    const first = urlLink(urlShortName(url), url);
+    persistCellValue(rowId, colId, first);
+    void urlPreview(url).then((preview) => {
+      if (!preview?.title) return;
+      const row = rowsRef.current.find((candidate) => String(candidate['id'] ?? '') === rowId);
+      if (row && rowVal(row, colId) === first) persistCellValue(rowId, colId, urlLink(preview.title, url));
+    });
+  };
+
   const pasteValues = (text: string, block: { rowIndexes: number[]; columns: Column[] }) => {
     const pasted = parseTsv(text);
     if (pasted.length === 0) {
@@ -3746,7 +3762,9 @@ export default function TreeTable({
           refused.push(parsed.reason);
           continue;
         }
-        persistCellValue(rowId, col.id, parsed.value);
+        const url = targets.length === 1 && typeof parsed.value === 'string' && settings$.value.urlPreviewOnPaste ? singleUrl(cellText) : null;
+        if (url) pasteUrlPreview(rowId, col.id, url);
+        else persistCellValue(rowId, col.id, parsed.value);
         written += 1;
       }
     });
