@@ -1,4 +1,5 @@
-export type CellTarget = { rowId: string; colId: string };
+/** A cell; `quote`: the chunk of its text meant (a remark on it), unset = the whole cell. */
+export type CellTarget = { rowId: string; colId: string; quote?: string };
 
 export type ToastMessage = {
   id: string;
@@ -14,6 +15,8 @@ export type RemarkTarget = {
   column_id: string;
   /** The table (view) the remark is made in, whose sharing decides who may add it (sent, not stored). */
   table_id?: string;
+  /** The chunk of the cell's text the remark is about ('' or unset = the whole cell). */
+  quote?: string;
 };
 
 /** Unified note or comment. kind='note' has no resolve button; kind='comment' does. */

@@ -50,6 +50,7 @@ import TableFooter from './tree-table/TableFooter';
 import RowClassEditor from './RowClassEditor';
 import ItemPicker, { type PickerItem } from './ItemPicker';
 import NodeLabel from './NodeLabel';
+import { remarkQuoteOn, useRemarkQuoteHighlights } from './tree-table/remarkQuotes';
 import { singleUrl, urlLink, urlShortName } from '../utils/embeddedCells';
 import { urlPreview } from '../services/urlPreview';
 import { useReferenceRows } from '../hooks/useReferenceRows';
@@ -58,7 +59,7 @@ import { expandMatrixColumns, isMatrixTypes, matrixValueOf, withMatrixValue, typ
 import { isTriangularTypes, parseTriangular, triangularEditText } from './tree-table/triangular';
 import TriangularCell from './TriangularCell';
 import { outlineClipboard } from '../services/outlineText';
-import { ancestorIds, applyChildEdits, applyMove, cachedAllRows, childEditsForItem, childEditsForList, childIdsOf, copySubtrees, descendantIds, fetchAllRows, peekAllRows, planMove, subtreeRows, subtreeView, treePickerItems as treePickerItemsFor } from '../services/rowTree';
+import { ancestorIds, applyChildEdits, applyMove, cachedAllRows, childEditsForItem, childEditsForList, childIdsOf, copySubtrees, descendantIds, fetchAllRows, peekAllRows, planMove, subtreeRows, subtreeView, treePickerItems as treePickerItemsFor, wholeTableRows as wholeTableRowsOf, wholeTableRowsNow } from '../services/rowTree';
 import { colFilterParam } from '../utils/columnFilters';
 import logger from '../utils/logger';
 
@@ -392,8 +393,10 @@ export default function TreeTable({
     removedRowIdsRef.current.add(rowId);
     setDeletingRows((prev) => new Set([...prev, rowId]));
     setTimeout(() => {
+      // Counted once: the server's echo of our own delete arrives after the row is gone (it must not count again).
+      const shown = rowsRef.current.some((r) => String(r['id'] ?? '') === rowId);
       setRows((prev) => prev.filter((r) => String(r['id'] ?? '') !== rowId));
-      setTotal((t) => Math.max(0, t - 1));
+      if (shown) setTotal((t) => Math.max(0, t - 1));
       setDeletingRows((prev) => { const next = new Set(prev); next.delete(rowId); return next; });
       removedRowIdsRef.current.delete(rowId);
     }, 330);
@@ -1811,6 +1814,16 @@ export default function TreeTable({
       },
     };
   };
+  /** A comment or note on the text selected in the cell being edited (the edit is saved first). */
+  const remarkOnSelection = (kind: 'note' | 'comment', quote: string, at: { top: number; left: number }) => {
+    if (!editingCell) return;
+    const { rowId, colId } = editingCell;
+    commitEdit();
+    const existing = cellRemarks[`${rowId}:${colId}`]?.find((remark) => remark.kind === kind && remarkQuoteOn(remark, rowId, colId) === quote);
+    setCellMenu({ anchor: { top: at.top + window.scrollY, left: at.left + window.scrollX }, targets: [{ rowId, colId, quote }], remarkOnly: true });
+    setCellMenuMode(kind);
+    setDraftText(existing?.body ?? '');
+  };
   const nodeRemarkButtons = (rowIds: string[], anchor: { top: number; left: number }) => (['comment', 'note'] as const).map((kind) => {
     const remark = nodeRemark(rowIds, kind);
     return <button key={kind} type="button" onClick={() => remark.open(anchor)}><MenuIcon icon={kind === 'note' ? StickyNote : MessageSquare} />{remark.label}</button>;
@@ -3142,22 +3155,10 @@ export default function TreeTable({
     return row ? `“${rowTitle(row)}”` : 'this node';
   };
 
-  /**
-   * Every row of the table (cached when offline; the rows loaded here if it can't be read), the rows on screen
-   * taking precedence (they are at least as new). A move must see every parent of the moved node, and a zoomed
-   * view or a page holds only some of them.
-   */
-  const wholeTableRows = useCallback(async (purpose: string): Promise<DataRow[]> => {
-    if (!api) return rowsRef.current;
-    const allRows = await fetchAllRows(api, tableId).catch((err: unknown) => {
-      logger.warn({ err, purpose }, 'could not load the whole table; using the loaded rows');
-      return rowsRef.current;
-    });
-    const idOf = (row: DataRow) => String(row['id'] ?? '');
-    const shown = new Map(rowsRef.current.map((row) => [idOf(row), row]));
-    const read = new Set(allRows.map(idOf));
-    return [...allRows.map((row) => shown.get(idOf(row)) ?? row), ...rowsRef.current.filter((row) => !read.has(idOf(row)))];
-  }, [api, tableId]);
+  /** Every row of the table as this device has it (services/rowTree.ts: this tab, else IndexedDB, else the server). */
+  const wholeTableRows = useCallback((purpose: string): Promise<DataRow[]> => (
+    api ? wholeTableRowsOf(api, tableId, () => rowsRef.current, purpose) : Promise.resolve(rowsRef.current)
+  ), [api, tableId]);
 
   /**
    * What Export writes: every node of the table (or under the zoomed node), collapsed ones too, without the rows
@@ -3186,12 +3187,14 @@ export default function TreeTable({
   /** "Move into…": pick a new parent (searchable, whole table) for one or several nodes. */
   const openMoveRows = useCallback((rowIds: string[], anchor: { top: number; left: number }, purpose: 'move' | 'add-child' = 'move') => {
     if (!api || rowIds.length === 0) return;
-    setMoveRowState({ purpose, rowIds, anchor, allRows: null });
-    // Targets may be on other pages: the whole table.
+    // Targets may be on other pages: the whole table (at once when this tab holds it).
+    const now = wholeTableRowsNow(api, tableId, rowsRef.current);
+    setMoveRowState({ purpose, rowIds, anchor, allRows: now ?? null });
+    if (now) return;
     wholeTableRows('move into').then((allRows) => {
       setMoveRowState((prev) => (prev?.rowIds === rowIds ? { ...prev, allRows } : prev));
     });
-  }, [api, wholeTableRows]);
+  }, [api, tableId, wholeTableRows]);
 
   /**
    * Make each of `rowIds` (in order) a child of `newParentId` (null = top level) and of nothing else.
@@ -3324,9 +3327,11 @@ export default function TreeTable({
       // The cut nodes' old parents may be outside this view (cut in another zoom, page or tab): without them the
       // nodes would be added here and stay there too.
       setAppClipboard(null);
-      wholeTableRows('paste cut nodes').then((allRows) => {
-        if (!moveRowsInto(clipboard.rootIds, targetId, allRows)) setAppClipboard(clipboard);
-      });
+      const move = (allRows: DataRow[]) => { if (!moveRowsInto(clipboard.rootIds, targetId, allRows)) setAppClipboard(clipboard); };
+      // At once from this tab's copy of the table (the move is applied locally, then sent); else from the device's.
+      const now = wholeTableRowsNow(api, tableId, rowsRef.current);
+      if (now) move(now);
+      else void wholeTableRows('paste cut nodes').then(move);
       return;
     }
     const target = rowsRef.current.find((row) => String(row['id'] ?? '') === targetId);
@@ -4449,8 +4454,9 @@ export default function TreeTable({
       return next;
     });
     api.upsertRemark(rid, kind, body, targets.map((target) => ({ ...target, table_id: tableId })));
-  }, [api, recordChange, undoHistory]);
+  }, [api, recordChange, undoHistory, tableId]);
   saveRemarkRef.current = saveRemark;
+  useRemarkQuoteHighlights(wrapperRef, cellRemarks);
 
   // ── Render ─────────────────────────────────────────────────────────────────
 
@@ -4663,6 +4669,7 @@ export default function TreeTable({
             <td
               key={bodyKey}
               data-key={bodyKey}
+              data-row={rowId}
               data-col={col.id}
               tabIndex={-1}
               title={ruleTitle}
@@ -4778,6 +4785,7 @@ export default function TreeTable({
                     onInput={(text) => { editDraftRef.current = { edit: editingCell, text }; }}
                     onBlur={commitEdit}
                     onSave={saveEditInPlace}
+                    onRemarkOnSelection={remarkOnSelection}
                     onKeyDown={(e) => {
                       if (outliner.handleEditorKey(e)) return true;
                       if (outlinerNameKey(e)) return true;

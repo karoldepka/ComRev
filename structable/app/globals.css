@@ -1733,6 +1733,21 @@
     pointer-events: none;
   }
 
+  /* Comment / Note on the text selected in the editor, just above it. */
+  .selection-remark-buttons {
+    @apply fixed z-50 flex gap-1 rounded-app border border-app-border bg-app-raised p-1 shadow-popover;
+  }
+
+  .selection-remark-buttons button {
+    @apply flex items-center gap-1 rounded-app px-2 py-0.5 text-xs text-app-fg hover:bg-app-soft;
+  }
+
+  /* The text a remark is about, above the remark's box. */
+  .remark-quote {
+    @apply mx-2 mb-1 max-h-16 overflow-y-auto border-l-2 pl-2 text-xs italic text-app-muted;
+    border-color: var(--color-primary);
+  }
+
   /* A cell inside a cell's text (ImageCell, UrlPreviewCell): one piece of the text whose name is editable. */
   .embedded-cell {
     display: inline-flex;
@@ -4140,4 +4155,13 @@ tr.row-cut > td {
   border-color: var(--color-primary);
   background: color-mix(in srgb, var(--color-primary) 10%, var(--surface-soft));
   color: var(--color-primary);
+}
+
+/* A chunk of a cell's text with a remark on it (CSS Custom Highlight API, see remarkQuotes.ts). */
+::highlight(remark-quote-comment) {
+  background-color: color-mix(in srgb, var(--warning) 32%, transparent);
+}
+
+::highlight(remark-quote-note) {
+  background-color: color-mix(in srgb, var(--color-secondary) 24%, transparent);
 }

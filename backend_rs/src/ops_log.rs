@@ -315,6 +315,7 @@ async fn replay_op(store: &Arc<dyn DataStore>, op: &PendingOp) -> anyhow::Result
                         row_id: t["row_id"].as_str()?.to_owned(),
                         column_id: t["column_id"].as_str()?.to_owned(),
                         table_id: t["table_id"].as_str().unwrap_or("").to_owned(),
+                        quote: t["quote"].as_str().unwrap_or("").to_owned(),
                     })
                 })
                 .collect();

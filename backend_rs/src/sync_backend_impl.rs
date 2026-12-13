@@ -111,6 +111,7 @@ impl SyncBackend for AppState {
                 row_id: t.row_id.clone(),
                 column_id: t.column_id.clone(),
                 table_id: t.table_id.clone(),
+                quote: t.quote.clone(),
             })
             .collect();
         let r = self
@@ -361,6 +362,7 @@ fn remark_to_proto(r: &crate::remark::Remark) -> Remark {
                 row_id: t.row_id.clone(),
                 column_id: t.column_id.clone(),
                 table_id: t.table_id.clone(),
+                quote: t.quote.clone(),
             })
             .collect(),
     }

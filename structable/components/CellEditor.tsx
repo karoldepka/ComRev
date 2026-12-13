@@ -1,6 +1,8 @@
 'use client';
 
-import { useRef, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
+import { createPortal } from 'react-dom';
+import { MessageSquare, StickyNote } from 'lucide-react';
 import { toast } from 'sonner';
 import { clipboardImages } from '../services/fileStore';
 import { settings$ } from '../services/settings';
@@ -35,7 +37,56 @@ type Props = {
   elementRef?: (element: HTMLDivElement | null) => void;
   /** Once, filled but before it takes focus (e.g. to place it over a cell). */
   onPrepared?: (element: HTMLDivElement) => void;
+  /** A comment or note on the selected text (Ctrl+Alt+M, or the buttons over the selection); unset: none offered. */
+  onRemarkOnSelection?: (kind: 'comment' | 'note', quote: string, at: { top: number; left: number }) => void;
 };
+
+/** Longest chunk of text a remark quotes. */
+const MAX_QUOTE_CHARS = 500;
+
+/** The text selected in `editor` and where it is on screen (null: nothing selected there). */
+function selectionIn(editor: HTMLElement | null): { quote: string; rect: DOMRect } | null {
+  const selection = window.getSelection();
+  if (!editor || !selection || selection.isCollapsed || selection.rangeCount === 0) return null;
+  const range = selection.getRangeAt(0);
+  if (!editor.contains(range.commonAncestorContainer)) return null;
+  const quote = selection.toString().replace(/\s+/g, ' ').trim().slice(0, MAX_QUOTE_CHARS);
+  return quote ? { quote, rect: range.getBoundingClientRect() } : null;
+}
+
+/** Buttons over the selected text: comment / note on it. */
+function SelectionRemarkButtons({ editorRef, onRemark }: {
+  editorRef: RefObject<HTMLDivElement | null>;
+  onRemark: NonNullable<Props['onRemarkOnSelection']>;
+}) {
+  const [selected, setSelected] = useState<{ quote: string; rect: DOMRect } | null>(null);
+  useEffect(() => {
+    const update = () => setSelected(selectionIn(editorRef.current));
+    document.addEventListener('selectionchange', update);
+    return () => document.removeEventListener('selectionchange', update);
+  }, [editorRef]);
+  if (!selected) return null;
+  const at = { top: selected.rect.bottom + 6, left: selected.rect.left };
+  const button = (kind: 'comment' | 'note') => (
+    <button
+      type="button"
+      // Keeps the selection (a press would move the caret).
+      onMouseDown={(event) => event.preventDefault()}
+      onClick={() => onRemark(kind, selected.quote, at)}
+      title={kind === 'comment' ? 'Comment on the selected text (Ctrl+Alt+M)' : 'Note on the selected text'}
+    >
+      {kind === 'comment' ? <MessageSquare size={14} /> : <StickyNote size={14} />}
+      {kind === 'comment' ? 'Comment' : 'Note'}
+    </button>
+  );
+  return createPortal(
+    <div className="selection-remark-buttons" style={{ top: Math.max(4, selected.rect.top - 34), left: selected.rect.left }} role="toolbar" aria-label="Selected text">
+      {button('comment')}
+      {button('note')}
+    </div>,
+    document.body,
+  );
+}
 
 /**
  * The one editor of everything editable as text: table cells, and names in dialogs (Add node, column properties…).
@@ -44,14 +95,16 @@ type Props = {
  */
 export default function CellEditor({
   value, className, imagesRefused, timestamp = false, onInput, onKeyDown, onCommit, onCancel, onSave, onBlur, elementRef, onPrepared,
-  'aria-label': ariaLabel, placeholder,
+  onRemarkOnSelection, 'aria-label': ariaLabel, placeholder,
 }: Props) {
+  const editorRef = useRef<HTMLDivElement | null>(null);
   /** Set up once per element: the ref runs again on every re-render, and refilling then would lose the typing. */
   const preparedRef = useRef<HTMLDivElement | null>(null);
   /** The paste comes from Ctrl+Shift+V (paste as typed: a web address stays an address). */
   const plainPasteRef = useRef(false);
 
   const prepare = (element: HTMLDivElement | null) => {
+    editorRef.current = element;
     elementRef?.(element);
     if (!element || preparedRef.current === element) return;
     preparedRef.current = element;
@@ -76,6 +129,14 @@ export default function CellEditor({
       onSave();
       return;
     }
+    if (onRemarkOnSelection && (event.ctrlKey || event.metaKey) && event.altKey && event.code === 'KeyM') {
+      const selected = selectionIn(event.currentTarget);
+      if (selected) {
+        event.preventDefault();
+        onRemarkOnSelection('comment', selected.quote, { top: selected.rect.bottom + 6, left: selected.rect.left });
+        return;
+      }
+    }
     const now = nowShortcut(event);
     if (now) {
       // At the caret, as typed (one more edit of the text, undone with it).
@@ -97,6 +158,8 @@ export default function CellEditor({
   };
 
   return (
+    <>
+    {onRemarkOnSelection && <SelectionRemarkButtons editorRef={editorRef} onRemark={onRemarkOnSelection} />}
     <div
       ref={prepare}
       contentEditable
@@ -128,5 +191,6 @@ export default function CellEditor({
       onBlur={onBlur}
       onKeyDown={handleKeyDown}
     />
+    </>
   );
 }

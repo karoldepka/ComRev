@@ -1464,7 +1464,7 @@ impl DataStore for PgStore {
             "SELECT r.id, r.body, r.kind, r.is_private, r.user_ids_can_read, r.resolved_at,
                     COALESCE(
                       json_agg(
-                        json_build_object('row_id', t.row_id, 'column_id', t.column_id)
+                        json_build_object('row_id', t.row_id, 'column_id', t.column_id, 'quote', t.quote)
                       ) FILTER (WHERE t.remark_id IS NOT NULL),
                       '[]'::json
                     ) AS targets_json
@@ -1517,11 +1517,12 @@ impl DataStore for PgStore {
         for t in targets {
             sqlx::query(
                 // ON CONFLICT: the same remark saved twice at once (a resend racing the original).
-                "INSERT INTO remark_targets (remark_id, row_id, column_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
+                "INSERT INTO remark_targets (remark_id, row_id, column_id, quote) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING",
             )
             .bind(id)
             .bind(&t.row_id)
             .bind(&t.column_id)
+            .bind(&t.quote)
             .execute(&mut *tx)
             .await?;
         }

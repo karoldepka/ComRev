@@ -168,7 +168,8 @@ message NodeGrantEvent  { string table_id = 1; string row_id = 2; string princip
 // ── Entity types ───────────────────────────────────────────────────────────────
 
 // table_id: the table (view) the remark was made in, whose sharing decides who may add it ('' = not checked).
-message RemarkTarget { reserved 1; string column_id = 2; string row_id = 3; string table_id = 4; }
+// quote: the chunk of the cell's text the remark is about ('' = the whole cell).
+message RemarkTarget { reserved 1; string column_id = 2; string row_id = 3; string table_id = 4; string quote = 5; }
 
 message Flag {
   string id    = 1;

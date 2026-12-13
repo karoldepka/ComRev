@@ -919,7 +919,7 @@ mod tests {
     fn a_note_needs_note_access_and_a_comment_comment_access() {
         let remark = |kind: &str, table_id: &str| OpPayload::UpsertRemark(UpsertRemarkOp {
             id: "r".into(), body: "b".into(), kind: kind.into(), user_ids_can_read: vec![],
-            targets: vec![RemarkTarget { row_id: "n1".into(), column_id: "full_name".into(), table_id: table_id.into() }],
+            targets: vec![RemarkTarget { row_id: "n1".into(), column_id: "full_name".into(), table_id: table_id.into(), quote: String::new() }],
         });
         assert_eq!(access_needs(&remark("note", "t")), vec![need("t", Some("n1"), AccessLevel::Note)]);
         assert_eq!(access_needs(&remark("comment", "t")), vec![need("t", Some("n1"), AccessLevel::Comment)]);

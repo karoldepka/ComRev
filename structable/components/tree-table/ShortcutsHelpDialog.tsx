@@ -53,6 +53,7 @@ export const SHORTCUT_SECTIONS: Section[] = [
       { keys: 'Ctrl+R', action: 'Fill right: the leftmost selected value into the selected cells right of it' },
       { keys: 'Ctrl+H', action: 'Find and replace (in the selected cells, or all shown)' },
       { keys: 'Ctrl+; / Ctrl+Shift+;', action: 'Today’s date / the time (with Ctrl+Alt+Shift+;: both), into the selected cells or at the caret' },
+      { keys: 'Ctrl+Alt+M', action: 'Comment on the selected text (while editing; the buttons over the selection add a note too)' },
     ],
   },
   {

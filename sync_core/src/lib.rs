@@ -198,6 +198,7 @@ impl QueuedOp {
                                     row_id: t["row_id"].as_str().unwrap_or("").to_string(),
                                     column_id: t["column_id"].as_str()?.to_string(),
                                     table_id: t["table_id"].as_str().unwrap_or("").to_string(),
+                                    quote: t["quote"].as_str().unwrap_or("").to_string(),
                                 })
                             })
                             .collect()
@@ -1948,10 +1949,11 @@ impl serde::Serialize for Flag {
 impl serde::Serialize for RemarkTarget {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
-        let mut st = s.serialize_struct("RemarkTarget", 3)?;
+        let mut st = s.serialize_struct("RemarkTarget", 4)?;
         st.serialize_field("row_id", &self.row_id)?;
         st.serialize_field("column_id", &self.column_id)?;
         st.serialize_field("table_id", &self.table_id)?;
+        st.serialize_field("quote", &self.quote)?;
         st.end()
     }
 }
@@ -2066,7 +2068,7 @@ impl serde::Serialize for ServerEvent {
                             "is_private": d.is_private, "user_ids_can_read": d.user_ids_can_read,
                             "resolved_at": d.resolved_at,
                             "targets": d.targets.iter().map(|t| serde_json::json!({
-                                "row_id": t.row_id, "column_id": t.column_id,
+                                "row_id": t.row_id, "column_id": t.column_id, "quote": t.quote,
                             })).collect::<Vec<_>>(),
                         })),
                     }),

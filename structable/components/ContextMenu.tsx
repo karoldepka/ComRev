@@ -11,6 +11,7 @@ import FlagSubmenu from './FlagSubmenu';
 import { clipboardImages, imagesMarkdown } from '../services/fileStore';
 import { useMenuFilter } from './MenuFilter';
 import type { ApiRemark, CellTarget, RemarkTarget, RowClass } from '../types/table';
+import { remarkQuoteOn } from './tree-table/remarkQuotes';
 import { colType, colFilterParam, colFilterPlaceholder, type ColType } from '../utils/columnFilters';
 import { isSortableColumn } from './tree-table/columns';
 
@@ -383,10 +384,15 @@ export default function ContextMenu(props: ContextMenuProps) {
     const firstKey = `${targets[0].rowId}:${targets[0].colId}`;
     const colsToHide = [...new Set(targets.map((t) => t.colId))];
     const rowsToHide = [...new Set(targets.map((t) => t.rowId))].filter((id) => id !== '');
-    const remarkTargets: RemarkTarget[] = targets.map((t) => ({ row_id: t.rowId, column_id: t.colId }));
+    const remarkTargets: RemarkTarget[] = targets.map((t) => ({ row_id: t.rowId, column_id: t.colId, quote: t.quote ?? '' }));
+    /** The remark on a chunk of the text, when one was selected (else on the whole cell). */
+    const quote = isSingle ? targets[0].quote ?? '' : '';
+    const remarkOfKind = (kind: 'note' | 'comment') => (isSingle
+      ? cellRemarks[firstKey]?.find((r) => r.kind === kind && remarkQuoteOn(r, targets[0].rowId, targets[0].colId) === quote)
+      : undefined);
 
-    const existingNote    = isSingle ? cellRemarks[firstKey]?.find((r) => r.kind === 'note')    : undefined;
-    const existingComment = isSingle ? cellRemarks[firstKey]?.find((r) => r.kind === 'comment') : undefined;
+    const existingNote    = remarkOfKind('note');
+    const existingComment = remarkOfKind('comment');
 
     content = (
       <>
@@ -505,6 +511,7 @@ export default function ContextMenu(props: ContextMenuProps) {
         )}
         {(mode === 'note' || mode === 'comment') && (
           <div className="menu-add-col" onClick={(e) => e.stopPropagation()}>
+            {quote && <blockquote className="remark-quote" title="The text this is about">{quote}</blockquote>}
             <textarea
               ref={focusWhenShown}
               onPaste={(e) => pasteImagesIntoDraft(e, setDraftText)}

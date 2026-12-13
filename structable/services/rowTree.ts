@@ -1,5 +1,6 @@
 import type { SyncClient } from './syncClient';
 import type { DataRow, PagedResponse } from '../types/table';
+import logger from '../utils/logger';
 
 /** Relation field holding a row's ordered child ids (same for data rows and the tables registry). */
 export const PARENT_CHILD_FIELD = 'parent_child';
@@ -35,6 +36,42 @@ export function peekAllRows(api: SyncClient, tableId: string): DataRow[] | undef
     rows.push(...payload.data);
     if (payload.data.length === 0 || rows.length >= payload.total) return rows;
   }
+}
+
+/** `rows` with each of `shown` (rows on screen: at least as new, local edits included) in place of its copy. */
+function withShownRows(rows: DataRow[], shown: DataRow[]): DataRow[] {
+  const shownById = new Map(shown.map((row) => [rowId(row), row]));
+  const read = new Set(rows.map(rowId));
+  return [...rows.map((row) => shownById.get(rowId(row)) ?? row), ...shown.filter((row) => !read.has(rowId(row)))];
+}
+
+/**
+ * Every row of the table now, from this tab's copies (with `shown` in place of theirs); undefined when this tab
+ * does not hold the whole table. Lets a move or paste happen at once, without waiting for the network.
+ */
+export function wholeTableRowsNow(api: SyncClient, tableId: string, shown: DataRow[]): DataRow[] | undefined {
+  const local = peekAllRows(api, tableId);
+  return local && withShownRows(local, shown);
+}
+
+/**
+ * Every row of the table as this device has it: this tab's copies, else this device's (IndexedDB), else the
+ * server's; the rows on screen (`shown()`) replace their copies. A move must see every parent of the moved node,
+ * and a zoomed view or a page holds only some of them. Never fails: at worst, the rows on screen.
+ */
+export async function wholeTableRows(api: SyncClient, tableId: string, shown: () => DataRow[], purpose: string): Promise<DataRow[]> {
+  const now = wholeTableRowsNow(api, tableId, shown());
+  if (now) return now;
+  const cached = await cachedAllRows(api, tableId).catch((error: unknown) => {
+    logger.warn({ error: String(error), purpose }, 'could not read the table kept on this device');
+    return undefined;
+  });
+  if (cached) return withShownRows(cached, shown());
+  const fetched = await fetchAllRows(api, tableId).catch((error: unknown) => {
+    logger.warn({ error: String(error), purpose }, 'could not load the whole table; using the rows on screen');
+    return [];
+  });
+  return withShownRows(fetched, shown());
 }
 
 async function collectAllRows(readPage: (params: URLSearchParams) => Promise<PagedResponse | undefined>): Promise<DataRow[] | undefined> {

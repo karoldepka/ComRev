@@ -101,6 +101,8 @@ pub const POSTGRES_SCHEMA: &[&str] = &[
     "#,
     "ALTER TABLE remark_targets ALTER COLUMN row_id TYPE TEXT USING row_id::text;",
     "CREATE INDEX IF NOT EXISTS idx_remark_targets_cell ON remark_targets (row_id, column_id);",
+    // The chunk of the cell's text a remark is about ('' = the whole cell).
+    "ALTER TABLE remark_targets ADD COLUMN IF NOT EXISTS quote TEXT NOT NULL DEFAULT '';",
     // Columns are nodes in their own scope (docs/columns-as-nodes.md): a node-shaped table; the column tree (a
     // class's columns, a group's columns) is the parent_child relation (table_id 'columns'). The old tables are
     // kept aside, renamed, not dropped (no conversion; nothing lost either).

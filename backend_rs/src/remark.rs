@@ -18,6 +18,10 @@ pub struct RemarkTarget {
     #[serde(default)]
     #[sqlx(default)]
     pub table_id: String,
+    /// The chunk of the cell's text the remark is about ('' = the whole cell).
+    #[serde(default)]
+    #[sqlx(default)]
+    pub quote: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -1353,11 +1353,13 @@ async fn integration_remark_with_targets() {
             row_id: "row_1".into(),
             column_id: "stars".into(),
             table_id: String::new(),
+            quote: String::new(),
         },
         crate::remark::RemarkTarget {
             row_id: "row_2".into(),
             column_id: "forks".into(),
             table_id: String::new(),
+            quote: String::new(),
         },
     ];
 
@@ -2227,6 +2229,7 @@ async fn integration_ops_log_full_payload_for_remark() {
         row_id: "row1".into(),
         column_id: "stars".into(),
         table_id: String::new(),
+        quote: String::new(),
     }];
     store
         .upsert_remark(
