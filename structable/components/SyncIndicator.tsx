@@ -1,5 +1,5 @@
 'use client';
-import { ChevronRight, CloudCheck, CloudOff } from 'lucide-react';
+import { ChevronRight, CloudOff } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { HAS_BACKEND } from '../services/apiBase';
 import { useOnline } from '../hooks/useOnline';
@@ -138,7 +138,7 @@ export default function SyncIndicator({
         onClick={() => setIsOpen((o) => !o)}
       >
         {state === 'synced' ? (
-          <CloudCheck size={16} aria-hidden />
+          <SyncedIcon />
         ) : iconOnly ? (
           <CloudOff size={14} aria-hidden />
         ) : (
@@ -264,5 +264,20 @@ function ExpandableChange({ details, children }: { details?: ChangeDetail[]; chi
         </dl>
       )}
     </div>
+  );
+}
+
+/**
+ * Synced: a cloud with a big check (3x lucide's CloudCheck), readable at a glance; a halo in the indicator's colour
+ * keeps the check clear where it crosses the cloud's line.
+ */
+function SyncedIcon() {
+  const check = 'M21 5 8.5 18.5 3 13';
+  return (
+    <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z" strokeWidth={1.5} opacity={0.7} />
+      <path d={check} strokeWidth={6} stroke="var(--surface-raised)" />
+      <path d={check} strokeWidth={3} />
+    </svg>
   );
 }
