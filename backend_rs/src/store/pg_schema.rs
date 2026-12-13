@@ -480,7 +480,7 @@ pub const POSTGRES_SCHEMA: &[&str] = &[
                NULLIF(custom_vals->>''fullName'', ''''),
                NULLIF(custom_vals->>''title'', ''''),
                NULLIF(custom_vals->>''name'', ''''),
-               id
+               ''''
              )
              WHERE full_name = ''''',
             tbl

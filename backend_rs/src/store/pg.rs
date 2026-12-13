@@ -551,6 +551,8 @@ impl PgStore {
                 .map_err(|e| anyhow::anyhow!("ensure_user_table when_last_modified({table_id}): {e}"))?;
         }
 
+        // Names kept in custom_vals by older code move to full_name. A node with no name stays unnamed (never its
+        // id: this runs on every start, and a node just added, not named yet, was renamed to its id).
         sqlx::query(&format!(
             "UPDATE {tname}
              SET full_name = COALESCE(
@@ -558,7 +560,7 @@ impl PgStore {
                NULLIF(custom_vals->>'full_name', ''),
                NULLIF(custom_vals->>'title', ''),
                NULLIF(custom_vals->>'name', ''),
-               id
+               ''
              )
              WHERE full_name = ''"
         ))
