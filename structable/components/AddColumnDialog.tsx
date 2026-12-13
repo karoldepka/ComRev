@@ -94,14 +94,16 @@ type Props = {
   classes: PickerItem[];
   /** Fields a formula can read: this table's columns, by name. */
   formulaFields: FormulaFieldChoice[];
+  /** The name to start with (e.g. typed in search). */
+  initialName?: string;
   /** Where the column can belong (the first is the default); one choice = no picker, only a note. */
   ownerChoices: ColumnOwnerChoice[];
   onConfirm: (afterColId: string, payload: AddColumnPayload) => void;
   onClose: () => void;
 };
 
-export default function AddColumnDialog({ afterColId, existingNames, existingColumns, groupChoices, initialGroupId, tables, currentTableId, classes, formulaFields, ownerChoices, onConfirm, onClose }: Props) {
-  const [label, setLabel]           = useState('');
+export default function AddColumnDialog({ afterColId, existingNames, existingColumns, groupChoices, initialGroupId, tables, currentTableId, classes, formulaFields, ownerChoices, initialName = '', onConfirm, onClose }: Props) {
+  const [label, setLabel]           = useState(initialName);
   const classOwners = ownerChoices.filter((choice) => choice.isClass);
   const viewOwnerId = ownerChoices.find((choice) => !choice.isClass)?.id ?? currentTableId;
   const [place, setPlace]           = useState<ColumnPlace>(classOwners.length > 0 ? 'class' : 'view');

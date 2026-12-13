@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { Search } from 'lucide-react';
+import { Plus, Search } from 'lucide-react';
 import { localStore } from '../../services/localStore';
 import { CommandDialog } from '../ui/command';
 import type { AllRowSearchState } from '../../hooks/useAllRowSearch';
@@ -26,8 +26,24 @@ const SEARCH_ORDERS = [
 
 type ResultItemContext = { badgesFor: (classIds: string[]) => ClassBadge[] };
 
-function ResultItem({ item, query, context }: SearchFilterItemProps<GlobalSearchResult, ResultItemContext>) {
+/** "+ New node “…”" / "+ New column “…”": made from the search term, after the matches. */
+type CreateItem = { id: string; kind: 'create'; what: 'node' | 'column'; title: string };
+type SearchItem = GlobalSearchResult | CreateItem;
+const CREATE_GROUP_HEADING = 'Create';
+
+function ResultItem({ item, query, context }: SearchFilterItemProps<SearchItem, ResultItemContext>) {
   const needle = query.trim().toLowerCase();
+  if (item.kind === 'create') {
+    return (
+      <>
+        <span className="search-result-title">
+          <Plus size={14} aria-hidden />
+          <span className="item-link-title">New {item.what} “{item.title}”</span>
+        </span>
+        <span className="text-xs text-app-muted">{item.what === 'node' ? 'Add it here, named so' : 'Add a column (or class attribute) of this name'}</span>
+      </>
+    );
+  }
   return (
     <>
       <span className="search-result-title">
@@ -48,6 +64,10 @@ type Props = {
   /** Query typed but not yet debounced into `results`; avoids flashing "No matches". */
   isSettling: boolean;
   onActivate: (result: GlobalSearchResult) => void;
+  /** Adds a node named so (offered after the matches; unset: not offered). */
+  onCreateNode?: (name: string) => void;
+  /** Opens Add column with this name (offered after the matches; unset: not offered). */
+  onCreateColumn?: (name: string) => void;
   /** Class icons of a row with these classes (shown before its name, as on every link to an item). */
   badgesFor: (classIds: string[]) => ClassBadge[];
   onClose: () => void;
@@ -59,14 +79,28 @@ type Props = {
 
 export default function GlobalSearchDialog({
   query, onQueryChange, scope, onScopeChange, results, allRowSearch, isSettling,
-  onActivate, badgesFor, onClose, restoreFocus, continueTyping = false,
+  onActivate, onCreateNode, onCreateColumn, badgesFor, onClose, restoreFocus, continueTyping = false,
 }: Props) {
   const hasTerm = query.trim().length > 0;
   const placeholder = SEARCH_SCOPES.find((option) => option.scope === scope)?.placeholder ?? 'Search columns and rows';
   const [rowsFirst, setRowsFirst] = useState(localStore.getSearchRowsFirst);
   const resultGroups = rowsFirst ? [...ROW_GROUPS, COLUMN_GROUP] : [COLUMN_GROUP, ...ROW_GROUPS];
   const orderedResults = resultGroups.flatMap(({ kind }) => results.filter((result) => result.kind === kind));
-  const groupHeading = (result: GlobalSearchResult) => resultGroups.find(({ kind }) => kind === result.kind)?.heading ?? null;
+  const term = query.trim();
+  // Nothing matching is no dead end: make it (Enter takes it when there are no matches).
+  const createItems: CreateItem[] = term && !isSettling ? [
+    ...(onCreateNode && scope !== 'columns' ? [{ id: 'create:node', kind: 'create' as const, what: 'node' as const, title: term }] : []),
+    ...(onCreateColumn && scope !== 'row-names' ? [{ id: 'create:column', kind: 'create' as const, what: 'column' as const, title: term }] : []),
+  ] : [];
+  const items: SearchItem[] = [...orderedResults, ...createItems];
+  const groupHeading = (result: SearchItem) => (result.kind === 'create'
+    ? CREATE_GROUP_HEADING
+    : resultGroups.find(({ kind }) => kind === result.kind)?.heading ?? null);
+  const activate = (item: SearchItem) => {
+    if (item.kind !== 'create') { onActivate(item); return; }
+    if (item.what === 'node') onCreateNode?.(item.title);
+    else onCreateColumn?.(item.title);
+  };
 
   const focusSearchBox = (event: Event) => {
     const input = (event.currentTarget as HTMLElement | null)?.querySelector<HTMLInputElement>('.search-filter-popup-search input');
@@ -90,12 +124,12 @@ export default function GlobalSearchDialog({
         onQueryChange={onQueryChange}
         placeholder={placeholder}
         label="Search columns and rows"
-        items={orderedResults}
+        items={items}
         itemKey={(result) => result.id}
         groupLabel={groupHeading}
         ItemComponent={ResultItem}
         context={{ badgesFor }}
-        onSelect={onActivate}
+        onSelect={activate}
         onEscape={onClose}
         icon={<Search size={16} aria-hidden="true" />}
         resetKey={`${query}:${scope}:${rowsFirst}`}

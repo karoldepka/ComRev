@@ -652,6 +652,9 @@ export default function TreeTable({
   const [headerMenuMode, setHeaderMenuMode] = useState<'menu' | 'flag' | 'note' | 'comment'>('menu');
   // ── Add-column / add-row dialogs ──────────────────────────────────────────
   const [addColAfter, setAddColAfter] = useState<string | null>(null);
+  /** The new column's name to start with (typed in search, then "New column"). */
+  const [addColInitialName, setAddColInitialName] = useState('');
+  useEffect(() => { if (addColAfter === null) setAddColInitialName(''); }, [addColAfter]);
   /** The group a new column starts under in the Add column dialog (Add child on a group column). */
   const [addColGroupId, setAddColGroupId] = useState<string | null>(null);
   const [showAddRowDialog, setShowAddRowDialog] = useState(false);
@@ -4882,6 +4885,17 @@ export default function TreeTable({
           allRowSearch={allRowSearch}
           isSettling={isGlobalSearchSettling}
           onActivate={activateGlobalSearchResult}
+          onCreateNode={isColumnsSetup ? undefined : (name) => {
+            closeGlobalSearch();
+            const id = nanoid();
+            insertRow({ id, title: name }, zoomRowId ? childRelation([zoomRowId]) : ROOT_RELATION);
+            putCursorOnRow(id, zoomRowId ?? undefined);
+          }}
+          onCreateColumn={(name) => {
+            closeGlobalSearch();
+            setAddColInitialName(name);
+            openAddColumnDialog();
+          }}
           badgesFor={classIdsBadges}
           onClose={closeGlobalSearch}
           restoreFocus={() => wrapperRef.current?.focus({ preventScroll: true })}
@@ -5612,6 +5626,7 @@ export default function TreeTable({
       {addColAfter !== null && (
         <AddColumnDialog
           afterColId={addColAfter}
+          initialName={addColInitialName}
           existingNames={isColumnsSetup ? new Set(targetColumnChoices.map((choice) => choice.id)) : existingColNames}
           existingColumns={isColumnsSetup ? targetCustomColsRef.current : customColumns}
           groupChoices={newColumnGroupChoices()}
@@ -5622,7 +5637,7 @@ export default function TreeTable({
           formulaFields={isColumnsSetup ? targetColumnChoices : formulaFields}
           ownerChoices={columnOwnerChoices}
           onConfirm={isColumnsSetup ? addTargetColumn : handleDialogConfirm}
-          onClose={() => setAddColAfter(null)}
+          onClose={() => { setAddColAfter(null); setAddColInitialName(''); }}
         />
       )}
       {pendingSetupDelete && (
