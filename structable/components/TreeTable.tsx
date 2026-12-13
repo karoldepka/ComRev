@@ -54,7 +54,7 @@ import { remarkQuoteOn, useRemarkQuoteHighlights } from './tree-table/remarkQuot
 import { singleUrl, urlLink, urlShortName } from '../utils/embeddedCells';
 import { urlPreview } from '../services/urlPreview';
 import { useReferenceRows } from '../hooks/useReferenceRows';
-import { instancesFor } from './tree-table/classInstances';
+import { classInheritanceChildrenByParent, classesInHierarchies, instancesFor } from './tree-table/classInstances';
 import { expandMatrixColumns, isMatrixTypes, matrixValueOf, withMatrixValue, type MatrixCell } from './tree-table/matrix';
 import { isTriangularTypes, parseTriangular, triangularEditText } from './tree-table/triangular';
 import TriangularCell from './TriangularCell';
@@ -180,7 +180,7 @@ import {
 import { columnCreateBody, newColumnFromPayload } from './tree-table/newColumn';
 import { formatPx, parseCssLength } from '../utils/cssLength';
 import { addFileNow, clipboardImages, fileRefsOf, imagesMarkdown, resumePendingUploads, subscribePendingFiles } from '../services/fileStore';
-import { type GlobalSearchResult, type SearchScope, NO_NAME, rowRichTitle, rowTitle, buildGlobalSearchResults, truncateText } from './tree-table/search';
+import { type GlobalSearchResult, type GlobalSearchTarget, type SearchScope, NO_NAME, rowRichTitle, rowTitle, buildGlobalSearchResults, truncateText } from './tree-table/search';
 import {
   COLUMNS_SETUP_COLUMNS,
   TYPE_COL_ID,
@@ -233,9 +233,12 @@ const MOVING_NAMES_SHOWN = 50;
 const FULL_NAME_DEFAULT_WIDTH = 300;
 /** The "+" column's width when the columns fill the screen (otherwise it takes the spare width). */
 const ADD_COL_MIN_WIDTH = 48;
+const CLASS_INHERITANCE_FIELDS = new Set(['part_of', 'superclasses']);
 
 type Props = {
   tableId: string;
+  searchTables: ApiTable[];
+  onNavigateSearchTarget: (target: GlobalSearchTarget) => void;
   onRowClick?: (rowId: string) => void;
   /** When set (e.g. on the Classes table), rows offer "Open as table". */
   onOpenRowAsTable?: (rowId: string, title: string) => void;
@@ -265,7 +268,7 @@ type Props = {
 type ParsedEditorValue = { ok: true; value: unknown; base?: unknown } | { ok: false };
 
 export default function TreeTable({
-  tableId, onRowClick, onOpenRowAsTable, onOpenClass, searchOpenRequest = 0, childClassIds = [], viewClassIds = [tableId], columnOwnerClasses = [],
+  tableId, searchTables, onNavigateSearchTarget, onRowClick, onOpenRowAsTable, onOpenClass, searchOpenRequest = 0, childClassIds = [], viewClassIds = [tableId], columnOwnerClasses = [],
   onChildClassIdsChange, viewTitle, viewRules, onViewRuleChange, columnsSetupForTableId, onOpenColumnsSetup, onDeleteTable,
 }: Props) {
   const isColumnsSetup = Boolean(columnsSetupForTableId);
@@ -619,6 +622,16 @@ export default function TreeTable({
 
   // ── Tree row state ─────────────────────────────────────────────────────────
   const [collapsedRowIds, setCollapsedRowIdsAtOnce] = useState<Set<string>>(new Set());
+  const [inheritanceTreeView, setInheritanceTreeView] = useState(
+    () => tableId === CLASSES_TABLE_ID && localStore.getInheritanceTreeView(tableId),
+  );
+  useEffect(() => {
+    setInheritanceTreeView(tableId === CLASSES_TABLE_ID && localStore.getInheritanceTreeView(tableId));
+  }, [tableId]);
+  const changeInheritanceTreeView = (enabled: boolean) => {
+    setInheritanceTreeView(enabled);
+    localStore.setInheritanceTreeView(tableId, enabled);
+  };
   /** Collapses / expands nodes, folding their rows smoothly (Workflowy-like). */
   const setCollapsedRowIds: typeof setCollapsedRowIdsAtOnce = (update) => {
     prepareFold();
@@ -686,6 +699,7 @@ export default function TreeTable({
     () => localStore.getSort(tableId) ?? { ...MANUAL_ORDER_SORT },
   );
   const [filters, setFilters] = useState<Record<string, string>>(() => localStore.getFilters(tableId));
+  const filtersTableRef = useRef(tableId);
   const [filterDraft, setFilterDraft] = useState<Record<string, string>>({});
 
   // ── Cell remarks (unified notes + comments) ───────────────────────────────
@@ -733,7 +747,14 @@ export default function TreeTable({
 
   // ── Persist view prefs (sort/filters/per-page/row-numbers) per table ──────
   useEffect(() => { localStore.setSort(tableId, sort); }, [tableId, sort]);
-  useEffect(() => { localStore.setFilters(tableId, filters); }, [tableId, filters]);
+  useEffect(() => {
+    if (filtersTableRef.current !== tableId) {
+      filtersTableRef.current = tableId;
+      setFilters(localStore.getFilters(tableId));
+      return;
+    }
+    localStore.setFilters(tableId, filters);
+  }, [tableId, filters]);
   useEffect(() => { localStore.setPerPage(tableId, perPage); }, [tableId, perPage]);
   useEffect(() => { localStore.setMaxCellLines(tableId, maxCellLines); }, [tableId, maxCellLines]);
   useEffect(() => { localStore.setShowRowNumbers(tableId, showRowNumbers); }, [tableId, showRowNumbers]);
@@ -1074,8 +1095,16 @@ export default function TreeTable({
       (column) => instancesFor(column, referenceRows, classDataRows),
       rowTitle,
     );
+    const labelInheritanceColumns = (items: Column[]): Column[] => items.map((column) => ({
+      ...column,
+      ...(tableId === CLASSES_TABLE_ID && column.id === 'part_of'
+        ? { label: 'Part of (inherits from)' }
+        : {}),
+      ...(column.subColumns ? { subColumns: labelInheritanceColumns(column.subColumns) } : {}),
+    }));
+    const labeledColumns = labelInheritanceColumns(dataColumns);
     // Relations and the manual-order key are structure, not columns to edit.
-    const userDataColumns = dataColumns.filter((col) => col.id !== PARENT_CHILD_FIELD_ID && col.id !== POSITION_FIELD);
+    const userDataColumns = labeledColumns.filter((col) => col.id !== PARENT_CHILD_FIELD_ID && col.id !== POSITION_FIELD);
     const result = (tableId === TABLES_TABLE_ID || isColumnsSetup)
       ? userDataColumns.filter((col) => col.id !== CLASSES_COL_ID)
       : [...userDataColumns.filter((col) => col.id !== CLASSES_COL_ID), CLASSES_COLUMN];
@@ -1145,6 +1174,14 @@ export default function TreeTable({
     const rowById = new Map(visibleRows.map((row) => [String(row['id'] ?? ''), row]));
     const childrenByParent = new Map<string, string[]>();
 
+    if (tableId === CLASSES_TABLE_ID && inheritanceTreeView) {
+      for (const [parentId, childIds] of classInheritanceChildrenByParent(visibleRows)) {
+        const visibleChildIds = childIds.filter((childId) => childId !== parentId && rowById.has(parentId) && rowById.has(childId));
+        if (visibleChildIds.length > 0) childrenByParent.set(parentId, visibleChildIds);
+      }
+      return childrenByParent;
+    }
+
     for (const row of visibleRows) {
       const parentId = String(row['id'] ?? '');
       const childIds = relationshipIds(row, PARENT_CHILD_FIELD_ID)
@@ -1154,7 +1191,7 @@ export default function TreeTable({
     }
 
     return childrenByParent;
-  }, [hiddenRowIds, rows]);
+  }, [hiddenRowIds, inheritanceTreeView, rows, tableId]);
 
   const treeRows = useMemo<TreeRow[]>(() => {
     const visibleRows = rows.filter((row) => {
@@ -1566,21 +1603,39 @@ export default function TreeTable({
     return rowVal(row, col.id, col.sourcePath);
   }, [compiledExprs, rowClasses, referenceLabel]);
 
+  const searchTableId = columnsSetupForTableId ?? tableId;
+  const searchTableTitle = searchTables.find((table) => table.id === searchTableId)?.title || viewTitle || searchTableId;
+  const searchResultTableId = globalSearchScope === 'all-tables' ? searchTableId : tableId;
+  const searchResultTableTitle = globalSearchScope === 'all-tables' ? searchTableTitle : viewTitle || searchTableTitle;
   const allRowSearch = useAllRowSearch({
-    api, enabled: isGlobalSearchOpen, term: globalSearchTerm, scope: globalSearchScope, tableId, filters, sort, customColumns,
+    api,
+    enabled: isGlobalSearchOpen,
+    term: globalSearchTerm,
+    scope: globalSearchScope,
+    tableId,
+    tableTitle: searchTableTitle,
+    tables: searchTables,
+    filters,
+    sort,
+    customColumns,
   });
 
   const globalSearchResults = useMemo(() => buildGlobalSearchResults({
     needle: globalSearchNeedle,
     scope: globalSearchScope,
+    tableId: searchResultTableId,
+    tableTitle: searchResultTableTitle,
     allLeafColumns,
     visibleLeafColumns,
     hiddenColumnIds: hiddenSet,
-    treeRows,
-    loadedRows: rows,
+    treeRows: isColumnsSetup && globalSearchScope === 'all-tables' ? [] : treeRows,
+    loadedRows: isColumnsSetup && globalSearchScope === 'all-tables' ? [] : rows,
     serverRows: allRowSearch.query === globalSearchTerm ? allRowSearch.rows : [],
-    cellSearchValue,
-  }), [allLeafColumns, allRowSearch, cellSearchValue, globalSearchNeedle, globalSearchScope, globalSearchTerm, hiddenSet, rows, treeRows, visibleLeafColumns]);
+    allTables: allRowSearch.query === globalSearchTerm ? allRowSearch.tables : [],
+    cellSearchValue: isColumnsSetup && globalSearchScope === 'all-tables'
+      ? (row, column) => rowVal(row, column.id, column.sourcePath)
+      : cellSearchValue,
+  }), [allLeafColumns, allRowSearch, cellSearchValue, globalSearchNeedle, globalSearchScope, globalSearchTerm, hiddenSet, isColumnsSetup, rows, searchResultTableId, searchResultTableTitle, treeRows, visibleLeafColumns]);
 
   /** Where a new node can go from this view: the view root first, then each ancestor up to the virtual root. */
   const viewRootParentChoices = useMemo<ParentChoice[]>(() => [
@@ -2677,9 +2732,24 @@ export default function TreeTable({
     return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
   useEffect(() => {
-    if (treeRows.length === 0 || typeof window === 'undefined') return;
+    if (typeof window === 'undefined') return;
     const hash = window.location.hash.slice(1);
     if (!hash || hash === appliedHashRef.current) return;
+    if (hash.startsWith('column:')) {
+      const targetColId = decodeURIComponent(hash.slice('column:'.length));
+      if (!targetColId) return;
+      if (hiddenSet.has(targetColId)) {
+        appliedHashRef.current = hash;
+        setPendingSearchColumnId(targetColId);
+        return;
+      }
+      const headerKey = leafHeaderKey.get(targetColId);
+      if (!headerKey) return;
+      appliedHashRef.current = hash;
+      selectKey(headerKey, false);
+      return;
+    }
+    if (treeRows.length === 0) return;
     const sepIdx = hash.indexOf('--');
     if (sepIdx < 0) return;
     const targetRowId = decodeURIComponent(hash.slice(0, sepIdx));
@@ -2691,7 +2761,7 @@ export default function TreeTable({
     const el = wrapperRef.current?.querySelector(`[data-key="${CSS.escape(bodyKey)}"]`);
     el?.scrollIntoView({ block: 'center', inline: 'nearest' });
     selectKey(bodyKey, false);
-  }, [treeRows, hashChanges]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [treeRows, hashChanges, hiddenSet, leafHeaderKey, selectKey, cellKey]);
 
   const handleSort = (col: string, dir: 'asc' | 'desc') => {
     const column = allLeafColumns.find((c) => c.id === col);
@@ -2886,6 +2956,17 @@ export default function TreeTable({
   const activateGlobalSearchResult = useCallback((result: GlobalSearchResult | undefined) => {
     if (!result) return;
 
+    if (result.tableId !== tableId || (isColumnsSetup && globalSearchScope === 'all-tables')) {
+      closeGlobalSearch();
+      onNavigateSearchTarget({
+        tableId: result.tableId,
+        rowId: result.kind === 'column' ? null : result.rowId,
+        columnId: result.columnId,
+        query: globalSearchTerm,
+      });
+      return;
+    }
+
     if (result.kind === 'column') {
       if (hiddenSet.has(result.columnId)) showColumn(result.columnId);
       setPendingSearchColumnId(result.columnId);
@@ -2900,10 +2981,10 @@ export default function TreeTable({
     }
 
     setPendingSearchTarget({ rowId: result.rowId, columnId: result.columnId });
-    setFilters((prev) => ({ ...prev, q: globalSearchTerm }));
+    setFilters((prev) => globalSearchScope === 'all-tables' ? { q: globalSearchTerm } : { ...prev, q: globalSearchTerm });
     setPage(1);
     closeGlobalSearch();
-  }, [closeGlobalSearch, globalSearchTerm, hiddenSet, selectSearchCell, showColumn]);
+  }, [closeGlobalSearch, globalSearchScope, globalSearchTerm, hiddenSet, isColumnsSetup, onNavigateSearchTarget, selectSearchCell, showColumn, tableId]);
 
   useEffect(() => {
     if (!pendingSearchColumnId) return;
@@ -4042,13 +4123,27 @@ export default function TreeTable({
         setRetryKey((key) => key + 1);
       });
   };
-  /** Where a new column can belong: each class of the view (an attribute), then the view alone if it is not a class's own. */
+  /** Where a new column can belong: the view's root/sub-item class hierarchies, then the view alone if not a class view. */
   const columnOwnerChoices = useMemo<ColumnOwnerChoice[]>(() => {
     const viewId = columnsSetupForTableId ?? tableId;
-    const classChoices = columnOwnerClasses.map((owner) => ({ ...owner, isClass: true }));
-    const viewOnly = columnOwnerClasses.some((owner) => owner.id === viewId) ? [] : [{ id: viewId, label: 'Only this view', isClass: false }];
+    const seedIds = [...new Set([...columnOwnerClasses.map((owner) => owner.id), ...viewClassIds, ...childClassIds])];
+    const hierarchyIds = classesInHierarchies(seedIds, classDataRows);
+    const labelById = new Map(columnOwnerClasses.map((owner) => [owner.id, owner.label]));
+    treePickerItems.forEach((item) => {
+      if (!labelById.has(item.id)) labelById.set(item.id, item.label);
+    });
+    const classChoices = treePickerItems
+      .filter((item) => hierarchyIds.has(item.id))
+      .map((item) => ({ id: item.id, label: labelById.get(item.id) ?? item.label, isClass: true }));
+    const included = new Set(classChoices.map((choice) => choice.id));
+    for (const id of seedIds) {
+      if (included.has(id)) continue;
+      classChoices.push({ id, label: labelById.get(id) ?? id, isClass: true });
+      included.add(id);
+    }
+    const viewOnly = classChoices.some((owner) => owner.id === viewId) ? [] : [{ id: viewId, label: 'Only this view', isClass: false }];
     return [...classChoices, ...viewOnly];
-  }, [columnOwnerClasses, columnsSetupForTableId, tableId]);
+  }, [childClassIds, classDataRows, columnOwnerClasses, columnsSetupForTableId, tableId, treePickerItems, viewClassIds]);
 
   /** A column header dropped on the middle of another: both go into a new group column (saved for everyone), as Add column → Group would. */
   const groupTwoColumns = (fromId: string, toId: string) => {
@@ -4798,6 +4893,7 @@ export default function TreeTable({
                     badges={rowClassBadges(row)}
                     timing={timeTracking.isRunning(rowId)}
                     trackedLabel={trackedLabel(rowId)}
+                    dragDisabled={tableId === CLASSES_TABLE_ID && inheritanceTreeView}
                     onClick={(e) => {
                       e.stopPropagation();
                       openRowMenuAt(rowId, e.currentTarget.getBoundingClientRect());
@@ -5389,6 +5485,8 @@ export default function TreeTable({
         classes={rowClasses}
         childClassIds={childClassIds}
         onChildClassIdsChange={onChildClassIdsChange && ((ids) => { onChildClassIdsChange(ids); setRetryKey((key) => key + 1); })}
+        inheritanceTreeView={inheritanceTreeView}
+        onInheritanceTreeViewChange={tableId === CLASSES_TABLE_ID ? changeInheritanceTreeView : undefined}
         onOpenRecycleBin={deletion.openBin}
         onOpenHistory={() => openHistory()}
         onOpenExport={() => setExportOpen(true)}
@@ -5976,7 +6074,8 @@ export default function TreeTable({
         const col = allLeafColumns.find((candidate) => candidate.id === referenceEditor.colId);
         if (!col || !isReferenceColumn(col)) return null;
         const row = rows.find((candidate) => String(candidate['id'] ?? '') === referenceEditor.rowId);
-        const multiple = isMultiReferenceColumn(col);
+        const multiple = isMultiReferenceColumn(col)
+          || (tableId === CLASSES_TABLE_ID && CLASS_INHERITANCE_FIELDS.has(col.id));
         const close = () => { setReferenceEditor(null); wrapperRef.current?.focus({ preventScroll: true }); };
         return (
           <ItemPicker

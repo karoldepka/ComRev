@@ -63,6 +63,8 @@ type Props = {
   classes: RowClass[];
   childClassIds: string[];
   onChildClassIdsChange?: (classIds: string[] | null) => void;
+  inheritanceTreeView?: boolean;
+  onInheritanceTreeViewChange?: (enabled: boolean) => void;
 };
 
 /** All / Not done / Done: which nodes the tree shows. */
@@ -241,7 +243,10 @@ function AiMenu({ onAiFill, onAiFillClasses, menuItem = false, onActionSelected 
 
 /** Less-used view settings, behind one icon so they don't crowd the footer. */
 /** View settings: which nodes show (filters) and how cells display. An active filter is named on the button. */
-function ViewSettings({ maxCellLines, onMaxCellLinesChange, doneFilter, onDoneFilterChange, classes, childClassIds, onChildClassIdsChange, menuItem = false }: Props & { menuItem?: boolean }) {
+function ViewSettings({
+  maxCellLines, onMaxCellLinesChange, doneFilter, onDoneFilterChange, classes, childClassIds,
+  onChildClassIdsChange, inheritanceTreeView = false, onInheritanceTreeViewChange, menuItem = false,
+}: Props & { menuItem?: boolean }) {
   const activeFilter = DONE_FILTER_OPTIONS.find((option) => option.value === doneFilter && option.value !== 'all');
   return (
     <Popover.Root>
@@ -278,6 +283,20 @@ function ViewSettings({ maxCellLines, onMaxCellLinesChange, doneFilter, onDoneFi
             onChange={onMaxCellLinesChange}
           />
           </div>
+          {onInheritanceTreeViewChange && (
+            <div className="view-settings-section">
+              <span className="view-settings-heading">Hierarchy</span>
+              <label className="view-settings-class">
+                <input
+                  type="checkbox"
+                  checked={inheritanceTreeView}
+                  onChange={(event) => onInheritanceTreeViewChange(event.target.checked)}
+                />
+                <span>Show inheritance tree</span>
+              </label>
+              <span className="view-settings-hint">Classes appear under every class they inherit from. Edit “Part of” to change inheritance.</span>
+            </div>
+          )}
           {onChildClassIdsChange && classes.length > 0 && (
             <ChildClassesSection classes={classes} childClassIds={childClassIds} onChange={onChildClassIdsChange} />
           )}

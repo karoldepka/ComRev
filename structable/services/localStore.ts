@@ -77,6 +77,9 @@ export const localStore = {
   getDoneFilter: (tableId: string): 'all' | 'notdone' | 'done' => parse(tableKey(tableId, 'done-filter'), 'all'),
   setDoneFilter: (tableId: string, v: 'all' | 'notdone' | 'done') => store(tableKey(tableId, 'done-filter'), v),
 
+  getInheritanceTreeView: (tableId: string): boolean => parse(tableKey(tableId, 'inheritance-tree'), false),
+  setInheritanceTreeView: (tableId: string, v: boolean) => store(tableKey(tableId, 'inheritance-tree'), v),
+
   getShowRowNumbers: (tableId: string): boolean | null => parse(tableKey(tableId, 'show-row-numbers'), null),
   setShowRowNumbers: (tableId: string, v: boolean) => store(tableKey(tableId, 'show-row-numbers'), v),
 

@@ -1039,6 +1039,12 @@
     @apply flex gap-1 border-b border-app-border px-3 py-1.5;
   }
 
+  @media (pointer: coarse) {
+    .global-search-dialog .search-scope .segmented-option {
+      min-height: 44px;
+    }
+  }
+
   .search-filter-popup-search {
     @apply flex min-w-0 items-center border-b border-app-border;
   }

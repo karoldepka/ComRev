@@ -2,7 +2,7 @@
 
 import type { ReactNode } from 'react';
 import type { ClassBadge } from './tree-table/classBadges';
-import ClassBadgeIcon from './tree-table/ClassBadgeIcon';
+import ClassBadgeIcons from './tree-table/ClassBadgeIcons';
 import MatchText from './tree-table/MatchText';
 import RichText from './RichText';
 import { NO_NAME } from './tree-table/search';
@@ -40,7 +40,7 @@ export default function NodeLabel({ title, richTitle, badges = [], fallbackIcon,
   return (
     <>
       {badges.length > 0
-        ? badges.slice(0, MAX_BADGES).map((badge) => <ClassBadgeIcon key={badge.id} badge={badge} />)
+        ? <ClassBadgeIcons badges={badges} maxVisible={MAX_BADGES} />
         : fallbackIcon}
       <span className="item-link-title">{name}</span>
     </>

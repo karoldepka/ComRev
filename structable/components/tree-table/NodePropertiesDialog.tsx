@@ -6,6 +6,7 @@ import { createPortal } from 'react-dom';
 import { toast } from 'sonner';
 import type { DataRow } from '../../types/table';
 import type { ClassBadge } from './classBadges';
+import ClassBadgeIcon from './ClassBadgeIcon';
 import { rowTitle } from './search';
 import logger from '../../utils/logger';
 
@@ -88,7 +89,6 @@ export default function NodePropertiesDialog(props: Props) {
             {badges.length === 0 ? '—' : (
               <span className="properties-classes">
                 {badges.map((badge) => {
-                  const label = `${badge.icon ? `${badge.icon} ` : ''}${badge.name}`;
                   return onOpenClass ? (
                     <button
                       key={badge.id}
@@ -98,10 +98,12 @@ export default function NodePropertiesDialog(props: Props) {
                       title={`Open the table of ${badge.name} nodes`}
                       onClick={() => onOpenClass(badge)}
                     >
-                      {label}
+                      <ClassBadgeIcon badge={badge} />{badge.name}
                     </button>
                   ) : (
-                    <span key={badge.id} className="row-class-chip" style={{ background: badge.color }}>{label}</span>
+                    <span key={badge.id} className="row-class-chip" style={{ background: badge.color }}>
+                      <ClassBadgeIcon badge={badge} />{badge.name}
+                    </span>
                   );
                 })}
               </span>

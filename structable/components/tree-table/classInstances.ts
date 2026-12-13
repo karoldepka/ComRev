@@ -3,33 +3,81 @@ import { HARDCODED_CLASSES } from '../../services/hardcodedClasses';
 import { PARENT_CHILD_FIELD_ID, relationshipIds, rowClassIds } from './columns';
 
 const SUPERCLASSES_FIELD_ID = 'superclasses';
+const PART_OF_FIELD_ID = 'part_of';
 
-/**
- * The given classes and all their subclasses: classes listing one of them as a superclass, and classes
- * nested under one of them in the classes tree (cycle-safe).
- */
-export function classesWithSubclasses(classIds: string[], classRows: DataRow[]): Set<string> {
-  const subclassIdsById = new Map<string, string[]>();
-  const addSubclass = (classId: string, subclassId: string) => {
-    subclassIdsById.set(classId, [...(subclassIdsById.get(classId) ?? []), subclassId]);
+export function classParentIds(row: DataRow | undefined): string[] {
+  if (!row) return [];
+  const ids = [
+    ...relationshipIds(row, SUPERCLASSES_FIELD_ID),
+    ...relationshipIds(row, PART_OF_FIELD_ID),
+  ];
+  for (const fieldId of [SUPERCLASSES_FIELD_ID, PART_OF_FIELD_ID]) {
+    const value = row[fieldId];
+    if (typeof value === 'string' && value) ids.push(value);
+  }
+  return [...new Set(ids)];
+}
+
+function hierarchyLinks(classRows: DataRow[]) {
+  const parentsByChild = new Map<string, string[]>();
+  const childrenByParent = new Map<string, string[]>();
+  const add = (parentId: string, childId: string) => {
+    childrenByParent.set(parentId, [...(childrenByParent.get(parentId) ?? []), childId]);
+    parentsByChild.set(childId, [...(parentsByChild.get(childId) ?? []), parentId]);
   };
   for (const row of classRows) {
     const id = String(row['id'] ?? '');
-    relationshipIds(row, SUPERCLASSES_FIELD_ID).forEach((superclassId) => addSubclass(superclassId, id));
-    relationshipIds(row, PARENT_CHILD_FIELD_ID).forEach((childId) => addSubclass(id, childId));
+    if (!id) continue;
+    classParentIds(row).forEach((parentId) => add(parentId, id));
+    relationshipIds(row, PARENT_CHILD_FIELD_ID).forEach((childId) => add(id, childId));
   }
-  for (const cls of HARDCODED_CLASSES) {
-    cls.superclassIds.forEach((superclassId) => addSubclass(superclassId, cls.id));
+  for (const cls of HARDCODED_CLASSES) cls.superclassIds.forEach((parentId) => add(parentId, cls.id));
+  return { parentsByChild, childrenByParent };
+}
+
+/** Children by each inherited-from class; one class can appear under multiple parents. */
+export function classInheritanceChildrenByParent(classRows: DataRow[]): Map<string, string[]> {
+  const childrenByParent = new Map<string, string[]>();
+  const add = (parentId: string, childId: string) => {
+    const children = childrenByParent.get(parentId) ?? [];
+    if (!children.includes(childId)) childrenByParent.set(parentId, [...children, childId]);
+  };
+  for (const row of classRows) {
+    const id = String(row['id'] ?? '');
+    if (!id) continue;
+    classParentIds(row).forEach((parentId) => add(parentId, id));
   }
+  for (const cls of HARDCODED_CLASSES) cls.superclassIds.forEach((parentId) => add(parentId, cls.id));
+  return childrenByParent;
+}
+
+function relatedClasses(classIds: string[], links: Map<string, string[]>): Set<string> {
   const found = new Set<string>();
   const stack = [...classIds];
   while (stack.length > 0) {
     const classId = stack.pop()!;
     if (found.has(classId)) continue;
     found.add(classId);
-    stack.push(...(subclassIdsById.get(classId) ?? []));
+    stack.push(...(links.get(classId) ?? []));
   }
   return found;
+}
+
+/**
+ * The given classes and all their subclasses: classes listing one of them as a superclass, and classes
+ * nested under one of them in the classes tree (cycle-safe).
+ */
+export function classesWithSubclasses(classIds: string[], classRows: DataRow[]): Set<string> {
+  return relatedClasses(classIds, hierarchyLinks(classRows).childrenByParent);
+}
+
+/** Each seed's ancestors and descendant branches, without including siblings through a shared ancestor. */
+export function classesInHierarchies(classIds: string[], classRows: DataRow[]): Set<string> {
+  const { parentsByChild, childrenByParent } = hierarchyLinks(classRows);
+  return new Set([
+    ...relatedClasses(classIds, parentsByChild),
+    ...relatedClasses(classIds, childrenByParent),
+  ]);
 }
 
 /** Whether the row has one of `classIds` (an empty filter accepts every row). */

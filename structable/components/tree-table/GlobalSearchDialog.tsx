@@ -163,10 +163,14 @@ export default function GlobalSearchDialog({
         footer={
           <>
             {hasTerm && allRowSearch.loading && (
-              <div className="px-3 py-4 text-sm text-app-muted">Searching all rows...</div>
+              <div className="px-3 py-4 text-sm text-app-muted">
+                {scope === 'all-tables' ? 'Searching all tables and columns...' : 'Searching all rows...'}
+              </div>
             )}
             {hasTerm && allRowSearch.error && (
-              <div className="px-3 py-4 text-sm text-app-danger">All-row search failed: {allRowSearch.error}</div>
+              <div className="px-3 py-4 text-sm text-app-danger">
+                {scope === 'all-tables' ? 'Global search: ' : 'All-row search failed: '}{allRowSearch.error}
+              </div>
             )}
           </>
         }

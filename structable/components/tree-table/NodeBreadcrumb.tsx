@@ -8,7 +8,7 @@ import { rowRichTitle, rowTitle } from './search';
 import { SHORTCUT_HINTS } from './outliner';
 import { hasRichTextMarkup } from '../RichText';
 import NodeLabel, { MAX_BADGES } from '../NodeLabel';
-import ClassBadgeIcon from './ClassBadgeIcon';
+import ClassBadgeIcons from './ClassBadgeIcons';
 
 type Props = {
   /** Zoomed in: top-down path to the zoomed node (last = the node shown; empty while it loads). */
@@ -50,7 +50,7 @@ function Crumb({ row, className, badges, current, onNavigate, onNodeMenu }: {
           aria-label={`Actions on “${title}”`}
           onClick={(event) => onNodeMenu(rowIdOf(row), event.currentTarget.getBoundingClientRect())}
         >
-          {badges.slice(0, MAX_BADGES).map((badge) => <ClassBadgeIcon key={badge.id} badge={badge} />)}
+          <ClassBadgeIcons badges={badges} maxVisible={MAX_BADGES} />
         </button>
       )}
       {onNavigate ? (
