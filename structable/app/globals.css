@@ -725,6 +725,21 @@
     @apply h-6 w-6;
   }
 
+  .column-sort-button {
+    @apply inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-app border border-transparent bg-transparent text-app-muted;
+  }
+
+  .column-sort-button:hover,
+  .column-sort-button:focus-visible {
+    background: var(--highlight);
+    color: var(--color-secondary);
+  }
+
+  .column-sort-button:focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: -2px;
+  }
+
   .column-action-button:hover,
   .table-hamburger:hover,
   .table-search-button:hover {
@@ -3354,7 +3369,22 @@ button.history-who:hover {
   color: var(--text-subtle);
 }
 
-.node-breadcrumb .media-preview-image {
+.node-breadcrumb .item-link-title {
+  display: inline-block;
+  min-width: 0;
+  max-width: 100%;
+  max-height: 1.5em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+.node-breadcrumb .item-link-title br {
+  display: none;
+}
+
+.node-breadcrumb .item-link-title img.media-preview-image {
   max-width: 2rem;
   max-height: 1.25rem;
   cursor: inherit;

@@ -238,6 +238,13 @@ export function isNumericCell(column: Column, value: unknown): boolean {
   return typeof value === 'string' && isNumericColumn(column) && formatNumericStringWithSpaces(value) !== null;
 }
 
+export function isSortableColumn(
+  column: { matrix?: unknown; formula?: string; types?: readonly string[] },
+  isLeaf: boolean,
+): boolean {
+  return isLeaf && !column.matrix && !column.formula && !column.types?.includes(TRIANGULAR_TYPE);
+}
+
 export const REFERENCE_TYPE = 'reference';
 export const FILE_TYPE = 'file';
 

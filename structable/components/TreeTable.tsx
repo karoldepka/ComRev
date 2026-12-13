@@ -112,6 +112,7 @@ import {
   isFileColumn,
   isNumericColumn,
   isNumericCell,
+  isSortableColumn,
 } from './tree-table/columns';
 import { childListWith, childRelation, ROOT_RELATION, SHORTCUT_HINTS, siblingTreeRows, type RowRelation, type TreeEdit } from './tree-table/outliner';
 import { useOutliner } from './tree-table/useOutliner';
@@ -4876,6 +4877,7 @@ export default function TreeTable({
                     const isHeaderSelected = selectedSet.has(headerKey);
                     const resizerTargetId = resizerTargetByColumn.get(column.id);
                     const isLeaf = !column.subColumns?.length;
+                    const canSort = isSortableColumn(column, isLeaf);
                     const leafIdsToHide = (isLeaf
                       ? (hiddenSet.has(column.id) ? [] : [column.id])
                       : getVisibleLeafColumns(column, hiddenSet).map((c) => c.id)
@@ -4904,6 +4906,7 @@ export default function TreeTable({
                         colSpan={colSpan}
                         rowSpan={rowSpan}
                         data-key={headerKey}
+                        aria-sort={canSort && sort.col === column.id ? (sort.dir === 'asc' ? 'ascending' : 'descending') : undefined}
                         draggable={isLeaf && (!column.isFrozen || column.leftOfTree)}
                         onDragStart={(e) => {
                           dragColRef.current = column.id;
@@ -4993,9 +4996,6 @@ export default function TreeTable({
                               } : undefined}
                             >
                               {column.label}
-                              {sort.col === column.id && (
-                                <span className="sort-indicator">{sort.dir === 'asc' ? ' ↑' : ' ↓'}</span>
-                              )}
                               {isLeaf && colHasFilter() && (
                                 <span className="filter-indicator" title="Filtered">●</span>
                               )}
@@ -5007,6 +5007,26 @@ export default function TreeTable({
                                 />
                               )}
                             </span>
+                          )}
+                          {canSort && (
+                            <button
+                              type="button"
+                              className="column-sort-button"
+                              aria-label={column.label}
+                              aria-describedby={`sort-description-${column.id}`}
+                              title={sort.col === column.id
+                                ? `Sorted ${sort.dir === 'asc' ? 'ascending' : 'descending'}; click to reverse`
+                                : `Sort ${column.label} ascending`}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                handleSort(column.id, sort.col === column.id && sort.dir === 'asc' ? 'desc' : 'asc');
+                              }}
+                            >
+                              <span id={`sort-description-${column.id}`} className="sr-only">Sortable</span>
+                              <span className="sort-indicator" aria-hidden="true">
+                                {sort.col === column.id ? (sort.dir === 'asc' ? '↑' : '↓') : '↕'}
+                              </span>
+                            </button>
                           )}
                           {showMenu && (
                             <span className="header-actions">

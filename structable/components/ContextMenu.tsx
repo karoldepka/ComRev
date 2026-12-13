@@ -12,6 +12,7 @@ import { clipboardImages, imagesMarkdown } from '../services/fileStore';
 import { useMenuFilter } from './MenuFilter';
 import type { ApiRemark, CellTarget, RemarkTarget, RowClass } from '../types/table';
 import { colType, colFilterParam, colFilterPlaceholder, type ColType } from '../utils/columnFilters';
+import { isSortableColumn } from './tree-table/columns';
 
 type Column = { id: string; label: string; readOnly?: boolean; isFrozen?: boolean; filterType?: ColType | null; subColumns?: Column[]; matrix?: unknown; types?: string[]; formula?: string };
 
@@ -186,7 +187,7 @@ export default function ContextMenu(props: ContextMenuProps) {
             Calculated: no sort or filter yet
           </div>
         )}
-        {isLeaf && !column.matrix && !column.formula && !column.types?.includes('triangular') && (
+        {isSortableColumn(column, isLeaf) && (
           <>
             <div className="menu-section-label">Sort</div>
             <button
