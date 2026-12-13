@@ -1216,7 +1216,6 @@
   .menu-filter input:focus,
   .search-field:focus,
   .item-picker-new-input:focus,
-  .menu-add-col textarea:focus,
   .dialog-field input:focus,
   .dialog-field select:focus,
   .dialog-field textarea:focus,
@@ -1250,10 +1249,6 @@
 
   .menu-add-col {
     @apply p-2;
-  }
-
-  .menu-add-col textarea {
-    @apply min-h-[60px] w-full resize-y rounded-md border border-app-border-strong bg-app-surface px-2 py-1.5 text-sm text-app-fg outline-none;
   }
 
   .menu-flag-row {
@@ -1730,7 +1725,9 @@
   }
 
   /* The same editor as a dialog's field (e.g. a Full Name): in the flow, not over a cell. */
-  .cell-editor.dialog-cell-editor {
+  /* The cell editor in a dialog or a menu (a name, a note): in the flow, framed like the fields around it. */
+  .cell-editor.dialog-cell-editor,
+  .cell-editor.remark-cell-editor {
     position: static;
     min-height: 2.75rem;
     max-height: 30vh;
@@ -1739,7 +1736,13 @@
     border-color: var(--border);
   }
 
-  .cell-editor.dialog-cell-editor:focus {
+  .cell-editor.remark-cell-editor {
+    min-height: 4rem;
+    min-width: 14rem;
+  }
+
+  .cell-editor.dialog-cell-editor:focus,
+  .cell-editor.remark-cell-editor:focus {
     border-color: var(--color-primary);
     box-shadow: 0 0 0 1px var(--color-primary);
   }

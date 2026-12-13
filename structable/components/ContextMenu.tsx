@@ -8,7 +8,7 @@ import { createPortal } from 'react-dom';
 import { useClampedMenuPosition } from '../hooks/useClampedMenuPosition';
 import { useMenuKeyboard } from '../hooks/useMenuKeyboard';
 import FlagSubmenu from './FlagSubmenu';
-import { clipboardImages, imagesMarkdown } from '../services/fileStore';
+import CellEditor from './CellEditor';
 import { useMenuFilter } from './MenuFilter';
 import type { ApiRemark, CellTarget, RemarkTarget, RowClass } from '../types/table';
 import { remarkQuoteOn } from './tree-table/remarkQuotes';
@@ -85,6 +85,8 @@ export type HeaderMenuProps = BaseProps & {
 export type CellMenuProps = BaseProps & {
   kind: 'cell';
   targets: CellTarget[];
+  /** A column's name, as on screen (the menu's heading names the cell's column, never its id). */
+  columnLabel: (columnId: string) => string;
   mode: 'menu' | 'note' | 'comment' | 'flag';
   draftText: string;
   setDraftText: (v: string) => void;
@@ -106,18 +108,39 @@ export type ContextMenuProps = HeaderMenuProps | CellMenuProps;
 
 // ── Unified component ──────────────────────────────────────────────────────────
 
-/** Focus once the menu is shown: it opens hidden while it measures where it fits, and a hidden field can't take focus. */
-const focusWhenShown = (element: HTMLTextAreaElement | null) => {
-  if (element) requestAnimationFrame(() => element.focus({ preventScroll: true }));
-};
-
-/** An image pasted into a note or comment goes in where the caret is, as in cells (kept, then uploaded). */
-function pasteImagesIntoDraft(event: React.ClipboardEvent<HTMLTextAreaElement>, setDraftText: (text: string) => void) {
-  const images = clipboardImages(event.clipboardData);
-  if (images.length === 0) return;
-  event.preventDefault();
-  const field = event.currentTarget;
-  setDraftText(`${field.value.slice(0, field.selectionStart)}${imagesMarkdown(images)}${field.value.slice(field.selectionEnd)}`);
+/**
+ * A note or comment being written: the cell editor (rich text, pasted images and links, Enter saves, Shift+Enter
+ * a new line), under the text it is about when it quotes one. Focused once the menu shows (it opens hidden while
+ * it measures where it fits, and a hidden field can't take focus).
+ */
+function RemarkEditor({ kind, quote, draftText, setDraftText, onSave, onBack }: {
+  kind: 'note' | 'comment';
+  quote?: string;
+  draftText: string;
+  setDraftText: (text: string) => void;
+  onSave: () => void;
+  onBack: () => void;
+}) {
+  return (
+    <div className="menu-add-col" onClick={(e) => e.stopPropagation()}>
+      {quote && <blockquote className="remark-quote" title="The text this is about">{quote}</blockquote>}
+      <CellEditor
+        value={draftText}
+        className="remark-cell-editor"
+        aria-label={kind === 'note' ? 'Note' : 'Comment'}
+        placeholder={kind === 'note' ? 'Note…' : 'Comment…'}
+        onInput={setDraftText}
+        onCommit={onSave}
+        // Escape closes the whole menu (its own key handler).
+        onCancel={() => {}}
+        onPrepared={(element) => requestAnimationFrame(() => element.focus({ preventScroll: true }))}
+      />
+      <div className="menu-add-col-actions">
+        <button type="button" onClick={(e) => { e.stopPropagation(); onSave(); }}>Save</button>
+        <button type="button" onClick={(e) => { e.stopPropagation(); onBack(); }}>Back</button>
+      </div>
+    </div>
+  );
 }
 
 export default function ContextMenu(props: ContextMenuProps) {
@@ -176,32 +199,17 @@ export default function ContextMenu(props: ContextMenuProps) {
         availableClasses={availableClasses}
       />
     ) : (mode === 'note' || mode === 'comment') ? (
-      <div className="menu-add-col" onClick={(e) => e.stopPropagation()}>
-        <textarea
-          ref={focusWhenShown}
-              onPaste={(e) => pasteImagesIntoDraft(e, setDraftText)}
-          rows={3}
-          placeholder={mode === 'note' ? 'Note…' : 'Comment…'}
-          value={draftText}
-          onChange={(e) => setDraftText(e.target.value)}
-        />
-        <div className="menu-add-col-actions">
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              const existing = mode === 'note' ? existingNote : existingComment;
-              onSaveRemark(targets, mode, draftText, existing?.id ?? null);
-              onClose();
-            }}
-          >
-            Save
-          </button>
-          <button type="button" onClick={(e) => { e.stopPropagation(); onSetMode('menu'); }}>
-            Back
-          </button>
-        </div>
-      </div>
+      <RemarkEditor
+        kind={mode}
+        draftText={draftText}
+        setDraftText={setDraftText}
+        onSave={() => {
+          const existing = mode === 'note' ? existingNote : existingComment;
+          onSaveRemark(targets, mode, draftText, existing?.id ?? null);
+          onClose();
+        }}
+        onBack={() => onSetMode('menu')}
+      />
     ) : (
       <>
         {isLeaf && column.formula && (
@@ -401,7 +409,7 @@ export default function ContextMenu(props: ContextMenuProps) {
     const {
       targets, mode, draftText,
       setDraftText, onSetMode,
-      onOpenTarget, onOpenRowAsTable, rowActions, endActions, onHideCols, onHideRows, onShowProperties,
+      onOpenTarget, onOpenRowAsTable, rowActions, endActions, onHideCols, onHideRows, onShowProperties, columnLabel,
     } = props;
 
     const n = targets.length;
@@ -424,7 +432,7 @@ export default function ContextMenu(props: ContextMenuProps) {
         {mode === 'menu' && (
           <>
             {isSingle
-              ? <div className="menu-section-label" style={{ paddingTop: 6 }}>{targets[0].colId}</div>
+              ? <div className="menu-section-label" style={{ paddingTop: 6 }}>{columnLabel(targets[0].colId)}</div>
               : <div className="menu-section-label" style={{ paddingTop: 6 }}>{n} cells selected</div>
             }
             {isSingle && onOpenTarget && (
@@ -535,36 +543,18 @@ export default function ContextMenu(props: ContextMenuProps) {
           />
         )}
         {(mode === 'note' || mode === 'comment') && (
-          <div className="menu-add-col" onClick={(e) => e.stopPropagation()}>
-            {quote && <blockquote className="remark-quote" title="The text this is about">{quote}</blockquote>}
-            <textarea
-              ref={focusWhenShown}
-              onPaste={(e) => pasteImagesIntoDraft(e, setDraftText)}
-              rows={3}
-              placeholder={mode === 'note' ? 'Note…' : 'Comment…'}
-              value={draftText}
-              onChange={(e) => setDraftText(e.target.value)}
-            />
-            <div className="menu-add-col-actions">
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  const existing = mode === 'note' ? existingNote : existingComment;
-                  onSaveRemark(remarkTargets, mode, draftText, existing?.id ?? null);
-                  onClose();
-                }}
-              >
-                Save
-              </button>
-              <button
-                type="button"
-                onClick={(e) => { e.stopPropagation(); onSetMode('menu'); }}
-              >
-                Back
-              </button>
-            </div>
-          </div>
+          <RemarkEditor
+            kind={mode}
+            quote={quote}
+            draftText={draftText}
+            setDraftText={setDraftText}
+            onSave={() => {
+              const existing = mode === 'note' ? existingNote : existingComment;
+              onSaveRemark(remarkTargets, mode, draftText, existing?.id ?? null);
+              onClose();
+            }}
+            onBack={() => onSetMode('menu')}
+          />
         )}
       </>
     );

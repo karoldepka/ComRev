@@ -2816,6 +2816,8 @@ export default function TreeTable({
   };
 
   /** A column's name as shown (groups too), else its stored title. */
+  /** A column's name as on screen (its id only when it has no other). */
+  const columnTitleOf = (columnId: string): string => shownColumnLabel(columnId) ?? allLeafColumns.find((column) => column.id === columnId)?.label ?? columnId;
   const shownColumnLabel = (columnId: string): string | undefined => allColumnsForSelection.find((candidate) => candidate.id === columnId)?.label
     ?? customColumns.find((candidate) => candidate.id === columnId)?.title ?? undefined;
   const { isSavedGroup, placeColumnInTree, moveColumnsIntoNewGroup, moveColumnIntoGroup, saveColumnPlaceBefore, renameGroupColumn } = useColumnTreeEdits({
@@ -5374,6 +5376,7 @@ export default function TreeTable({
           kind="cell"
           anchor={cellMenu.anchor}
           targets={cellMenu.targets}
+          columnLabel={columnTitleOf}
           focusOnOpen={cellMenu.focusOnOpen}
           mode={cellMenuMode}
           draftText={draftText}
