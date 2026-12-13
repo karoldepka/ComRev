@@ -14,6 +14,8 @@ export type NodeProperties = {
   row: DataRow;
   tableId: string;
   badges: ClassBadge[];
+  /** Classes the node has through its classes' inheritance (not its own). */
+  inheritedBadges: ClassBadge[];
   parents: DataRow[];
   childCount: number;
   descendantCount: number;
@@ -29,6 +31,10 @@ type Props = NodeProperties & {
   onOpenNode: (rowId: string) => void;
   /** Open a class's own table; class chips are plain labels without it. */
   onOpenClass?: (badge: ClassBadge) => void;
+  /** Change the node's own classes (opens the class picker at `anchor`); read-only without it. */
+  onEditClasses?: (anchor: { top: number; left: number }) => void;
+  /** A popover of the dialog (the class picker) is open: Escape is its, not the dialog's. */
+  childPopoverOpen?: boolean;
 };
 
 const text = (value: unknown): string | null => (typeof value === 'string' && value ? value : null);
@@ -49,6 +55,29 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
+function ClassChips({ badges, onOpenClass }: { badges: ClassBadge[]; onOpenClass?: (badge: ClassBadge) => void }) {
+  return (
+    <span className="properties-classes">
+      {badges.map((badge) => (onOpenClass ? (
+        <button
+          key={badge.id}
+          type="button"
+          className="row-class-chip row-class-chip-link"
+          style={{ background: badge.color }}
+          title={`Open the table of ${badge.name} nodes`}
+          onClick={() => onOpenClass(badge)}
+        >
+          <ClassBadgeIcon badge={badge} />{badge.name}
+        </button>
+      ) : (
+        <span key={badge.id} className="row-class-chip" style={{ background: badge.color }}>
+          <ClassBadgeIcon badge={badge} />{badge.name}
+        </span>
+      )))}
+    </span>
+  );
+}
+
 function CopyButton({ value, what }: { value: string; what: string }) {
   const copy = () => {
     navigator.clipboard.writeText(value)
@@ -63,16 +92,20 @@ function CopyButton({ value, what }: { value: string; what: string }) {
 
 /** A node's properties (like Windows' "Properties"): what it is, where it sits, who/when, time tracked. */
 export default function NodePropertiesDialog(props: Props) {
-  const { row, tableId, badges, parents, childCount, descendantCount, tracked, timerRunning, url, onClose, onOpenNode, onOpenClass } = props;
+  const {
+    row, tableId, badges, inheritedBadges, parents, childCount, descendantCount, tracked, timerRunning, url,
+    onClose, onOpenNode, onOpenClass, onEditClasses, childPopoverOpen = false,
+  } = props;
   const [showAdvanced, setShowAdvanced] = useState(false);
   const id = String(row['id'] ?? '');
   const title = rowTitle(row);
 
   useEffect(() => {
+    if (childPopoverOpen) return undefined;
     const onKeyDown = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [onClose]);
+  }, [onClose, childPopoverOpen]);
 
   if (typeof document === 'undefined') return null;
 
@@ -86,29 +119,26 @@ export default function NodePropertiesDialog(props: Props) {
         <dl className="properties-list">
           <Field label="Full Name">{title}</Field>
           <Field label="Classes">
-            {badges.length === 0 ? '—' : (
-              <span className="properties-classes">
-                {badges.map((badge) => {
-                  return onOpenClass ? (
-                    <button
-                      key={badge.id}
-                      type="button"
-                      className="row-class-chip row-class-chip-link"
-                      style={{ background: badge.color }}
-                      title={`Open the table of ${badge.name} nodes`}
-                      onClick={() => onOpenClass(badge)}
-                    >
-                      <ClassBadgeIcon badge={badge} />{badge.name}
-                    </button>
-                  ) : (
-                    <span key={badge.id} className="row-class-chip" style={{ background: badge.color }}>
-                      <ClassBadgeIcon badge={badge} />{badge.name}
-                    </span>
-                  );
-                })}
-              </span>
+            {badges.length === 0 ? '—' : <ClassChips badges={badges} onOpenClass={onOpenClass} />}
+            {onEditClasses && (
+              <button
+                type="button"
+                className="properties-link properties-edit-classes"
+                title="Choose this node's classes"
+                onClick={(event) => {
+                  const rect = event.currentTarget.getBoundingClientRect();
+                  onEditClasses({ top: rect.bottom + 4, left: rect.left });
+                }}
+              >
+                Edit…
+              </button>
             )}
           </Field>
+          {inheritedBadges.length > 0 && (
+            <Field label="Also, by inheritance">
+              <ClassChips badges={inheritedBadges} onOpenClass={onOpenClass} />
+            </Field>
+          )}
 
           <dt className="properties-section">Hierarchy</dt><dd className="properties-section" />
           <Field label={parents.length > 1 ? 'Parents' : 'Parent'}>

@@ -54,7 +54,7 @@ import { remarkQuoteOn, useRemarkQuoteHighlights } from './tree-table/remarkQuot
 import { singleUrl, urlLink, urlShortName } from '../utils/embeddedCells';
 import { urlPreview } from '../services/urlPreview';
 import { useReferenceRows } from '../hooks/useReferenceRows';
-import { classInheritanceChildrenByParent, classesInHierarchies, instancesFor } from './tree-table/classInstances';
+import { classInheritanceChildrenByParent, classesInHierarchies, classesWithSuperclasses, instancesFor } from './tree-table/classInstances';
 import { expandMatrixColumns, isMatrixTypes, matrixValueOf, withMatrixValue, type MatrixCell } from './tree-table/matrix';
 import { isTriangularTypes, parseTriangular, triangularEditText } from './tree-table/triangular';
 import TriangularCell from './TriangularCell';
@@ -4693,10 +4693,12 @@ export default function TreeTable({
     const tracked = timeTracking.trackedSeconds(propertiesRowId);
     const url = typeof window === 'undefined' ? ''
       : `${window.location.origin}${window.location.pathname}#${encodeURIComponent(propertiesRowId)}--${encodeURIComponent(FULL_NAME_COL_ID)}`;
+    const ownClassIds = rowClassIds(row);
     return {
       row,
       tableId,
       badges: rowClassBadges(row),
+      inheritedBadges: classIdsBadges([...classesWithSuperclasses(ownClassIds, classDataRows)].filter((id) => !ownClassIds.includes(id))),
       parents: rows.filter((candidate) => relationshipIds(candidate, PARENT_CHILD_FIELD_ID).includes(propertiesRowId)),
       childCount: relationshipIds(row, PARENT_CHILD_FIELD_ID).length,
       descendantCount: descendantIds(rows, propertiesRowId).size,
@@ -5907,6 +5909,8 @@ export default function TreeTable({
           onClose={() => { setPropertiesRowId(null); focusTableCell(); }}
           onOpenNode={(rowId) => setPropertiesRowId(rowId)}
           onOpenClass={onOpenClass && ((badge) => { setPropertiesRowId(null); onOpenClass(badge.id, badge.name); })}
+          onEditClasses={tableId === TABLES_TABLE_ID || isColumnsSetup ? undefined : (anchor) => setClassEditorState({ rowId: String(nodeProperties.row['id'] ?? ''), anchor })}
+          childPopoverOpen={Boolean(classEditorState)}
         />
       )}
       {timeTracking.running && <TimerChip timer={timeTracking.running} onStop={timeTracking.stop} />}

@@ -158,6 +158,10 @@ export function withEmbeddedLinks(editor: HTMLElement): HTMLElement {
 }
 
 function showPreview(cell: HTMLElement, preview: UrlPreview): void {
+  // Named only after its address (pasted before its preview arrived): the page's title instead.
+  const title = cell.querySelector<HTMLElement>('.url-preview-title');
+  const url = cell.dataset.url ?? '';
+  if (title && preview.title && title.textContent === urlShortName(url)) title.textContent = preview.title;
   const image = cell.querySelector<HTMLImageElement>('img.url-preview-image');
   if (image && preview.image) {
     image.onerror = () => { image.hidden = true; };

@@ -10,8 +10,10 @@ use reqwest::Url;
 use serde::{Deserialize, Serialize};
 
 const FETCH_TIMEOUT: Duration = Duration::from_secs(8);
-/// Enough for the `<head>` of any page; the rest is not read.
-const MAX_HTML_BYTES: usize = 512 * 1024;
+/// Most pages end their `<head>` (where the tags are) early and reading stops there; some put megabytes of
+/// scripts before their tags (YouTube: ~900 KB), so up to this much is read.
+const MAX_HTML_BYTES: usize = 3 * 1024 * 1024;
+const HEAD_END: &[u8] = b"</head>";
 const MAX_REDIRECTS: usize = 5;
 const MAX_TEXT_CHARS: usize = 300;
 
@@ -85,15 +87,22 @@ async fn fetch_preview(address: &str) -> Result<UrlPreview, ApiError> {
     Err((StatusCode::BAD_GATEWAY, format!("too many redirects from {address}")))
 }
 
+/// The page up to the end of its `<head>` (at most MAX_HTML_BYTES).
 async fn read_limited(mut response: reqwest::Response) -> Result<String, ApiError> {
     let mut bytes = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(|e| (StatusCode::BAD_GATEWAY, format!("reading the page: {e}")))? {
+        // Look for the end of the head in the new bytes (and the few before them, in case it was split).
+        let search_from = bytes.len().saturating_sub(HEAD_END.len());
         bytes.extend_from_slice(&chunk);
-        if bytes.len() >= MAX_HTML_BYTES {
+        if contains(&bytes[search_from..], HEAD_END) || bytes.len() >= MAX_HTML_BYTES {
             break;
         }
     }
     Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+fn contains(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack.windows(needle.len()).any(|window| window.eq_ignore_ascii_case(needle))
 }
 
 fn parse_public_url(address: &str) -> Result<Url, ApiError> {

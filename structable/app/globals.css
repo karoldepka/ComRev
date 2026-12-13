@@ -1889,6 +1889,12 @@
     text-decoration: underline;
   }
 
+  /* No picture (yet): no empty box. */
+  .url-preview-image[hidden],
+  .url-preview-image:not([src]) {
+    display: none;
+  }
+
   .url-preview-image {
     flex: none;
     width: 2.5rem;
@@ -3574,6 +3580,10 @@ button.history-who:hover {
 .properties-link {
   color: var(--color-secondary);
   text-decoration: underline;
+}
+
+.properties-edit-classes {
+  margin-left: 6px;
 }
 
 .properties-url {

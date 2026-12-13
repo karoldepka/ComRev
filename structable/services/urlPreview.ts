@@ -43,8 +43,14 @@ function keep(url: string, preview: UrlPreview): void {
   }
 }
 
+/** A preview with something to show (a page read without its tags is asked again next session). */
+const hasContent = (preview: UrlPreview | undefined): preview is UrlPreview => Boolean(preview?.title || preview?.image);
+
 /** The preview already on this device, if any. */
-export const knownUrlPreview = (url: string): UrlPreview | undefined => keptPreviews().get(url);
+export const knownUrlPreview = (url: string): UrlPreview | undefined => {
+  const known = keptPreviews().get(url);
+  return hasContent(known) ? known : undefined;
+};
 
 /** The page's preview: from this device, else asked of the server once (null when it has none or is unreachable). */
 export function urlPreview(url: string): Promise<UrlPreview | null> {
@@ -58,8 +64,12 @@ export function urlPreview(url: string): Promise<UrlPreview | null> {
     .then(async (response) => {
       if (!response.ok) throw new Error(`${response.status} ${await response.text()}`);
       const preview = (await response.json()) as UrlPreview;
-      keep(url, preview);
       logger.info(`urlPreview: ${url} in ${Math.round(performance.now() - started)} ms`);
+      if (!hasContent(preview)) {
+        failed.add(url);
+        return null;
+      }
+      keep(url, preview);
       return preview;
     })
     .catch((error: unknown) => {

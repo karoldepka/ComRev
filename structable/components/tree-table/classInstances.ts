@@ -71,6 +71,11 @@ export function classesWithSubclasses(classIds: string[], classRows: DataRow[]):
   return relatedClasses(classIds, hierarchyLinks(classRows).childrenByParent);
 }
 
+/** The given classes and every class they inherit from (superclasses, "part of", parents in the classes tree). */
+export function classesWithSuperclasses(classIds: string[], classRows: DataRow[]): Set<string> {
+  return relatedClasses(classIds, hierarchyLinks(classRows).parentsByChild);
+}
+
 /** Each seed's ancestors and descendant branches, without including siblings through a shared ancestor. */
 export function classesInHierarchies(classIds: string[], classRows: DataRow[]): Set<string> {
   const { parentsByChild, childrenByParent } = hierarchyLinks(classRows);
