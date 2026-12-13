@@ -17,7 +17,7 @@ import {
 } from '../services/appClipboard';
 import { localStore } from '../services/localStore';
 import { cellKeyRowId, useTableSelection } from '../hooks/useTableSelection';
-import { editorValue, fillEditor, hasFormatting, sanitizeFormatting } from '../utils/richText';
+import { editorValue, fillEditor, hasFormatting, plainText, sanitizeFormatting } from '../utils/richText';
 import { insertEditorImages } from '../utils/editorImages';
 import { placeCellEditor } from './tree-table/cellEditorPlacement';
 import type { MenuAnchor } from '../hooks/useClampedMenuPosition';
@@ -3558,12 +3558,18 @@ export default function TreeTable({
     selectCell: selectSearchCell,
   });
 
-  /** The selected cells' count and, for numbers, sum / average / min / max, for the bottom bar (as in Sheets). */
+  /**
+   * The selected cells' count and, for numbers, sum / average / min / max (as in Sheets), and the words and
+   * characters of their text (as Docs' word count; also for a single cell).
+   */
   const selectionSummary = useMemo(() => {
     const block = selectedCellBlock();
-    if (!block || block.rowIndexes.length * block.columns.length < 2) return null;
-    const values = block.rowIndexes.flatMap((rowIndex) => block.columns.map((col) => rowVal(treeRows[rowIndex].row, col.id, col.sourcePath)));
-    return selectionStatsText(selectionStats(values));
+    if (!block) return null;
+    const values = block.rowIndexes.flatMap((rowIndex) => block.columns.map((col) => {
+      const value = rowVal(treeRows[rowIndex].row, col.id, col.sourcePath);
+      return typeof value === 'string' ? plainText(value) : value;
+    }));
+    return selectionStatsText(selectionStats(values), values.length === 1) || null;
   }, [selectedKeys, cursorPos, treeRows, selectableColumns]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** Each column's top value into the cells below it in the block. */
