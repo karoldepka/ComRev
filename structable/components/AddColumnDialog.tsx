@@ -9,6 +9,7 @@ import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import ItemPicker, { type PickerItem } from './ItemPicker';
 import ClassChips from './ClassChips';
+import SegmentedControl from './ui/SegmentedControl';
 import { MATRIX_VALUE_TYPES, type MatrixValueType } from './tree-table/matrix';
 import FormulaField, { type FormulaFieldChoice } from './FormulaField';
 import { formulaError } from '../services/formula';
@@ -47,10 +48,32 @@ export type AddColumnPayload = {
 /** A place a new column can belong to: a class of the view, or the view alone. */
 export type ColumnOwnerChoice = { id: string; label: string; isClass: boolean };
 
+/** Where a new column goes: an attribute of a class, or a column of this table only. */
+type ColumnPlace = 'class' | 'view';
+
 /** 'reference': one row (many-to-one); 'reference_multi': several rows (many-to-many). */
 /** 'formula': calculated from other fields of the row (services/formula.ts); not editable. */
 /** 'tristate': yes / no / not set; 'timestamp': a date and time. */
 export type ColumnDataType = 'text' | 'number' | 'boolean' | 'tristate' | 'timestamp' | 'triangular' | 'rating' | 'reference' | 'reference_multi' | 'matrix' | 'file' | 'formula' | 'freeform' | 'group';
+
+const DATA_TYPE_CHOICES: { value: ColumnDataType; label: string }[] = [
+  { value: 'text', label: 'Text' },
+  { value: 'number', label: 'Number' },
+  { value: 'boolean', label: 'Yes / no (checkbox)' },
+  { value: 'tristate', label: 'Yes / no / not set (three-state checkbox)' },
+  { value: 'timestamp', label: 'Date and time (timestamp)' },
+  { value: 'triangular', label: 'Estimate: min – most likely – max (triangular distribution)' },
+  { value: 'rating', label: 'Star rating (0..N stars)' },
+  { value: 'reference', label: 'Reference to one node (many-to-one)' },
+  { value: 'reference_multi', label: 'References to several nodes (many-to-many)' },
+  { value: 'matrix', label: 'Matrix: a sub-column per node of chosen classes' },
+  { value: 'file', label: 'Files (upload; audio gets a player)' },
+  { value: 'formula', label: 'Calculated (formula of other fields)' },
+  { value: 'group', label: 'Group (header only; groups other columns)' },
+];
+
+/** Columns of a table alone hold no values: calculated ones and groups. */
+const VIEW_COLUMN_TYPES: ReadonlySet<ColumnDataType> = new Set<ColumnDataType>(['formula', 'group']);
 
 
 type Props = {
@@ -79,8 +102,12 @@ type Props = {
 
 export default function AddColumnDialog({ afterColId, existingNames, existingColumns, groupChoices, initialGroupId, tables, currentTableId, classes, formulaFields, ownerChoices, onConfirm, onClose }: Props) {
   const [label, setLabel]           = useState('');
-  const [ownerId, setOwnerId]       = useState(ownerChoices[0]?.id ?? currentTableId);
-  const [columnType, setColumnType] = useState<ColumnDataType>('text');
+  const classOwners = ownerChoices.filter((choice) => choice.isClass);
+  const viewOwnerId = ownerChoices.find((choice) => !choice.isClass)?.id ?? currentTableId;
+  const [place, setPlace]           = useState<ColumnPlace>(classOwners.length > 0 ? 'class' : 'view');
+  const [classOwnerId, setClassOwnerId] = useState(classOwners[0]?.id ?? '');
+  const ownerId = place === 'class' ? classOwnerId : viewOwnerId;
+  const [columnType, setColumnType] = useState<ColumnDataType>(classOwners.length > 0 ? 'text' : 'formula');
   const [refTableId, setRefTableId] = useState(currentTableId);
   const [refClassIds, setRefClassIds] = useState<string[]>([]);
   const [matrixValueType, setMatrixValueType] = useState<MatrixValueType>('text');
@@ -107,6 +134,14 @@ export default function AddColumnDialog({ afterColId, existingNames, existingCol
     if (existingNames.has(id))  return `"${id}" already exists in this table`;
     return null;
   })();
+
+  /** This table holds no values of its own: only calculated columns and groups go on it (values are attributes of classes). */
+  const changePlace = (next: ColumnPlace) => {
+    setPlace(next);
+    if (next === 'view' && !VIEW_COLUMN_TYPES.has(columnType)) setColumnType('formula');
+  };
+  const actionName = place === 'class' ? 'Add attribute' : 'Add column';
+  const typeChoices = DATA_TYPE_CHOICES.filter((choice) => place === 'class' || VIEW_COLUMN_TYPES.has(choice.value));
 
   const isMatrix = columnType === 'matrix';
   const isGroup = columnType === 'group';
@@ -158,7 +193,16 @@ export default function AddColumnDialog({ afterColId, existingNames, existingCol
         onMouseDown={(e) => e.stopPropagation()}
       >
         <DialogCloseButton onClose={onClose} />
-        <h2 className="dialog-title">Add column</h2>
+        <h2 className="dialog-title">{actionName}</h2>
+
+        <ColumnPlaceField
+          place={place}
+          onPlaceChange={changePlace}
+          classOwners={classOwners}
+          classes={classes}
+          classOwnerId={classOwnerId}
+          onClassOwnerChange={setClassOwnerId}
+        />
 
         <label className="dialog-field">
           <span className="dialog-label">Full Name</span>
@@ -180,23 +224,9 @@ export default function AddColumnDialog({ afterColId, existingNames, existingCol
             value={columnType}
             onChange={(e) => setColumnType(e.target.value as ColumnDataType)}
           >
-            <option value="text">Text</option>
-            <option value="number">Number</option>
-            <option value="boolean">Yes / no (checkbox)</option>
-            <option value="tristate">Yes / no / not set (three-state checkbox)</option>
-            <option value="timestamp">Date and time (timestamp)</option>
-            <option value="triangular">Estimate: min – most likely – max (triangular distribution)</option>
-            <option value="rating">Star rating (0..N stars)</option>
-            <option value="reference">Reference to one node (many-to-one)</option>
-            <option value="reference_multi">References to several nodes (many-to-many)</option>
-            <option value="matrix">Matrix: a sub-column per node of chosen classes</option>
-            <option value="file">Files (upload; audio gets a player)</option>
-            <option value="formula">Calculated (formula of other fields)</option>
-            <option value="group">Group (header only; groups other columns)</option>
+            {typeChoices.map((choice) => <option key={choice.value} value={choice.value}>{choice.label}</option>)}
           </select>
         </label>
-
-        <ColumnOwnerField choices={ownerChoices} value={ownerId} onChange={setOwnerId} />
 
         {columnType === 'rating' && (
           <label className="dialog-field">
@@ -371,7 +401,7 @@ export default function AddColumnDialog({ afterColId, existingNames, existingCol
             disabled={!canSubmit}
             onClick={handleSubmit}
           >
-            Add column
+            {actionName}
           </button>
         </div>
       </div>
@@ -380,22 +410,51 @@ export default function AddColumnDialog({ afterColId, existingNames, existingCol
   );
 }
 
-/** Where the new column belongs: a picker when the view offers a choice, else a note naming the class. */
-function ColumnOwnerField({ choices, value, onChange }: { choices: ColumnOwnerChoice[]; value: string; onChange: (id: string) => void }) {
-  if (choices.length === 0) return null;
-  if (choices.length === 1) {
-    return choices[0].isClass ? <p className="dialog-hint">Becomes an attribute of class “{choices[0].label}”, shown in every view of it.</p> : null;
-  }
+/**
+ * Where the new column goes: an attribute of a class (values, in every view of the class; the class it goes to
+ * is shown, and chosen when the view shows several) or a column of this table only (calculated, no values).
+ */
+function ColumnPlaceField({ place, onPlaceChange, classOwners, classes, classOwnerId, onClassOwnerChange }: {
+  place: ColumnPlace;
+  onPlaceChange: (place: ColumnPlace) => void;
+  classOwners: ColumnOwnerChoice[];
+  classes: PickerItem[];
+  classOwnerId: string;
+  onClassOwnerChange: (id: string) => void;
+}) {
+  const colorOf = (id: string) => classes.find((choice) => choice.id === id)?.color ?? 'var(--color-primary)';
   return (
-    <label className="dialog-field">
-      <span className="dialog-label">Belongs to</span>
-      <select value={value} onChange={(event) => onChange(event.target.value)}>
-        {choices.map((choice) => (
-          <option key={choice.id} value={choice.id}>
-            {choice.isClass ? `Class “${choice.label}” (an attribute, in every view of it)` : choice.label}
-          </option>
-        ))}
-      </select>
-    </label>
+    <div className="dialog-field">
+      <SegmentedControl
+        label="Where the column goes"
+        options={[
+          {
+            value: 'class' as const,
+            label: classOwners.length > 1 ? 'Add attribute to a class' : 'Add attribute to class',
+            disabledReason: classOwners.length === 0 ? 'This view shows no class' : undefined,
+          },
+          { value: 'view' as const, label: 'Add column to this table' },
+        ]}
+        value={place}
+        onChange={onPlaceChange}
+      />
+      {place === 'class' ? (
+        <>
+          <SegmentedControl
+            label="Class"
+            className="column-place-classes"
+            options={classOwners.map((owner) => ({
+              value: owner.id,
+              label: <><span className="column-place-class-dot" style={{ background: colorOf(owner.id) }} aria-hidden />{owner.label}</>,
+            }))}
+            value={classOwnerId}
+            onChange={onClassOwnerChange}
+          />
+          <span className="dialog-hint">Every node of this class gets it, in every view of the class.</span>
+        </>
+      ) : (
+        <span className="dialog-hint">Only in this table, and calculated (a formula) or a group: values are attributes of classes.</span>
+      )}
+    </div>
   );
 }

@@ -8,6 +8,7 @@ import type { AllRowSearchState } from '../../hooks/useAllRowSearch';
 import SearchFilterPopup, { type SearchFilterItemProps } from '../SearchFilterPopup';
 import MatchText from './MatchText';
 import NodeLabel from '../NodeLabel';
+import SegmentedControl from '../ui/SegmentedControl';
 import type { ClassBadge } from './classBadges';
 import { SEARCH_SCOPES, type GlobalSearchResult, type SearchScope } from './search';
 
@@ -104,34 +105,21 @@ export default function GlobalSearchDialog({
           </span>
         }
         topHeaderSettings={
-          <div className="search-scope" role="radiogroup" aria-label="Search in">
-            {SEARCH_SCOPES.map((option) => (
-              <button
-                key={option.scope}
-                type="button"
-                role="radio"
-                aria-checked={scope === option.scope}
-                className="search-scope-option"
-                onClick={() => onScopeChange(option.scope)}
-              >
-                {option.label}
-              </button>
-            ))}
+          <div className="search-scope">
+            <SegmentedControl
+              label="Search in"
+              options={SEARCH_SCOPES.map((option) => ({ value: option.scope, label: option.label }))}
+              value={scope}
+              onChange={onScopeChange}
+            />
             {scope === 'all' && (
-              <span className="search-order" role="radiogroup" aria-label="Show first">
-                {SEARCH_ORDERS.map((option) => (
-                  <button
-                    key={option.label}
-                    type="button"
-                    role="radio"
-                    aria-checked={rowsFirst === option.rowsFirst}
-                    className="search-scope-option"
-                    onClick={() => { setRowsFirst(option.rowsFirst); localStore.setSearchRowsFirst(option.rowsFirst); }}
-                  >
-                    {option.label}
-                  </button>
-                ))}
-              </span>
+              <SegmentedControl
+                label="Show first"
+                className="search-order"
+                options={SEARCH_ORDERS.map((option) => ({ value: option.rowsFirst, label: option.label }))}
+                value={rowsFirst}
+                onChange={(first) => { setRowsFirst(first); localStore.setSearchRowsFirst(first); }}
+              />
             )}
           </div>
         }
