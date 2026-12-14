@@ -913,10 +913,12 @@ impl PgStore {
         .bind(table_id)
         .execute(&mut *transaction)
         .await?;
-        // The table's class node (the Classes table's own rows already are class nodes).
+        // The table's class node (the Classes table's own rows already are class nodes). A class is named in the
+        // singular (the class of classes is "Class"; its table, the list, is "Classes").
         sqlx::query(
             "INSERT INTO nodes (id, full_name, classes)
-             VALUES ($1, COALESCE((SELECT NULLIF(title, '') FROM tables WHERE id = $1), $1), jsonb_build_array($2::text))
+             VALUES ($1, CASE WHEN $1::text = $2::text THEN 'Class' ELSE COALESCE((SELECT NULLIF(title, '') FROM tables WHERE id = $1), $1) END,
+                     jsonb_build_array($2::text))
              ON CONFLICT (id) DO NOTHING",
         )
         .bind(table_id)

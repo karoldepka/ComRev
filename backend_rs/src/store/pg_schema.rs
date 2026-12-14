@@ -693,5 +693,7 @@ pub const POSTGRES_SCHEMA: &[&str] = &[
       );
     "#,
     "UPDATE node_grants SET table_id = 'nodes' WHERE table_id NOT IN ('tables', 'nodes');",
+    // The class of classes is one Class (like Task or Milestone); its table (the list of classes) stays "Classes".
+    "UPDATE nodes SET full_name = 'Class' WHERE id = 'classes' AND full_name = 'Classes';",
 ];
 // Builtin column seeding has moved to seed::upload_to_structable, which uses the DataStore trait.
