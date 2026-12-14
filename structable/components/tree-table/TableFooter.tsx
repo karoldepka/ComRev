@@ -8,6 +8,7 @@ import JobsIndicator from '../JobsIndicator';
 import { actionMatches } from '../MenuFilter';
 import SearchFilterPopup, { type SearchFilterItemProps } from '../SearchFilterPopup';
 import type { useJobs } from '../../hooks/useJobs';
+import ChildClassesSection from './ChildClassesSection';
 import { MAX_CELL_LINES_OPTIONS } from './cellLines';
 import type { RowClass } from '../../types/table';
 import type { Column } from './columns';
@@ -277,66 +278,6 @@ function ViewSettings({
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>
-  );
-}
-
-/** Which classes may be children of this view's nodes (e.g. Tasks and Milestones under a Milestone). */
-function ChildClassesSection({ classes, childClassIds, onChange }: {
-  classes: RowClass[];
-  childClassIds: string[];
-  onChange: (classIds: string[] | null) => void;
-}) {
-  const toggle = (classId: string) => onChange(childClassIds.includes(classId)
-    ? childClassIds.filter((id) => id !== classId)
-    : [...childClassIds, classId]);
-  const [query, setQuery] = useState('');
-  const sorted = [...classes].sort((a, b) => a.name.localeCompare(b.name));
-  const shown = sorted.filter((cls) => actionMatches(cls.name, query));
-  return (
-    <div className="view-settings-section">
-      <span className="view-settings-heading">Children may be</span>
-      {classes.length > 5 && (
-        <SearchFilterPopup
-          query={query}
-          onQueryChange={setQuery}
-          placeholder="Find a class"
-          label="Find a class allowed as children"
-          items={shown}
-          itemKey={(cls) => cls.id}
-          ItemComponent={ChildClassFilterItem}
-          context={{ childClassIds, toggle }}
-          onSelect={(cls) => toggle(cls.id)}
-          selectable={false}
-          activateOnClick={false}
-          listClassName="view-settings-classes"
-          emptyContent={<span className="view-settings-hint">No class matches “{query}”.</span>}
-        />
-      )}
-      {classes.length <= 5 && (
-        <ul className="view-settings-classes" aria-label="Classes allowed as children">
-          {shown.map((cls) => (
-            <li key={cls.id}>
-              <label className="view-settings-class">
-                <input type="checkbox" checked={childClassIds.includes(cls.id)} onChange={() => toggle(cls.id)} />
-                <span className="row-class-chip" style={{ background: cls.color ?? undefined }}>{cls.name}</span>
-              </label>
-            </li>
-          ))}
-        </ul>
-      )}
-      <span className="view-settings-hint">A new child gets the first one; children without a class always show.</span>
-    </div>
-  );
-}
-
-type ChildClassFilterContext = { childClassIds: string[]; toggle: (classId: string) => void };
-
-function ChildClassFilterItem({ item, context }: SearchFilterItemProps<RowClass, ChildClassFilterContext>) {
-  return (
-    <label className="view-settings-class">
-      <input type="checkbox" checked={context.childClassIds.includes(item.id)} onChange={() => context.toggle(item.id)} />
-      <span className="row-class-chip" style={{ background: item.color ?? undefined }}>{item.name}</span>
-    </label>
   );
 }
 

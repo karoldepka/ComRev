@@ -1000,6 +1000,9 @@
 
   .view-settings-popover {
     @apply z-50 flex min-w-48 flex-col gap-2 rounded-app border border-app-border bg-app-raised p-3 text-sm text-app-fg shadow-popover;
+    /* Long class lists scroll inside the window. */
+    max-height: var(--radix-popover-content-available-height);
+    overflow-y: auto;
   }
 
   .ai-menu-popover {
@@ -4003,6 +4006,28 @@ button.history-who:hover {
   align-items: center;
   gap: 0.5rem;
   cursor: pointer;
+}
+
+/* An allowed sub-item class, with its "new" switch (the class a new sub-item gets). */
+.view-settings-class-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.view-settings-class-default {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.view-settings-class-default:has(input:checked) {
+  color: var(--color-primary);
+  font-weight: 600;
 }
 
 .view-settings-hint {

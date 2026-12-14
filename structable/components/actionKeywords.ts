@@ -6,6 +6,7 @@
 const ACTION_SYNONYMS: Record<string, string[]> = {
   add: ['new', 'create', 'insert', 'append'],
   child: ['sub-item', 'subitem', 'sub-node', 'subtask', 'nested', 'inside', 'under', 'indent'],
+  sub: ['child', 'children', 'nested', 'subtask', 'allowed'],
   sibling: ['next', 'after', 'below', 'same level', 'new line'],
   existing: ['link', 'reuse', 'attach'],
   delete: ['remove', 'trash', 'erase', 'drop', 'discard'],

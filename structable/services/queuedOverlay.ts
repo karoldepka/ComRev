@@ -126,9 +126,8 @@ export function overlayRows(page: PagedResponse, tableId: string, params: URLSea
 function distinctColumns(columns: ApiCustomColumn[], tableId: string): ApiCustomColumn[] {
   const seen = new Set<string>();
   const distinct = columns.filter((column) => !seen.has(column.id) && Boolean(seen.add(column.id)));
-  if (distinct.length < columns.length) {
-    console.warn(`[columns] ${tableId}: ${columns.length - distinct.length} column(s) listed twice; showing each once`);
-  }
+  if (distinct.length === columns.length) return columns; // the same list: callers compare it by reference
+  console.warn(`[columns] ${tableId}: ${columns.length - distinct.length} column(s) listed twice; showing each once`);
   return distinct;
 }
 
