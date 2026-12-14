@@ -9,37 +9,28 @@
  */
 import { Jexl } from 'jexl';
 import type { DataRow } from '../types/table';
+import { asText, SHEET_FUNCTION_ALIASES, SHEET_FUNCTIONS, sheetsEqual } from './sheetFunctions';
 
 /** Names a formula can use besides the row's fields; `row` is the older spelling of `_`. */
 export const FORMULA_ROW_NAMES = ['_', 'row'] as const;
 
-const numbers = (values: unknown[]): number[] =>
-  values.flat().map((value) => (typeof value === 'number' ? value : Number(value))).filter(Number.isFinite);
+/** Functions a formula can call (Google Sheets' basic ones, by their Sheets names); listed in the formula editors' hint. */
+export const FORMULA_FUNCTIONS = Object.keys(SHEET_FUNCTIONS);
 
-/** Functions a formula can call; listed in the formula editors' hint. */
-const FUNCTIONS: Record<string, (...args: never[]) => unknown> = {
-  round: (value: number, digits = 0) => Math.round(value * 10 ** digits) / 10 ** digits,
-  floor: (value: number) => Math.floor(value),
-  ceil: (value: number) => Math.ceil(value),
-  abs: (value: number) => Math.abs(value),
-  min: (...values: unknown[]) => Math.min(...numbers(values)),
-  max: (...values: unknown[]) => Math.max(...numbers(values)),
-  sum: (...values: unknown[]) => numbers(values).reduce((total, value) => total + value, 0),
-  avg: (...values: unknown[]) => {
-    const list = numbers(values);
-    return list.length ? list.reduce((total, value) => total + value, 0) / list.length : null;
-  },
-  len: (value: unknown) => (Array.isArray(value) || typeof value === 'string' ? value.length : null),
-  upper: (value: unknown) => String(value ?? '').toUpperCase(),
-  lower: (value: unknown) => String(value ?? '').toLowerCase(),
-  trim: (value: unknown) => String(value ?? '').trim(),
-  text: (value: unknown) => (value === null || value === undefined ? '' : String(value)),
-  number: (value: unknown) => (value === null || value === undefined || value === '' ? null : Number(value)),
-};
-export const FORMULA_FUNCTIONS = Object.keys(FUNCTIONS);
+/** The function a name in a formula means: any case (`sum`, `SUM`), or an earlier name (`avg`). */
+function canonicalFunction(name: string): string | undefined {
+  const upper = name.toUpperCase();
+  if (upper in SHEET_FUNCTIONS) return upper;
+  return SHEET_FUNCTION_ALIASES[name.toLowerCase()];
+}
 
 const jexl = new Jexl();
-for (const [name, fn] of Object.entries(FUNCTIONS)) jexl.addFunction(name, fn as (...args: unknown[]) => unknown);
+for (const [name, fn] of Object.entries(SHEET_FUNCTIONS)) jexl.addFunction(name, fn as (...args: unknown[]) => unknown);
+// Sheets' operators: & joins text, = and <> compare (as Sheets does: text without regard to case). & binds looser
+// than + and tighter than comparisons, as in Sheets.
+jexl.addBinaryOp('&', 25, (left: unknown, right: unknown) => asText(left) + asText(right));
+jexl.addBinaryOp('=', 20, (left: unknown, right: unknown) => sheetsEqual(left, right));
+jexl.addBinaryOp('<>', 20, (left: unknown, right: unknown) => !sheetsEqual(left, right));
 
 const NUMERIC_TEXT = /^\s*-?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?\s*$/i;
 
@@ -86,7 +77,8 @@ export type Formula = {
  * e.g. `price` instead of `_.price` — which would otherwise quietly be empty on every row.
  */
 export function compileFormula(text: string, extraNames: readonly string[] = []): Formula {
-  const expression = jexl.compile(text);
+  // Written as in Sheets ("=SUM(…)"): the leading = only marks a formula.
+  const expression = jexl.compile(text.trim().replace(/^=(?!=)/, ''));
   const ast = (expression as unknown as { _getAst: () => unknown })._getAst();
   const fieldIds = new Set<string>();
   for (const node of astNodes(ast)) {
@@ -100,8 +92,10 @@ export function compileFormula(text: string, extraNames: readonly string[] = [])
         throw new Error(`unknown name "${name}" (a field is written _.${name})`);
       }
     }
-    if (node.type === 'FunctionCall' && !FORMULA_FUNCTIONS.includes(String(node.name))) {
-      throw new Error(`unknown function "${String(node.name)}" (available: ${FORMULA_FUNCTIONS.join(', ')})`);
+    if (node.type === 'FunctionCall') {
+      const name = canonicalFunction(String(node.name));
+      if (!name) throw new Error(`unknown function "${String(node.name)}" (available: ${FORMULA_FUNCTIONS.join(', ')})`);
+      node.name = name; // the tree is the one evaluated: any spelling calls the function
     }
   }
   return {

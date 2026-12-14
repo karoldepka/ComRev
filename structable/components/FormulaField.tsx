@@ -97,7 +97,7 @@ export default function FormulaField({ value, onChange, fields, onSubmit, autoFo
           )}
         </div>
       )}
-      <span className="dialog-hint">Functions: {FORMULA_FUNCTIONS.join(', ')}. Text in quotes; <code>+</code> joins text.</span>
+      <span className="dialog-hint">Functions as in Google Sheets: {FORMULA_FUNCTIONS.join(', ')}. Text in quotes; <code>&amp;</code> joins text; <code>=</code> and <code>&lt;&gt;</code> compare.</span>
     </div>
   );
 }
