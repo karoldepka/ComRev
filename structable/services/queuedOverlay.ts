@@ -82,6 +82,21 @@ export function olderThanQueued(event: ServerEvent, queue: QueuedChange[]): bool
     && (change.hlc ?? '') > clock);
 }
 
+const RELATION_CHANGE_KINDS = new Set(['set_many_to_many', 'place_relation_item', 'move_relation_item', 'remove_relation_item']);
+
+/**
+ * Whether a server event sets a relation list (e.g. a node's children) that one of `changes` edits: the list on
+ * screen already has that change (and those after it), so the event is our own earlier state coming back.
+ */
+export function relationEditedBy(event: ServerEvent, changes: QueuedChange[]): boolean {
+  if (!('many_to_many' in event)) return false;
+  const { table_id: tableId, row_id: rowId, field_id: fieldId } = event.many_to_many.data;
+  return changes.some((change) => RELATION_CHANGE_KINDS.has(change.kind)
+    && text(change.data?.['table_id']) === tableId
+    && text(change.data?.['field_id']) === fieldId
+    && (text(change.data?.['row_id']) === rowId || text(change.data?.['from_row_id']) === rowId));
+}
+
 /** A row created on this device and not yet synced, as a read would return it. */
 function createdRow(change: QueuedChange): DataRow {
   const values = (change.data['values'] ?? {}) as Record<string, unknown>;

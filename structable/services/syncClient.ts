@@ -15,7 +15,7 @@ import { backendFetch, HAS_BACKEND, REST_BASE } from './apiBase';
 import { cachedRead, peekRead, readThrough, type ReadCopy } from './offlineReads';
 import { supabase } from './auth';
 import { reloadIfStreamLeaked, startSharedServerEvents } from './sharedEventStream';
-import { olderThanQueued, overlayColumns, overlayFlags, overlayGrants, overlayHiddenColumns, overlayHiddenRows, overlayRemarks, overlayRows, overlayTables } from './queuedOverlay';
+import { olderThanQueued, overlayColumns, relationEditedBy, overlayFlags, overlayGrants, overlayHiddenColumns, overlayHiddenRows, overlayRemarks, overlayRows, overlayTables } from './queuedOverlay';
 import { fetchLiveNodeSharing, sharingPath, type NodeSharing } from './sharing';
 import type { RuleScope } from './validation';
 import { viewRuleField } from './viewRules';
@@ -191,6 +191,8 @@ const SENT_MEMORY_LIMIT = 2_000;
 const SENT_MEMORY_STORED_LIMIT = 300;
 
 type SentChange = { change: QueuedChange; sentAt: number };
+/** How long after sending a change the server's echo of it may still arrive (the event stream lags the reply). */
+const OWN_ECHO_WINDOW_MS = 3_000;
 
 /** Sent changes still worth knowing at `now` (newest `limit`), one per change id. */
 function recentSent(entries: SentChange[], now: number, limit: number): SentChange[] {
@@ -287,8 +289,8 @@ export class SyncClient {
     // the next one waits) is not shown: the screen keeps the later edit, which wins on the server too.
     const events$ = HAS_BACKEND
       ? serverEvents$.pipe(filter((event) => {
-          const older = client !== null && olderThanQueued(event, client.lastQueue);
-          if (older) logger.debug({ event }, 'sync event older than a queued edit of the same cell: not shown');
+          const older = client !== null && client.supersedes(event);
+          if (older) logger.debug({ event }, 'sync event older than an edit made here: not shown');
           return !older;
         }))
       : NEVER;
@@ -331,6 +333,18 @@ export class SyncClient {
 
   get queueLength(): number {
     return this.inner.queue_length();
+  }
+
+  /**
+   * Whether this device changed what a server event shows since: a queued edit of the same cell, or an edit of the
+   * same relation list queued or sent moments ago (our own earlier step coming back after the next one, e.g. indent
+   * then outdent at once). Showing it would undo the newer step on screen until the next echo.
+   */
+  private supersedes(event: ServerEvent): boolean {
+    if (olderThanQueued(event, this.lastQueue)) return true;
+    const since = Date.now() - OWN_ECHO_WINDOW_MS;
+    const justSent = this.sent.filter((entry) => entry.sentAt >= since).map((entry) => entry.change);
+    return relationEditedBy(event, [...this.lastQueue, ...justSent]);
   }
 
   /** Changes that left the queue since it was last seen were sent, except the refused ones. */
