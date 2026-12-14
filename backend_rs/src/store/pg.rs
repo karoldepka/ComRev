@@ -2309,19 +2309,19 @@ impl DataStore for PgStore {
         .fetch_optional(&self.pool)
         .await?;
         // A new table is the default view of a new class with its id: the class node exists from the start.
+        // Every step is idempotent and runs on every attempt: a create cut short after the insert (e.g. the request
+        // was dropped) is completed by its retry or by the replay of the logged op, never left without its class.
         self.ensure_user_table(id).await?;
-        if row.is_some() {
-            sqlx::query("UPDATE tables SET class_ids = ARRAY[id] WHERE id = $1 AND class_ids IS NULL")
-                .bind(id)
-                .execute(&self.pool)
-                .await?;
-            sqlx::query("INSERT INTO nodes (id, full_name) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING")
-                .bind(id)
-                .bind(if title.is_empty() { id } else { title })
-                .execute(&self.pool)
-                .await?;
-            self.add_class_to_nodes(&[id.to_string()], CLASSES_CLASS).await?;
-        }
+        sqlx::query("UPDATE tables SET class_ids = ARRAY[id] WHERE id = $1 AND class_ids IS NULL")
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
+        sqlx::query("INSERT INTO nodes (id, full_name) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING")
+            .bind(id)
+            .bind(if title.is_empty() { id } else { title })
+            .execute(&self.pool)
+            .await?;
+        self.add_class_to_nodes(&[id.to_string()], CLASSES_CLASS).await?;
         match row {
             Some(t) => Ok(t),
             None => Ok(sqlx::query_as::<_, Table>(SEL)
