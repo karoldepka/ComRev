@@ -47,6 +47,7 @@ import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import GlobalSearchDialog from './tree-table/GlobalSearchDialog';
 import { cellMaxHeightStyle, DEFAULT_MAX_CELL_LINES } from './tree-table/cellLines';
 import ChildClassesPopover from './tree-table/ChildClassesPopover';
+import { changeRowsAnimated } from './tree-table/rowMotion';
 import TableFooter from './tree-table/TableFooter';
 import RowClassEditor from './RowClassEditor';
 import ItemPicker, { type PickerItem } from './ItemPicker';
@@ -3212,7 +3213,7 @@ export default function TreeTable({
         keepCursorOn(rowId);
         return;
       }
-      setRows((prev) => prev.map((row) => String(row['id'] ?? '') === parentId ? { ...row, [PARENT_CHILD_FIELD_ID]: childIds } : row));
+      changeRowsAnimated(wrapperRef.current, () => setRows((prev) => prev.map((row) => String(row['id'] ?? '') === parentId ? { ...row, [PARENT_CHILD_FIELD_ID]: childIds } : row)));
       pushMoveUndo(`Reorder "${rowTitle(treeRow.row)}"`, rowId,
         new Map([[parentId, relationshipIds(parentRow, PARENT_CHILD_FIELD_ID)]]), new Map([[parentId, childIds]]));
       recordChange('Reorder row');
@@ -3238,7 +3239,7 @@ export default function TreeTable({
     recordChange('Reorder row');
     placeTopLevelRow(rowId, afterId, beforeId);
     if (isManualOrder) {
-      setRows((prev) => moveRowInList(prev, rowId, afterId, beforeId));
+      changeRowsAnimated(wrapperRef.current, () => setRows((prev) => moveRowInList(prev, rowId, afterId, beforeId)));
     } else {
       // Switch to manual order in place: the rows re-sort here and the server's page replaces them quietly
       // (no "Loading…", no reload look).
@@ -4539,6 +4540,7 @@ export default function TreeTable({
       rowIds.forEach((rowId) => next.delete(rowId));
       return next;
     }),
+    animateRows: (update) => changeRowsAnimated(wrapperRef.current, update),
     visibleLeafColumns: selectableColumns,
     cursorPos,
     setCursorPos,
@@ -4810,7 +4812,6 @@ export default function TreeTable({
   const renderBodyRow = (treeRow: TreeRow, rowIndex: number) => {
     const { row, rowId } = treeRow;
     const ancestorPath = treeRow.depth === 0 ? ancestorPathOf.get(rowId) : undefined;
-    const treeMotionStyle = { viewTransitionName: `tree-row-${rowId.replace(/[^a-zA-Z0-9_-]/g, '_')}` } as React.CSSProperties;
     return (
       <tr
         className={[
@@ -4823,8 +4824,8 @@ export default function TreeTable({
         ].filter(Boolean).join(' ') || undefined}
         data-tree-depth={treeRow.depth}
         data-path-key={treeRow.pathKey}
+        data-row-id={rowId}
         style={{
-          ...treeMotionStyle,
           ...(onRowClick ? { cursor: 'pointer' } : {}),
           // Drop marker in the tree column starts at the depth the dragged node lands at (a sibling's).
           ...(rowDrag.dropIndicator?.pathKey === treeRow.pathKey ? { '--drop-depth': treeRow.depth } as React.CSSProperties : {}),

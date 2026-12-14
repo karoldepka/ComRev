@@ -1932,8 +1932,8 @@
     z-index: 2;
   }
 
-  /* Each row is its own layer (its view-transition name), so the cell's z-index counts only inside it: the
-     row with the editor rises too, over the rows and the + Add row line below it. */
+  /* A row can be its own layer (while it slides after a move: rowMotion.ts), and then the cell's z-index counts
+     only inside it: the row with the editor rises too, over the rows and the + Add row line below it. */
   .tree-table tbody tr:has(.cell-editor) {
     position: relative;
     z-index: 2;
@@ -3046,17 +3046,6 @@ body:has(.chat-panel) .copilotKitButton {
 
 tr.row-dragging > td {
   opacity: 0.45;
-}
-
-::view-transition-group(*) {
-  animation-duration: 220ms;
-  animation-timing-function: cubic-bezier(0.2, 0.75, 0.25, 1);
-}
-
-::view-transition-old(*),
-::view-transition-new(*) {
-  animation: none;
-  mix-blend-mode: normal;
 }
 
 tr.row-drop-before > td {

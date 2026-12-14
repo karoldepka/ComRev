@@ -43,6 +43,8 @@ type Deps = {
   pushMoveUndo: (label: string, itemId: string, before: Map<string, string[]>, after: Map<string, string[]>) => void;
   undoOrRedo: (direction: 'undo' | 'redo') => void;
   expandRows: (rowIds: string[]) => void;
+  /** Applies a change to the rows at once, then slides the moved rows from where they were (rowMotion.ts). */
+  animateRows: (update: () => void) => void;
   visibleLeafColumns: Column[];
   cursorPos: CursorPos | null;
   setCursorPos: (pos: CursorPos) => void;
@@ -146,11 +148,11 @@ export function useOutliner(deps: Deps) {
       const withChildren = childIds ? { ...row, [PARENT_CHILD_FIELD_ID]: childIds } : row;
       return withChildren;
     }), edit));
-    const docWithTransitions = document as Document & { startViewTransition?: (callback: () => void) => unknown };
-    if (docWithTransitions.startViewTransition && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      docWithTransitions.startViewTransition(updateRows);
-    } else updateRows();
-    if (edit.newParentId) deps.expandRows([edit.newParentId]);
+    // Shown in the same frame as the key press (the new parent opened), then animated into place.
+    deps.animateRows(() => {
+      updateRows();
+      if (edit.newParentId) deps.expandRows([edit.newParentId]);
+    });
     deps.recordChange(description);
     const movedRow = deps.rows.find((row) => String(row['id'] ?? '') === edit.rowId);
     const title = movedRow ? rowTitle(movedRow) : NO_NAME;
