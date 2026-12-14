@@ -240,7 +240,8 @@ const MOVING_NAMES_SHOWN = 50;
 /** Full Name holds whole sentences: wide enough that most fit on one or two lines. */
 const FULL_NAME_DEFAULT_WIDTH = 300;
 /** The "+" column's width when the columns fill the screen (otherwise it takes the spare width). */
-const ADD_COL_MIN_WIDTH = 48;
+/** The "+" (add column) column: about 3em. */
+const ADD_COL_WIDTH = 48;
 const CLASS_INHERITANCE_FIELDS = new Set(['part_of', 'superclasses']);
 
 type Props = {
@@ -1397,16 +1398,16 @@ export default function TreeTable({
   }, [treeRows.length]);
 
   /**
-   * Columns keep the widths they are given ('#' just fits the largest row number). What is left of the screen
-   * goes to one column only, the one without a width: the "+" column, or, while it is hidden, the tree column.
+   * Columns keep the widths they are given ('#' just fits the largest row number), the "+" column too (3em): the
+   * table then ends after it. While "+" is hidden, what is left of the screen goes to the tree column.
    */
-  const spareWidthColumnId = showAddColumn ? ADD_COL_VIRTUAL_ID : treeColumnId;
+  const spareWidthColumnId = showAddColumn ? null : treeColumnId;
   const tableWidth = useMemo(() => {
     const columnsWidth = visibleLeafColumns.reduce(
       (sum, col) => sum + (deletingCols.has(col.id) ? 0 : columnWidths[col.id] ?? 120),
-      (showRowNumbers ? rowNumColWidth : 0) + (showAddColumn ? ADD_COL_MIN_WIDTH : 0),
+      (showRowNumbers ? rowNumColWidth : 0) + (showAddColumn ? ADD_COL_WIDTH : 0),
     );
-    return `max(${columnsWidth}px, 100%)`;
+    return showAddColumn ? `${columnsWidth}px` : `max(${columnsWidth}px, 100%)`;
   }, [visibleLeafColumns, deletingCols, columnWidths, showRowNumbers, rowNumColWidth, showAddColumn]);
 
   const frozenLeftByColumn = useMemo(() => {
@@ -5179,7 +5180,7 @@ export default function TreeTable({
                   }}
                 />
               ))}
-              {showAddColumn && <col key="__add-col__" />}
+              {showAddColumn && <col key="__add-col__" style={{ width: `${ADD_COL_WIDTH}px` }} />}
             </colgroup>
             <thead>
               {headerRows.map((row, rowIndex) => (
