@@ -122,8 +122,18 @@ export function overlayRows(page: PagedResponse, tableId: string, params: URLSea
 }
 
 /** A table's columns with queued column creations / deletions / moves / setting edits applied. */
+/** Each column once (the first copy): a list saved by an older server may hold one twice (a moved built-in column). */
+function distinctColumns(columns: ApiCustomColumn[], tableId: string): ApiCustomColumn[] {
+  const seen = new Set<string>();
+  const distinct = columns.filter((column) => !seen.has(column.id) && Boolean(seen.add(column.id)));
+  if (distinct.length < columns.length) {
+    console.warn(`[columns] ${tableId}: ${columns.length - distinct.length} column(s) listed twice; showing each once`);
+  }
+  return distinct;
+}
+
 export function overlayColumns(columns: ApiCustomColumn[], tableId: string, queue: QueuedChange[]): ApiCustomColumn[] {
-  let result = columns;
+  let result = distinctColumns(columns, tableId);
   for (const change of queue) {
     const data = change.data ?? {};
     const forThisTable = text(data['table_id']) === tableId || text(data['view_id']) === tableId;
