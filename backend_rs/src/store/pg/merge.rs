@@ -237,13 +237,29 @@ impl PgStore {
 
     /// Column `id` as view `view_id` shows it (frozen there or not; "" = no view).
     pub(super) async fn column_in_view(&self, view_id: &str, id: &str) -> Result<CustomColumn> {
+        self.saved_column_in_view(view_id, id)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("column {id} not found"))
+    }
+
+    /// The saved column, or a built-in one (Full Name, When Created…) that has no saved copy, as `view_id` shows it.
+    pub(super) async fn column_or_builtin_in_view(&self, view_id: &str, id: &str, is_frozen: bool) -> Result<CustomColumn> {
+        if let Some(column) = self.saved_column_in_view(view_id, id).await? {
+            return Ok(column);
+        }
+        let mut column = super::super::builtin_row_column(id).ok_or_else(|| anyhow::anyhow!("column {id} not found"))?;
+        column.is_frozen = is_frozen;
+        Ok(column)
+    }
+
+    async fn saved_column_in_view(&self, view_id: &str, id: &str) -> Result<Option<CustomColumn>> {
         Ok(sqlx::query_as::<_, CustomColumn>(&format!(
             "SELECT {} FROM columns c WHERE c.id = $2",
             column_projection("c", &column_parent_sql("c"), &column_frozen_sql("c", "$1")),
         ))
         .bind(view_id)
         .bind(id)
-        .fetch_one(&self.pool)
+        .fetch_optional(&self.pool)
         .await?)
     }
 

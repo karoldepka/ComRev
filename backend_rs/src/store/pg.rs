@@ -2210,7 +2210,8 @@ impl DataStore for PgStore {
         .bind(is_frozen)
         .execute(&self.pool)
         .await?;
-        self.column_in_view(table_id, column_id).await
+        // Built-in columns (When Created…) can be frozen too, though they have no saved column.
+        self.column_or_builtin_in_view(table_id, column_id, is_frozen).await
     }
 
     async fn set_column_source_path(

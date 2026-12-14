@@ -70,6 +70,11 @@ pub fn audit_columns() -> Vec<CustomColumn> {
     AUDIT_COLUMNS.iter().map(|(id, title, ty)| builtin_column(id, title, ty)).collect()
 }
 
+/// The built-in column every row has with this id (Full Name, When Created…), if any.
+pub fn builtin_row_column(id: &str) -> Option<CustomColumn> {
+    row_builtin_columns().into_iter().chain(audit_columns()).find(|column| column.id == id)
+}
+
 /// Columns for the "tables" meta-table view.
 /// `title` and `description` are editable; all others are read-only.
 pub fn table_view_columns() -> Vec<CustomColumn> {
