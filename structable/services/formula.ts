@@ -8,6 +8,9 @@
  * and an empty field as null (so `_.a + _.b` adds when b is empty, as in a spreadsheet).
  */
 import { Jexl } from 'jexl';
+
+/** A formula engine (a Jexl instance). */
+type Engine = InstanceType<typeof Jexl>;
 import type { DataRow } from '../types/table';
 import { asText, SHEET_FUNCTION_ALIASES, SHEET_FUNCTIONS, sheetsEqual } from './sheetFunctions';
 
@@ -17,20 +20,29 @@ export const FORMULA_ROW_NAMES = ['_', 'row'] as const;
 /** Functions a formula can call (Google Sheets' basic ones, by their Sheets names); listed in the formula editors' hint. */
 export const FORMULA_FUNCTIONS = Object.keys(SHEET_FUNCTIONS);
 
-/** The function a name in a formula means: any case (`sum`, `SUM`), or an earlier name (`avg`). */
-function canonicalFunction(name: string): string | undefined {
+/** The function a name in a formula means among `known`: any case (`sum`, `SUM`), or an earlier name (`avg`). */
+function canonicalFunction(name: string, known: readonly string[]): string | undefined {
   const upper = name.toUpperCase();
-  if (upper in SHEET_FUNCTIONS) return upper;
-  return SHEET_FUNCTION_ALIASES[name.toLowerCase()];
+  if (known.includes(upper)) return upper;
+  const alias = SHEET_FUNCTION_ALIASES[name.toLowerCase()];
+  return alias && known.includes(alias) ? alias : undefined;
 }
 
-const jexl = new Jexl();
-for (const [name, fn] of Object.entries(SHEET_FUNCTIONS)) jexl.addFunction(name, fn as (...args: unknown[]) => unknown);
-// Sheets' operators: & joins text, = and <> compare (as Sheets does: text without regard to case). & binds looser
-// than + and tighter than comparisons, as in Sheets.
-jexl.addBinaryOp('&', 25, (left: unknown, right: unknown) => asText(left) + asText(right));
-jexl.addBinaryOp('=', 20, (left: unknown, right: unknown) => sheetsEqual(left, right));
-jexl.addBinaryOp('<>', 20, (left: unknown, right: unknown) => !sheetsEqual(left, right));
+type FormulaFunction = (...args: never[]) => unknown;
+
+/** A formula engine with these functions and Sheets' operators. */
+export function makeFormulaEngine(functions: Record<string, FormulaFunction>): Engine {
+  const engine = new Jexl();
+  for (const [name, fn] of Object.entries(functions)) engine.addFunction(name, fn as (...args: unknown[]) => unknown);
+  // Sheets' operators: & joins text, = and <> compare (as Sheets does: text without regard to case). & binds looser
+  // than + and tighter than comparisons, as in Sheets.
+  engine.addBinaryOp('&', 25, (left: unknown, right: unknown) => asText(left) + asText(right));
+  engine.addBinaryOp('=', 20, (left: unknown, right: unknown) => sheetsEqual(left, right));
+  engine.addBinaryOp('<>', 20, (left: unknown, right: unknown) => !sheetsEqual(left, right));
+  return engine;
+}
+
+const jexl = makeFormulaEngine(SHEET_FUNCTIONS);
 
 const NUMERIC_TEXT = /^\s*-?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?\s*$/i;
 
@@ -42,16 +54,16 @@ export function formulaValue(value: unknown): unknown {
 }
 
 /** The row as `_`: only its own fields (nothing inherited), each read as formulaValue. */
-function rowView(row: DataRow): DataRow {
+export function rowView(row: DataRow): DataRow {
   return new Proxy(row, {
     get: (target, key) => (typeof key === 'string' && Object.prototype.hasOwnProperty.call(target, key) ? formulaValue(target[key]) : null),
   });
 }
 
-type AstNode = { type?: string; value?: unknown; from?: AstNode; subject?: AstNode; expr?: AstNode; relative?: boolean; [key: string]: unknown };
+export type AstNode = { type?: string; value?: unknown; from?: AstNode; subject?: AstNode; expr?: AstNode; relative?: boolean; [key: string]: unknown };
 
 /** Every node of a jexl syntax tree. */
-function* astNodes(node: unknown): Generator<AstNode> {
+export function* astNodes(node: unknown): Generator<AstNode> {
   if (!node || typeof node !== 'object') return;
   if (Array.isArray(node)) {
     for (const item of node) yield* astNodes(item);
@@ -72,20 +84,29 @@ export type Formula = {
   fieldIds: string[];
 };
 
+/** The field a node of the tree reads from the row (`_.id`, `_["id"]`), if it is such a read. */
+export function rowFieldOf(node: AstNode): string | undefined {
+  if (node.type === 'Identifier' && isRowName(node.from)) return String(node.value);
+  if (node.type === 'FilterExpression' && !node.relative && isRowName(node.subject) && node.expr?.type === 'Literal') {
+    return String(node.expr.value);
+  }
+  return undefined;
+}
+
+export type ParsedFormula = { expression: ReturnType<Engine['compile']>; ast: AstNode; fieldIds: string[] };
+
 /**
- * Parses a formula. Throws (with a message for the user) on a syntax error or on an unknown name,
- * e.g. `price` instead of `_.price` — which would otherwise quietly be empty on every row.
+ * Parses a formula for `engine`, whose functions are `functionNames`. Throws (with a message for the user) on a
+ * syntax error or on an unknown name, e.g. `price` instead of `_.price` — which would otherwise quietly be empty.
  */
-export function compileFormula(text: string, extraNames: readonly string[] = []): Formula {
+export function parseFormula(engine: Engine, functionNames: readonly string[], text: string, extraNames: readonly string[] = []): ParsedFormula {
   // Written as in Sheets ("=SUM(…)"): the leading = only marks a formula.
-  const expression = jexl.compile(text.trim().replace(/^=(?!=)/, ''));
-  const ast = (expression as unknown as { _getAst: () => unknown })._getAst();
+  const expression = engine.compile(text.trim().replace(/^=(?!=)/, ''));
+  const ast = (expression as unknown as { _getAst: () => AstNode })._getAst();
   const fieldIds = new Set<string>();
   for (const node of astNodes(ast)) {
-    if (node.type === 'Identifier' && isRowName(node.from)) fieldIds.add(String(node.value));
-    if (node.type === 'FilterExpression' && !node.relative && isRowName(node.subject) && node.expr?.type === 'Literal') {
-      fieldIds.add(String(node.expr.value));
-    }
+    const fieldId = rowFieldOf(node);
+    if (fieldId !== undefined) fieldIds.add(fieldId);
     if (node.type === 'Identifier' && !node.from && !node.relative) {
       const name = String(node.value);
       if (!FORMULA_ROW_NAMES.includes(name as typeof FORMULA_ROW_NAMES[number]) && !extraNames.includes(name)) {
@@ -93,14 +114,20 @@ export function compileFormula(text: string, extraNames: readonly string[] = [])
       }
     }
     if (node.type === 'FunctionCall') {
-      const name = canonicalFunction(String(node.name));
-      if (!name) throw new Error(`unknown function "${String(node.name)}" (available: ${FORMULA_FUNCTIONS.join(', ')})`);
+      const name = canonicalFunction(String(node.name), functionNames);
+      if (!name) throw new Error(`unknown function "${String(node.name)}" (available: ${functionNames.join(', ')})`);
       node.name = name; // the tree is the one evaluated: any spelling calls the function
     }
   }
+  return { expression, ast, fieldIds: [...fieldIds] };
+}
+
+/** Parses a formula of a row (a calculated column, a rule); see parseFormula for the errors it throws. */
+export function compileFormula(text: string, extraNames: readonly string[] = []): Formula {
+  const { expression, fieldIds } = parseFormula(jexl, FORMULA_FUNCTIONS, text, extraNames);
   return {
     text,
-    fieldIds: [...fieldIds],
+    fieldIds,
     evaluate: (row, extra) => {
       const view = rowView(row);
       const result = expression.evalSync({ _: view, row: view, ...extra });

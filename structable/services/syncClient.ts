@@ -19,6 +19,7 @@ import { olderThanQueued, overlayColumns, relationEditedBy, overlayFlags, overla
 import { fetchLiveNodeSharing, sharingPath, type NodeSharing } from './sharing';
 import type { RuleScope } from './validation';
 import { viewRuleField } from './viewRules';
+import { viewSummaryField } from './viewSummaries';
 import type { ApiCustomColumn, ApiFlag, ApiHiddenColumn, ApiHiddenRow, ApiRemark, ColumnSetting, PagedResponse } from '../types/table';
 import { COLUMNS_SCOPE, columnSettingValue } from '../types/table';
 import { isVirtualTableId } from './virtualTables';
@@ -532,6 +533,10 @@ export class SyncClient {
   /** The validation rule of one column or row of a view (null: none); one queued field. */
   setViewRule(viewId: string, scope: RuleScope, targetId: string, rule: string | null): Promise<void> {
     return this.upsertCellValue(viewId, viewRuleField(scope, targetId), rule, 'tables');
+  }
+  /** One summary of a view (its formula; null removes it); one queued field. */
+  setViewSummary(viewId: string, summaryId: string, formula: string | null): Promise<void> {
+    return this.upsertCellValue(viewId, viewSummaryField(summaryId), formula, 'tables');
   }
   async createTable(payload: { id: string; title: string; tagline?: string | null; description?: string | null }): Promise<void> {
     await this.inner.create_table(JSON.stringify(payload));

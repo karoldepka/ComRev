@@ -115,13 +115,14 @@ const TABLES_REGISTRY_ID: &str = "tables";
 /// Built-in row column holding the manual order key (fractional index; NULL = not yet ordered).
 const ROW_POSITION_COL: &str = "position";
 
-/// Cells of a view's registry row that set one validation rule: `column_validation__<column id>`,
-/// `row_validation__<row id>` and `subtree_validation__<row id>` (the row and everything under it), kept in
-/// `view_options` under these keys (one rule per write).
-const VIEW_RULE_PREFIXES: [(&str, &str); 3] = [
+/// Cells of a view's registry row that set one entry of a map in `view_options` (one entry per write): a validation
+/// rule (`column_validation__<column id>`, `row_validation__<row id>`, `subtree_validation__<row id>` = the row and
+/// everything under it) or a summary over the view's rows (`summary__<summary id>`, its formula).
+const VIEW_RULE_PREFIXES: [(&str, &str); 4] = [
     ("column_validation__", "column_validations"),
     ("row_validation__", "row_validations"),
     ("subtree_validation__", "subtree_validations"),
+    ("summary__", "summaries"),
 ];
 
 /// `(view_options key, column or row id)` when `col_id` sets a validation rule of a view.
@@ -377,7 +378,7 @@ impl PgStore {
             serde_json::Value::Null => None,
             serde_json::Value::String(text) if text.trim().is_empty() => None,
             serde_json::Value::String(text) => Some(text.clone()),
-            _ => anyhow::bail!("a validation rule must be a text (or null to remove it)"),
+            _ => anyhow::bail!("a validation rule or a summary must be a text (or null to remove it)"),
         };
         sqlx::query(
             "UPDATE tables SET view_options = CASE WHEN $4::text IS NULL
@@ -4070,6 +4071,7 @@ mod tests {
         assert_eq!(view_rule_key("row_validation__abc"), Some(("row_validations", "abc")));
         assert_eq!(view_rule_key("subtree_validation__abc"), Some(("subtree_validations", "abc")));
         assert_eq!(view_rule_key("column_validation__"), None);
+        assert_eq!(view_rule_key("summary__s1"), Some(("summaries", "s1")));
         assert_eq!(view_rule_key("description"), None);
     }
 

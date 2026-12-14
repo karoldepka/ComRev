@@ -1,6 +1,7 @@
 import type { ApiCustomColumn, ApiFlag, ApiHiddenColumn, ApiHiddenRow, ApiRemark, ApiTable, ColumnSetting, DataRow, PagedResponse, ViewOptions } from '../types/table';
 import { COLUMN_SETTING_FIELDS, COLUMNS_SCOPE, withColumnSetting } from '../types/table';
 import { parseViewRuleField, withViewRule } from './viewRules';
+import { parseViewSummaryField, withViewSummary } from './viewSummaries';
 import { withDirectGrant, type AccessLevel, type NodeSharing } from './sharing';
 import { moveRowInList, POSITION_FIELD } from './rowOrder';
 import type { QueuedChange, ServerEvent } from './syncClient';
@@ -225,11 +226,13 @@ export function overlayRemarks(remarks: ApiRemark[], queue: QueuedChange[]): Api
 /** A view's options with one queued view-option cell applied; undefined when the cell is not a view option. */
 function withViewOption(options: ViewOptions, colId: string, value: unknown): ViewOptions | undefined {
   if (colId === 'child_class_ids') return { ...options, child_class_ids: Array.isArray(value) ? listOf(value) : undefined };
+  const summaryId = parseViewSummaryField(colId);
+  if (summaryId) return withViewSummary(options, summaryId, typeof value === 'string' ? value : null);
   const rule = parseViewRuleField(colId);
   return rule && withViewRule(options, rule.scope, rule.targetId, typeof value === 'string' ? value : null);
 }
 
-/** Tables (views) with this device's queued view-option changes applied (child classes, validation rules). */
+/** Tables (views) with this device's queued view-option changes applied (child classes, validation rules, summaries). */
 export function overlayTables(tables: ApiTable[], queue: QueuedChange[]): ApiTable[] {
   let result = tables;
   for (const change of queue) {

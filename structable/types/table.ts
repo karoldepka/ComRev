@@ -56,7 +56,11 @@ export type ViewRules = {
   subtree_validations?: Record<string, string>;
 };
 
-export type ViewOptions = { child_class_ids?: string[] } & ViewRules;
+export type ViewOptions = {
+  child_class_ids?: string[];
+  /** Summaries over the view's rows (shown above the table), by summary id: their formulas. */
+  summaries?: Record<string, string>;
+} & ViewRules;
 
 export type ApiCustomColumn = {
   id: string;

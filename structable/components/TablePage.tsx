@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { nanoid } from 'nanoid';
 import { toast } from 'sonner';
@@ -12,6 +12,7 @@ import { getSyncClient, peekSyncClient } from '../services/syncClient';
 import type { ApiTable } from '../types/table';
 import type { RuleScope } from '../services/validation';
 import { withViewRule } from '../services/viewRules';
+import { viewSummaries, withViewSummary } from '../services/viewSummaries';
 import { columnOwnerClasses } from './tree-table/newColumn';
 import { localStore } from '../services/localStore';
 import { FULL_NAME_COL_ID, TABLES_TABLE_PATH } from './tree-table/columns';
@@ -67,6 +68,7 @@ export default function TablePage({ tableId }: Props) {
 
   /** This table's view: which classes its nodes may have as children (by default its own class). */
   const view = tables.find((table) => table.id === tableId);
+  const summaries = useMemo(() => viewSummaries(view?.view_options), [view?.view_options]);
   const childClassIds = view?.view_options?.child_class_ids ?? view?.class_ids ?? [tableId];
   const handleChildClassIdsChange = useCallback((classIds: string[] | null) => {
     setTables((prev) => prev.map((table) => (table.id === tableId
@@ -87,6 +89,19 @@ export default function TablePage({ tableId }: Props) {
       .catch((err: unknown) => {
         logger.error({ error: String(err), tableId, scope, targetId }, 'could not queue the validation rule');
         toast.error(`Could not save the validation rule: ${err instanceof Error ? err.message : String(err)}`);
+      });
+  }, [tableId]);
+
+  /** One summary of this view over its rows; null removes it. Queued like any edit. */
+  const handleSummaryChange = useCallback((summaryId: string, formula: string | null) => {
+    setTables((prev) => prev.map((table) => (table.id === tableId
+      ? { ...table, view_options: withViewSummary(table.view_options ?? {}, summaryId, formula) }
+      : table)));
+    getSyncClient()
+      .then((c) => c.setViewSummary(tableId, summaryId, formula))
+      .catch((err: unknown) => {
+        logger.error({ error: String(err), tableId, summaryId }, 'could not queue the summary');
+        toast.error(`Could not save the summary: ${err instanceof Error ? err.message : String(err)}`);
       });
   }, [tableId]);
 
@@ -185,6 +200,8 @@ export default function TablePage({ tableId }: Props) {
             onChildClassIdsChange={handleChildClassIdsChange}
             viewRules={view?.view_options ?? undefined}
             onViewRuleChange={view ? handleViewRuleChange : undefined}
+            summaries={summaries}
+            onSummaryChange={view ? handleSummaryChange : undefined}
             onOpenColumnsSetup={() => router.push(`/t/${tableId}/columns`)}
           />
         </div>

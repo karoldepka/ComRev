@@ -1046,8 +1046,9 @@
     }
   }
 
+  /* A search box looks like a text field (its border), with the same space on every side. */
   .search-filter-popup-search {
-    @apply flex min-w-0 items-center border-b border-app-border;
+    @apply flex min-w-0 items-center gap-1.5 border-b border-app-border p-1.5;
   }
 
   .search-filter-popup {
@@ -1055,11 +1056,11 @@
   }
 
   .search-filter-popup-icon {
-    @apply ml-3 flex shrink-0 items-center text-app-subtle;
+    @apply ml-1.5 flex shrink-0 items-center text-app-subtle;
   }
 
   .search-filter-popup-search > .search-field {
-    @apply min-w-0 flex-1 border-0 bg-transparent outline-none;
+    @apply min-w-0 flex-1;
   }
 
   .global-search-dialog .search-filter-popup-search > .search-field {
@@ -2186,11 +2187,7 @@
   }
 
   .item-picker-search-wrap {
-    @apply flex-shrink-0 px-2.5 pb-1 pt-1.5;
-  }
-
-  .item-picker-search-wrap > .search-field {
-    @apply rounded-app border border-app-border-strong;
+    @apply flex-shrink-0;
   }
 
   .item-picker > .search-filter-popup {
@@ -3681,6 +3678,93 @@ button.history-who:hover {
   background: var(--surface-soft);
   white-space: nowrap;
   scrollbar-width: thin;
+}
+
+/* The bar above the table: where you are (breadcrumb) and, on the right, the summaries of the rows. */
+.table-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-soft);
+}
+
+.table-bar > .node-breadcrumb {
+  flex: 1 1 auto;
+  min-width: 0;
+  border-bottom: none;
+}
+
+.summary-bar {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding-right: 8px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.summary-chip,
+.summary-add {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.8rem;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 150ms ease, background-color 150ms ease;
+}
+
+.summary-chip:hover,
+.summary-add:hover,
+.summary-chip:focus-visible,
+.summary-add:focus-visible {
+  border-color: var(--color-primary);
+}
+
+.summary-chip-formula {
+  max-width: 14em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-subtle);
+  font-family: var(--font-mono, ui-monospace, monospace);
+}
+
+.summary-chip-value {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.summary-chip-error .summary-chip-value {
+  color: var(--color-danger, #d64545);
+}
+
+.summary-popover {
+  position: relative;
+  width: min(30rem, calc(100vw - 32px));
+}
+
+.summary-editor-error {
+  color: var(--color-danger, #d64545);
+}
+
+.summary-popover-close {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  border: none;
+  background: transparent;
+  color: var(--text-subtle);
+  cursor: pointer;
 }
 
 .node-breadcrumb-step {

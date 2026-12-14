@@ -177,6 +177,8 @@ import { actionsForClass, type ObjectAction } from '../services/objectActions';
 import { compileFormula } from '../services/formula';
 import type { FormulaFieldChoice } from './FormulaField';
 import MemoRow from './tree-table/MemoRow';
+import SummaryBar from './tree-table/SummaryBar';
+import { useSummaryResults } from './tree-table/useSummaryResults';
 import MenuIcon from './MenuIcon';
 import {
   ArrowDown, ArrowRight, ArrowUp, ChevronDown, ChevronRight, CircleCheck, ClipboardPaste, Columns3, Copy, CopyPlus, CornerDownRight, EyeOff, FolderInput,
@@ -263,6 +265,10 @@ type Props = {
   /** The view's validation rules, by column and by row (cells breaking them are marked). */
   viewRules?: ViewRules;
   onViewRuleChange?: (scope: RuleScope, targetId: string, rule: string | null) => void;
+  /** The view's summaries over its rows (formulas, shown above the table). */
+  summaries?: { id: string; formula: string }[];
+  /** Sets a summary's formula (null removes it); without it, no summaries are shown. */
+  onSummaryChange?: (summaryId: string, formula: string | null) => void;
   /** When set, renders the Columns setup TreeTable for this target table id. */
   columnsSetupForTableId?: string;
   /** Open the Columns setup view for the current table. */
@@ -271,11 +277,14 @@ type Props = {
   onDeleteTable?: (tableId: string) => void;
 };
 
+const NO_SUMMARIES: { id: string; formula: string }[] = [];
+
 type ParsedEditorValue = { ok: true; value: unknown; base?: unknown } | { ok: false };
 
 export default function TreeTable({
   tableId, searchTables, onNavigateSearchTarget, onRowClick, onOpenRowAsTable, onOpenClass, searchOpenRequest = 0, childClassIds = [], viewClassIds = [tableId], columnOwnerClasses = [],
-  onChildClassIdsChange, viewTitle, viewRules, onViewRuleChange, columnsSetupForTableId, onOpenColumnsSetup, onDeleteTable,
+  onChildClassIdsChange, viewTitle, viewRules, onViewRuleChange, summaries = NO_SUMMARIES, onSummaryChange, columnsSetupForTableId,
+  onOpenColumnsSetup, onDeleteTable,
 }: Props) {
   const isColumnsSetup = Boolean(columnsSetupForTableId);
   const setupAllRowsRef = useRef<DataRow[]>([]);
@@ -1543,6 +1552,7 @@ export default function TreeTable({
     return found ? rowTitle(found.row) : rowId;
   }, [treeRows]);
   const cellRules = useCellRules(viewRules, compiledExprs, treeRows, visibleLeafColumns, ruleRowTitle);
+  const summaryResults = useSummaryResults(rows, hiddenRowIds, allLeafColumns, compiledExprs);
   /** Column or row whose validation rule is being edited. */
   const [ruleEditor, setRuleEditor] = useState<{ kind: 'column' | 'node'; targetId: string } | null>(null);
   /** Loaded cells breaking a rule, per column with a rule of its own (shown on its header). */
@@ -5098,13 +5108,18 @@ export default function TreeTable({
           continueTyping={searchOpenedByTyping}
         />
       )}
-      <NodeBreadcrumb
-        zoomPath={zoomRowId ? zoomPath : null}
-        selectedPath={selectedPath}
-        badgesOf={rowClassBadges}
-        onNavigate={(rowId) => rowId !== zoomRowId && zoomTo(rowId)}
-        onNodeMenu={(rowId, rect) => openRowMenuAt(rowId, rect)}
-      />
+      <div className="table-bar">
+        <NodeBreadcrumb
+          zoomPath={zoomRowId ? zoomPath : null}
+          selectedPath={selectedPath}
+          badgesOf={rowClassBadges}
+          onNavigate={(rowId) => rowId !== zoomRowId && zoomTo(rowId)}
+          onNodeMenu={(rowId, rect) => openRowMenuAt(rowId, rect)}
+        />
+        {onSummaryChange && !isColumnsSetup && (
+          <SummaryBar summaries={summaries} resultOf={summaryResults.resultOf} rowCount={summaryResults.rowCount} onChange={onSummaryChange} />
+        )}
+      </div>
       {rows.length === 0 && columns.length === 0 ? (
         fetchError
           ? <div style={{ padding: '1rem', color: 'red' }}>Error: {fetchError}</div>

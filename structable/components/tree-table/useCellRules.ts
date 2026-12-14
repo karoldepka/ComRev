@@ -9,7 +9,7 @@ import { CLASSES_COL_ID, FULL_NAME_COL_ID, ID_COL_ID, PARENT_CHILD_FIELD_ID, typ
 /** Columns a row's rule skips: the node's name and structure, not values the row's rule is about. */
 const ROW_RULE_SKIPS = new Set([FULL_NAME_COL_ID, CLASSES_COL_ID, ID_COL_ID, PARENT_CHILD_FIELD_ID]);
 
-type ComputedValues = Map<string, (row: DataRow) => unknown>;
+export type ComputedValues = Map<string, (row: DataRow) => unknown>;
 type RuleRow = Pick<TreeRow, 'row' | 'rowId' | 'pathKey'>;
 
 /** Columns a row's rule judges (the ones it does not skip). */
