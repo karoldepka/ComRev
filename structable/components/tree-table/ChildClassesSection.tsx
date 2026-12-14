@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { actionMatches } from '../MenuFilter';
 import SearchFilterPopup, { type SearchFilterItemProps } from '../SearchFilterPopup';
 import type { RowClass } from '../../types/table';
@@ -9,6 +9,10 @@ import type { RowClass } from '../../types/table';
 const SHORT_LIST = 5;
 
 type Choice = {
+  /** Groups the "new" switches of one list (a dialog may hold two). */
+  group: string;
+  /** What the "new" switch says, for a class name: "New sub-items are Task items". */
+  newLabel: (className: string) => string;
   childClassIds: string[];
   toggle: (classId: string) => void;
   makeDefault: (classId: string) => void;
@@ -16,15 +20,22 @@ type Choice = {
 
 /**
  * Which classes a view's sub-items may be (e.g. Tasks under a Milestone), and which one a new sub-item gets
- * (the first of the list, chosen with its "new" switch).
+ * (the first of the list, chosen with its "new" switch). With `heading` and `hint`, the same choice for other
+ * items (a new table's items).
  */
-export default function ChildClassesSection({ classes, childClassIds, onChange }: {
+export default function ChildClassesSection({ classes, childClassIds, onChange, heading = 'Sub-items may be', hint, newLabel }: {
   classes: RowClass[];
   childClassIds: string[];
   onChange: (classIds: string[] | null) => void;
+  heading?: string;
+  /** Under the list, for the class new items get (undefined: none ticked). */
+  hint?: (defaultName: string | undefined) => string;
+  newLabel?: (className: string) => string;
 }) {
   const [query, setQuery] = useState('');
   const choice: Choice = {
+    group: useId(),
+    newLabel: newLabel ?? ((className) => `New sub-items are ${className} items`),
     childClassIds,
     toggle: (classId) => onChange(childClassIds.includes(classId)
       ? childClassIds.filter((id) => id !== classId)
@@ -37,7 +48,7 @@ export default function ChildClassesSection({ classes, childClassIds, onChange }
   const defaultName = classes.find((cls) => cls.id === childClassIds[0])?.name;
   return (
     <div className="view-settings-section">
-      <span className="view-settings-heading">Sub-items may be</span>
+      <span className="view-settings-heading">{heading}</span>
       {classes.length > SHORT_LIST ? (
         <SearchFilterPopup
           query={query}
@@ -60,8 +71,7 @@ export default function ChildClassesSection({ classes, childClassIds, onChange }
         </ul>
       )}
       <span className="view-settings-hint">
-        {defaultName ? `A new sub-item is a ${defaultName} (change it with “new”). ` : 'A new sub-item gets no class. '}
-        Sub-items without a class always show.
+        {hint ? hint(defaultName) : `${defaultName ? `A new sub-item is a ${defaultName} (change it with “new”). ` : 'A new sub-item gets no class. '}Sub-items without a class always show.`}
       </span>
     </div>
   );
@@ -77,13 +87,13 @@ function ChildClassOption({ cls, choice }: { cls: RowClass; choice: Choice }) {
         <span className="row-class-chip" style={{ background: cls.color ?? undefined }}>{cls.name}</span>
       </label>
       {allowed && (
-        <label className="view-settings-class-default" title={`New sub-items are ${cls.name} items`}>
+        <label className="view-settings-class-default" title={choice.newLabel(cls.name)}>
           <input
             type="radio"
-            name="new-sub-item-class"
+            name={choice.group}
             checked={isDefault}
             onChange={() => choice.makeDefault(cls.id)}
-            aria-label={`New sub-items are ${cls.name} items`}
+            aria-label={choice.newLabel(cls.name)}
           />
           <span>new</span>
         </label>

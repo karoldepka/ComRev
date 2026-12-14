@@ -1585,6 +1585,11 @@
     @apply cursor-pointer border-none bg-transparent p-0 text-left text-xs text-app-muted;
   }
 
+  /* A new table: what its items and sub-items are (side by side when there is room). */
+  .dialog-class-choices {
+    @apply grid gap-3 md:grid-cols-2;
+  }
+
   .dialog-field textarea.formula-input {
     @apply font-mono;
   }

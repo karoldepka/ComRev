@@ -47,10 +47,20 @@ export default function TablePage({ tableId }: Props) {
 
   const handleCreateTable = useCallback((payload: AddTablePayload) => {
     const id = payload.customId ?? nanoid();
+    const { classIds, childClassIds } = payload;
     getSyncClient()
-      .then((c) => c.createTable({ id, title: payload.title, tagline: payload.tagline, description: payload.description }))
+      .then(async (c) => {
+        await c.createTable({ id, title: payload.title, tagline: payload.tagline, description: payload.description });
+        // Once it exists: what its items and sub-items are, when chosen (else its own new class).
+        if (classIds) await c.setViewClasses(id, classIds);
+        if (childClassIds) await c.setViewChildClasses(id, childClassIds);
+      })
       .catch((err: unknown) => toast.error(`Failed to create table: ${err instanceof Error ? err.message : String(err)}`));
-    setTables((prev) => [...prev, { id, title: payload.title, tagline: payload.tagline, description: payload.description }]);
+    setTables((prev) => [...prev, {
+      id, title: payload.title, tagline: payload.tagline, description: payload.description,
+      ...(classIds ? { class_ids: classIds } : {}),
+      ...(childClassIds ? { view_options: { child_class_ids: childClassIds } } : {}),
+    }]);
     setShowAddTable(false);
     router.push(`/t/${id}`);
   }, [router]);

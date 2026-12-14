@@ -511,6 +511,10 @@ export class SyncClient {
   setViewChildClasses(viewId: string, classIds: string[] | null): Promise<void> {
     return this.upsertCellValue(viewId, 'child_class_ids', classIds, 'tables');
   }
+  /** Which classes the view's items are (the first: what a new item gets); one queued field. */
+  setViewClasses(viewId: string, classIds: string[]): Promise<void> {
+    return this.upsertCellValue(viewId, 'class_ids', classIds, 'tables');
+  }
   /** The validation rule of one column or row of a view (null: none); one queued field. */
   setViewRule(viewId: string, scope: RuleScope, targetId: string, rule: string | null): Promise<void> {
     return this.upsertCellValue(viewId, viewRuleField(scope, targetId), rule, 'tables');

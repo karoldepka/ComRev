@@ -342,6 +342,35 @@ fn schema_statement_id(stmt: &str) -> String {
 }
 
 impl PgStore {
+    /// The classes view `view_id` shows. A view made for a new class that now shows other classes leaves that
+    /// class out: while nothing is of that class yet (no item, no subclass), it is deleted (to the recycle bin), so
+    /// creating a table of existing classes leaves no empty class behind.
+    async fn set_view_classes(&self, view_id: &str, class_ids: &[String]) -> Result<()> {
+        let mut transaction = self.pool.begin().await?;
+        sqlx::query(
+            "UPDATE tables SET class_ids = $2, when_last_modified = NOW(), modify_count = modify_count + 1 WHERE id = $1",
+        )
+        .bind(view_id)
+        .bind(class_ids)
+        .execute(&mut *transaction)
+        .await?;
+        if !class_ids.iter().any(|class_id| class_id == view_id) {
+            sqlx::query(
+                "UPDATE nodes SET when_deleted = NOW()
+                  WHERE id = $1 AND when_deleted IS NULL AND classes ? $2 AND jsonb_array_length(parent_child) = 0
+                    AND NOT EXISTS (SELECT 1 FROM nodes other
+                                     WHERE other.when_deleted IS NULL AND other.id <> $1
+                                       AND (other.classes ? $1 OR other.superclasses ? $1))",
+            )
+            .bind(view_id)
+            .bind(CLASSES_CLASS)
+            .execute(&mut *transaction)
+            .await?;
+        }
+        transaction.commit().await?;
+        Ok(())
+    }
+
     /// Sets (or, given null / an empty text, removes) the validation rule of one column or row of a view.
     async fn set_view_rule(&self, view_id: &str, key: &str, target_id: &str, value: &serde_json::Value) -> Result<()> {
         let rule = match value {
@@ -2392,6 +2421,19 @@ impl DataStore for PgStore {
                     .bind(ids)
                     .execute(&self.pool)
                     .await?;
+                    return Ok(CellWrite::Written);
+                }
+                // Which classes the view's (top-level) nodes are: its rows, and what a new row gets (the first).
+                "class_ids" => {
+                    let class_ids: Vec<String> = match &value {
+                        serde_json::Value::Array(items) if !items.is_empty() => items
+                            .iter()
+                            .map(|item| item.as_str().map(str::to_owned))
+                            .collect::<Option<_>>()
+                            .ok_or_else(|| crate::store::Refusal("class_ids must be a list of class ids".into()))?,
+                        _ => return Err(crate::store::Refusal("a view shows at least one class".into()).into()),
+                    };
+                    self.set_view_classes(row_id, &class_ids).await?;
                     return Ok(CellWrite::Written);
                 }
                 _ => {

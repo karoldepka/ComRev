@@ -3,8 +3,12 @@
 import CellEditor from './CellEditor';
 import { plainText } from '../utils/richText';
 import DialogCloseButton from './ui/DialogCloseButton';
+import ChildClassesSection from './tree-table/ChildClassesSection';
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { getSyncClient } from '../services/syncClient';
+import type { RowClass } from '../types/table';
+import logger from '../utils/logger';
 
 const ALLOW_TABLE_NAME_UPPERCASE =
   process.env.NEXT_PUBLIC_ALLOW_TABLE_NAME_UPPERCASE === 'true';
@@ -14,7 +18,25 @@ export type AddTablePayload = {
   tagline: string | null;
   description: string | null;
   customId: string | null;
+  /** The classes its items are (the first: what a new item gets); null: a new class named after the table. */
+  classIds: string[] | null;
+  /** The classes its sub-items may be; null: the same as its items. */
+  childClassIds: string[] | null;
 };
+
+/** Every class, for choosing what a new table's items and sub-items are (none shown until loaded). */
+function useAllClasses(): RowClass[] {
+  const [classes, setClasses] = useState<RowClass[]>([]);
+  useEffect(() => {
+    let active = true;
+    getSyncClient()
+      .then((client) => client.fetchRowClasses('classes'))
+      .then((loaded) => { if (active) setClasses(loaded); })
+      .catch((error: unknown) => logger.warn({ error: String(error) }, 'new table: could not load the classes'));
+    return () => { active = false; };
+  }, []);
+  return classes;
+}
 
 type Props = {
   onConfirm: (payload: AddTablePayload) => void;
@@ -27,6 +49,9 @@ export default function AddTableDialog({ onConfirm, onClose }: Props) {
   const [description, setDescription] = useState('');
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [customId, setCustomId]       = useState('');
+  const classes = useAllClasses();
+  const [classIds, setClassIds]       = useState<string[]>([]);
+  const [childClassIds, setChildClassIds] = useState<string[]>([]);
 
   const idPattern = ALLOW_TABLE_NAME_UPPERCASE ? /^[a-zA-Z0-9_-]+$/ : /^[a-z0-9_-]+$/;
   const idClean   = ALLOW_TABLE_NAME_UPPERCASE ? /[^a-zA-Z0-9_-]/g  : /[^a-z0-9_-]/g;
@@ -55,6 +80,8 @@ export default function AddTableDialog({ onConfirm, onClose }: Props) {
       tagline: tagline.trim() || null,
       description: description.trim() || null,
       customId: customId.trim() || null,
+      classIds: classIds.length > 0 ? classIds : null,
+      childClassIds: childClassIds.length > 0 ? childClassIds : null,
     });
   };
 
@@ -120,6 +147,29 @@ export default function AddTableDialog({ onConfirm, onClose }: Props) {
             rows={2}
           />
         </label>
+
+        {classes.length > 0 && (
+          <div className="dialog-class-choices">
+            <ChildClassesSection
+              classes={classes}
+              childClassIds={classIds}
+              onChange={(ids) => setClassIds(ids ?? [])}
+              heading="Items are"
+              newLabel={(className) => `New items are ${className} items`}
+              hint={(defaultName) => (defaultName
+                ? `A new item is a ${defaultName} (change it with “new”).`
+                : 'None ticked: a new class, named after the table.')}
+            />
+            <ChildClassesSection
+              classes={classes}
+              childClassIds={childClassIds}
+              onChange={(ids) => setChildClassIds(ids ?? [])}
+              hint={(defaultName) => (defaultName
+                ? `A new sub-item is a ${defaultName} (change it with “new”).`
+                : 'None ticked: the same as the items.')}
+            />
+          </div>
+        )}
 
         <button
           type="button"

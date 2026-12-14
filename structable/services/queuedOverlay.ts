@@ -223,6 +223,7 @@ export function overlayTables(tables: ApiTable[], queue: QueuedChange[]): ApiTab
     const viewId = text(data['row_id']);
     result = result.map((table) => {
       if (table.id !== viewId) return table;
+      if (text(data['col_id']) === 'class_ids') return Array.isArray(data['value']) ? { ...table, class_ids: listOf(data['value']) } : table;
       const options = withViewOption(table.view_options ?? {}, text(data['col_id']), data['value']);
       return options ? { ...table, view_options: options } : table;
     });
