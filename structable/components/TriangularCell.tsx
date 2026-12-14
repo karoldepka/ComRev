@@ -8,6 +8,8 @@ export default function TriangularCell({ value }: { value: unknown }) {
   const t = asTriangular(value);
   if (!t) return null;
   const span = t.max - t.min;
+  // Certain (one number typed): no range to draw.
+  if (span === 0) return <span className="triangular-cell" title={`Exactly ${t.min}`}>{triangularLabel(t)}</span>;
   const peakX = span > 0 ? ((modeOf(t) - t.min) / span) * WIDTH : WIDTH / 2;
   const mean = Math.round(meanOf(t) * 1000) / 1000;
   return (

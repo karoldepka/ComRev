@@ -22,7 +22,7 @@ export const modeOf = (t: Triangular): number => t.mode ?? (t.min + t.max) / 2;
 export const meanOf = (t: Triangular): number => (t.min + modeOf(t) + t.max) / 3;
 
 /**
- * Typed text → value. "2 10" (mode half-way), "2 5 10", also with "-", "–", "..", ";" or "/" between;
+ * Typed text → value. "5" (certain: min = max), "2 10" (mode half-way), "2 5 10", also with "-", "–", "..", ";" or "/" between;
  * decimal commas are accepted when numbers are separated by spaces. Blank clears the cell.
  */
 export function parseTriangular(text: string): { ok: true; value: Triangular | null } | { ok: false; error: string } {
@@ -34,10 +34,11 @@ export function parseTriangular(text: string): { ok: true; value: Triangular | n
     .split(/\s+|[–—;/]|\.\.+/)
     .filter(Boolean)
     .map((part) => Number(part.replace(',', '.')));
-  if (parts.length < 2 || parts.length > 3 || parts.some((n) => !Number.isFinite(n))) {
-    return { ok: false, error: 'Type min and max, or min, most likely and max, e.g. "2 10" or "2 5 10"' };
+  if (parts.length > 3 || parts.some((n) => !Number.isFinite(n))) {
+    return { ok: false, error: 'Type one number, min and max, or min, most likely and max, e.g. "5", "2 10" or "2 5 10"' };
   }
-  const [min, mode, max] = parts.length === 2 ? [parts[0], undefined, parts[1]] : parts;
+  const [min, mode, max] = parts.length === 1 ? [parts[0], undefined, parts[0]]
+    : parts.length === 2 ? [parts[0], undefined, parts[1]] : parts;
   if (min > max || (mode !== undefined && (mode < min || mode > max))) {
     return { ok: false, error: 'Needs min ≤ most likely ≤ max' };
   }
@@ -46,14 +47,16 @@ export function parseTriangular(text: string): { ok: true; value: Triangular | n
 
 const number = (n: number) => String(Math.round(n * 1000) / 1000);
 
-/** Editor text: "2 10" or "2 5 10". */
+/** Editor text: "5" (certain), "2 10" or "2 5 10". */
 export function triangularEditText(value: unknown): string {
   const t = asTriangular(value);
   if (!t) return '';
+  if (t.min === t.max) return number(t.min);
   return t.mode === undefined ? `${number(t.min)} ${number(t.max)}` : `${number(t.min)} ${number(t.mode)} ${number(t.max)}`;
 }
 
-/** Cell text: "2 – 6 – 10". */
+/** Cell text: "2 – 6 – 10", or "5" when certain. */
 export function triangularLabel(t: Triangular): string {
+  if (t.min === t.max) return number(t.min);
   return `${number(t.min)} – ${number(modeOf(t))} – ${number(t.max)}`;
 }

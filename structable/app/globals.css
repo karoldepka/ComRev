@@ -2704,7 +2704,7 @@ tr.row-fold-ghost {
 .chat-panel-title {
   font-weight: 600;
   font-size: 0.95rem;
-  color: var(--text);
+  color: var(--app-fg);
 }
 
 .chat-panel-messages {
@@ -2789,7 +2789,7 @@ tr.row-fold-ghost {
   font-size: 0.875rem;
   font-family: inherit;
   line-height: 1.4;
-  color: var(--text);
+  color: var(--app-fg);
   outline: none;
   transition: border-color 0.15s;
 }
@@ -2859,7 +2859,7 @@ tr.row-fold-ghost {
 
 .chat-mode-tab:hover {
   background: var(--surface-soft);
-  color: var(--text);
+  color: var(--app-fg);
 }
 
 .chat-mode-tab--active {
@@ -3717,7 +3717,7 @@ button.history-who:hover {
   border: 1px solid var(--border);
   border-radius: 5px;
   background: var(--surface);
-  color: var(--text);
+  color: var(--app-fg);
   font-size: 0.8rem;
   white-space: nowrap;
   cursor: pointer;
@@ -3751,6 +3751,36 @@ button.history-who:hover {
 .summary-popover {
   position: relative;
   width: min(30rem, calc(100vw - 32px));
+}
+
+.summary-examples {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.summary-example {
+  width: 100%;
+  padding: 2px 4px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-subtle);
+  font-size: 0.75rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.summary-example:hover,
+.summary-example:focus-visible {
+  background: var(--surface-soft);
+  color: var(--app-fg);
+}
+
+.summary-example code {
+  color: var(--app-fg);
 }
 
 .summary-editor-error {

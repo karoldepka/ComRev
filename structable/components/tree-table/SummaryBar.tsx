@@ -27,7 +27,20 @@ function shownValue(result: SummaryResult): string {
   return value === null || value === undefined ? '' : String(value);
 }
 
-const EXAMPLES = 'e.g. COUNTIF(row.isAbstract), SUMIF(_.status, "done", _.hours), ROUND(AVERAGE(_.price), 2)';
+/** One example per total (shown one per line in the editor). */
+const EXAMPLES: [string, string][] = [
+  ['COUNTIF(_.done)', 'rows where done is ticked'],
+  ['COUNTIF(_.status, "done")', 'rows whose status is done'],
+  ['COUNTIF(_.hours, ">2")', 'rows with more than 2 hours'],
+  ['SUMIF(!_.done, _.hours)', 'hours of the rows not done'],
+  ['SUMIF(_.status, "done", _.hours)', 'hours of the rows whose status is done'],
+  ['AVERAGEIF(_.done, true, _.hours)', 'average hours of the done rows'],
+  ['SUM(_.hours)', 'all hours'],
+  ['ROUND(AVERAGE(_.price), 2)', 'average price, 2 decimals'],
+  ['MIN(_.price) & " – " & MAX(_.price)', 'cheapest – dearest'],
+  ['COUNTA(_.full_name)', 'rows with a name'],
+  ['ROUND(COUNTIF(_.done) / COUNTA(_.id) * 100) & "%"', 'share done'],
+];
 
 /** Writes or changes one summary; shows its value (or its error) as it is typed. */
 function SummaryEditor({ initial, resultOf, onSave, onRemove, onClose }: {
@@ -62,9 +75,18 @@ function SummaryEditor({ initial, resultOf, onSave, onRemove, onClose }: {
         ? <p className="dialog-hint summary-editor-error" role="alert">{result.error}</p>
         : <p className="dialog-hint" role="status">= <strong>{shownValue(result)}</strong></p>)}
       <p className="dialog-hint">
-        Totals over the rows as in Google Sheets — COUNTIF, SUMIF, AVERAGEIF, SUM, AVERAGE, MIN, MAX, COUNT, COUNTA,
-        MEDIAN — combined with any formula function; a row&apos;s field is <code>_.field</code> ({EXAMPLES}).
+        Totals over the rows as in Google Sheets, combined with any formula function; a row&apos;s field is
+        <code> _.field</code> (or <code>row.field</code>). Click an example to use it:
       </p>
+      <ul className="summary-examples">
+        {EXAMPLES.map(([formula, meaning]) => (
+          <li key={formula}>
+            <button type="button" className="summary-example" onClick={() => setText(formula)}>
+              <code>{formula}</code> <span>— {meaning}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
       <div className="dialog-actions">
         {onRemove && <button type="button" className="dialog-btn-secondary" onClick={onRemove}>Remove</button>}
         <button type="button" className="dialog-btn-secondary" onClick={onClose}>Cancel</button>

@@ -34,9 +34,15 @@ export function meetsCriterion(value: unknown, criterion?: unknown): boolean {
   return operator === '<' ? order < 0 : operator === '>' ? order > 0 : operator === '<=' ? order <= 0 : order >= 0;
 }
 
-/** The values of the rows meeting the criterion: `[range, criterion, valueRange?]` per row, as SUMIF takes them. */
-const valuesWhere = (calls: unknown[][]) =>
-  calls.filter(([range, criterion]) => meetsCriterion(range, criterion)).map(([range, , values]) => (values === undefined ? range : values));
+/**
+ * The values of the rows meeting the criterion: `[range, criterion, valueRange?]` per row, as SUMIF takes them; or,
+ * given a yes/no condition and values (`SUMIF(!_.done, _.hours)`), the values of the rows where it holds.
+ */
+const valuesWhere = (calls: unknown[][]) => calls.flatMap((args) => {
+  const [range, criterion, values] = args;
+  if (args.length === 2 && typeof range === 'boolean') return range ? [criterion] : [];
+  return meetsCriterion(range, criterion) ? [values === undefined ? range : values] : [];
+});
 
 /** A Sheets function applied to every row's values together (as to a range). */
 const overAllRows = (name: string): Aggregate => (calls) => (SHEET_FUNCTIONS[name] as (...values: unknown[]) => unknown)(...calls.flat());
