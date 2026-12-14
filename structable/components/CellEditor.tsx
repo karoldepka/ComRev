@@ -88,6 +88,34 @@ function SelectionRemarkButtons({ editorRef, onRemark }: {
   );
 }
 
+/** How long a just-opened editor is kept in view while the table settles (rows sliding, a new node placed). */
+const SETTLE_MS = 600;
+
+/** The nearest ancestor that scrolls vertically (else the page). */
+function scrollParentOf(element: HTMLElement): HTMLElement | null {
+  for (let parent = element.parentElement; parent; parent = parent.parentElement) {
+    if (/(auto|scroll)/.test(getComputedStyle(parent).overflowY) && parent.scrollHeight > parent.clientHeight) return parent;
+  }
+  return null;
+}
+
+/**
+ * Keeps a just-opened editor wholly in view for a moment: a node added at the bottom edge opens its editor below
+ * the visible part, and rows still moving into place (or a menu closing) may push it out again after one scroll.
+ */
+function keepInViewWhileSettling(element: HTMLElement): void {
+  const until = performance.now() + SETTLE_MS;
+  const check = () => {
+    if (!element.isConnected || performance.now() > until) return;
+    const box = element.getBoundingClientRect();
+    const view = scrollParentOf(element)?.getBoundingClientRect() ?? { top: 0, bottom: window.innerHeight };
+    const fits = box.height <= view.bottom - view.top;
+    if (fits && (box.bottom > view.bottom + 1 || box.top < view.top - 1)) element.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    requestAnimationFrame(check);
+  };
+  requestAnimationFrame(check);
+}
+
 /**
  * The one editor of everything editable as text: table cells, and names in dialogs (Add node, column properties…).
  * Rich text (formatting, pasted images shown as thumbnails), Ctrl+; for the date, closing brackets (a setting);
@@ -111,6 +139,7 @@ export default function CellEditor({
     fillEditor(element, value);
     onPrepared?.(element);
     element.focus();
+    keepInViewWhileSettling(element);
     // The caret at the end.
     const selection = window.getSelection();
     if (selection) {
