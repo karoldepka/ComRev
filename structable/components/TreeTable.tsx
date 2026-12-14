@@ -46,7 +46,6 @@ import { CLASSES_TABLE_ID, HARDCODED_CLASSES, HARDCODED_CLASS_IDS } from '../ser
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import GlobalSearchDialog from './tree-table/GlobalSearchDialog';
 import { cellMaxHeightStyle, DEFAULT_MAX_CELL_LINES } from './tree-table/cellLines';
-import ChildClassesPopover from './tree-table/ChildClassesPopover';
 import { changeRowsAnimated } from './tree-table/rowMotion';
 import TableFooter from './tree-table/TableFooter';
 import RowClassEditor from './RowClassEditor';
@@ -634,8 +633,6 @@ export default function TreeTable({
   const [classDataRows, setClassDataRows] = useState<DataRow[]>([]);
   type ClassEditorState = { rowId: string; anchor: { top: number; left: number } };
   const [classEditorState, setClassEditorState] = useState<ClassEditorState | null>(null);
-  /** Where the view's sub-item classes popover opened (from a node's menu), while open. */
-  const [childClassesAnchor, setChildClassesAnchor] = useState<{ top: number; left: number } | null>(null);
   const changeChildClassIds = onChildClassIdsChange && ((classIds: string[] | null) => {
     onChildClassIdsChange(classIds);
     setRetryKey((key) => key + 1);
@@ -1973,9 +1970,6 @@ export default function TreeTable({
     return [
       { id: 'outliner-add-child', icon: CornerDownRight, label: 'Add child', run: takeFocus(() => outliner.runOnRow({ type: 'add', kind: 'child', viaDialog: false }, rowIndex)) },
       { id: 'outliner-add-sibling', icon: ListPlus, label: 'Add sibling below', run: takeFocus(() => outliner.runOnRow({ type: 'add', kind: 'sibling', viaDialog: false }, rowIndex)) },
-      ...(changeChildClassIds && rowClasses.length > 0
-        ? [{ id: 'view-child-classes', icon: Shapes, label: 'Sub-item classes…', run: takeFocus(() => setChildClassesAnchor(anchor)) }]
-        : []),
       { id: 'outliner-zoom-in', icon: ZoomIn, label: 'Zoom in (show only this node)', run: takeFocus(() => zoomIntoRow(rowId)) },
       { id: 'time-tracking-toggle', icon: Timer, label: timeTracking.menuLabel(rowId), run: () => timeTracking.toggle(rowId) },
       { id: 'node-done-toggle', icon: CircleCheck, label: completion.doneLabel(rowWithSelection(rowId)), run: () => completion.toggleDone(rowWithSelection(rowId)) },
@@ -6020,15 +6014,6 @@ export default function TreeTable({
           jobActions={jobActions}
           onClose={() => setShowAiFillClasses(false)}
           sort={sortParam(sort, customColumns)}
-        />
-      )}
-      {childClassesAnchor && changeChildClassIds && (
-        <ChildClassesPopover
-          anchor={childClassesAnchor}
-          classes={rowClasses}
-          childClassIds={childClassIds}
-          onChange={changeChildClassIds}
-          onClose={() => { setChildClassesAnchor(null); wrapperRef.current?.focus({ preventScroll: true }); }}
         />
       )}
       {classEditorState && (
