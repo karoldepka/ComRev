@@ -231,6 +231,7 @@ async fn main() -> anyhow::Result<()> {
                 .put(file::put)
                 .layer(axum::extract::DefaultBodyLimit::max(file::MAX_FILE_BYTES)),
         )
+        .route("/files/:id/from-url", axum::routing::put(file::put_from_url))
         .route("/voicebox/render", axum::routing::post(voicebox::render))
         .route("/url-preview", get(url_preview::get))
         .route("/tables", get(table::list).post(table::create))

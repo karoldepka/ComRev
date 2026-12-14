@@ -3731,11 +3731,15 @@ button.history-who:hover {
   border-color: var(--color-primary);
 }
 
-.summary-chip-formula {
+.summary-chip-formula,
+.summary-chip-title {
   max-width: 14em;
   overflow: hidden;
   text-overflow: ellipsis;
   color: var(--text-subtle);
+}
+
+.summary-chip-formula {
   font-family: var(--font-mono, ui-monospace, monospace);
 }
 

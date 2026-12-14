@@ -178,6 +178,7 @@ import { compileFormula } from '../services/formula';
 import type { FormulaFieldChoice } from './FormulaField';
 import MemoRow from './tree-table/MemoRow';
 import SummaryBar from './tree-table/SummaryBar';
+import type { SummaryPart, ViewSummary } from '../services/viewSummaries';
 import { useSummaryResults } from './tree-table/useSummaryResults';
 import MenuIcon from './MenuIcon';
 import {
@@ -187,7 +188,7 @@ import {
 } from 'lucide-react';
 import { columnCreateBody, newColumnFromPayload } from './tree-table/newColumn';
 import { formatPx, parseCssLength } from '../utils/cssLength';
-import { addFileNow, clipboardImages, fileRefsOf, imagesMarkdown, resumePendingUploads, subscribePendingFiles } from '../services/fileStore';
+import { addFileNow, addImageFromSource, clipboardImageSources, clipboardImages, fileRefsOf, imageLink, resumePendingUploads, subscribeFileFailures, subscribePendingFiles, type FileRef } from '../services/fileStore';
 import { type GlobalSearchResult, type GlobalSearchTarget, type SearchScope, NO_NAME, rowRichTitle, rowTitle, buildGlobalSearchResults, truncateText } from './tree-table/search';
 import {
   COLUMNS_SETUP_COLUMNS,
@@ -267,9 +268,9 @@ type Props = {
   viewRules?: ViewRules;
   onViewRuleChange?: (scope: RuleScope, targetId: string, rule: string | null) => void;
   /** The view's summaries over its rows (formulas, shown above the table). */
-  summaries?: { id: string; formula: string }[];
-  /** Sets a summary's formula (null removes it); without it, no summaries are shown. */
-  onSummaryChange?: (summaryId: string, formula: string | null) => void;
+  summaries?: ViewSummary[];
+  /** Sets a summary's formula or title (null removes it); without it, no summaries are shown. */
+  onSummaryChange?: (summaryId: string, part: SummaryPart, value: string | null) => void;
   /** When set, renders the Columns setup TreeTable for this target table id. */
   columnsSetupForTableId?: string;
   /** Open the Columns setup view for the current table. */
@@ -278,7 +279,7 @@ type Props = {
   onDeleteTable?: (tableId: string) => void;
 };
 
-const NO_SUMMARIES: { id: string; formula: string }[] = [];
+const NO_SUMMARIES: ViewSummary[] = [];
 
 type ParsedEditorValue = { ok: true; value: unknown; base?: unknown } | { ok: false };
 
@@ -303,7 +304,10 @@ export default function TreeTable({
   // File uploads count toward the sync indicator; resume any left from a previous session.
   useEffect(() => {
     void resumePendingUploads();
-    return subscribePendingFiles(setFilePending);
+    const stopFailures = subscribeFileFailures(({ ref, sourceUrl, reason }) =>
+      toast.error(`The picture "${ref.name}" could not be kept: ${sourceUrl} — ${reason}`, { duration: 15_000 }));
+    const stopPending = subscribePendingFiles(setFilePending);
+    return () => { stopFailures(); stopPending(); };
   }, []);
 
   type PendingChange = { id: string; description: string; timestamp: number; details?: ChangeDetail[] };
@@ -3601,8 +3605,8 @@ export default function TreeTable({
    * The paste is caught by a hidden editable element: browsers hand only plain text to a non-editable one.
    */
   const pasteCatcherRef = useRef<HTMLDivElement>(null);
-  /** Ctrl+V of an image on a cell: a file column gets it as a file, a text cell shows it after its text. */
-  const pasteImagesIntoCell = (images: File[]) => {
+  /** Ctrl+V of images on a cell: a file column gets them as files, a text cell shows them after its text. */
+  const pasteImagesIntoCell = (keepImages: () => FileRef[]) => {
     const rowIndex = cursorPos?.row ?? -1;
     const treeRow = treeRows[rowIndex];
     const columnId = cursorPos ? allColumnsForSelection[cursorPos.col]?.id : undefined;
@@ -3613,12 +3617,14 @@ export default function TreeTable({
       return;
     }
     const current = rowVal(treeRow.row, column.id, column.sourcePath);
+    const refs = keepImages();
+    if (refs.length === 0) return;
     if (kind === 'file') {
-      saveCellValue(rowIndex, treeRow.rowId, column.id, [...fileRefsOf(current), ...images.map(addFileNow)]);
+      saveCellValue(rowIndex, treeRow.rowId, column.id, [...fileRefsOf(current), ...refs]);
       return;
     }
     const text = current == null ? '' : String(current);
-    const embedded = imagesMarkdown(images);
+    const embedded = refs.map((ref) => imageLink(ref.name, ref.id)).join('\n');
     saveCellValue(rowIndex, treeRow.rowId, column.id, text.trim() ? `${text}\n${embedded}` : embedded);
   };
   const pasteFromClipboard = (event: React.ClipboardEvent) => {
@@ -3630,10 +3636,16 @@ export default function TreeTable({
     const data = event.clipboardData;
     const images = clipboardImages(data);
     if (images.length > 0) {
-      pasteImagesIntoCell(images);
+      pasteImagesIntoCell(() => images.map(addFileNow));
       return;
     }
     const fromSystem = clipboardFromHtml(data.getData('text/html'));
+    // Pictures copied from a web page (no nodes of this app): into the cell, as image files.
+    const imageSources = fromSystem ? [] : clipboardImageSources(data);
+    if (imageSources.length > 0) {
+      pasteImagesIntoCell(() => imageSources.map(({ source, name }) => addImageFromSource(source, name)).filter((ref): ref is FileRef => ref !== null));
+      return;
+    }
     const local = appClipboard$.value;
     const text = data.getData('text/plain');
     // Into value cells: the values (from a spreadsheet, or copied here), as a spreadsheet pastes them.

@@ -226,8 +226,8 @@ export function overlayRemarks(remarks: ApiRemark[], queue: QueuedChange[]): Api
 /** A view's options with one queued view-option cell applied; undefined when the cell is not a view option. */
 function withViewOption(options: ViewOptions, colId: string, value: unknown): ViewOptions | undefined {
   if (colId === 'child_class_ids') return { ...options, child_class_ids: Array.isArray(value) ? listOf(value) : undefined };
-  const summaryId = parseViewSummaryField(colId);
-  if (summaryId) return withViewSummary(options, summaryId, typeof value === 'string' ? value : null);
+  const summary = parseViewSummaryField(colId);
+  if (summary) return withViewSummary(options, summary.summaryId, summary.part, typeof value === 'string' ? value : null);
   const rule = parseViewRuleField(colId);
   return rule && withViewRule(options, rule.scope, rule.targetId, typeof value === 'string' ? value : null);
 }

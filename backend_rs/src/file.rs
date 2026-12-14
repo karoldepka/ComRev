@@ -9,7 +9,7 @@ use axum::{
     Json,
 };
 use percent_encoding::{percent_decode_str, utf8_percent_encode, NON_ALPHANUMERIC};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::data_row::AppState;
 
@@ -60,6 +60,50 @@ pub async fn put(
     let file = StoredFile { id: id.clone(), name, mime_type, content: body.to_vec() };
     tracing::info!(file_id = %id, name = %file.name, mime = %file.mime_type, bytes = file.content.len(), "file upload");
     state.store.put_file(&file).await.map_err(|e| crate::error::db_err("file", e))?;
+    Ok((StatusCode::CREATED, Json(FileRef { id, name: file.name, mime_type: file.mime_type, size_bytes: file.content.len() })))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct FromUrl {
+    /// A public web address of the file (an image copied from a web page comes as its address).
+    pub url: String,
+    pub name: Option<String>,
+}
+
+/// `PUT /files/:id/from-url` — the server fetches a public address and keeps its bytes under `id`, as an upload
+/// would (the browser cannot read most sites' images: CORS). Only images are taken.
+pub async fn put_from_url(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(source): Json<FromUrl>,
+) -> Result<(StatusCode, Json<FileRef>), (StatusCode, String)> {
+    validate_file_id(&id)?;
+    let started = std::time::Instant::now();
+    let (url, mut response) = crate::url_preview::fetch_public(&source.url, "image/*").await?;
+    let mime_type = response
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .map(|kind| kind.split(';').next().unwrap_or(kind).trim().to_string())
+        .unwrap_or_default();
+    if !mime_type.starts_with("image/") {
+        return Err((StatusCode::UNSUPPORTED_MEDIA_TYPE, format!("{url} is not an image ({mime_type})")));
+    }
+    let mut content = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|e| (StatusCode::BAD_GATEWAY, format!("reading {url}: {e}")))? {
+        content.extend_from_slice(&chunk);
+        if content.len() > MAX_FILE_BYTES {
+            return Err((StatusCode::PAYLOAD_TOO_LARGE, format!("{url} is larger than {MAX_FILE_BYTES} bytes")));
+        }
+    }
+    let name = source
+        .name
+        .filter(|name| !name.trim().is_empty())
+        .or_else(|| url.path_segments().and_then(|mut segments| segments.next_back()).filter(|last| !last.is_empty()).map(str::to_string))
+        .unwrap_or_else(|| "image".to_string());
+    let file = StoredFile { id: id.clone(), name, mime_type, content };
+    state.store.put_file(&file).await.map_err(|e| crate::error::db_err("file", e))?;
+    tracing::info!(file_id = %id, %url, bytes = file.content.len(), elapsed = ?started.elapsed(), "file fetched from its address");
     Ok((StatusCode::CREATED, Json(FileRef { id, name: file.name, mime_type: file.mime_type, size_bytes: file.content.len() })))
 }
 

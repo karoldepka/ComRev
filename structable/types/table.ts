@@ -60,6 +60,8 @@ export type ViewOptions = {
   child_class_ids?: string[];
   /** Summaries over the view's rows (shown above the table), by summary id: their formulas. */
   summaries?: Record<string, string>;
+  /** Optional titles of the summaries (by summary id), shown instead of their formulas. */
+  summary_titles?: Record<string, string>;
 } & ViewRules;
 
 export type ApiCustomColumn = {

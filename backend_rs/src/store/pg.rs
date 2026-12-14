@@ -117,12 +117,13 @@ const ROW_POSITION_COL: &str = "position";
 
 /// Cells of a view's registry row that set one entry of a map in `view_options` (one entry per write): a validation
 /// rule (`column_validation__<column id>`, `row_validation__<row id>`, `subtree_validation__<row id>` = the row and
-/// everything under it) or a summary over the view's rows (`summary__<summary id>`, its formula).
-const VIEW_RULE_PREFIXES: [(&str, &str); 4] = [
+/// everything under it) or a summary over the view's rows (`summary__<summary id>`, its formula; `summary_title__<summary id>`, its title).
+const VIEW_RULE_PREFIXES: [(&str, &str); 5] = [
     ("column_validation__", "column_validations"),
     ("row_validation__", "row_validations"),
     ("subtree_validation__", "subtree_validations"),
     ("summary__", "summaries"),
+    ("summary_title__", "summary_titles"),
 ];
 
 /// `(view_options key, column or row id)` when `col_id` sets a validation rule of a view.
@@ -4072,6 +4073,7 @@ mod tests {
         assert_eq!(view_rule_key("subtree_validation__abc"), Some(("subtree_validations", "abc")));
         assert_eq!(view_rule_key("column_validation__"), None);
         assert_eq!(view_rule_key("summary__s1"), Some(("summaries", "s1")));
+        assert_eq!(view_rule_key("summary_title__s1"), Some(("summary_titles", "s1")));
         assert_eq!(view_rule_key("description"), None);
     }
 

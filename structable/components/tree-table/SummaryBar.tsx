@@ -4,17 +4,18 @@ import { useState, type KeyboardEvent } from 'react';
 import * as Popover from '@radix-ui/react-popover';
 import { nanoid } from 'nanoid';
 import { Sigma, X } from 'lucide-react';
+import type { SummaryPart, ViewSummary } from '../../services/viewSummaries';
 
 export type SummaryResult = { value: unknown } | { error: string };
 
 type Props = {
-  summaries: { id: string; formula: string }[];
+  summaries: ViewSummary[];
   /** The summary of a formula over the view's rows (or why it cannot be computed). */
   resultOf: (formula: string) => SummaryResult;
   /** How many rows the summaries count (shown in their tooltips). */
   rowCount: number;
-  /** Sets a summary's formula; null removes it. */
-  onChange: (summaryId: string, formula: string | null) => void;
+  /** Sets a summary's formula or title; null removes it. */
+  onChange: (summaryId: string, part: SummaryPart, value: string | null) => void;
 };
 
 const NUMBER_FORMAT = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
@@ -42,23 +43,34 @@ const EXAMPLES: [string, string][] = [
   ['ROUND(COUNTIF(_.done) / COUNTA(_.id) * 100) & "%"', 'share done'],
 ];
 
-/** Writes or changes one summary; shows its value (or its error) as it is typed. */
+/** Writes or changes one summary (its formula, and optionally a title); shows its value (or its error) as it is typed. */
 function SummaryEditor({ initial, resultOf, onSave, onRemove, onClose }: {
-  initial: string;
+  initial?: ViewSummary;
   resultOf: Props['resultOf'];
-  onSave: (formula: string) => void;
+  onSave: (formula: string, title: string) => void;
   onRemove?: () => void;
   onClose: () => void;
 }) {
-  const [text, setText] = useState(initial);
+  const [text, setText] = useState(initial?.formula ?? '');
+  const [title, setTitle] = useState(initial?.title ?? '');
   const result = text.trim() ? resultOf(text) : null;
   const canSave = result !== null && !('error' in result);
-  const save = () => { if (canSave) onSave(text.trim()); };
+  const save = () => { if (canSave) onSave(text.trim(), title.trim()); };
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter') { e.preventDefault(); save(); }
   };
   return (
     <div className="summary-editor">
+      <label className="dialog-field">
+        <span className="dialog-label">Title (optional, shown instead of the formula)</span>
+        <input
+          className="dialog-input"
+          value={title}
+          placeholder="Done"
+          onChange={(e) => setTitle(e.target.value)}
+          onKeyDown={onKeyDown}
+        />
+      </label>
       <label className="dialog-field">
         <span className="dialog-label">Summary of the rows</span>
         <input
@@ -97,10 +109,22 @@ function SummaryEditor({ initial, resultOf, onSave, onRemove, onClose }: {
 }
 
 /** One place: a summary chip (click to edit) or the add button, with its editor in a popover. */
-function SummarySlot({ summary, resultOf, rowCount, onChange }: Omit<Props, 'summaries'> & { summary?: { id: string; formula: string } }) {
+function SummarySlot({ summary, resultOf, rowCount, onChange }: Omit<Props, 'summaries'> & { summary?: ViewSummary }) {
   const [open, setOpen] = useState(false);
   const result = summary ? resultOf(summary.formula) : null;
   const close = () => setOpen(false);
+  /** Only the parts that changed are written (one field each). */
+  const save = (formula: string, title: string) => {
+    const id = summary?.id ?? nanoid();
+    if (formula !== summary?.formula) onChange(id, 'formula', formula);
+    if (title !== (summary?.title ?? '')) onChange(id, 'title', title || null);
+    close();
+  };
+  const remove = (current: ViewSummary) => {
+    onChange(current.id, 'formula', null);
+    if (current.title) onChange(current.id, 'title', null);
+    close();
+  };
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger asChild>
@@ -108,9 +132,9 @@ function SummarySlot({ summary, resultOf, rowCount, onChange }: Omit<Props, 'sum
           <button
             type="button"
             className={`summary-chip${'error' in result ? ' summary-chip-error' : ''}`}
-            title={'error' in result ? `${summary.formula}: ${result.error}` : `${summary.formula} over ${rowCount} rows (click to change)`}
+            title={'error' in result ? `${summary.formula}: ${result.error}` : `${summary.title ? `${summary.title}: ` : ''}${summary.formula} over ${rowCount} rows (click to change)`}
           >
-            <span className="summary-chip-formula">{summary.formula}</span>
+            <span className={summary.title ? 'summary-chip-title' : 'summary-chip-formula'}>{summary.title ?? summary.formula}</span>
             <span className="summary-chip-value">{shownValue(result)}</span>
           </button>
         ) : (
@@ -122,10 +146,10 @@ function SummarySlot({ summary, resultOf, rowCount, onChange }: Omit<Props, 'sum
       <Popover.Portal>
         <Popover.Content side="bottom" align="end" sideOffset={4} collisionPadding={16} className="view-settings-popover summary-popover" aria-label="Summary">
           <SummaryEditor
-            initial={summary?.formula ?? ''}
+            initial={summary}
             resultOf={resultOf}
-            onSave={(formula) => { onChange(summary?.id ?? nanoid(), formula); close(); }}
-            onRemove={summary ? () => { onChange(summary.id, null); close(); } : undefined}
+            onSave={save}
+            onRemove={summary ? () => remove(summary) : undefined}
             onClose={close}
           />
           <Popover.Close className="summary-popover-close" aria-label="Close"><X size={14} /></Popover.Close>

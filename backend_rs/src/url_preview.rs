@@ -46,6 +46,23 @@ pub async fn get(Query(params): Query<PreviewParams>) -> Result<Json<UrlPreview>
 }
 
 async fn fetch_preview(address: &str) -> Result<UrlPreview, ApiError> {
+    let (url, response) = fetch_public(address, "text/html,application/xhtml+xml").await?;
+    let is_html = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .map_or(true, |kind| kind.contains("html"));
+    if !is_html {
+        return Ok(UrlPreview { url: url.to_string(), ..Default::default() });
+    }
+    let html = read_limited(response).await?;
+    Ok(preview_of_html(&html, &url))
+}
+
+/// GETs a public address (following redirects, each checked to be public): the final address and its answer.
+/// The site's own refusal (4xx) is UNPROCESSABLE_ENTITY (asking again will not help); a failure on the way is
+/// BAD_GATEWAY (it may work later).
+pub async fn fetch_public(address: &str, accept: &str) -> Result<(Url, reqwest::Response), ApiError> {
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(FETCH_TIMEOUT)
@@ -57,7 +74,7 @@ async fn fetch_preview(address: &str) -> Result<UrlPreview, ApiError> {
         ensure_public_host(&url).await?;
         let response = client
             .get(url.clone())
-            .header(reqwest::header::ACCEPT, "text/html,application/xhtml+xml")
+            .header(reqwest::header::ACCEPT, accept)
             .send()
             .await
             .map_err(|e| (StatusCode::BAD_GATEWAY, format!("could not fetch {url}: {e}")))?;
@@ -70,19 +87,13 @@ async fn fetch_preview(address: &str) -> Result<UrlPreview, ApiError> {
             url = url.join(location).map_err(|e| (StatusCode::BAD_GATEWAY, format!("bad redirect from {url}: {e}")))?;
             continue;
         }
+        if response.status().is_client_error() {
+            return Err((StatusCode::UNPROCESSABLE_ENTITY, format!("{url} answered {}", response.status())));
+        }
         if !response.status().is_success() {
             return Err((StatusCode::BAD_GATEWAY, format!("{url} answered {}", response.status())));
         }
-        let is_html = response
-            .headers()
-            .get(reqwest::header::CONTENT_TYPE)
-            .and_then(|value| value.to_str().ok())
-            .map_or(true, |kind| kind.contains("html"));
-        if !is_html {
-            return Ok(UrlPreview { url: url.to_string(), ..Default::default() });
-        }
-        let html = read_limited(response).await?;
-        return Ok(preview_of_html(&html, &url));
+        return Ok((url, response));
     }
     Err((StatusCode::BAD_GATEWAY, format!("too many redirects from {address}")))
 }

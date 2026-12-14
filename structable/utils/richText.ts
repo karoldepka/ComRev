@@ -3,7 +3,7 @@ import { fileImageLink } from './markdown';
 import { settings$ } from '../services/settings';
 import { looksLikeMarkdown, markdownWords } from './markdown';
 import { showEmbeddedCells, showUrlPreviews, urlLinkPattern, withEmbeddedLinks } from './embeddedCells';
-import { imageLinkPattern } from '../services/fileStore';
+import { addImageFromSource, imageLink, imageLinkPattern } from '../services/fileStore';
 
 /**
  * Basic formatting inside cell text: bold, italic, underline, strikethrough and line breaks, stored as those
@@ -56,6 +56,25 @@ export function editorValue(editor: HTMLElement): string {
   const content = withEmbeddedLinks(editor);
   const html = sanitizeFormatting(content.innerHTML);
   return hasFormatting(html) ? html : content.textContent ?? '';
+}
+
+const BLOCK_TAGS = 'p, div, li, h1, h2, h3, h4, h5, h6, tr, blockquote, pre';
+
+/**
+ * Copied HTML holding pictures (part of a web page, a document) pasted at the caret: its words and basic
+ * formatting, blocks as lines, each picture as an ImageCell kept as a file (else the picture would be dropped
+ * when the cell is saved, as only formatting is kept). Undoable like typing.
+ */
+export function insertHtmlWithImages(editor: HTMLElement, html: string): void {
+  const page = new DOMParser().parseFromString(html, 'text/html');
+  page.querySelectorAll('img').forEach((image) => {
+    const ref = addImageFromSource(image.getAttribute('src') ?? '', image.getAttribute('alt') ?? '');
+    image.replaceWith(ref ? imageLink(ref.name, ref.id) : '');
+  });
+  page.body.querySelectorAll(BLOCK_TAGS).forEach((block) => block.append(page.createElement('br')));
+  const content = sanitizeFormatting(page.body.innerHTML).trim().replace(/(<br\s*\/?>\s*)+$/i, '');
+  document.execCommand('insertHTML', false, content);
+  showEmbeddedCells(editor);
 }
 
 /** Put a cell's value into an editor: formatted text as formatting, anything else as typed; images as thumbnails. */

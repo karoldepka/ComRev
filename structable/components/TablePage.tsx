@@ -12,7 +12,7 @@ import { getSyncClient, peekSyncClient } from '../services/syncClient';
 import type { ApiTable } from '../types/table';
 import type { RuleScope } from '../services/validation';
 import { withViewRule } from '../services/viewRules';
-import { viewSummaries, withViewSummary } from '../services/viewSummaries';
+import { viewSummaries, withViewSummary, type SummaryPart } from '../services/viewSummaries';
 import { columnOwnerClasses } from './tree-table/newColumn';
 import { localStore } from '../services/localStore';
 import { FULL_NAME_COL_ID, TABLES_TABLE_PATH } from './tree-table/columns';
@@ -92,13 +92,13 @@ export default function TablePage({ tableId }: Props) {
       });
   }, [tableId]);
 
-  /** One summary of this view over its rows; null removes it. Queued like any edit. */
-  const handleSummaryChange = useCallback((summaryId: string, formula: string | null) => {
+  /** One part (formula or title) of a summary of this view over its rows; null removes it. Queued like any edit. */
+  const handleSummaryChange = useCallback((summaryId: string, part: SummaryPart, value: string | null) => {
     setTables((prev) => prev.map((table) => (table.id === tableId
-      ? { ...table, view_options: withViewSummary(table.view_options ?? {}, summaryId, formula) }
+      ? { ...table, view_options: withViewSummary(table.view_options ?? {}, summaryId, part, value) }
       : table)));
     getSyncClient()
-      .then((c) => c.setViewSummary(tableId, summaryId, formula))
+      .then((c) => c.setViewSummary(tableId, summaryId, part, value))
       .catch((err: unknown) => {
         logger.error({ error: String(err), tableId, summaryId }, 'could not queue the summary');
         toast.error(`Could not save the summary: ${err instanceof Error ? err.message : String(err)}`);

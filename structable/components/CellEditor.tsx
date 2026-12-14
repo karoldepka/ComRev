@@ -4,10 +4,10 @@ import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from 
 import { createPortal } from 'react-dom';
 import { MessageSquare, StickyNote } from 'lucide-react';
 import { toast } from 'sonner';
-import { clipboardImages } from '../services/fileStore';
+import { clipboardImageSources, clipboardImages } from '../services/fileStore';
 import { settings$ } from '../services/settings';
 import { insertEditorImages, insertUrlPreview, singleUrl } from '../utils/embeddedCells';
-import { editorValue, fillEditor } from '../utils/richText';
+import { editorValue, fillEditor, insertHtmlWithImages } from '../utils/richText';
 import { handleAutoClosePair } from './tree-table/autoClosePairs';
 import { nowShortcut, nowText } from './tree-table/insertNow';
 
@@ -180,6 +180,13 @@ export default function CellEditor({
           event.preventDefault();
           if (imagesRefused) { toast.info(imagesRefused); return; }
           insertEditorImages(images);
+          return;
+        }
+        // Pictures in copied HTML (part of a web page): kept as files too, with the words around them.
+        if (!plainPasteRef.current && clipboardImageSources(event.clipboardData).length > 0) {
+          event.preventDefault();
+          if (imagesRefused) { toast.info(imagesRefused); return; }
+          insertHtmlWithImages(event.currentTarget, event.clipboardData.getData('text/html'));
           return;
         }
         // A web address becomes the page's preview (its title and picture); Ctrl+Shift+V pastes it as typed.
