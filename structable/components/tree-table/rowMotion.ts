@@ -1,4 +1,5 @@
 import { flushSync } from 'react-dom';
+import logger from '../../utils/logger';
 
 /**
  * A change to the tree's rows (indent, outdent, move) shows at once and then moves smoothly (FLIP): each row's
@@ -13,6 +14,8 @@ const EASING = 'cubic-bezier(0.2, 0.75, 0.25, 1)';
 const MIN_SHIFT_PX = 0.5;
 /** More moved rows than this (a big subtree) just appear in place: animating each would cost more than it shows. */
 const MAX_ANIMATED_ROWS = 300;
+/** A change slower than this to show is logged as a warning (it should show in the frame of the key press). */
+const SLOW_CHANGE_MS = 50;
 
 type Place = { top: number; left: number };
 
@@ -39,8 +42,11 @@ export function changeRowsAnimated(root: HTMLElement | null, update: () => void)
     update();
     return;
   }
+  const started = performance.now();
   const before = placesOf(root);
+  const measured = performance.now();
   flushSync(update);
+  const rendered = performance.now();
   const moves: (() => void)[] = [];
   const seen = new Set<string>();
   rowElements(root).forEach((row) => {
@@ -59,4 +65,8 @@ export function changeRowsAnimated(root: HTMLElement | null, update: () => void)
     if (content && Math.abs(dx) > MIN_SHIFT_PX) moves.push(() => slide(content, `translateX(${dx}px)`));
   });
   if (moves.length <= MAX_ANIMATED_ROWS) moves.forEach((move) => move());
+  const total = performance.now() - started;
+  const timing = `rows changed in ${Math.round(total)} ms (measure ${Math.round(measured - started)}, render ${Math.round(rendered - measured)}, ${moves.length} moves)`;
+  if (total > SLOW_CHANGE_MS) logger.warn(`rowMotion: ${timing}`);
+  else logger.debug(`rowMotion: ${timing}`);
 }

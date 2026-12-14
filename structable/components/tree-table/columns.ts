@@ -92,6 +92,23 @@ export type TreeRow = {
   isExpanded: boolean;
 };
 
+const sameIds = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((id, index) => id === b[index]);
+
+/**
+ * The tree rows, each the previous object when nothing about it changed: rows that memoize on their TreeRow
+ * (MemoRow) then skip the render, so an edit re-renders the rows it touches, not the whole table.
+ */
+export function keepUnchangedTreeRows(previous: readonly TreeRow[], next: TreeRow[]): TreeRow[] {
+  if (previous.length === 0) return next;
+  const previousByPath = new Map(previous.map((treeRow) => [treeRow.pathKey, treeRow]));
+  return next.map((treeRow) => {
+    const old = previousByPath.get(treeRow.pathKey);
+    const same = old && old.row === treeRow.row && old.depth === treeRow.depth && old.parentId === treeRow.parentId
+      && old.isExpanded === treeRow.isExpanded && sameIds(old.childIds, treeRow.childIds);
+    return same ? old : treeRow;
+  });
+}
+
 // ── Utility functions ──────────────────────────────────────────────────────────
 
 export function labelFor(key: string): string {
@@ -294,7 +311,7 @@ export function insertPositioned(
   list.splice(beforeIdx >= 0 ? beforeIdx : list.length, 0, col);
 }
 
-export function columnsFromMetadata(customColumns: ApiCustomColumn[], _rowSample?: DataRow): Column[] {
+export function columnsFromMetadata(customColumns: ApiCustomColumn[]): Column[] {
   const colMap = new Map<string, Column>();
   const syntheticRootIds = new Set<string>();
   for (const cc of customColumns) {

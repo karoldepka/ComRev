@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, type Dispatch, type KeyboardEvent, type SetStateAction } from 'react';
+import { useLayoutEffect, useRef, type Dispatch, type KeyboardEvent, type SetStateAction } from 'react';
 import { nanoid } from 'nanoid';
 import { toast } from 'sonner';
 import { errMsg } from './dom';
@@ -83,7 +83,8 @@ export function useOutliner(deps: Deps) {
   const { treeRows, editingCell, cursorPos, visibleLeafColumns } = deps;
   const pendingFocusRef = useRef<PendingFocus | null>(null);
 
-  useEffect(() => {
+  // Before the paint, in the same commit as the change: the cursor never shows on the row's old place first.
+  useLayoutEffect(() => {
     const pending = pendingFocusRef.current;
     if (!pending) return;
     pendingFocusRef.current = null;

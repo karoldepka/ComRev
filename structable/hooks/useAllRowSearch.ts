@@ -77,7 +77,7 @@ export function useAllRowSearch({ api, enabled, term, scope, tableId, tableTitle
           if (columnResult.status === 'rejected') failures.push(`${table.title}: columns: ${errMsg(columnResult.reason)}`);
           if (rowsResult.status === 'rejected') failures.push(`${table.title}: rows: ${errMsg(rowsResult.reason)}`);
           const columnTree = loadedColumns.length > 0
-            ? columnsFromMetadata(loadedColumns, rows[0])
+            ? columnsFromMetadata(loadedColumns)
             : rows[0] ? deriveColumns(rows[0]) : [];
           const columns: Column[] = getLeafColumns(columnTree)
             .filter((column) => column.id !== PARENT_CHILD_FIELD_ID && column.id !== POSITION_FIELD);

@@ -180,7 +180,7 @@ function resolveTargetColumnTree(
 ): Column[] {
   const dataColumns = expandMatrixColumns(
     customColumns.length > 0
-      ? columnsFromMetadata(customColumns, sampleRow)
+      ? columnsFromMetadata(customColumns)
       : (sampleRow ? deriveColumns(sampleRow) : []),
     (column) => instancesFor(column, referenceRows, classDataRows),
     rowTitle,

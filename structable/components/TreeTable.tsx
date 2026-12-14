@@ -87,6 +87,7 @@ import {
   CLASSES_COLUMN,
   type HeaderCell,
   type TreeRow,
+  keepUnchangedTreeRows,
   columnLabel,
   rowClassIds,
   relationshipIds,
@@ -1098,11 +1099,13 @@ export default function TreeTable({
   );
 
   // ── Column geometry ────────────────────────────────────────────────────────
+  /** Without column metadata the columns come from the first row; with it, rows do not matter (edits keep columns). */
+  const columnsSampleRow = customColumns.length > 0 ? null : rows[0] ?? null;
   const columns = useMemo<Column[]>(() => {
     const dataColumns = expandMatrixColumns(
       customColumns.length > 0
-        ? columnsFromMetadata(customColumns, rows[0])
-        : (rows[0] ? deriveColumns(rows[0]) : []),
+        ? columnsFromMetadata(customColumns)
+        : (columnsSampleRow ? deriveColumns(columnsSampleRow) : []),
       (column) => instancesFor(column, referenceRows, classDataRows),
       rowTitle,
     );
@@ -1125,7 +1128,7 @@ export default function TreeTable({
     if (treeIndex > 0) flat = flat.map((col, index) => (index < treeIndex ? { ...col, isFrozen: true, leftOfTree: true } : col));
     flat = [...flat.filter((col) => col.isFrozen), ...flat.filter((col) => !col.isFrozen)];
     return flat;
-  }, [rows, customColumns, columnOrder, tableId, referenceRows, classDataRows]);
+  }, [columnsSampleRow, customColumns, columnOrder, tableId, referenceRows, classDataRows]);
 
   useEffect(() => {
     if (columns.length === 0) return;
@@ -1204,7 +1207,8 @@ export default function TreeTable({
     return childrenByParent;
   }, [hiddenRowIds, inheritanceTreeView, rows, tableId]);
 
-  const treeRows = useMemo<TreeRow[]>(() => {
+  const previousTreeRowsRef = useRef<TreeRow[]>([]);
+  const treeRows = useMemo<TreeRow[]>(() => keepUnchangedTreeRows(previousTreeRowsRef.current, (() => {
     const visibleRows = rows.filter((row) => {
       const rowId = String(row['id'] ?? '');
       return rowId && !hiddenRowIds.has(rowId);
@@ -1260,7 +1264,8 @@ export default function TreeTable({
     const rowsToRender = roots.length > 0 ? roots : visibleRows;
     rowsToRender.forEach((row) => pushRow(row, 0, null, new Set()));
     return result;
-  }, [collapsedRowIds, doneFilter, hiddenRowIds, rows, treeChildIdsByParent, zoomRowId]);
+  })()), [collapsedRowIds, doneFilter, hiddenRowIds, rows, treeChildIdsByParent, zoomRowId]);
+  previousTreeRowsRef.current = treeRows;
   /** Flat tables skip the expand-toggle spacer, which only keeps toggles aligned in trees (and costs a phone 24px per row). */
   const anyRowHasChildren = useMemo(() => treeRows.some((treeRow) => treeRow.hasChildren), [treeRows]);
   const { tbodyRef, prepareFold } = useRowAnimations(useMemo(() => treeRows.map((treeRow) => treeRow.pathKey), [treeRows]));
@@ -4735,8 +4740,11 @@ export default function TreeTable({
   const columnHighlightCss = useMemo(() => bodyColumnHighlightCss(selectedCols), [selectedCols]);
   /** New on every render: the row with the open editor renders every time (its handlers must be current). */
   const everyRender = {};
+  // Not cellKey: a row asks it only for its own key, which follows its treeRow. Rule tooltips depend on every row
+  // (peers) only when the view has rules; without, on the row's own values.
   const sharedRowDeps = [
-    visibleLeafColumns, treeColumnId, cellKey, cellFlags, cellRemarks, rowClasses, classBadgeById, cellRules.failureTitle,
+    visibleLeafColumns, treeColumnId, cellFlags, cellRemarks, rowClasses, classBadgeById,
+    cellRules.hasRules ? cellRules.failureTitle : null,
     frozenLeftByColumn, flashedCells, deletingCols, anyRowHasChildren, showRowNumbers, showAddColumn,
     isCellEditable, compiledExprs, referenceLabel, Boolean(onOpenClass), Boolean(onRowClick),
   ];
