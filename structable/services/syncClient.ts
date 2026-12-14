@@ -15,7 +15,7 @@ import { backendFetch, HAS_BACKEND, REST_BASE } from './apiBase';
 import { cachedRead, peekRead, readThrough, type ReadCopy } from './offlineReads';
 import { supabase } from './auth';
 import { reloadIfStreamLeaked, startSharedServerEvents } from './sharedEventStream';
-import { olderThanQueued, overlayColumns, relationEditedBy, overlayFlags, overlayGrants, overlayHiddenColumns, overlayHiddenRows, overlayRemarks, overlayRows, overlayTables } from './queuedOverlay';
+import { CREATE_TABLE_KIND, olderThanQueued, overlayColumns, relationEditedBy, overlayFlags, overlayGrants, overlayHiddenColumns, overlayHiddenRows, overlayRemarks, overlayRows, overlayTables } from './queuedOverlay';
 import { fetchLiveNodeSharing, sharingPath, type NodeSharing } from './sharing';
 import type { RuleScope } from './validation';
 import { viewRuleField } from './viewRules';
@@ -249,6 +249,8 @@ export class SyncClient {
   /** Changes sent recently and when: laid over copies read before they were sent (so they never seem undone). */
   // Kept on the device too (other tabs' included), so a reload's first paint already shows what was sent.
   private sent: SentChange[] = recentSent(localStore.getSentChanges<SentChange>(), Date.now(), SENT_MEMORY_LIMIT);
+  /** Tables whose creation (sent directly, not queued) is on its way: every read lists them meanwhile. */
+  private creatingTables = new Map<string, QueuedChange>();
   /** Changes the server refused: they leave the queue too, but must not show as done. */
   private refusedIds = new Set<string>();
 
@@ -366,7 +368,7 @@ export class SyncClient {
   /** Changes a copy read at `readAt` may miss: those sent since, then those still queued. */
   private changesSince(readAt: number): QueuedChange[] {
     const sentSince = this.sent.filter((entry) => entry.sentAt >= readAt).map((entry) => entry.change);
-    return [...sentSince, ...this.getQueueSummary()];
+    return [...sentSince, ...this.creatingTables.values(), ...this.getQueueSummary()];
   }
 
   getQueueSummary(): QueuedChange[] {
@@ -538,8 +540,17 @@ export class SyncClient {
   setViewSummary(viewId: string, summaryId: string, formula: string | null): Promise<void> {
     return this.upsertCellValue(viewId, viewSummaryField(summaryId), formula, 'tables');
   }
+  /** Creates a table; lists of tables read meanwhile (e.g. by its page, opened at once) already show it. */
   async createTable(payload: { id: string; title: string; tagline?: string | null; description?: string | null }): Promise<void> {
-    await this.inner.create_table(JSON.stringify(payload));
+    const change: QueuedChange = { id: `create-table:${payload.id}`, description: `Create table ${payload.title}`, kind: CREATE_TABLE_KIND, data: { ...payload }, enqueued_at: Date.now() };
+    this.creatingTables.set(payload.id, change);
+    try {
+      await this.inner.create_table(JSON.stringify(payload));
+      // Done: reads already on their way may still miss it.
+      this.sent.push({ change, sentAt: Date.now() });
+    } finally {
+      this.creatingTables.delete(payload.id);
+    }
   }
   async patchTable(id: string, updates: { title?: string; tagline?: string | null; description?: string | null }): Promise<void> {
     await this.inner.patch_table(id, JSON.stringify(updates));

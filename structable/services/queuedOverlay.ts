@@ -232,11 +232,22 @@ function withViewOption(options: ViewOptions, colId: string, value: unknown): Vi
   return rule && withViewRule(options, rule.scope, rule.targetId, typeof value === 'string' ? value : null);
 }
 
+/** A table created on this device (sent directly, not queued): read copies list it from the moment it is sent. */
+export const CREATE_TABLE_KIND = 'create_table';
+
 /** Tables (views) with this device's queued view-option changes applied (child classes, validation rules, summaries). */
 export function overlayTables(tables: ApiTable[], queue: QueuedChange[]): ApiTable[] {
   let result = tables;
   for (const change of queue) {
     const data = change.data ?? {};
+    // A table being created (or created after this copy was read): listed already, so its page shows its name.
+    if (change.kind === CREATE_TABLE_KIND) {
+      const id = text(data['id']);
+      if (id && !result.some((table) => table.id === id)) {
+        result = [...result, { id, title: text(data['title']), tagline: (data['tagline'] as string | null | undefined) ?? null, description: (data['description'] as string | null | undefined) ?? null }];
+      }
+      continue;
+    }
     if (change.kind !== 'patch_cell' || text(data['table_id']) !== 'tables') continue;
     const viewId = text(data['row_id']);
     result = result.map((table) => {
