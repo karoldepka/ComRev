@@ -1,8 +1,9 @@
 'use client';
 
 import type { ComponentType, MouseEvent } from 'react';
-import { ArrowDown, ArrowUp, Bold, Check, CircleCheck, CornerDownRight, Focus, IndentDecrease, IndentIncrease, Italic, Pencil, Plus, Redo2, Underline, Undo2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, Bold, Check, CircleCheck, CornerDownRight, Focus, Highlighter, IndentDecrease, IndentIncrease, Italic, Pencil, Plus, Redo2, Strikethrough, Underline, Undo2 } from 'lucide-react';
 import { SHORTCUT_HINTS } from './outliner';
+import { toggleFormat, type ExtraFormat } from '../../utils/richText';
 
 export type OutlinerToolbarAction =
   | 'add-sibling' | 'add-child' | 'indent' | 'outdent' | 'move-up' | 'move-down' | 'zoom-in' | 'toggle-complete' | 'undo' | 'redo' | 'edit' | 'done';
@@ -36,18 +37,23 @@ const keepFocus = (e: MouseEvent) => e.preventDefault();
 /** Not needed mid-edit: while editing, their places go to formatting. */
 const HIDDEN_WHILE_EDITING = new Set<OutlinerToolbarAction>(['move-up', 'move-down', 'zoom-in', 'undo', 'redo']);
 
-type FormatSpec = { command: 'bold' | 'italic' | 'underline'; label: string; hint: string; Icon: ComponentType<{ size?: number }> };
+type FormatSpec = { command: 'bold' | 'italic' | 'underline' | ExtraFormat; label: string; hint: string; Icon: ComponentType<{ size?: number }> };
 
-/** Formatting for the text being edited (the same as Ctrl+B / Ctrl+I / Ctrl+U in the editor). */
+/** Formatting for the text being edited (the same as its shortcuts in the editor). */
 const FORMATS: FormatSpec[] = [
   { command: 'bold', label: 'Bold', hint: 'Ctrl+B', Icon: Bold },
   { command: 'italic', label: 'Italic', hint: 'Ctrl+I', Icon: Italic },
   { command: 'underline', label: 'Underline', hint: 'Ctrl+U', Icon: Underline },
+  { command: 'strike', label: 'Strikethrough', hint: 'Ctrl+Shift+X', Icon: Strikethrough },
+  { command: 'highlight', label: 'Highlight', hint: 'Ctrl+Shift+H', Icon: Highlighter },
 ];
 
 /** Applies to the selection in the focused cell editor (the toolbar never takes focus). */
-// execCommand is the only cross-browser way to toggle formatting in a contentEditable selection.
-const applyFormat = (command: FormatSpec['command']) => document.execCommand(command);
+// execCommand is the only cross-browser way to toggle bold / italic / underline in a contentEditable selection.
+const applyFormat = (command: FormatSpec['command']) => {
+  if (command === 'strike' || command === 'highlight') toggleFormat(command);
+  else document.execCommand(command);
+};
 
 function ToolbarButton({ label, hint, Icon, disabled, onPress }: {
   label: string; hint?: string; Icon: ComponentType<{ size?: number }>; disabled?: boolean; onPress: () => void;

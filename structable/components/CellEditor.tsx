@@ -7,7 +7,7 @@ import { toast } from 'sonner';
 import { clipboardImageSources, clipboardImages } from '../services/fileStore';
 import { settings$ } from '../services/settings';
 import { insertEditorImages, insertUrlPreview, singleUrl } from '../utils/embeddedCells';
-import { editorValue, fillEditor, insertHtmlWithImages } from '../utils/richText';
+import { editorValue, fillEditor, insertHtmlWithImages, toggleFormat, type ExtraFormat } from '../utils/richText';
 import { handleAutoClosePair } from './tree-table/autoClosePairs';
 import { nowShortcut, nowText } from './tree-table/insertNow';
 
@@ -88,6 +88,14 @@ function SelectionRemarkButtons({ editorRef, onRemark }: {
   );
 }
 
+/** Ctrl+Shift+H highlights, Ctrl+Shift+X strikes through (as in Notion / Slack); Ctrl+B / I / U are the browser's own. */
+const FORMAT_SHORTCUTS: Record<string, ExtraFormat> = { KeyH: 'highlight', KeyX: 'strike' };
+
+function formatShortcut(event: KeyboardEvent<HTMLDivElement>): ExtraFormat | undefined {
+  if (!(event.ctrlKey || event.metaKey) || !event.shiftKey || event.altKey) return undefined;
+  return FORMAT_SHORTCUTS[event.code];
+}
+
 /** How long a just-opened editor is kept in view while the table settles (rows sliding, a new node placed). */
 const SETTLE_MS = 600;
 
@@ -165,6 +173,12 @@ export default function CellEditor({
         onRemarkOnSelection('comment', selected.quote, { top: selected.rect.bottom + 6, left: selected.rect.left });
         return;
       }
+    }
+    const format = formatShortcut(event);
+    if (format) {
+      event.preventDefault();
+      toggleFormat(format);
+      return;
     }
     const now = nowShortcut(event);
     if (now) {

@@ -11,7 +11,7 @@ import { addImageFromSource, imageLink, imageLinkPattern } from '../services/fil
  * typed in plain text is never read as markup), so only text that has formatting is HTML.
  */
 
-const FORMAT_TAGS = ['b', 'strong', 'i', 'em', 'u', 's', 'br'];
+const FORMAT_TAGS = ['b', 'strong', 'i', 'em', 'u', 's', 'mark', 'br'];
 const HAS_FORMATTING = new RegExp(`<\\/?(${FORMAT_TAGS.join('|')})\\b[^>]*>`, 'i');
 
 /** False where there is no DOM to sanitize with (server rendering): formatted text then shows as typed. */
@@ -54,6 +54,7 @@ export function sanitizeFormattingWithImages(html: string, interactive = true): 
 /** What a cell editor holds, as the cell's value: formatted HTML, or plain text when nothing is formatted. */
 export function editorValue(editor: HTMLElement): string {
   const content = withEmbeddedLinks(editor);
+  toStoredTags(content);
   const html = sanitizeFormatting(content.innerHTML);
   return hasFormatting(html) ? html : content.textContent ?? '';
 }
@@ -77,18 +78,77 @@ export function insertHtmlWithImages(editor: HTMLElement, html: string): void {
   showEmbeddedCells(editor);
 }
 
+/** Formatting beyond the browser's Ctrl+B / I / U: strikethrough and highlight (stored as <s> and <mark>). */
+export type ExtraFormat = 'strike' | 'highlight';
+
+/**
+ * The colour the editor highlights with (the browser's own command, so it toggles and undoes like bold); it is
+ * shown themed (CSS) and stored as <mark>. Only this exact colour is read as a highlight, never a pasted one.
+ */
+const EDITOR_HIGHLIGHT = 'rgb(253, 224, 71)';
+
+/** Toggles strikethrough or highlight on the selection in the focused cell editor. */
+export function toggleFormat(format: ExtraFormat): void {
+  if (format === 'strike') {
+    document.execCommand('strikeThrough');
+    return;
+  }
+  // Chrome tells the colour under the selection as backColor (hiliteColor reads back empty).
+  const highlighted = document.queryCommandValue('backColor').replace(/\s/g, '') === EDITOR_HIGHLIGHT.replace(/\s/g, '');
+  document.execCommand('styleWithCSS', false, 'true');
+  document.execCommand('hiliteColor', false, highlighted ? 'transparent' : EDITOR_HIGHLIGHT);
+  document.execCommand('styleWithCSS', false, 'false');
+}
+
+const renamed = (element: Element, tag: string): Element => {
+  const replacement = document.createElement(tag);
+  replacement.append(...element.childNodes);
+  element.replaceWith(replacement);
+  return replacement;
+};
+
+/** The editor's own marks as stored tags: <strike> as <s>, its highlight colour as <mark> (in place). */
+function toStoredTags(content: HTMLElement): void {
+  content.querySelectorAll('strike').forEach((strike) => renamed(strike, 's'));
+  content.querySelectorAll<HTMLElement>('[style]').forEach((element) => {
+    if (element.style.backgroundColor !== EDITOR_HIGHLIGHT) return;
+    if (element.tagName === 'SPAN') renamed(element, 'mark');
+    else element.replaceChildren(renamed(element.appendChild(document.createElement('span')), 'mark'));
+  });
+}
+
+/** Stored <mark>s as the editor's highlight (so the browser's command can toggle them off). */
+function toEditorTags(editor: HTMLElement): void {
+  editor.querySelectorAll('mark').forEach((mark) => {
+    const span = renamed(mark, 'span') as HTMLElement;
+    span.style.backgroundColor = EDITOR_HIGHLIGHT;
+  });
+}
+
 /** Put a cell's value into an editor: formatted text as formatting, anything else as typed; images as thumbnails. */
 export function fillEditor(editor: HTMLElement, value: string): void {
   if (hasFormatting(value)) editor.innerHTML = sanitizeFormatting(value);
   else editor.textContent = value;
+  toEditorTags(editor);
   showEmbeddedCells(editor);
 }
 
 /** The words only (titles, menus, search, toasts): formatting tags and Markdown signs removed, entities decoded. */
 export function plainText(text: string): string {
   if (!canFormat()) return text;
-  if (!hasFormatting(text)) return settings$.value.markdown && looksLikeMarkdown(text) ? markdownWords(text) : text;
-  const html = sanitizeFormatting(text).replace(/<br\s*\/?>/gi, ' ');
+  const withoutImages = withoutImageLinks(text);
+  if (!hasFormatting(withoutImages)) {
+    return settings$.value.markdown && looksLikeMarkdown(withoutImages) ? markdownWords(withoutImages) : withoutImages;
+  }
+  const html = sanitizeFormatting(withoutImages).replace(/<br\s*\/?>/gi, ' ');
   const words = new DOMParser().parseFromString(html, 'text/html').body.textContent ?? '';
-  return words.replace(urlLinkPattern(), (_link, title: string) => title);
+  return words.replace(urlLinkPattern(), (_link, title: string) => title).replace(/\s+/g, ' ').trim();
+}
+
+/** Text without its pasted images (`![name](files/<id>)`); only images: their names, so it is never blank. */
+function withoutImageLinks(text: string): string {
+  if (!imageLinkPattern().test(text)) return text;
+  const rest = text.replace(imageLinkPattern(), ' ').replace(/[ \t]+/g, ' ').trim();
+  if (rest.replace(/<br\s*\/?>/gi, '').trim()) return rest;
+  return [...text.matchAll(imageLinkPattern())].map((match) => match[1] || 'image').join(', ');
 }

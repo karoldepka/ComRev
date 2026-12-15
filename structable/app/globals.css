@@ -30,6 +30,8 @@
     --warning: #f59e0b;
     --highlight: rgba(37, 99, 235, 0.07);
     --highlight-strong: rgba(37, 99, 235, 0.12);
+    /* Text marked as highlighted in a cell (Ctrl+Shift+H): a marker-pen tint of the primary orange. */
+    --text-highlight: rgba(251, 191, 36, 0.45);
     --selection-bg: #e0f2fe;
     --header-selection-bg: #dbeafe;
     --focus-ring: color-mix(in srgb, var(--color-primary) 22%, transparent);
@@ -61,6 +63,7 @@
       --cyan: #22d3ee;
       --highlight: rgba(96, 165, 250, 0.09);
       --highlight-strong: rgba(96, 165, 250, 0.15);
+      --text-highlight: rgba(234, 179, 8, 0.38);
       --selection-bg: #1e3a5f;
       --header-selection-bg: #1e3a8a;
       --shadow-panel: 0 8px 32px rgba(0, 0, 0, 0.48);
@@ -1713,7 +1716,9 @@
     display: none;
   }
 
-  .item-link-title img.media-preview-image {
+  /* A thumbnail in a name shown as a link (breadcrumb, pickers): line-high, also in formatted names. */
+  .item-link-title img.media-preview-image,
+  .item-link-title .formatted-text img.markdown-image {
     max-width: 2rem;
     max-height: 1.25rem;
     cursor: inherit;
@@ -2102,6 +2107,20 @@
   .cell-dot {
     @apply ml-1 inline-block h-[5px] w-[5px] flex-shrink-0 rounded-full align-middle;
     background: var(--warning);
+  }
+
+  /* Highlighted text in cells, notes and names (Ctrl+Shift+H). */
+  mark {
+    background: var(--text-highlight);
+    color: inherit;
+    border-radius: 2px;
+    padding: 0 1px;
+  }
+
+  /* While editing, a highlight is the browser's own (a fixed colour inline); shown themed like a mark. */
+  .cell-editor span[style*='background-color: rgb(253, 224, 71)'] {
+    background-color: var(--text-highlight) !important;
+    border-radius: 2px;
   }
 
   /* An image pasted into a cell or note: inline, never wider than the cell, a few lines high. */

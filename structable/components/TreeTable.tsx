@@ -3618,8 +3618,10 @@ export default function TreeTable({
       return;
     }
     const text = current == null ? '' : String(current);
-    const embedded = refs.map((ref) => imageLink(ref.name, ref.id)).join('\n');
-    saveCellValue(rowIndex, treeRow.rowId, column.id, text.trim() ? `${text}\n${embedded}` : embedded);
+    // Each image on its own line: a line break in formatted (HTML) text is <br>, a newline would vanish.
+    const lineBreak = hasFormatting(text) ? '<br>' : '\n';
+    const embedded = refs.map((ref) => imageLink(ref.name, ref.id)).join(lineBreak);
+    saveCellValue(rowIndex, treeRow.rowId, column.id, text.trim() ? `${text}${lineBreak}${embedded}` : embedded);
   };
   const pasteFromClipboard = (event: React.ClipboardEvent) => {
     event.preventDefault();

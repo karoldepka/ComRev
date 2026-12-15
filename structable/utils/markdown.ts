@@ -43,7 +43,7 @@ export function fileImageLink(name: string, id: string, interactive = true): HTM
 }
 
 const MARKDOWN_TAGS = [
-  'b', 'strong', 'i', 'em', 'u', 's', 'del', 'br', 'code', 'pre', 'a', 'p',
+  'b', 'strong', 'i', 'em', 'u', 's', 'mark', 'del', 'br', 'code', 'pre', 'a', 'p',
   'ul', 'ol', 'li', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote', 'hr', 'input', 'img',
 ];
 
