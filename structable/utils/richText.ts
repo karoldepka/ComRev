@@ -87,16 +87,48 @@ export type ExtraFormat = 'strike' | 'highlight';
  */
 const EDITOR_HIGHLIGHT = 'rgb(253, 224, 71)';
 
+const isHighlight = (element: HTMLElement): boolean => element.style.backgroundColor === EDITOR_HIGHLIGHT;
+
+/** Whether `node` is inside a highlight of its editor. */
+function inHighlight(node: Node): boolean {
+  for (let element = node instanceof HTMLElement ? node : node.parentElement; element; element = element.parentElement) {
+    if (isHighlight(element)) return true;
+    if (element.contentEditable === 'true') return false;
+  }
+  return false;
+}
+
+/**
+ * Whether all the selected text is highlighted (at a caret: what is typed next). Read from the elements, not from
+ * the colour the browser reports: that is the themed one painted over the highlight (CSS), never EDITOR_HIGHLIGHT.
+ */
+function selectionHighlighted(): boolean {
+  const selection = window.getSelection();
+  if (!selection || selection.rangeCount === 0) return false;
+  const range = selection.getRangeAt(0);
+  // At a caret the toggle may not be in the text yet: only the browser knows it (Chrome tells it as backColor).
+  if (range.collapsed) return inHighlight(range.startContainer) || document.queryCommandValue('backColor') === EDITOR_HIGHLIGHT;
+  const walker = document.createTreeWalker(range.commonAncestorContainer, NodeFilter.SHOW_TEXT);
+  const selected: Node[] = [];
+  for (let node: Node | null = walker.currentNode; node; node = walker.nextNode()) {
+    if (!(node instanceof Text) || !range.intersectsNode(node)) continue;
+    const start = node === range.startContainer ? range.startOffset : 0;
+    const end = node === range.endContainer ? range.endOffset : node.length;
+    if (end > start) selected.push(node);
+  }
+  return selected.length > 0 && selected.every(inHighlight);
+}
+
 /** Toggles strikethrough or highlight on the selection in the focused cell editor. */
 export function toggleFormat(format: ExtraFormat): void {
   if (format === 'strike') {
     document.execCommand('strikeThrough');
     return;
   }
-  // Chrome tells the colour under the selection as backColor (hiliteColor reads back empty).
-  const highlighted = document.queryCommandValue('backColor').replace(/\s/g, '') === EDITOR_HIGHLIGHT.replace(/\s/g, '');
+  const highlighted = selectionHighlighted();
   document.execCommand('styleWithCSS', false, 'true');
-  document.execCommand('hiliteColor', false, highlighted ? 'transparent' : EDITOR_HIGHLIGHT);
+  // 'initial', not 'transparent': with the latter, text typed after turning it off at a caret stays highlighted.
+  document.execCommand('hiliteColor', false, highlighted ? 'initial' : EDITOR_HIGHLIGHT);
   document.execCommand('styleWithCSS', false, 'false');
 }
 
@@ -107,14 +139,20 @@ const renamed = (element: Element, tag: string): Element => {
   return replacement;
 };
 
-/** The editor's own marks as stored tags: <strike> as <s>, its highlight colour as <mark> (in place). */
+/** The editor's own marks as stored tags: its highlight colour as <mark>, <strike> as <s> (in place). */
 function toStoredTags(content: HTMLElement): void {
-  content.querySelectorAll('strike').forEach((strike) => renamed(strike, 's'));
+  // Highlights first: the browser may put the colour on the <b>, <strike>… itself, and renaming drops it.
   content.querySelectorAll<HTMLElement>('[style]').forEach((element) => {
-    if (element.style.backgroundColor !== EDITOR_HIGHLIGHT) return;
-    if (element.tagName === 'SPAN') renamed(element, 'mark');
-    else element.replaceChildren(renamed(element.appendChild(document.createElement('span')), 'mark'));
+    if (!isHighlight(element)) return;
+    if (element.tagName === 'SPAN') {
+      renamed(element, 'mark');
+      return;
+    }
+    const mark = document.createElement('mark');
+    mark.append(...element.childNodes);
+    element.append(mark);
   });
+  content.querySelectorAll('strike').forEach((strike) => renamed(strike, 's'));
 }
 
 /** Stored <mark>s as the editor's highlight (so the browser's command can toggle them off). */

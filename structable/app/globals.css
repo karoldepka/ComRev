@@ -1721,6 +1721,7 @@
   .item-link-title .formatted-text img.markdown-image {
     max-width: 2rem;
     max-height: 1.25rem;
+    margin-inline: 0.25rem;
     cursor: inherit;
   }
 
@@ -2118,7 +2119,7 @@
   }
 
   /* While editing, a highlight is the browser's own (a fixed colour inline); shown themed like a mark. */
-  .cell-editor span[style*='background-color: rgb(253, 224, 71)'] {
+  .cell-editor [style*='background-color: rgb(253, 224, 71)'] {
     background-color: var(--text-highlight) !important;
     border-radius: 2px;
   }
