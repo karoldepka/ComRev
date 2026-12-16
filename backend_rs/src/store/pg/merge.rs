@@ -9,17 +9,19 @@
 
 use super::*;
 use crate::store::{CellWrite, MoveOutcome, Refusal, RelationMove};
+use sync_core::conflict;
 
 /// The relation that forms the tree: no node may end up inside itself.
 const TREE_FIELD: &str = "parent_child";
 
-/// Timestamp for a write that came without one (REST, imports, AI fill): now, on the server's clock.
-pub fn server_hlc() -> String {
+/// Timestamp for a write that came without one: that of the edit it is part of (a created node's values), else
+/// (REST, imports, AI fill) now, on the server's clock. Taken once per write, so every database stores the same.
+pub fn write_hlc() -> String {
     let now_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|elapsed| elapsed.as_millis() as u64)
         .unwrap_or_default();
-    sync_core::hlc::format(now_ms, 0, sync_core::hlc::SERVER_DEVICE)
+    sync_core::hlc::effective(&sync_core::service::current_edit_clock(), now_ms)
 }
 
 /// Serializes every change of a tree (moves, places) so a cycle check sees what it guards.
@@ -200,7 +202,7 @@ impl PgStore {
             to_row_id: target,
             after_id,
             before_id: input.position_before.clone().unwrap_or_default(),
-            hlc: server_hlc(),
+            hlc: write_hlc(),
         };
         self.move_relation_item_in_tx(&change).await?;
         Ok(())
@@ -371,8 +373,8 @@ impl PgStore {
         hlc: &str,
     ) -> Result<CellWrite> {
         self.ensure_user_table(table_id).await?;
-        if let (Some(base), Some(edited)) = (base.and_then(serde_json::Value::as_str), value.as_str()) {
-            if let Some(write) = self.merge_text_cell(table_id, row_id, col_id, base, edited, hlc).await? {
+        if let Some(base) = base.filter(|_| !conflict::accompanies_a_cell(col_id)) {
+            if let Some(write) = self.settle_cell(table_id, row_id, col_id, base, &value, hlc).await? {
                 return Ok(write);
             }
         }
@@ -422,64 +424,90 @@ impl PgStore {
         }
     }
 
-    /// A text cell edit that knows its base (the text when the user started): if the stored text changed
-    /// since, both edits are merged word by word (sync_core text_merge; where both changed the same words, the
-    /// later by `hlc` wins there). The row is locked meanwhile, so concurrent merges see each other. None: not
-    /// a text cell here (no row yet, or not text): written the usual way.
-    async fn merge_text_cell(&self, table_id: &str, row_id: &str, col_id: &str, base: &str, edited: &str, hlc: &str) -> Result<Option<CellWrite>> {
+    /// An edit that knows its base (the cell's value when the user started): if the stored value changed since,
+    /// the two are settled (sync_core conflict: texts merged word by word, else the later edit is shown), and what
+    /// cannot both stand is kept in the cell's conflict field until someone chooses. The row is locked meanwhile,
+    /// so concurrent edits see each other. None: no row yet, written the usual way.
+    async fn settle_cell(
+        &self,
+        table_id: &str,
+        row_id: &str,
+        col_id: &str,
+        base: &serde_json::Value,
+        edited: &serde_json::Value,
+        hlc: &str,
+    ) -> Result<Option<CellWrite>> {
         let tname = row_table_ident(table_id);
         let is_full_name = col_id == "full_name";
+        let conflict_field = conflict::conflict_field(col_id);
         let mut transaction = self.pool.begin().await?;
-        let stored: Option<(bool, serde_json::Value, Option<String>)> = sqlx::query_as(&format!(
+        let stored: Option<(bool, serde_json::Value, Option<String>, serde_json::Value, Option<String>)> = sqlx::query_as(&format!(
             "SELECT when_deleted IS NOT NULL,
                     CASE WHEN $2::text = 'full_name' THEN to_jsonb(full_name) ELSE COALESCE(custom_vals -> $2::text, 'null'::jsonb) END,
-                    cell_hlc ->> $2::text
+                    cell_hlc ->> $2::text,
+                    COALESCE(custom_vals -> $3::text, 'null'::jsonb),
+                    cell_hlc ->> $3::text
                FROM {tname} WHERE id = $1 FOR UPDATE"
         ))
         .bind(row_id)
         .bind(col_id)
+        .bind(&conflict_field)
         .fetch_optional(&mut *transaction)
         .await?;
-        let Some((deleted, stored_value, stored_hlc)) = stored else { return Ok(None) };
+        let Some((deleted, stored_value, stored_hlc, known_values, known_hlc)) = stored else { return Ok(None) };
         if deleted {
             return Err(crate::store::RowDeleted { table_id: table_id.to_string(), row_id: row_id.to_string() }.into());
         }
-        let stored_text = match &stored_value {
-            serde_json::Value::String(text) => text.as_str(),
-            serde_json::Value::Null => "",
-            _ => return Ok(None),
-        };
         let stored_hlc = stored_hlc.unwrap_or_default();
-        let merged = sync_core::text_merge::merge(base, stored_text, edited, hlc > stored_hlc.as_str());
-        if merged != stored_text {
-            let set_value = if is_full_name {
-                "full_name = $3::jsonb #>> '{}'".to_string()
-            } else {
-                "custom_vals = custom_vals || jsonb_build_object($2::text, $3::jsonb)".to_string()
-            };
-            // The cell now holds the later of the two edits (a merged older edit never moves it back).
+        // A name is always a text.
+        let cell_value = |value: &serde_json::Value| if is_full_name && !value.is_string() { serde_json::json!("") } else { value.clone() };
+        let settled = conflict::settle(base, &stored_value, &stored_hlc, edited, hlc);
+        let value = cell_value(&settled.value);
+        let edited_value = cell_value(edited);
+        // The cell holds the later of the two edits: an older one merged into it never moves its clock back.
+        let cell_hlc = stored_hlc.as_str().max(hlc).to_string();
+        let (mut values, mut clocks) = (serde_json::Map::new(), serde_json::Map::new());
+        if value != stored_value || value == edited_value {
+            clocks.insert(col_id.to_string(), cell_hlc.clone().into());
+            if !is_full_name {
+                values.insert(col_id.to_string(), value.clone());
+            }
+        }
+        let conflict = settled.conflict.then(|| {
+            let of_edit = |value: serde_json::Value, hlc: &str| conflict::ConflictValue { value, hlc: hlc.to_string() };
+            let in_conflict = conflict::with_values(&known_values, [of_edit(stored_value.clone(), &stored_hlc), of_edit(edited_value.clone(), hlc)]);
+            // Never before an earlier state of the field: an edit made long ago still reopens a conflict settled since.
+            (serde_json::json!(in_conflict), known_hlc.unwrap_or_default().max(cell_hlc.clone()))
+        });
+        if let Some((in_conflict, field_hlc)) = &conflict {
+            values.insert(conflict_field.clone(), in_conflict.clone());
+            clocks.insert(conflict_field.clone(), field_hlc.clone().into());
+        }
+        if !clocks.is_empty() {
             sqlx::query(&format!(
                 "UPDATE {tname}
-                    SET {set_value},
-                        cell_hlc = cell_hlc || jsonb_build_object($2::text, GREATEST(COALESCE(cell_hlc ->> $2::text, '') COLLATE \"C\", $5::text COLLATE \"C\")),
+                    SET custom_vals = custom_vals || $2::jsonb,
+                        full_name = COALESCE($3::text, full_name),
+                        cell_hlc = cell_hlc || $4::jsonb,
                         when_last_modified = NOW(),
-                        who_last_modified = COALESCE($4, who_last_modified),
+                        who_last_modified = COALESCE($5, who_last_modified),
                         modify_count = modify_count + 1
                   WHERE id = $1"
             ))
             .bind(row_id)
-            .bind(col_id)
-            .bind(serde_json::Value::String(merged.clone()))
+            .bind(serde_json::Value::Object(values))
+            .bind(value.as_str().filter(|_| is_full_name))
+            .bind(serde_json::Value::Object(clocks))
             .bind(actor_id())
-            .bind(hlc)
             .execute(&mut *transaction)
             .await?;
         }
         transaction.commit().await?;
-        if merged != stored_text && merged != edited {
-            tracing::info!(table_id, row_id, col_id, "text cell: concurrent edits merged");
+        if let Some((values, field_hlc)) = conflict {
+            tracing::info!(table_id, row_id, col_id, "two edits of a cell in conflict: both kept until someone chooses");
+            return Ok(Some(CellWrite::Conflict { value, values, field: conflict_field, field_hlc }));
         }
-        Ok(Some(if merged == edited { CellWrite::Written } else { CellWrite::Merged { value: serde_json::Value::String(merged) } }))
+        Ok(Some(if value == edited_value { CellWrite::Written } else { CellWrite::Merged { value } }))
     }
 
     /// Adds the children in `item_ids` a node does not have yet (at the end); never removes any: a list

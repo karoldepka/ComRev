@@ -118,7 +118,7 @@ interface WasmSyncClient {
   subscribe(onEvent: (json: string) => void): () => void;
   listen(onEvent: (json: string) => void): void;
   /** Whether this tab knows the operation behind an event; it takes note of the event, so ask once per event. */
-  meet_operation(operationId: string, part: number): 'own' | 'seen' | 'new';
+  meet_operation(operationId: string, part: number, hlc?: string): 'own' | 'seen' | 'new';
   queue_length(): number;
   get_queue_summary(): string;
   get_rejected_summary(): string;
@@ -364,7 +364,8 @@ export class SyncClient {
    */
   private alreadyShown(event: ServerEvent): boolean {
     if (!event.operation_id) return false;
-    const known = this.inner.meet_operation(event.operation_id, event.operation_part ?? 0);
+    const edited = 'cell_value' in event ? event.cell_value.hlc : 'matrix_cell' in event ? event.matrix_cell.hlc : undefined;
+    const known = this.inner.meet_operation(event.operation_id, event.operation_part ?? 0, edited);
     return known === 'seen' || (known === 'own' && 'row_deleted' in event);
   }
 

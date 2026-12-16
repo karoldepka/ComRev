@@ -101,7 +101,8 @@ pub async fn create_row_with_values(
     let full_name = full_name.or_else(|| text("full_name")).or_else(|| text("title"));
     let mut row = store.create_row_at(table_id, row_id, full_name, who_created, when_created).await?;
     for (col_id, value) in values.into_iter().flatten() {
-        if CREATE_ROW_META_KEYS.contains(&col_id.as_str()) {
+        // A value the new row has already (its view's class, usually) needs no write of its own.
+        if CREATE_ROW_META_KEYS.contains(&col_id.as_str()) || row.get(col_id) == Some(value) {
             continue;
         }
         store.patch_row_value(table_id, row_id, col_id, value.clone()).await?;

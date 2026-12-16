@@ -2,6 +2,7 @@ import { principalLabel, TABLES_REGISTRY } from './sharing';
 import type { QueuedChange } from './syncClient';
 import type { RuleScope } from './validation';
 import { parseViewRuleField } from './viewRules';
+import { columnOfConflictField, companionFieldName } from './cellConflict';
 import { COLUMNS_SCOPE } from '../types/table';
 
 /** Names the UI knows, for describing queued changes in words instead of ids. */
@@ -32,7 +33,8 @@ const nodeName = (names: ChangeNames, rowId: string) => {
   return title ? quote(title) : 'a node';
 };
 
-const columnName = (names: ChangeNames, columnId: string) => names.columnLabel(columnId) ?? columnId;
+const columnName = (names: ChangeNames, columnId: string): string =>
+  companionFieldName(columnId, (id) => columnName(names, id)) ?? names.columnLabel(columnId) ?? columnId;
 
 /** What a column's setting is called in a sentence ("the formula of column Stars"). */
 const COLUMN_SETTING_WORDS: Record<string, string> = {
@@ -132,6 +134,7 @@ export function describeQueuedChange(change: QueuedChange, names: ChangeNames): 
       if (columnId === 'full_name') return `Rename ${node} to ${preview(value)}`;
       if (columnId === 'when_done') return value ? `Mark ${node} complete` : `Mark ${node} not complete`;
       if (columnId === 'position') return `Reorder ${node}`;
+      if (columnOfConflictField(columnId)) return `${value ? 'Reopen' : 'Settle'} ${columnName(names, columnId)} of ${node}`;
       return `Set ${columnName(names, columnId)} of ${node} to ${preview(value)}`;
     }
     case 'set_many_to_many': {

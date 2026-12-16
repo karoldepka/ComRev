@@ -33,9 +33,12 @@ says what exists today and what is still to build.
    screen. A node deleted elsewhere while you edited it is reported, not overwritten quietly.
 7. **Other devices' changes appear live** (a brief highlight, never a jump of the scroll position or
    of the cursor).
-8. **Conflicts resolve predictably**: the later edit of the same cell wins; edits of different cells
-   or nodes never conflict; a delete wins over older edits. When a remote edit replaces what you see,
-   the cell flashes so you notice.
+8. **Conflicts are shown, not decided silently**: edits of different cells or nodes never conflict; two
+   edits of one text merge word by word. When one cell was changed in two ways by devices that did not
+   know of each other's change, it shows the later value and stays marked, on every device, until someone
+   chooses: the mark (and *N conflicts* above the table) opens History with all the values, who made each
+   and when, and *Keep this* / *Use this*. A delete wins over older edits. When a remote edit replaces what
+   you see, the cell flashes so you notice.
 
 ## 2. Model: everything is an operation
 
@@ -110,11 +113,12 @@ The device holds as much of the data as it can, and every operation it has ever 
    table / node / column, payload, `origin` (made here / received), `when_received`, `when_applied` (empty: stored, not
    yet applied to the device's copy; after a crash those are applied first). The device's own operations are in it from
    the moment they are made, so History also shows edits that are not synced yet, and works offline.
-4. **Catching up.** After a disconnect or a reload the device asks for the operations applied since the last one it
-   received, instead of reading tables again. The position is the server's `applied_at` time, asked a few minutes back:
-   sequence numbers differ between the two databases, and the overlap costs nothing because known ids are skipped. An
-   operation made offline long ago counts from when it was applied, so it is not missed. Too far behind (more operations
-   than rows): a new snapshot is cheaper.
+4. **Catching up, as peers.** The same question in both directions: *which operations do you have that I lack?*
+   Each side describes its log per device (how many operations, and the clock `hlc` of the last one) and sends what
+   the other lacks, by the same code in `sync_core`. Nothing depends on the server's own time or sequence numbers, so
+   the "server" may be another device one day. Equal last clocks but different counts mean an older one arrived late
+   (made offline, refused and sent again): then the ids of that device are compared. Known ids are skipped, so sending
+   too much only costs time. Too far behind (more operations than rows): a new snapshot is cheaper.
 5. **The rest in the background**, one request at a time, only while nothing the user asked for is loading, and paused as
    soon as something is: the rest of the open table → the tables it refers to → pinned and recently opened tables → all
    other readable tables → older operations, newest first. Each finished part is remembered, so a reload goes on from
@@ -124,6 +128,17 @@ Limits to handle openly: ask the browser for persistent storage (`navigator.stor
 clear everything, Safari after 7 days without a visit); storage full: stop the background part and say so in the sync
 panel, never drop stored operations silently; data saver / metered connection: steps 1–4 only. The store is per signed-in
 user; operations on private notes reach only their readers.
+
+**One history, one code** (`sync_core`, compiled into the server and into the browser): `history.rs` (the log entry:
+operation, user, device, time, table, node, column, every node it touched; what an operation touches; which entries a
+cell's, node's, table's, person's or global history lists; who may read a private note's text), `conflict.rs` (two edits
+of one cell: merged, the later one, or a conflict), `text_merge.rs`, `hlc.rs`, `operations.rs`, `access.rs`. Only
+storage differs: Postgres there, IndexedDB here.
+
+**A conflict** is found where an edit meets a value it did not start from: each edit carries its base (what the cell
+held when the user started). The values are kept in the row's field `<column>__conflict` (`[{value, hlc}]`), written in
+the same transaction as the cell, so they sync, repair and replay like any cell; choosing writes the cell and empties
+the field. A device never conflicts with its own earlier edit.
 
 ## 4. Server internals (backend_rs + sync_core service)
 

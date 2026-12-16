@@ -5,7 +5,7 @@ import { plainText } from '../utils/richText';
 import DialogCloseButton from './ui/DialogCloseButton';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { nanoid } from 'nanoid';
+import { newId } from '../utils/ids';
 import { useSimilarRows } from '../hooks/useSimilarRows';
 import { useUnloadWarning } from '../hooks/useUnloadWarning';
 import type { SyncClient } from '../services/syncClient';
@@ -100,7 +100,7 @@ export default function AddRowDialog({
   const handleSubmit = () => {
     if (!canSubmit) return;
     onConfirm({
-      id: customId.trim() || nanoid(),
+      id: customId.trim() || newId(),
       title: title.trim(),
       ...(chosenParent ? { parentId: chosenParent.id } : {}),
       ...(classChoices ? { classIds } : {}),

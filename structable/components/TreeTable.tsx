@@ -5,7 +5,7 @@ import { uniqueRows } from './tree-table/uniqueRows';
 import { useUnloadWarning } from '../hooks/useUnloadWarning';
 import { useFrozenColumnAxisLock } from './tree-table/useFrozenColumnAxisLock';
 import { toast } from 'sonner';
-import { nanoid } from 'nanoid';
+import { newId } from '../utils/ids';
 import { nodeScope } from '../services/nodeScope';
 import { getSyncClient, isRowDeletedError, peekSyncClient, SyncClient, type QueuedChange, type RejectedChange, type TableExtras } from '../services/syncClient';
 import { describeQueuedChange, queuedChangeDetails, type ChangeDetail, type ChangeNames } from '../services/pendingChanges';
@@ -126,8 +126,11 @@ import {
 import { childListWith, childRelation, ROOT_RELATION, SHORTCUT_HINTS, siblingTreeRows, type RowRelation, type TreeEdit } from './tree-table/outliner';
 import { useOutliner } from './tree-table/useOutliner';
 import { useNodeZoom } from './tree-table/useNodeZoom';
+import { cellFormulaField, formulaOfCell } from '../services/cellFormula';
+import { cellConflictField, conflictOfCell, conflictsIn, type CellConflict } from '../services/cellConflict';
 import { nodeAddress } from '../services/nodeAddress';
 import NodeBreadcrumb from './tree-table/NodeBreadcrumb';
+import PivotButton from './tree-table/PivotButton';
 import AddNodeButton from './tree-table/AddNodeButton';
 import RowBulletButton from './tree-table/RowBulletButton';
 import RowAncestorPath from './tree-table/RowAncestorPath';
@@ -136,6 +139,8 @@ import { useAncestorPaths } from './tree-table/useAncestorPaths';
 import TimerChip from './tree-table/TimerChip';
 import RecycleBinDialog from './tree-table/RecycleBinDialog';
 import HistoryDialog from './tree-table/HistoryDialog';
+import ConflictChooser from './tree-table/ConflictChooser';
+import ConflictMark from './tree-table/ConflictMark';
 import type { HistoryScope } from '../services/history';
 import { useNodeDeletion, type PendingDeletion } from './tree-table/useNodeDeletion';
 import { doneFilterPredicate, isDone, useNodeCompletion, type DoneFilter } from './tree-table/useNodeCompletion';
@@ -172,7 +177,7 @@ import { cellRuleValue, useCellRules } from './tree-table/useCellRules';
 import ValidationRuleDialog, { type RuleReach } from './ValidationRuleDialog';
 import ColumnRuleBadge from './tree-table/ColumnRuleBadge';
 import RuleOptions from './tree-table/RuleOptions';
-import { cellCopyText, cellEditText, copiedCellValue, imagePasteKind, parseCellText } from './tree-table/cellText';
+import { cellCopyText, cellEditText, copiedCellValue, imagePasteKind, parseCellFormula, parseCellText } from './tree-table/cellText';
 import { NOW_LABELS, nowShortcut, nowText, type NowKind } from './tree-table/insertNow';
 import { useBehaviorSubject } from '../hooks/useBehaviorSubject';
 import FileCell from './FileCell';
@@ -186,7 +191,7 @@ import { useSummaryResults } from './tree-table/useSummaryResults';
 import MenuIcon from './MenuIcon';
 import {
   ArrowDown, ArrowRight, ArrowUp, ChevronDown, ChevronRight, CircleCheck, ClipboardPaste, Columns3, Copy, CopyPlus, CornerDownRight, EyeOff, FolderInput,
-  History, Info, ListPlus, ListTree, MessageSquare, Pin, Plus, Scissors, Shapes, Share2, ShieldCheck, StickyNote,
+  History, Info, ListPlus, ListTree, MessageSquare, Pin, Plus, Scissors, Shapes, Share2, ShieldCheck, Split, StickyNote,
   Table2, Timer, X, Zap, ZoomIn,
 } from 'lucide-react';
 import { columnCreateBody, newColumnFromPayload } from './tree-table/newColumn';
@@ -274,6 +279,8 @@ type Props = {
   onViewRuleChange?: (scope: RuleScope, targetId: string, rule: string | null) => void;
   /** The view's summaries over its rows (formulas, shown above the table). */
   summaries?: ViewSummary[];
+  /** The view's pivot tables (setups by id). */
+  pivots?: Record<string, string>;
   /** Sets a summary's formula or title (null removes it); without it, no summaries are shown. */
   onSummaryChange?: (summaryId: string, part: SummaryPart, value: string | null) => void;
   /** When set, renders the Columns setup TreeTable for this target table id. */
@@ -286,11 +293,11 @@ type Props = {
 
 const NO_SUMMARIES: ViewSummary[] = [];
 
-type ParsedEditorValue = { ok: true; value: unknown; base?: unknown } | { ok: false };
+type ParsedEditorValue = { ok: true; value: unknown; base?: unknown; formula?: string } | { ok: false };
 
 export default function TreeTable({
   tableId, searchTables, onNavigateSearchTarget, onRowClick, onOpenRowAsTable, onOpenClass, searchOpenRequest = 0, childClassIds = [], viewClassIds = [tableId], columnOwnerClasses = [],
-  onChildClassIdsChange, viewTitle, viewRules, onViewRuleChange, summaries = NO_SUMMARIES, onSummaryChange, columnsSetupForTableId,
+  onChildClassIdsChange, viewTitle, viewRules, onViewRuleChange, summaries = NO_SUMMARIES, pivots, onSummaryChange, columnsSetupForTableId,
   onOpenColumnsSetup, onDeleteTable,
 }: Props) {
   const isColumnsSetup = Boolean(columnsSetupForTableId);
@@ -320,7 +327,7 @@ export default function TreeTable({
   const [cellQueueSummary, setCellQueueSummary] = useState<PendingChange[]>([]);
   const [syncQueueSummary, setSyncQueueSummary] = useState<QueuedChange[]>([]);
   const recordChange = useCallback((description: string) => {
-    const id = nanoid();
+    const id = newId();
     setPendingChanges((prev) => [{ id, description, timestamp: Date.now() }, ...prev].slice(0, 50));
   }, []);
 
@@ -341,7 +348,8 @@ export default function TreeTable({
 
 
   // ── Inline cell editing ────────────────────────────────────────────────────
-  type EditingCell = { rowIndex: number; rowId: string; colId: string; value: string };
+  /** `stored`: what the cell held when editing started (`value` is that as text to edit). */
+  type EditingCell = { rowIndex: number; rowId: string; colId: string; value: string; stored?: unknown };
   const [editingCell, setEditingCell] = useState<EditingCell | null>(null);
   const cellEditorRef = useRef<HTMLDivElement | null>(null);
 
@@ -1644,6 +1652,11 @@ export default function TreeTable({
       .join(', ');
   }, [referenceRows]);
 
+  /** A cell as a pivot groups it: linked nodes by their names. */
+  const pivotCell = useCallback((row: DataRow, col: Column): unknown => (
+    isReferenceColumn(col) ? referenceLabel(row, col) : cellRuleValue(row, col, compiledExprs)
+  ), [referenceLabel, compiledExprs]);
+
   /** Rows a reference cell can point to: the target table's rows, limited to the column's classes (subclasses included). */
   const referenceChoices = (col: Column & { refTableId: string }): DataRow[] => instancesFor(col, referenceRows, classDataRows);
 
@@ -1981,6 +1994,30 @@ export default function TreeTable({
   /** A column's name, for words shown to the user (history). */
   const columnTitle = (columnId: string): string =>
     (columnId === 'full_name' ? 'the name' : allLeafColumns.find((column) => column.id === columnId)?.label || 'a column');
+
+  /** A cell in conflict, in words. */
+  const conflictCellName = ({ rowId, columnId }: CellConflict): string => {
+    const row = rows.find((candidate) => String(candidate['id'] ?? '') === rowId);
+    return `${columnTitle(columnId)} of “${row ? rowTitle(row) : NO_NAME}”`;
+  };
+
+  /** One of a cell's values in conflict, as the cell would show it. */
+  const renderConflictValue = ({ rowId, columnId }: CellConflict, value: unknown): React.ReactNode => {
+    const column = allLeafColumns.find((candidate) => candidate.id === columnId);
+    const row = { ...rows.find((candidate) => String(candidate['id'] ?? '') === rowId), [columnId]: value } as DataRow;
+    if (!column) return String(value);
+    return (
+      <CellContent
+        row={row}
+        colId={columnId}
+        types={column.types}
+        formatNumericStrings={isNumericColumn(column)}
+        hasNote={false}
+        hasComment={false}
+        referenceLabel={isReferenceColumn(column) ? referenceLabel(row, column) : undefined}
+      />
+    );
+  };
 
   /** Opens the history of the table, of node `rowId`, or of its cell in column `columnId`. */
   const openHistory = (rowId?: string, columnId?: string) => {
@@ -2356,7 +2393,7 @@ export default function TreeTable({
         } else if (col && row && isCellEditable(col.id, String(row['id'] ?? '')) && !isRatingColumn(col) && !isFileColumn(col)) {
           e.preventDefault();
           const rowId = String(row['id'] ?? '');
-          setEditingCell({ rowIndex: cursorPos.row, rowId, colId: col.id, value: cellEditText(col, rowVal(row, col.id, col.sourcePath)) });
+          setEditingCell({ rowIndex: cursorPos.row, rowId, colId: col.id, value: formulaOfCell(row, col.id) ?? cellEditText(col, rowVal(row, col.id, col.sourcePath)), stored: row[col.id] ?? null });
         } else if (col && row) {
           explainLocked(col.id, String(row['id'] ?? ''));
         }
@@ -2526,26 +2563,31 @@ export default function TreeTable({
   }, [api, tableId, flashCell, recordChange, handleCellWriteError]);
 
   /** The latest persistCellValue (undo steps outlive the render that recorded them). */
-  const persistCellValueRef = useRef<(rowId: string, colId: string, value: unknown, base?: unknown) => void>(() => {});
+  const persistCellValueRef = useRef<(rowId: string, colId: string, value: unknown, base?: unknown, formula?: string) => void>(() => {});
 
   /** Undo step for a cell edit: the value before comes back (merged, like any text edit, with edits made since). */
-  const pushCellUndo = useCallback((rowId: string, colId: string, before: unknown, after: unknown, row: DataRow | undefined) => {
-    if (JSON.stringify(before ?? null) === JSON.stringify(after ?? null)) return;
+  const pushCellUndo = useCallback((rowId: string, colId: string, before: unknown, after: unknown, row: DataRow | undefined, formula?: string) => {
+    const formulaBefore = formulaOfCell(row, colId);
+    if (JSON.stringify(before ?? null) === JSON.stringify(after ?? null) && formulaBefore === formula) return;
     const title = row ? `"${rowTitle(row)}"` : 'a node';
     const column = allLeafColumns.find((candidate) => candidate.id === colId)?.label ?? 'a cell';
     undoHistory.push({
       label: colId === FULL_NAME_COL_ID ? `Rename ${title}` : `Edit ${column} of ${title}`,
-      undo: () => persistCellValueRef.current(rowId, colId, before ?? null, after),
-      redo: () => persistCellValueRef.current(rowId, colId, after, before ?? null),
+      undo: () => persistCellValueRef.current(rowId, colId, before ?? null, after, formulaBefore),
+      redo: () => persistCellValueRef.current(rowId, colId, after, before ?? null, formula),
     });
   }, [allLeafColumns, undoHistory]);
 
-  /** `base`: the value when editing started (text edits merge with edits made meanwhile elsewhere). */
-  const persistCellValue = useCallback((rowId: string, colId: string, value: unknown, base?: unknown) => {
+  /**
+   * `base`: the value when editing started (default: the one on screen). An edit made meanwhile elsewhere is
+   * merged (texts) or kept beside this one until someone chooses (see cellConflict).
+   * `formula`: what the value was calculated from, when a formula was typed.
+   */
+  const persistCellValue = useCallback((rowId: string, colId: string, value: unknown, base?: unknown, formula?: string) => {
     if (!api) return;
     const matrixCell = allLeafColumns.find((candidate) => candidate.id === colId)?.matrix;
     const previousRow = rowsRef.current.find((row) => String(row['id'] ?? '') === rowId);
-    pushCellUndo(rowId, colId, matrixCell ? matrixValueOf(previousRow, matrixCell) : previousRow?.[colId], value, previousRow);
+    pushCellUndo(rowId, colId, matrixCell ? matrixValueOf(previousRow, matrixCell) : previousRow?.[colId], value, previousRow, formula);
     if (matrixCell) {
       persistMatrixValue(rowId, colId, matrixCell, value);
       return;
@@ -2572,7 +2614,10 @@ export default function TreeTable({
         });
       return;
     }
-    setRows((prev) => prev.map((row) => String(row['id'] ?? '') === rowId ? { ...row, [colId]: value } : row));
+    const formulaField = cellFormulaField(colId);
+    const formulaChanged = (previousRow?.[formulaField] ?? null) !== (formula ?? null);
+    setRows((prev) => prev.map((row) => String(row['id'] ?? '') === rowId
+      ? { ...row, [colId]: value, ...(formulaChanged ? { [formulaField]: formula ?? null } : {}) } : row));
     flashCell(rowId, colId);
     recordChange(`Edit cell [${colId}]`);
     if (colId === PARENT_CHILD_FIELD_ID) {
@@ -2582,9 +2627,38 @@ export default function TreeTable({
       applyChildEdits(api, tableId, edits).catch((err: unknown) => handleCellWriteError(rowId, err));
       return;
     }
-    api.upsertCellValue(rowId, colId, value, tableId, base).catch((err: unknown) => handleCellWriteError(rowId, err));
+    api.upsertCellValue(rowId, colId, value, tableId, base === undefined ? previousRow?.[colId] ?? null : base).catch((err: unknown) => handleCellWriteError(rowId, err));
+    if (formulaChanged) {
+      api.upsertCellValue(rowId, formulaField, formula ?? null, tableId).catch((err: unknown) => handleCellWriteError(rowId, err));
+    }
   }, [recordChange, api, tableId, columnsSetupForTableId, flashCell, handleCellWriteError, allLeafColumns, persistMatrixValue, pushCellUndo]);
   persistCellValueRef.current = persistCellValue;
+
+  /** Cells changed in two ways at once, waiting for someone to choose. */
+  const conflicts = useMemo(() => conflictsIn(rows), [rows]);
+
+  /** Sets the values in conflict of a cell (null: settled); undoable. */
+  const setCellConflict = useCallback((rowId: string, colId: string, before: unknown, after: unknown) => {
+    const field = cellConflictField(colId);
+    const write = (value: unknown) => {
+      setRows((prev) => prev.map((row) => (String(row['id'] ?? '') === rowId ? { ...row, [field]: value } : row)));
+      api?.upsertCellValue(rowId, field, value, tableId).catch((err: unknown) => handleCellWriteError(rowId, err));
+    };
+    write(after);
+    undoHistory.push({ label: 'Settle a conflict', undo: () => write(before), redo: () => write(after) });
+  }, [api, tableId, handleCellWriteError, undoHistory]);
+
+  /** The value to keep was picked: the cell holds it, and the mark goes (the other values stay in the history). */
+  const settleConflict = useCallback((conflict: CellConflict, value: unknown) => {
+    const { rowId, columnId, options } = conflict;
+    const row = rowsRef.current.find((candidate) => String(candidate['id'] ?? '') === rowId);
+    undoHistory.group('Settle a conflict', () => {
+      if (!options.some((option) => option.shown && option.value === value)) {
+        persistCellValue(rowId, columnId, value ?? (columnId === FULL_NAME_COL_ID ? '' : null));
+      }
+      setCellConflict(rowId, columnId, row?.[cellConflictField(columnId)] ?? null, null);
+    });
+  }, [persistCellValue, setCellConflict, undoHistory]);
 
   /** User edit: also keeps the cursor on the edited cell. */
   /** Setting "Warn when a value breaks a rule": a short message as the edit is saved (the cell is marked anyway). */
@@ -2597,9 +2671,9 @@ export default function TreeTable({
     if (failures.length) toast.warning(`${col.label}: ${describeFailures(failures)}`, { id: `rule-warning:${colId}` });
   }, [allLeafColumns, cellRules, treeRows]);
 
-  const saveCellValue = useCallback((rowIndex: number, rowId: string, colId: string, value: unknown, base?: unknown) => {
+  const saveCellValue = useCallback((rowIndex: number, rowId: string, colId: string, value: unknown, base?: unknown, formula?: string) => {
     restoreEditCursor(rowIndex, colId);
-    persistCellValue(rowId, colId, value, base);
+    persistCellValue(rowId, colId, value, base, formula);
     warnIfRuleBroken(rowIndex, colId, value);
   }, [restoreEditCursor, persistCellValue, warnIfRuleBroken]);
 
@@ -2613,6 +2687,12 @@ export default function TreeTable({
 
   const parseEditorValue = useCallback((colId: string, text: string, base: string): ParsedEditorValue => {
     const col = allLeafColumns.find((candidate) => candidate.id === colId);
+    const calculated = col ? parseCellFormula(col, text) : null;
+    if (calculated) {
+      if (calculated.ok) return calculated;
+      toast.warning(`${text.trim()}: ${calculated.reason}`, { id: 'cell-formula-invalid' });
+      return { ok: false };
+    }
     if (col && isTriangularTypes(col.types)) {
       const parsed = parseTriangular(text);
       if (!parsed.ok) {
@@ -2644,7 +2724,7 @@ export default function TreeTable({
   /** Saves the open editor's text; false when a typed value is invalid. */
   const commitEdit = useCallback((): boolean => {
     if (!editingCell || cancelledEditRef.current === editingCell) return true;
-    const { rowIndex, rowId, colId, value } = editingCell;
+    const { rowIndex, rowId, colId, value, stored } = editingCell;
     const committed = cellEditorRef.current ? editorValue(cellEditorRef.current) : value;
     // Nothing typed: leave the cell as it was (no local change, nothing queued or sent).
     if (committed === (hasFormatting(value) ? sanitizeFormatting(value) : value)) {
@@ -2655,13 +2735,13 @@ export default function TreeTable({
     const parsed = parseEditorValue(colId, committed, value);
     if (!parsed.ok) return false;
     setEditingCell(null);
-    saveCellValue(rowIndex, rowId, colId, parsed.value, parsed.base);
+    saveCellValue(rowIndex, rowId, colId, parsed.value, stored === undefined ? parsed.base : stored, parsed.formula);
     return true;
   }, [editingCell, parseEditorValue, saveCellValue, restoreEditCursor]);
 
   const saveEditInPlace = useCallback((): boolean => {
     if (!editingCell || cancelledEditRef.current === editingCell) return true;
-    const { rowIndex, rowId, colId, value } = editingCell;
+    const { rowIndex, rowId, colId, value, stored } = editingCell;
     const committed = cellEditorRef.current ? editorValue(cellEditorRef.current) : value;
     if (committed === (hasFormatting(value) ? sanitizeFormatting(value) : value)) {
       setEditorTyped(false);
@@ -2669,9 +2749,9 @@ export default function TreeTable({
     }
     const parsed = parseEditorValue(colId, committed, value);
     if (!parsed.ok) return false;
-    persistCellValue(rowId, colId, parsed.value, parsed.base);
+    persistCellValue(rowId, colId, parsed.value, stored === undefined ? parsed.base : stored, parsed.formula);
     warnIfRuleBroken(rowIndex, colId, parsed.value);
-    const nextEdit = { ...editingCell, value: committed };
+    const nextEdit = { ...editingCell, value: committed, stored: parsed.value };
     editDraftRef.current = { edit: nextEdit, text: committed };
     setEditingCell(nextEdit);
     setEditorTyped(false);
@@ -3518,7 +3598,7 @@ export default function TreeTable({
       ...allLeafColumns.filter((col) => col.matrix).map((col) => col.id),
       ...(otherTable ? [CLASSES_COL_ID] : []),
     ]);
-    const copy = copySubtrees(nodes, rootIds, nanoid, skip);
+    const copy = copySubtrees(nodes, rootIds, newId, skip);
     const now = new Date().toISOString();
     const created: DataRow[] = copy.rows.map((row) => ({ ...row, when_created: now, when_last_modified: now }));
     setRows((prev) => {
@@ -3578,7 +3658,7 @@ export default function TreeTable({
     // Notes follow their nodes (queued after them); undoing the paste takes both away.
     for (const [nodeId, body] of Object.entries(clipboard.notes ?? {})) {
       const rowId = copy.idOfCopy.get(nodeId);
-      if (rowId) putRemarkRef.current(nanoid(), 'note', body, [{ row_id: rowId, column_id: NODE_REMARK_COLUMN_ID }]);
+      if (rowId) putRemarkRef.current(newId(), 'note', body, [{ row_id: rowId, column_id: NODE_REMARK_COLUMN_ID }]);
     }
     setCollapsedRowIds((prev) => { const next = new Set(prev); next.delete(targetId); return next; });
     const pasted = `Paste ${copy.ids.length === 1 ? 'a node' : `${copy.ids.length} nodes`} inside "${rowTitle(target)}"`;
@@ -4180,7 +4260,7 @@ export default function TreeTable({
     setAddColAfter(null);
     setOpenMenuColumn(null);
     setMenuAnchor(null);
-    const id = payload.customId ?? nanoid();
+    const id = payload.customId ?? newId();
     const positionAfter = afterColId || null;
     const col = newColumnFromPayload(id, positionAfter, payload);
     const grouped = new Set(payload.groupColumnIds);
@@ -4221,7 +4301,7 @@ export default function TreeTable({
   const addTargetColumn = (afterColId: string, payload: AddColumnPayload) => {
     if (!api || !columnsSetupForTableId) return;
     setAddColAfter(null);
-    const id = payload.customId ?? nanoid();
+    const id = payload.customId ?? newId();
     const col = newColumnFromPayload(id, afterColId || null, payload);
     recordChange(`Create column "${col.title ?? id}"`);
     const targetColumns = targetCustomColsRef.current;
@@ -4748,7 +4828,7 @@ export default function TreeTable({
       }
       return;
     }
-    const rid = existingId ?? nanoid();
+    const rid = existingId ?? newId();
     pushRemarkUndo(rid);
     recordChange(`Save ${kind}`);
     putRemark(rid, kind, body, targets);
@@ -4873,6 +4953,7 @@ export default function TreeTable({
 
   /** Event handlers of body rows, as of this render: a row that skipped renders still acts on the current state. */
   const rowEventsNow = {
+    openHistory,
     selectKey,
     rowNumberMenu: (e: React.MouseEvent, treeRow: TreeRow, rowIndex: number) => {
       e.preventDefault();
@@ -4899,7 +4980,7 @@ export default function TreeTable({
         openReferenceEditor(rowIndex, rowId, col.id, { top: e.clientY, left: e.clientX });
         return;
       }
-      setEditingCell({ rowIndex, rowId, colId: col.id, value: cellEditText(col, rowVal(row, col.id, col.sourcePath)) });
+      setEditingCell({ rowIndex, rowId, colId: col.id, value: formulaOfCell(row, col.id) ?? cellEditText(col, rowVal(row, col.id, col.sourcePath)), stored: row[col.id] ?? null });
     },
     cellMenu: (e: React.MouseEvent, rowIndex: number, rowId: string, col: Column, bodyKey: string) => {
       if (rowIndex === editingRowIndex && editingCell?.colId === col.id) return;
@@ -4974,6 +5055,7 @@ export default function TreeTable({
             ? { background: `${flagClass.color}1a`, boxShadow: `inset 3px 0 0 ${flagClass.color}` }
             : undefined;
           const ruleTitle = cellRules.failureTitle(treeRow, col);
+          const conflict = conflictOfCell(row, col.id);
           return (
             <td
               key={bodyKey}
@@ -4985,6 +5067,7 @@ export default function TreeTable({
               aria-invalid={ruleTitle ? true : undefined}
               className={[
                 ruleTitle ? 'cell-invalid' : '',
+                conflict ? 'cell-conflict' : '',
                 selectedSet.has(bodyKey)
                   ? 'cell-selected'
                   // The selected columns' tint comes from bodyColumnHighlightCss (rows need not re-render for it).
@@ -5042,6 +5125,9 @@ export default function TreeTable({
                     }}
                   />
                 </span>
+              )}
+              {conflict && (
+                <ConflictMark conflict={conflict} column={col.label} onOpen={() => rowEvents.current.openHistory(rowId, col.id)} />
               )}
               <span className={isTreeControlCell ? `tree-cell-content${ancestorPath ? ' tree-cell-content-with-path' : ''}` : undefined}>
                 {isTreeControlCell && ancestorPath && (
@@ -5132,7 +5218,7 @@ export default function TreeTable({
                     onChange={(value) => rowEvents.current.saveCellValue(rowIndex, rowId, col.id, value)}
                   />
                 ) : (
-                  <span className="cell-clamp">
+                  <span className="cell-clamp" title={formulaOfCell(row, col.id)}>
                     <CellContent
                       row={row}
                       colId={col.id}
@@ -5189,7 +5275,7 @@ export default function TreeTable({
           onActivate={activateGlobalSearchResult}
           onCreateNode={isColumnsSetup ? undefined : (name) => {
             closeGlobalSearch();
-            const id = nanoid();
+            const id = newId();
             insertRow({ id, title: name }, zoomRowId ? childRelation([zoomRowId]) : ROOT_RELATION);
             putCursorOnRow(id, zoomRowId ?? undefined);
           }}
@@ -5213,7 +5299,22 @@ export default function TreeTable({
           onNodeMenu={(rowId, at) => openRowMenuAt(rowId, at)}
         />
         {onSummaryChange && !isColumnsSetup && (
-          <SummaryBar summaries={summaries} resultOf={summaryResults.resultOf} rowCount={summaryResults.rowCount} onChange={onSummaryChange} />
+          <div className="table-bar-totals">
+            {conflicts.length > 0 && (
+              <button type="button" className="conflicts-button" onClick={() => openHistory()} title="Cells changed in two ways at once: choose which value to keep">
+                <Split size={14} aria-hidden />{conflicts.length === 1 ? '1 conflict' : `${conflicts.length} conflicts`}
+              </button>
+            )}
+            <PivotButton
+              pivots={pivots}
+              onChange={(pivotId, setup) => onSummaryChange(pivotId, 'pivot', setup)}
+              columns={allLeafColumns}
+              rows={summaryResults.shownRows}
+              totalRows={Math.max(total - hiddenRowIds.size, summaryResults.rowCount)}
+              readCell={pivotCell}
+            />
+            <SummaryBar summaries={summaries} resultOf={summaryResults.resultOf} rowCount={summaryResults.rowCount} onChange={onSummaryChange} />
+          </div>
         )}
       </div>
       {rows.length === 0 && columns.length === 0 ? (
@@ -5705,6 +5806,12 @@ export default function TreeTable({
             })),
           ]}
           endActions={[
+            ...(conflictsIn(rows, { rowId: cellMenu.targets[0].rowId, columnId: cellMenu.targets[0].colId }).length > 0 ? [{
+              id: 'cell-conflict',
+              icon: Split,
+              label: 'Choose between conflicting values…',
+              run: () => { menuActionTakesFocusRef.current = true; openHistory(cellMenu.targets[0].rowId, cellMenu.targets[0].colId); },
+            }] : []),
             {
               id: 'cell-history',
               icon: History,
@@ -5984,6 +6091,15 @@ export default function TreeTable({
           subject={historyView.subject}
           columnTitle={columnTitle}
           badgesFor={classIdsBadges}
+          conflictChooser={(entries) => (
+            <ConflictChooser
+              conflicts={isColumnsSetup ? [] : conflictsIn(rows, historyView.scope)}
+              cellName={conflictCellName}
+              renderValue={renderConflictValue}
+              entries={entries}
+              onChoose={settleConflict}
+            />
+          )}
           onClose={() => { setHistoryView(null); focusTableCell(); }}
         />
       )}
@@ -6247,7 +6363,7 @@ export default function TreeTable({
             anchor={referenceEditor.anchor}
             createFromSearch={{
               classChoices: newReferenceClasses(col),
-              createItem: (name, classId) => ({ id: nanoid(), label: name, newClassId: classId, node: nodePickerLook({ [FULL_NAME_COL_ID]: name, [CLASSES_COL_ID]: [classId] }) }),
+              createItem: (name, classId) => ({ id: newId(), label: name, newClassId: classId, node: nodePickerLook({ [FULL_NAME_COL_ID]: name, [CLASSES_COL_ID]: [classId] }) }),
             }}
             onConfirm={(pickedIds, newItems) => {
               // Made before the cell refers to them; those made and then unticked are not.

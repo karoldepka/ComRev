@@ -1,0 +1,291 @@
+//! The operations log, as every peer keeps it: one entry type, and the rules for what an operation touched,
+//! which entries a history shows, and who may read them. The server runs them on its database, a device on its own
+//! store, so both answer "what happened to this table / node / cell" alike. Nothing here reads a database.
+
+use std::collections::HashSet;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// What an edit touched, for the history views: the table (view) it was made in, the node and column of a
+/// cell, and every node involved (the edited node, a moved node and both its parents, a remark's targets…).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct EditTargets {
+    pub table_id: Option<String>,
+    pub row_id: Option<String>,
+    pub column_id: Option<String>,
+    pub node_ids: Vec<String>,
+}
+
+/// One operation as logged: what was done (`op`, `payload`), by whom, on which device, when, and what it touched.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct HistoryEntry {
+    pub id: String,
+    pub op: String,
+    /// RFC 3339, UTC, microseconds: compares in time order as text.
+    pub when: String,
+    /// The signed-in user; None when it was made signed out.
+    pub who: Option<String>,
+    /// The device (browser) it was made on; None: the server itself, or logged before devices were recorded.
+    pub device_id: Option<String>,
+    pub table_id: Option<String>,
+    pub row_id: Option<String>,
+    pub column_id: Option<String>,
+    pub node_ids: Vec<String>,
+    pub payload: Value,
+}
+
+/// Which edits a history lists (newest first), and which page of them.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct HistoryQuery {
+    pub table_ids: Option<Vec<String>>,
+    pub row_id: Option<String>,
+    pub column_id: Option<String>,
+    /// Only this user's edits.
+    pub who: Option<String>,
+    /// Only edits made before this time (`HistoryEntry::when`): the next, older page.
+    pub before: Option<String>,
+    pub limit: i64,
+}
+
+/// What a query covers. A node's or cell's edits are listed whatever table they were made in.
+#[derive(Debug, PartialEq)]
+pub enum HistoryScope<'a> {
+    Cell { row_id: &'a str, column_id: &'a str },
+    Node(&'a str),
+    Tables(&'a [String]),
+    Everything,
+}
+
+/// Operations that are bookkeeping, not someone's edit (store repairs, sign-in records).
+pub const NOT_EDITS: &[&str] = &["rows.batch_reconcile", "user.upsert"];
+
+/// Most entries one page holds.
+pub const MAX_PAGE_SIZE: i64 = 500;
+
+impl HistoryQuery {
+    pub fn scope(&self) -> HistoryScope<'_> {
+        match (&self.row_id, &self.column_id, &self.table_ids) {
+            (Some(row_id), Some(column_id), _) => HistoryScope::Cell { row_id, column_id },
+            (Some(row_id), None, _) => HistoryScope::Node(row_id),
+            (None, _, Some(table_ids)) => HistoryScope::Tables(table_ids),
+            (None, _, None) => HistoryScope::Everything,
+        }
+    }
+
+    pub fn page_size(&self) -> i64 {
+        self.limit.clamp(1, MAX_PAGE_SIZE)
+    }
+
+    /// Whether `entry` belongs to this history (on any page up to `before`).
+    pub fn matches(&self, entry: &HistoryEntry) -> bool {
+        let in_scope = match self.scope() {
+            HistoryScope::Cell { row_id, column_id } => {
+                entry.row_id.as_deref() == Some(row_id) && entry.column_id.as_deref() == Some(column_id)
+            }
+            HistoryScope::Node(row_id) => entry.node_ids.iter().any(|id| id == row_id),
+            HistoryScope::Tables(table_ids) => entry.table_id.as_ref().is_some_and(|id| table_ids.contains(id)),
+            HistoryScope::Everything => true,
+        };
+        in_scope
+            && !NOT_EDITS.contains(&entry.op.as_str())
+            && self.who.as_ref().map_or(true, |who| entry.who.as_ref() == Some(who))
+            && self.before.as_ref().map_or(true, |before| entry.when < *before)
+    }
+
+    /// One page of `entries` (in any order), newest first: what the server's database answers for the same log.
+    pub fn page(&self, entries: impl IntoIterator<Item = HistoryEntry>) -> Vec<HistoryEntry> {
+        let mut page: Vec<HistoryEntry> = entries.into_iter().filter(|entry| self.matches(entry)).collect();
+        page.sort_by(|a, b| (&b.when, &b.id).cmp(&(&a.when, &a.id)));
+        page.truncate(self.page_size() as usize);
+        page
+    }
+
+    /// `before` for the page after this one; None when this was the oldest.
+    pub fn next_before(&self, page: &[HistoryEntry]) -> Option<String> {
+        (page.len() as i64 >= self.page_size()).then(|| page.last().map(|entry| entry.when.clone())).flatten()
+    }
+}
+
+/// Node ids an import lists at most (the payload keeps them all).
+const MAX_LISTED_NODES: usize = 1000;
+
+fn text_field(payload: &Value, key: &str) -> Option<String> {
+    payload.get(key).and_then(Value::as_str).filter(|text| !text.is_empty()).map(str::to_owned)
+}
+
+fn text_list(value: Option<&Value>) -> impl Iterator<Item = String> + '_ {
+    value.and_then(Value::as_array).into_iter().flatten().filter_map(|item| item.as_str().map(str::to_owned))
+}
+
+/// The targets of op `op` from its logged payload.
+pub fn edit_targets(op: &str, payload: &Value) -> EditTargets {
+    let field = |key: &str| text_field(payload, key);
+    let mut targets = EditTargets {
+        table_id: match op {
+            "table.create" | "table.patch" | "table.delete" => field("id"),
+            _ => field("table_id"),
+        },
+        row_id: field("row_id").or_else(|| field("to_row_id")),
+        column_id: field("col_id").or_else(|| field("column_id")).or_else(|| field("field_id")),
+        node_ids: Vec::new(),
+    };
+    let mut nodes: Vec<String> = ["row_id", "item_id", "from_row_id", "to_row_id"].iter().filter_map(|key| field(key)).collect();
+    // A column is an object too: its edits (upsert and delete name it `id`) are its history, as a node's are.
+    if op.starts_with("custom_column.") {
+        if targets.column_id.is_none() {
+            targets.column_id = field("id");
+        }
+        nodes.extend(targets.column_id.clone());
+    }
+    nodes.extend(text_list(payload.get("item_ids")));
+    if op == "remark.upsert" {
+        let remark_targets = payload.get("targets").and_then(Value::as_array).cloned().unwrap_or_default();
+        nodes.extend(remark_targets.iter().filter_map(|target| text_field(target, "row_id")));
+        // One target: the remark is about that cell (or node).
+        if let [only] = remark_targets.as_slice() {
+            targets.row_id = text_field(only, "row_id");
+            targets.column_id = text_field(only, "column_id");
+        }
+    }
+    if op.starts_with("rows.batch") {
+        let rows = payload.get("rows").and_then(Value::as_array).into_iter().flatten();
+        nodes.extend(rows.filter_map(|row| text_field(row, "id")).take(MAX_LISTED_NODES));
+    }
+    let mut seen = HashSet::new();
+    nodes.retain(|id| seen.insert(id.clone()));
+    targets.node_ids = nodes;
+    targets
+}
+
+/// A private note or comment shows its text only to who wrote it and who it was shared with.
+pub fn redacted(mut entry: HistoryEntry, reader: Option<&str>) -> HistoryEntry {
+    let payload = &entry.payload;
+    let private = entry.op.starts_with("remark.") && payload.get("is_private").and_then(|p| p.as_bool()).unwrap_or(false);
+    let may_read = |reader: &str| {
+        entry.who.as_deref() == Some(reader)
+            || payload.get("user_ids_can_read").and_then(|ids| ids.as_array()).is_some_and(|ids| ids.iter().any(|id| id.as_str() == Some(reader)))
+    };
+    if private && !reader.is_some_and(may_read) {
+        if let Some(payload) = entry.payload.as_object_mut() {
+            payload.insert("body".into(), Value::String("(private)".into()));
+        }
+    }
+    entry
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_cell_edit_targets_its_cell() {
+        let targets = edit_targets("row.patch", &json!({"table_id": "t1", "row_id": "n1", "col_id": "note", "value": "x"}));
+        assert_eq!(targets, EditTargets { table_id: Some("t1".into()), row_id: Some("n1".into()), column_id: Some("note".into()), node_ids: vec!["n1".into()] });
+    }
+
+    #[test]
+    fn a_move_targets_the_node_and_both_parents() {
+        let payload = json!({"table_id": "t1", "field_id": "parent_child", "item_id": "a", "from_row_id": "c", "to_row_id": "b", "hlc": "1"});
+        let targets = edit_targets("many_to_many.move", &payload);
+        assert_eq!(targets.row_id.as_deref(), Some("b"));
+        assert_eq!(targets.node_ids, vec!["a", "c", "b"]);
+    }
+
+    #[test]
+    fn a_remark_on_one_cell_targets_that_cell() {
+        let payload = json!({"id": "r1", "body": "hi", "targets": [{"row_id": "n1", "column_id": "status"}]});
+        let targets = edit_targets("remark.upsert", &payload);
+        assert_eq!((targets.row_id.as_deref(), targets.column_id.as_deref()), (Some("n1"), Some("status")));
+        assert_eq!(targets.node_ids, vec!["n1"]);
+    }
+
+    #[test]
+    fn a_column_edit_targets_the_column_as_a_node() {
+        let upsert = edit_targets("custom_column.upsert", &json!({"id": "c1", "table_id": "t1", "title": "Type"}));
+        assert_eq!((upsert.table_id.as_deref(), upsert.column_id.as_deref()), (Some("t1"), Some("c1")));
+        assert_eq!(upsert.node_ids, vec!["c1"]);
+        assert_eq!(edit_targets("custom_column.set_title", &json!({"column_id": "c2", "title": "T"})).node_ids, vec!["c2"]);
+    }
+
+    #[test]
+    fn a_table_edit_targets_the_table_and_an_import_its_rows() {
+        assert_eq!(edit_targets("table.patch", &json!({"id": "t1", "title": "T"})).table_id.as_deref(), Some("t1"));
+        let import = edit_targets("rows.batch_upsert", &json!({"table_id": "t1", "rows": [{"id": "a"}, {"id": "b"}, {"id": "a"}]}));
+        assert_eq!(import.node_ids, vec!["a", "b"]);
+    }
+
+    fn remark(who: &str, payload: Value) -> HistoryEntry {
+        HistoryEntry { id: "e1".into(), op: "remark.upsert".into(), who: Some(who.into()), payload, ..Default::default() }
+    }
+
+    #[test]
+    fn a_private_note_is_shown_only_to_its_author_and_readers() {
+        let note = || remark("ana", json!({"body": "secret", "is_private": true, "user_ids_can_read": ["bo"]}));
+        assert_eq!(redacted(note(), Some("ana")).payload["body"], "secret");
+        assert_eq!(redacted(note(), Some("bo")).payload["body"], "secret");
+        assert_eq!(redacted(note(), Some("cy")).payload["body"], "(private)");
+        assert_eq!(redacted(note(), None).payload["body"], "(private)");
+        let public = remark("ana", json!({"body": "hello", "is_private": false}));
+        assert_eq!(redacted(public, Some("cy")).payload["body"], "hello");
+    }
+
+    /// A cell edit in `table`, at second `second`, by `who`.
+    fn cell_edit(table: &str, row: &str, column: &str, second: u32, who: Option<&str>) -> HistoryEntry {
+        HistoryEntry {
+            id: format!("{table}{row}{column}{second}"),
+            op: "row.patch".into(),
+            when: format!("2026-12-16T10:00:{second:02}.000000Z"),
+            who: who.map(str::to_owned),
+            table_id: Some(table.into()),
+            row_id: Some(row.into()),
+            column_id: Some(column.into()),
+            node_ids: vec![row.into()],
+            ..Default::default()
+        }
+    }
+
+    fn seconds(page: &[HistoryEntry]) -> Vec<&str> {
+        page.iter().map(|entry| &entry.when[17..19]).collect()
+    }
+
+    #[test]
+    fn a_history_covers_a_cell_a_node_a_table_a_person_or_everything() {
+        let log = || {
+            vec![
+                cell_edit("t1", "n1", "note", 1, Some("ana")),
+                cell_edit("t2", "n1", "note", 2, None),
+                cell_edit("t1", "n1", "price", 3, Some("bo")),
+                cell_edit("t1", "n2", "note", 4, Some("ana")),
+                HistoryEntry { op: "user.upsert".into(), ..cell_edit("t1", "n1", "note", 5, None) },
+            ]
+        };
+        let query = HistoryQuery { limit: 100, ..Default::default() };
+        let of_node = HistoryQuery { row_id: Some("n1".into()), ..query.clone() };
+        let of_cell = HistoryQuery { column_id: Some("note".into()), ..of_node.clone() };
+        let of_table = HistoryQuery { table_ids: Some(vec!["t1".into()]), ..query.clone() };
+        let of_ana = HistoryQuery { who: Some("ana".into()), ..query.clone() };
+        assert_eq!(seconds(&of_cell.page(log())), ["02", "01"], "whatever table it was edited in");
+        assert_eq!(seconds(&of_node.page(log())), ["03", "02", "01"]);
+        assert_eq!(seconds(&of_table.page(log())), ["04", "03", "01"]);
+        assert_eq!(seconds(&of_ana.page(log())), ["04", "01"]);
+        assert_eq!(seconds(&query.page(log())), ["04", "03", "02", "01"]);
+    }
+
+    #[test]
+    fn pages_follow_each_other_without_gaps() {
+        let log = || (1..=5).map(|second| cell_edit("t1", "n1", "note", second, None));
+        let mut query = HistoryQuery { limit: 2, ..Default::default() };
+        let mut pages = Vec::new();
+        loop {
+            let page = query.page(log());
+            pages.push(seconds(&page).join(" "));
+            query.before = query.next_before(&page);
+            if query.before.is_none() {
+                break;
+            }
+        }
+        assert_eq!(pages, ["05 04", "03 02", "01"]);
+    }
+}

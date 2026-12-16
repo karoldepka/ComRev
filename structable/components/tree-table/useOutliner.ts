@@ -1,7 +1,7 @@
 'use client';
 
 import { useLayoutEffect, useRef, type Dispatch, type KeyboardEvent, type SetStateAction } from 'react';
-import { nanoid } from 'nanoid';
+import { newId } from '../../utils/ids';
 import { toast } from 'sonner';
 import { NO_NAME, rowTitle } from './search';
 import { FULL_NAME_COL_ID, PARENT_CHILD_FIELD_ID, relationshipIds, type Column, type TreeRow } from './columns';
@@ -27,7 +27,7 @@ import type { DataRow } from '../../types/table';
 import logger from '../../utils/logger';
 import { showProblem } from '../problemToast';
 
-export type EditingCell = { rowIndex: number; rowId: string; colId: string; value: string };
+export type EditingCell = { rowIndex: number; rowId: string; colId: string; value: string; stored?: unknown };
 type CursorPos = { row: number; col: number };
 
 type Deps = {
@@ -130,7 +130,7 @@ export function useOutliner(deps: Deps) {
       deps.openAddRowDialog(relation);
       return;
     }
-    const id = nanoid();
+    const id = newId();
     pendingFocusRef.current = { rowId: id, parentId: relation.parentIds[0] ?? null, colId: FULL_NAME_COL_ID, editValue: '' };
     deps.insertRow({ id, title: '' }, relation);
   };

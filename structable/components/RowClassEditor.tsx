@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { nanoid } from 'nanoid';
+import { newId } from '../utils/ids';
 import ItemPicker, { type PickerItem } from './ItemPicker';
 import type { RowClass } from '../types/table';
 
@@ -46,7 +46,7 @@ export default function RowClassEditor({
       anchor={anchor}
       title="Row Classes"
       allowCreate
-      createItem={(label, color) => ({ id: nanoid(), label, color: color ?? null })}
+      createItem={(label, color) => ({ id: newId(), label, color: color ?? null })}
       colorChoices={CLASS_COLORS}
     />
   );

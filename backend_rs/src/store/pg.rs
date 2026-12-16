@@ -14,7 +14,7 @@ use crate::store::{CellWrite, MoveOutcome, RelationMove};
 /// Concurrent edits: later edit of a cell wins, atomic moves of nodes (see merge.rs).
 mod history;
 mod merge;
-pub use merge::server_hlc;
+pub use merge::write_hlc;
 use crate::{
     custom_column::CustomColumn,
     flag::CellFlag,
@@ -118,12 +118,13 @@ const ROW_POSITION_COL: &str = "position";
 /// Cells of a view's registry row that set one entry of a map in `view_options` (one entry per write): a validation
 /// rule (`column_validation__<column id>`, `row_validation__<row id>`, `subtree_validation__<row id>` = the row and
 /// everything under it) or a summary over the view's rows (`summary__<summary id>`, its formula; `summary_title__<summary id>`, its title).
-const VIEW_RULE_PREFIXES: [(&str, &str); 5] = [
+const VIEW_RULE_PREFIXES: [(&str, &str); 6] = [
     ("column_validation__", "column_validations"),
     ("row_validation__", "row_validations"),
     ("subtree_validation__", "subtree_validations"),
     ("summary__", "summaries"),
     ("summary_title__", "summary_titles"),
+    ("pivot__", "pivots"),
 ];
 
 /// `(view_options key, column or row id)` when `col_id` sets a validation rule of a view.
@@ -1109,7 +1110,8 @@ impl PgStore {
         let mut root_indices: Vec<usize> = Vec::new();
 
         for (field, value) in obj {
-            if SKIP.contains(&field.as_str()) || value.is_null() {
+            // `<column>__formula` and `<column>__conflict` belong to a cell of that column: no columns of their own.
+            if SKIP.contains(&field.as_str()) || sync_core::conflict::accompanies_a_cell(field) || value.is_null() {
                 continue;
             }
             if let Some(sub_obj) = value.as_object() {
@@ -2375,8 +2377,7 @@ impl DataStore for PgStore {
         col_id: &str,
         value: serde_json::Value,
     ) -> Result<()> {
-        // No timestamp from a device (REST, imports, AI fill): the edit is made now.
-        self.patch_cell_at(table_id, row_id, col_id, value, None, &merge::server_hlc()).await.map(|_| ())
+        self.patch_cell_at(table_id, row_id, col_id, value, None, &merge::write_hlc()).await.map(|_| ())
     }
 
     async fn move_relation_item(&self, change: &RelationMove) -> Result<MoveOutcome> {
@@ -2816,7 +2817,7 @@ impl DataStore for PgStore {
         Ok(())
     }
 
-    async fn edit_history(&self, query: &crate::store::HistoryQuery) -> Result<crate::store::HistoryPage> {
+    async fn edit_history(&self, query: &sync_core::history::HistoryQuery) -> Result<crate::store::HistoryPage> {
         self.read_edit_history(query).await
     }
 
@@ -4074,6 +4075,7 @@ mod tests {
         assert_eq!(view_rule_key("column_validation__"), None);
         assert_eq!(view_rule_key("summary__s1"), Some(("summaries", "s1")));
         assert_eq!(view_rule_key("summary_title__s1"), Some(("summary_titles", "s1")));
+        assert_eq!(view_rule_key("pivot__p1"), Some(("pivots", "p1")));
         assert_eq!(view_rule_key("description"), None);
     }
 

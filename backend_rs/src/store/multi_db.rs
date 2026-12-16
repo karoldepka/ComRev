@@ -1425,7 +1425,7 @@ impl DataStore for MultiStore {
     async fn upsert_user(&self, id: &str, email: Option<&str>) -> Result<()> {
         fan_out!(self, "user.upsert", serde_json::json!({"id": id, "email": email}), upsert_user(id, email))
     }
-    async fn edit_history(&self, query: &crate::store::HistoryQuery) -> Result<crate::store::HistoryPage> {
+    async fn edit_history(&self, query: &sync_core::history::HistoryQuery) -> Result<crate::store::HistoryPage> {
         self.first_answer("edit_history", |store| async move { store.edit_history(query).await }).await
     }
 
@@ -1494,39 +1494,8 @@ impl DataStore for MultiStore {
         col_id: &str,
         value: serde_json::Value,
     ) -> Result<()> {
-        let op_id = sync_core::service::next_edit_log_id().unwrap_or_else(|| nanoid::nanoid!());
-        let payload = serde_json::json!({"table_id": table_id, "row_id": row_id, "col_id": col_id, "value": value});
-        // Same rule as fan_out!: a replayed write already owns its logged op.
-        let log_op = !crate::ops_log::is_replaying();
-        let _write = self.write_clock.begin();
-        let results = join_all(self.stores.iter().enumerate().map(|(i, s)| {
-            let op_id = op_id.clone();
-            let payload = payload.clone();
-            let value = value.clone();
-            let name = self.names.get(i).cloned().unwrap_or_else(|| i.to_string());
-            async move {
-                let t0 = Instant::now();
-                if log_op {
-                    s.begin_ops_log(&op_id, "row.patch", payload, None).await;
-                }
-                let result = s.patch_row_value(table_id, row_id, col_id, value).await;
-                let ms = t0.elapsed().as_millis();
-                match &result {
-                    Ok(_) => {
-                        tracing::info!("store[{name}] patch_row_value write OK in {ms}ms");
-                        if log_op {
-                            s.mark_op_applied(&op_id).await;
-                        }
-                    }
-                    Err(e) => {
-                        tracing::warn!("store[{name}] patch_row_value write FAILED in {ms}ms: {e}")
-                    }
-                }
-                result
-            }
-        }))
-        .await;
-        fan_write(results, "patch_row_value")
+        // One clock for all databases (and in the log): each on its own would differ by milliseconds.
+        self.patch_cell_at(table_id, row_id, col_id, value, None, &crate::store::pg::write_hlc()).await.map(|_| ())
     }
 
     async fn upsert_rows_batch(&self, table_id: &str, rows: &[serde_json::Value]) -> Result<usize> {

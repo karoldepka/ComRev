@@ -2991,7 +2991,7 @@ async fn write_cell_as_another_device() {
     let store = super::multi_db::MultiStore::new_named(stores, names, None);
     let value = serde_json::Value::String(setting("CELL_VALUE"));
     let written = store
-        .patch_cell_at(&setting("CELL_TABLE"), &setting("CELL_ROW"), &setting("CELL_COLUMN"), value, None, &super::pg::server_hlc())
+        .patch_cell_at(&setting("CELL_TABLE"), &setting("CELL_ROW"), &setting("CELL_COLUMN"), value, None, &super::pg::write_hlc())
         .await
         .expect("writes");
     eprintln!("written: {written:?}");

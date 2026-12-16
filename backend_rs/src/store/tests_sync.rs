@@ -13,7 +13,7 @@ use crate::data_row::AppState;
 use std::sync::Arc;
 use sync_core::hlc::Clock;
 use sync_core::proto::{
-    client_op::Payload, server_event, sync_server::Sync, ClientOp, DeleteRowOp, MoveRelationItemOp, OpResult,
+    client_op::Payload, server_event, sync_server::Sync, ClientOp, CreateRowOp, DeleteRowOp, MoveRelationItemOp, OpResult,
     PatchCellOp, PlaceRelationItemOp, ServerEvent,
 };
 use sync_core::service::{make_channel, SyncServiceImpl};
@@ -72,12 +72,17 @@ impl Scenario {
 
     /// A text edit that says what the text was when the user started (so it merges with edits made meanwhile).
     fn edit_text(&self, node: &str, column: &str, base: &str, text: &str) -> Payload {
+        self.edit_from(node, column, serde_json::json!(base), serde_json::json!(text))
+    }
+
+    /// An edit of a cell that held `base` when the user started.
+    fn edit_from(&self, node: &str, column: &str, base: serde_json::Value, value: serde_json::Value) -> Payload {
         Payload::PatchCell(PatchCellOp {
             table_id: self.table.clone(),
             row_id: self.id(node),
             col_id: column.into(),
-            value_json: serde_json::json!(text).to_string(),
-            base_json: serde_json::json!(base).to_string(),
+            value_json: value.to_string(),
+            base_json: base.to_string(),
         })
     }
 
@@ -134,7 +139,7 @@ impl Scenario {
 
     /// The edits of this scenario's table, of node `node`, or of its cell `column` (by `who`), newest first.
     async fn history(&self, node: Option<&str>, column: Option<&str>, who: Option<&str>) -> super::HistoryPage {
-        let query = super::HistoryQuery {
+        let query = sync_core::history::HistoryQuery {
             table_ids: Some(vec![self.table.clone()]),
             row_id: node.map(|node| self.id(node)),
             column_id: column.map(str::to_owned),
@@ -239,6 +244,8 @@ async fn sync_corner_cases() {
         ("adding_a_parent_keeps_the_others", |store| Box::pin(adding_a_parent_keeps_the_others(store))),
         ("two_edits_of_one_note_both_kept", |store| Box::pin(two_edits_of_one_note_are_both_kept(store))),
         ("same_words_changed_later_wins", |store| Box::pin(the_same_words_changed_on_two_devices_later_wins(store))),
+        ("conflict_kept_until_chosen", |store| Box::pin(a_conflict_keeps_both_values_until_someone_chooses(store))),
+        ("created_values_carry_the_devices_clock", |store| Box::pin(a_created_nodes_values_carry_the_devices_clock(store))),
         ("names_merge_too", |store| Box::pin(concurrent_renames_of_different_words_merge(store))),
         ("diverged_databases_converge", |store| Box::pin(databases_that_diverged_converge_on_the_next_read(store))),
         ("history", |store| Box::pin(every_edit_is_in_the_history_with_who_and_when(store))),
@@ -508,6 +515,50 @@ async fn the_same_words_changed_on_two_devices_later_wins(store: Arc<dyn DataSto
         h.applied(first).await;
         h.applied(second).await;
         assert_eq!(h.row("pet").await["notes"], "my bird sleeps", "later_arrives_last={later_arrives_last}");
+    }
+}
+
+/// The values a node is created with are the creating device's edits: every database stores that device's clock.
+async fn a_created_nodes_values_carry_the_devices_clock(store: Arc<dyn DataStore>) {
+    let h = Scenario::new(store, "a_created_nodes_values_carry_the_devices_clock", &[]).await;
+    let mut phone = Device::new("phone");
+    let values_json = serde_json::json!({ "full_name": "Book", "price": 5 }).to_string();
+    let create = phone.op(60_000, Payload::CreateRow(CreateRowOp { table_id: h.table.clone(), row_id: h.id("book"), values_json }));
+    let hlc = create.hlc.clone();
+    assert!(h.applied(create).await);
+    for database in DATABASES.get().expect("databases set before the scenarios") {
+        let states = database.row_sync_states(&h.table, &[h.id("book")]).await.unwrap();
+        assert_eq!(states[&h.id("book")].cell_clocks.get("price"), Some(&hlc));
+    }
+}
+
+/// The phone, offline, and the laptop both changed a price that was 5. Whichever arrives first, the later edit is
+/// shown and both stay on the cell until someone chooses; an edit that knew the price it replaced is no conflict.
+async fn a_conflict_keeps_both_values_until_someone_chooses(store: Arc<dyn DataStore>) {
+    use serde_json::json;
+    for phone_first in [false, true] {
+        let mut h = Scenario::new(store.clone(), "a_conflict_keeps_both_values_until_someone_chooses", &["book"]).await;
+        let (mut phone, mut laptop) = (Device::new("phone"), Device::new("laptop"));
+        assert!(h.applied(laptop.op(120_000, h.cell("book", "price", json!(5)))).await);
+        assert!(h.applied(laptop.op(100_000, h.edit_from("book", "price", json!(5), json!(5.5)))).await);
+        assert!(h.row("book").await["price__conflict"].is_null(), "an edit of what was there is no conflict");
+
+        let offline = phone.op(60_000, h.edit_from("book", "price", json!(5.5), json!(6)));
+        let online = laptop.op(10_000, h.edit_from("book", "price", json!(5.5), json!(7)));
+        let (first, second) = if phone_first { (offline, online) } else { (online, offline) };
+        assert!(h.applied(first).await);
+        assert!(h.applied(second).await);
+        let row = h.row("book").await;
+        assert_eq!(row["price"], json!(7), "phone_first={phone_first}");
+        let values: Vec<_> = row["price__conflict"].as_array().expect("both values kept").iter().map(|value| value["value"].clone()).collect();
+        assert_eq!(values, [json!(6), json!(7)], "phone_first={phone_first}");
+        assert!(h.last_cell_event("book", "price__conflict").is_some_and(|event| event.contains("\"value\":6")), "every screen is told");
+
+        // Someone picks the phone's price: the cell shows it and the mark is gone.
+        assert!(h.applied(laptop.op(1_000, h.edit_from("book", "price", json!(7), json!(6)))).await);
+        assert!(h.applied(laptop.op(1_000, h.cell("book", "price__conflict", json!(null)))).await);
+        let row = h.row("book").await;
+        assert_eq!((&row["price"], row["price__conflict"].is_null()), (&json!(6), true));
     }
 }
 

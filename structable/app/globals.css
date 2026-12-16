@@ -3557,7 +3557,21 @@ html.no-animations *::after {
 
 /* History: who changed what and when (cell, node, table, everywhere). Scrolls within the dialog. */
 .history-dialog {
+  display: flex;
   width: min(44rem, calc(100vw - 32px));
+  max-height: 88dvh;
+  flex-direction: column;
+  overflow-y: auto;
+}
+
+/* Its top stays where it is while the changes load: nothing moves away from under the pointer. */
+.dialog-backdrop:has(.history-dialog) {
+  align-items: flex-start;
+  padding-top: 6dvh;
+}
+
+.history-dialog > * {
+  flex: none;
 }
 
 .history-filters {
@@ -3592,6 +3606,11 @@ html.no-animations *::after {
   border-radius: 5px;
   font-size: 0.8rem;
   background: color-mix(in srgb, var(--color-secondary) 14%, transparent);
+}
+
+.history-dialog > .history-list {
+  min-height: 10rem;
+  flex: 0 1 auto;
 }
 
 .history-list {
@@ -4683,4 +4702,239 @@ tr.row-cut > td {
 
 ::highlight(remark-quote-note) {
   background-color: color-mix(in srgb, var(--color-secondary) 24%, transparent);
+}
+
+/* Pivot table of a view. */
+.table-bar-totals {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+}
+
+.pivot-dialog {
+  display: flex;
+  width: min(72rem, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  flex-direction: column;
+  gap: 10px;
+}
+
+.pivot-setup {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+}
+
+.pivot-part {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.8rem;
+}
+
+.pivot-part-label {
+  color: var(--text-muted);
+}
+
+.pivot-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px 2px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+}
+
+.pivot-part select {
+  border: none;
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--color-primary);
+}
+
+.pivot-chip button,
+.pivot-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 4px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.pivot-chip button:hover,
+.pivot-add:hover {
+  background: var(--highlight);
+  color: var(--app-fg);
+}
+
+.pivot-fields {
+  width: min(18rem, calc(100vw - 32px));
+}
+
+.pivot-scroll {
+  min-height: 0;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+}
+
+.pivot-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 0.85rem;
+}
+
+.pivot-table th,
+.pivot-table td {
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.pivot-table td,
+.pivot-table .pivot-number {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.pivot-table tbody th {
+  max-width: 24rem;
+  overflow: hidden;
+  font-weight: 400;
+  text-overflow: ellipsis;
+}
+
+.pivot-table thead,
+.pivot-table tfoot {
+  position: sticky;
+  z-index: 1;
+  background: var(--surface-header);
+}
+
+.pivot-table thead {
+  top: 0;
+}
+
+.pivot-table tfoot {
+  bottom: 0;
+}
+
+.pivot-table .pivot-total {
+  font-weight: 600;
+}
+
+.pivot-table .pivot-negative {
+  color: var(--danger);
+}
+
+@media (pointer: coarse) {
+  .pivot-chip button,
+  .pivot-add,
+  .pivot-part select {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
+/* A cell changed in two ways at once: marked until someone chooses (ConflictMark, ConflictChooser). */
+.tree-table td.cell-conflict {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-primary) 55%, transparent);
+}
+
+.cell-conflict-mark,
+.conflicts-button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--color-primary) 16%, transparent);
+  color: var(--color-primary);
+  font-weight: 600;
+  transition: background-color 150ms ease;
+}
+
+.cell-conflict-mark {
+  float: left;
+  margin: 3px 6px 0 0;
+  padding: 1px 5px;
+  font-size: 0.7rem;
+  line-height: 1.2;
+}
+
+.conflicts-button {
+  gap: 5px;
+  margin-right: 6px;
+  padding: 4px 8px;
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+
+.cell-conflict-mark:hover,
+.conflicts-button:hover {
+  background: color-mix(in srgb, var(--color-primary) 28%, transparent);
+}
+
+.conflict-chooser {
+  max-height: min(40vh, 22rem);
+  overflow-y: auto;
+  margin: 4px 0 10px;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--color-primary) 45%, transparent);
+  border-radius: 5px;
+}
+
+.tree-cell-layout > .cell-conflict-mark {
+  margin-top: 0;
+}
+
+.conflict-cell + .conflict-cell {
+  margin-top: 12px;
+}
+
+.conflict-title {
+  margin: 0 0 4px;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.conflict-title::first-letter {
+  text-transform: uppercase;
+}
+
+.conflict-option {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  column-gap: 10px;
+  padding: 5px 0;
+  font-size: 0.85rem;
+}
+
+.conflict-option + .conflict-option {
+  border-top: 1px solid var(--border);
+}
+
+.conflict-value {
+  max-height: 8rem;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+
+.conflict-origin {
+  grid-row: 2;
+  color: var(--text-muted);
+  font-size: 0.75rem;
+}
+
+.conflict-option > button {
+  grid-row: 1 / span 2;
+  grid-column: 2;
 }

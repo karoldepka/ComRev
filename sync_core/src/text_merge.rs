@@ -69,12 +69,27 @@ fn apply<'a>(base: &[&'a str], start: usize, end: usize, changes: &[&Change<'a>]
 /// `stored` and `edited` both started from `base`: the text with both edits. Where both changed the same
 /// words, the later edit's words win (`edited_is_later`); text both only inserted at one place is all kept.
 pub fn merge(base: &str, stored: &str, edited: &str, edited_is_later: bool) -> String {
+    merge_texts(base, stored, edited, edited_is_later).text
+}
+
+/// Two edits of a text merged.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MergedText {
+    pub text: String,
+    /// Both changed the same words, differently: there only the later edit's words are in the text.
+    pub overlapped: bool,
+}
+
+/// `merge`, also saying whether one edit's words had to give way.
+pub fn merge_texts(base: &str, stored: &str, edited: &str, edited_is_later: bool) -> MergedText {
+    let whole = |text: &str| MergedText { text: text.to_string(), overlapped: false };
     if stored == base || stored == edited {
-        return edited.to_string();
+        return whole(edited);
     }
     if edited == base {
-        return stored.to_string();
+        return whole(stored);
     }
+    let mut overlapped = false;
     let base_tokens = tokens(base);
     let stored_changes = changes(&base_tokens, &tokens(stored));
     let edited_changes = changes(&base_tokens, &tokens(edited));
@@ -108,15 +123,14 @@ pub fn merge(base: &str, stored: &str, edited: &str, edited_is_later: bool) -> S
         } else if both_only_insert {
             result.extend(stored_version);
             result.extend(edited_version);
-        } else if edited_is_later {
-            result.extend(edited_version);
         } else {
-            result.extend(stored_version);
+            overlapped = true;
+            result.extend(if edited_is_later { edited_version } else { stored_version });
         }
         at = end;
     }
     result.extend_from_slice(&base_tokens[at..]);
-    result.concat()
+    MergedText { text: result.concat(), overlapped }
 }
 
 #[cfg(test)]

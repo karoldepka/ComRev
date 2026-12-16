@@ -1,7 +1,8 @@
-import { CLASSES_COL_ID, isBooleanColumn, isFileColumn, isNumberColumn, isRatingColumn, isReferenceColumn, isTimestampColumn, isTriStateColumn, parseNumberInput, PARENT_CHILD_FIELD_ID, type Column } from './columns';
+import { CLASSES_COL_ID, FULL_NAME_COL_ID, isBooleanColumn, isFileColumn, isNumberColumn, isRatingColumn, isReferenceColumn, isTimestampColumn, isTriStateColumn, parseNumberInput, PARENT_CHILD_FIELD_ID, type Column } from './columns';
 import { isTriangularTypes, parseTriangular, triangularEditText } from './triangular';
 import { parseTimestampInput, timestampEditText } from '../../utils/formatting';
 import { searchText } from './search';
+import { evaluateCellFormula, isCellFormula } from '../../services/cellFormula';
 
 /** A value as text for the clipboard (what a spreadsheet gets): yes/no as TRUE/FALSE, node lists as their names. */
 export function cellCopyText(value: unknown, nameOf: (id: string) => string | undefined): string {
@@ -36,6 +37,22 @@ export function imagePasteKind(column: Column): 'file' | 'text' | null {
   return holdsText(column) ? 'text' : null;
 }
 
+/** A cell's value with the formula it was calculated from. */
+export type CalculatedCell = { ok: true; value: unknown; formula: string } | { ok: false; reason: string };
+
+/**
+ * A formula typed into a cell of a number or text column (`=5 + 5`), calculated; null when the text is none. In a text
+ * column, text that merely starts with = and is no formula stays text; names are always text.
+ */
+export function parseCellFormula(column: Column, text: string): CalculatedCell | null {
+  const isNumber = isNumberColumn(column);
+  if (column.id === FULL_NAME_COL_ID || column.matrix || !(isNumber || holdsText(column)) || !isCellFormula(text)) return null;
+  const result = evaluateCellFormula(text);
+  if (!isNumber) return result.ok ? { ok: true, value: String(result.value), formula: result.formula } : null;
+  if (!result.ok) return { ok: false, reason: result.error };
+  return typeof result.value === 'number' ? { ok: true, value: result.value, formula: result.formula } : { ok: false, reason: 'the result is not a number' };
+}
+
 /** Text pasted into a cell of `column`, as the value to store (as if typed into its editor). */
 export function parseCellText(column: Column, text: string): ParsedCell {
   if (column.id === PARENT_CHILD_FIELD_ID || column.id === CLASSES_COL_ID || isReferenceColumn(column) || isFileColumn(column)) {
@@ -58,6 +75,8 @@ export function parseCellText(column: Column, text: string): ParsedCell {
     return parsed === undefined ? { ok: false, reason: `"${text.trim()}" is not a date` } : { ok: true, value: parsed };
   }
   if (isNumberColumn(column) || isRatingColumn(column)) {
+    const calculated = parseCellFormula(column, text);
+    if (calculated?.ok) return { ok: true, value: calculated.value };
     const parsed = parseNumberInput(text);
     return parsed.ok ? { ok: true, value: parsed.value } : { ok: false, reason: `"${text.trim()}" is not a number` };
   }

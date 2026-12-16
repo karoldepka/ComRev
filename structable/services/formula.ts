@@ -39,8 +39,21 @@ export function makeFormulaEngine(functions: Record<string, FormulaFunction>): E
   engine.addBinaryOp('&', 25, (left: unknown, right: unknown) => asText(left) + asText(right));
   engine.addBinaryOp('=', 20, (left: unknown, right: unknown) => sheetsEqual(left, right));
   engine.addBinaryOp('<>', 20, (left: unknown, right: unknown) => !sheetsEqual(left, right));
+  engine.addUnaryOp(NEGATION, (value: unknown) => -Number(value));
   return engine;
 }
+
+/** A minus before something other than a number, for jexl, which knows only negative numbers (-5) and a - b. */
+const NEGATION = '\u2212';
+/** Text in quotes, or a sign where a value is due (at the start, after an operator or an opening bracket). */
+const QUOTED_OR_SIGN = /"(?:\\"|[^"])*"|'(?:\\'|[^'])*'|(?<=^\s*|[-+*/%^&=<>(,[?:|]\s*)([-+])(\s*)(?=(.?))/gs;
+
+/** `-(a + b)`, `3 * -_.x` and `+5` as the engine reads them. */
+const withSigns = (text: string): string => text.replace(QUOTED_OR_SIGN, (match, sign?: string, _space?: string, next?: string) => {
+  if (!sign) return match;
+  if (sign === '+') return '';
+  return next && /[\d.]/.test(next) ? '-' : NEGATION;
+});
 
 const jexl = makeFormulaEngine(SHEET_FUNCTIONS);
 
@@ -101,7 +114,7 @@ export type ParsedFormula = { expression: ReturnType<Engine['compile']>; ast: As
  */
 export function parseFormula(engine: Engine, functionNames: readonly string[], text: string, extraNames: readonly string[] = []): ParsedFormula {
   // Written as in Sheets ("=SUM(…)"): the leading = only marks a formula.
-  const expression = engine.compile(text.trim().replace(/^=(?!=)/, ''));
+  const expression = engine.compile(withSigns(text.trim().replace(/^=(?!=)/, '')));
   const ast = (expression as unknown as { _getAst: () => AstNode })._getAst();
   const fieldIds = new Set<string>();
   for (const node of astNodes(ast)) {

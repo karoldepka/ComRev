@@ -23,6 +23,12 @@ pub fn millis(hlc: &str) -> Option<u64> {
     (ms.len() == 13 && rest.len() > 6).then(|| ms.parse().ok()).flatten()
 }
 
+/// The device that made a timestamp (None when it is not one).
+pub fn device(hlc: &str) -> Option<&str> {
+    millis(hlc)?;
+    hlc.splitn(3, '-').nth(2).filter(|device| !device.is_empty())
+}
+
 /// The timestamp the server records for an op: the device's own, unless it is missing, malformed or too far
 /// ahead of the server's clock (then the server's time).
 pub fn effective(client_hlc: &str, server_now_ms: u64) -> String {
@@ -109,5 +115,7 @@ mod tests {
         let far_future = format(now + MAX_CLOCK_AHEAD_MS + 1, 0, "fast");
         assert_eq!(effective(&far_future, now), format(now, 0, SERVER_DEVICE));
         assert_eq!(millis(&good), Some(now - 60_000));
+        assert_eq!(device(&good), Some("dev"));
+        assert_eq!(device("garbage"), None);
     }
 }

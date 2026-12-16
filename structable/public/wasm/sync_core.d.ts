@@ -90,9 +90,10 @@ export class SyncClient {
     listen(on_event: Function): void;
     /**
      * Whether this tab knows the operation behind a server event: "own" (made here), "seen" (this event came
-     * before) or "new". Asking takes note of the event, so ask once per event.
+     * before) or "new". Asking takes note of the event, so ask once per event. `hlc`: the clock of the edit it is
+     * about: what this device does next comes after it, even when its own clock runs behind.
      */
-    meet_operation(operation_id: string, part: number): string;
+    meet_operation(operation_id: string, part: number, hlc?: string | null): string;
     /**
      * Move one item from one relation list to another (a node to another parent), atomically; queued.
      * Of concurrent moves of the same item the later wins; a move into itself is refused.
@@ -195,7 +196,7 @@ export interface InitOutput {
     readonly syncclient_get_rejected_summary: (a: number) => [number, number];
     readonly syncclient_init: (a: number) => any;
     readonly syncclient_listen: (a: number, b: any) => void;
-    readonly syncclient_meet_operation: (a: number, b: number, c: number, d: number) => [number, number];
+    readonly syncclient_meet_operation: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number];
     readonly syncclient_move_relation_item: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number) => any;
     readonly syncclient_new: (a: number, b: number) => number;
     readonly syncclient_nuke_db: (a: number) => any;

@@ -1,76 +1,19 @@
 use crate::store::{DataStore, PendingOp};
 use serde_json::Value;
 use std::sync::Arc;
+use sync_core::history::edit_targets;
+use sync_core::service::current_edit_clock;
 
-/// What an edit touched, for the history views: the table (view) it was made in, the node and column of a
-/// cell, and every node involved (the edited node, a moved node and both its parents, a remark's targets…).
-#[derive(Debug, Default, PartialEq)]
-pub struct EditTargets {
-    pub table_id: Option<String>,
-    pub row_id: Option<String>,
-    pub column_id: Option<String>,
-    pub node_ids: Vec<String>,
-}
-
-/// Node ids an import lists at most (the payload keeps them all).
-const MAX_LISTED_NODES: usize = 1000;
-
-fn text_field(payload: &Value, key: &str) -> Option<String> {
-    payload.get(key).and_then(Value::as_str).filter(|text| !text.is_empty()).map(str::to_owned)
-}
-
-fn text_list(value: Option<&Value>) -> impl Iterator<Item = String> + '_ {
-    value.and_then(Value::as_array).into_iter().flatten().filter_map(|item| item.as_str().map(str::to_owned))
-}
-
-/// The targets of op `op` from its logged payload (see `MultiStore`'s `fan_out!` payloads).
-pub fn edit_targets(op: &str, payload: &Value) -> EditTargets {
-    let field = |key: &str| text_field(payload, key);
-    let mut targets = EditTargets {
-        table_id: match op {
-            "table.create" | "table.patch" | "table.delete" => field("id"),
-            _ => field("table_id"),
-        },
-        row_id: field("row_id").or_else(|| field("to_row_id")),
-        column_id: field("col_id").or_else(|| field("column_id")).or_else(|| field("field_id")),
-        node_ids: Vec::new(),
-    };
-    let mut nodes: Vec<String> = ["row_id", "item_id", "from_row_id", "to_row_id"].iter().filter_map(|key| field(key)).collect();
-    // A column is an object too: its edits (upsert and delete name it `id`) are its history, as a node's are.
-    if op.starts_with("custom_column.") {
-        if targets.column_id.is_none() {
-            targets.column_id = field("id");
-        }
-        nodes.extend(targets.column_id.clone());
-    }
-    nodes.extend(text_list(payload.get("item_ids")));
-    if op == "remark.upsert" {
-        let remark_targets = payload.get("targets").and_then(Value::as_array).cloned().unwrap_or_default();
-        nodes.extend(remark_targets.iter().filter_map(|target| text_field(target, "row_id")));
-        // One target: the remark is about that cell (or node).
-        if let [only] = remark_targets.as_slice() {
-            targets.row_id = text_field(only, "row_id");
-            targets.column_id = text_field(only, "column_id");
-        }
-    }
-    if op.starts_with("rows.batch") {
-        let rows = payload.get("rows").and_then(Value::as_array).into_iter().flatten();
-        nodes.extend(rows.filter_map(|row| text_field(row, "id")).take(MAX_LISTED_NODES));
-    }
-    let mut seen = std::collections::HashSet::new();
-    nodes.retain(|id| seen.insert(id.clone()));
-    targets.node_ids = nodes;
-    targets
-}
-
-/// Insert a pending ops log entry (applied_at = NULL), with who made it (the signed-in user) and what it
-/// touched (`edit_targets`). Idempotent: ON CONFLICT DO NOTHING.
+/// Insert a pending ops log entry (applied_at = NULL), with who made it (the signed-in user, and the
+/// device) and what it touched (`edit_targets`). Idempotent: ON CONFLICT DO NOTHING.
 pub async fn begin(pool: &sqlx::PgPool, id: &str, op: &str, payload: Value, tx_id: Option<&str>) {
     let targets = edit_targets(op, &payload);
     let who = crate::auth::current_actor().map(|actor| actor.user_id);
+    let hlc = Some(current_edit_clock()).filter(|clock| !clock.is_empty());
+    let device_id = hlc.as_deref().and_then(sync_core::hlc::device);
     let result = sqlx::query(
-        "INSERT INTO operations_log (id, op, payload, tx_id, applied_at, who_created, table_id, row_id, column_id, node_ids, targets_filled)
-         VALUES ($1, $2, $3, $4, NULL, $5, $6, $7, $8, $9, true)
+        "INSERT INTO operations_log (id, op, payload, tx_id, applied_at, who_created, table_id, row_id, column_id, node_ids, device_id, hlc, targets_filled)
+         VALUES ($1, $2, $3, $4, NULL, $5, $6, $7, $8, $9, $10, $11, true)
          ON CONFLICT (id) DO NOTHING",
     )
     .bind(id)
@@ -82,6 +25,8 @@ pub async fn begin(pool: &sqlx::PgPool, id: &str, op: &str, payload: Value, tx_i
     .bind(targets.row_id)
     .bind(targets.column_id)
     .bind(targets.node_ids)
+    .bind(device_id)
+    .bind(&hlc)
     .execute(pool)
     .await;
 
@@ -538,7 +483,7 @@ async fn replay_op(store: &Arc<dyn DataStore>, op: &PendingOp) -> anyhow::Result
         }
         "row.patch" => {
             // With the device's timestamp when it had one: a replay never overwrites a later edit.
-            let hlc = p["hlc"].as_str().map(str::to_owned).unwrap_or_else(crate::store::pg::server_hlc);
+            let hlc = p["hlc"].as_str().map(str::to_owned).unwrap_or_else(crate::store::pg::write_hlc);
             store
                 .patch_cell_at(
                     str(p, "table_id")?,
@@ -635,48 +580,5 @@ mod stale_tests {
         assert!(is_stale(&check));
         assert!(is_stale(&fk));
         assert!(!is_stale(&transient), "a network error is retried");
-    }
-}
-
-#[cfg(test)]
-mod edit_target_tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn a_cell_edit_targets_its_cell() {
-        let targets = edit_targets("row.patch", &json!({"table_id": "t1", "row_id": "n1", "col_id": "note", "value": "x"}));
-        assert_eq!(targets, EditTargets { table_id: Some("t1".into()), row_id: Some("n1".into()), column_id: Some("note".into()), node_ids: vec!["n1".into()] });
-    }
-
-    #[test]
-    fn a_move_targets_the_node_and_both_parents() {
-        let payload = json!({"table_id": "t1", "field_id": "parent_child", "item_id": "a", "from_row_id": "c", "to_row_id": "b", "hlc": "1"});
-        let targets = edit_targets("many_to_many.move", &payload);
-        assert_eq!(targets.row_id.as_deref(), Some("b"));
-        assert_eq!(targets.node_ids, vec!["a", "c", "b"]);
-    }
-
-    #[test]
-    fn a_remark_on_one_cell_targets_that_cell() {
-        let payload = json!({"id": "r1", "body": "hi", "targets": [{"row_id": "n1", "column_id": "status"}]});
-        let targets = edit_targets("remark.upsert", &payload);
-        assert_eq!((targets.row_id.as_deref(), targets.column_id.as_deref()), (Some("n1"), Some("status")));
-        assert_eq!(targets.node_ids, vec!["n1"]);
-    }
-
-    #[test]
-    fn a_column_edit_targets_the_column_as_a_node() {
-        let upsert = edit_targets("custom_column.upsert", &json!({"id": "c1", "table_id": "t1", "title": "Type"}));
-        assert_eq!((upsert.table_id.as_deref(), upsert.column_id.as_deref()), (Some("t1"), Some("c1")));
-        assert_eq!(upsert.node_ids, vec!["c1"]);
-        assert_eq!(edit_targets("custom_column.set_title", &json!({"column_id": "c2", "title": "T"})).node_ids, vec!["c2"]);
-    }
-
-    #[test]
-    fn a_table_edit_targets_the_table_and_an_import_its_rows() {
-        assert_eq!(edit_targets("table.patch", &json!({"id": "t1", "title": "T"})).table_id.as_deref(), Some("t1"));
-        let import = edit_targets("rows.batch_upsert", &json!({"table_id": "t1", "rows": [{"id": "a"}, {"id": "b"}, {"id": "a"}]}));
-        assert_eq!(import.node_ids, vec!["a", "b"]);
     }
 }

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { nanoid } from 'nanoid';
+import { newId } from '../utils/ids';
 import { toast } from 'sonner';
 import TableToolbar from './TableToolbar';
 import AddTableDialog, { type AddTablePayload } from './AddTableDialog';
@@ -35,7 +35,7 @@ export default function TablePage({ tableId }: Props) {
   const [chatOpen, setChatOpen] = useState(false);
 
   const handleCreateTable = useCallback((payload: AddTablePayload) => {
-    const id = payload.customId ?? nanoid();
+    const id = payload.customId ?? newId();
     const { classIds, childClassIds } = payload;
     getSyncClient()
       .then(async (c) => {
@@ -189,6 +189,7 @@ export default function TablePage({ tableId }: Props) {
             viewRules={view?.view_options ?? undefined}
             onViewRuleChange={view ? handleViewRuleChange : undefined}
             summaries={summaries}
+            pivots={view?.view_options?.pivots}
             onSummaryChange={view ? handleSummaryChange : undefined}
             onOpenColumnsSetup={() => router.push(`/t/${tableId}/columns`)}
           />

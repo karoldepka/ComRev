@@ -20,6 +20,12 @@ mod device_store;
 /// Hybrid logical clock: which of two edits of the same thing came later.
 pub mod hlc;
 
+/// Edits of one cell that did not know of each other: what is shown, and what is kept until someone chooses.
+pub mod conflict;
+
+/// The operations log and its history views: the same rules on the server and on a device.
+pub mod history;
+
 /// Ids of operations: recognising a change that comes back or is sent twice.
 pub mod operations;
 
@@ -1267,9 +1273,14 @@ impl SyncClient {
     }
 
     /// Whether this tab knows the operation behind a server event: "own" (made here), "seen" (this event came
-    /// before) or "new". Asking takes note of the event, so ask once per event.
-    pub fn meet_operation(&self, operation_id: &str, part: u32) -> String {
-        self.inner.borrow_mut().operations.meet(operation_id, part).as_str().to_string()
+    /// before) or "new". Asking takes note of the event, so ask once per event. `hlc`: the clock of the edit it is
+    /// about: what this device does next comes after it, even when its own clock runs behind.
+    pub fn meet_operation(&self, operation_id: &str, part: u32, hlc: Option<String>) -> String {
+        let mut inner = self.inner.borrow_mut();
+        if let Some(hlc) = hlc {
+            inner.clock.observe_hlc(&hlc);
+        }
+        inner.operations.meet(operation_id, part).as_str().to_string()
     }
 
     pub fn queue_length(&self) -> u32 {

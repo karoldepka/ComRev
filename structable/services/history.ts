@@ -1,4 +1,5 @@
 import { backendFetch, REST_BASE } from './apiBase';
+import { columnOfConflictField, companionFieldName } from './cellConflict';
 import { readThrough } from './offlineReads';
 import { principalLabel } from './sharing';
 import { plainText } from '../utils/richText';
@@ -17,6 +18,8 @@ export type HistoryEntry = {
   /** User id; null for edits made signed out or by the server itself. */
   who: string | null;
   who_email: string | null;
+  /** The browser it was made in; null for the server's own edits and those logged before devices were recorded. */
+  device_id?: string | null;
   table_id: string | null;
   row_id: string | null;
   column_id: string | null;
@@ -122,11 +125,12 @@ export function describeEdit(entry: HistoryEntry, nodes: Record<string, HistoryN
   const p = entry.payload ?? {};
   const words: Words = {
     node: (id) => (id ? nodeMention(String(id)) : 'the top level'),
-    column: (id) => FIELD_WORDS[String(id)] ?? columnTitle(String(id)),
+    column: (id) => companionFieldName(String(id), columnTitle) ?? FIELD_WORDS[String(id)] ?? columnTitle(String(id)),
     value: (value) => valueText(value, nodes),
   };
   switch (entry.op) {
     case 'row.patch':
+      if (columnOfConflictField(String(p.col_id))) return `${p.value ? 'Reopened' : 'Settled'} ${words.column(p.col_id)} of ${words.node(p.row_id)}`;
       return p.col_id === 'full_name' ? `Renamed ${words.node(p.row_id)} to ${words.value(p.value)}`
         : `Set ${words.column(p.col_id)} of ${words.node(p.row_id)} to ${words.value(p.value)}`;
     case 'matrix_cell.set':
@@ -166,8 +170,9 @@ export function describeEdit(entry: HistoryEntry, nodes: Record<string, HistoryN
   }
 }
 
-/** Who made an edit, in words. Edits logged before authors were recorded (or by the server) have none. */
+/** Who made an edit, in words: signed out, the device it was made on. Edits logged before that was recorded have neither. */
 export function editorLabel(entry: HistoryEntry): string {
   if (entry.who_email) return entry.who_email;
-  return entry.who ? 'A person (no email known)' : 'Author not recorded';
+  if (entry.who) return 'A person (no email known)';
+  return entry.device_id ? `Signed out, device ${entry.device_id.slice(0, 4)}` : 'Author not recorded';
 }

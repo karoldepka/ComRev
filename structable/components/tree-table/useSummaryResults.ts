@@ -43,6 +43,6 @@ export function useSummaryResults(rows: DataRow[], hiddenRowIds: ReadonlySet<str
       if (!result) cache.set(formula, result = compute(formula));
       return result;
     };
-    return { resultOf, rowCount: shownRows.length };
+    return { resultOf, shownRows, rowCount: shownRows.length };
   }, [rows, hiddenRowIds, columns, computed]);
 }

@@ -1,4 +1,4 @@
-import { nanoid } from 'nanoid';
+import { newId } from '../utils/ids';
 import type { SyncClient } from './syncClient';
 import type { DataRow } from '../types/table';
 import logger from '../utils/logger';
@@ -95,7 +95,7 @@ export async function fetchTimePeriods(api: SyncClient, nodeTableId: string): Pr
 
 /** Start a period on a node now; it is saved in the background (retried until it is). */
 export function startPeriod(api: SyncClient, nodeTableId: string, nodeId: string, nodeTitle: string): TimePeriod {
-  const period: TimePeriod = { id: nanoid(), nodeTableId, nodeId, started: new Date().toISOString(), ended: null };
+  const period: TimePeriod = { id: newId(), nodeTableId, nodeId, started: new Date().toISOString(), ended: null };
   void ensureTimePeriodsTable(api).then(() => retryUntilDone('saving a started period', () => api.createRow(TIME_PERIODS_TABLE_ID, period.id, {
     full_name: nodeTitle,
     [TIME_PERIOD_FIELDS.nodeTableId]: nodeTableId,

@@ -149,6 +149,9 @@ pub enum CellWrite {
     Older { current: serde_json::Value },
     /// The text was edited meanwhile elsewhere (since the edit's base): both edits merged into `value`.
     Merged { value: serde_json::Value },
+    /// Edited meanwhile elsewhere and both cannot stand: the cell shows `value`, and `values` (all in conflict)
+    /// are kept in the cell `field` of the same row, stamped `field_hlc` (see sync_core::conflict).
+    Conflict { value: serde_json::Value, values: serde_json::Value, field: String, field_hlc: String },
 }
 
 /// How a store holds a row, for comparing stores (`row_sync_states`).
@@ -163,34 +166,6 @@ pub struct RowSyncState {
     pub cell_values: std::collections::HashMap<String, serde_json::Value>,
 }
 
-/// Which edits a history lists (newest first). With `row_id`: that node's edits (with `column_id`: that
-/// cell's), whatever table they were made in; else the edits made in `table_ids` (None: in every table).
-#[derive(Debug, Clone, Default)]
-pub struct HistoryQuery {
-    pub table_ids: Option<Vec<String>>,
-    pub row_id: Option<String>,
-    pub column_id: Option<String>,
-    /// Only this user's edits.
-    pub who: Option<String>,
-    /// Only edits made before this time (the next, older page).
-    pub before: Option<chrono::DateTime<chrono::Utc>>,
-    pub limit: i64,
-}
-
-/// One edit as logged: what was done (`op`, `payload`), by whom, when, and what it touched.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, sqlx::FromRow)]
-pub struct HistoryEntry {
-    pub id: String,
-    pub op: String,
-    pub when: chrono::DateTime<chrono::Utc>,
-    pub who: Option<String>,
-    pub table_id: Option<String>,
-    pub row_id: Option<String>,
-    pub column_id: Option<String>,
-    pub node_ids: Vec<String>,
-    pub payload: serde_json::Value,
-}
-
 /// A node as a history names it: its current name and classes (for its link and class icons).
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
 pub struct NodeSummary {
@@ -201,7 +176,7 @@ pub struct NodeSummary {
 /// A page of history with the nodes its entries touch, as they are now.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct HistoryPage {
-    pub entries: Vec<HistoryEntry>,
+    pub entries: Vec<sync_core::history::HistoryEntry>,
     pub nodes: std::collections::HashMap<String, NodeSummary>,
 }
 
@@ -530,7 +505,7 @@ pub trait DataStore: Send + Sync {
     async fn readable_table_ids(&self, principals: &[String]) -> Result<Vec<String>>;
 
     /// Applied edits matching `query`, newest first (the edit history views).
-    async fn edit_history(&self, query: &HistoryQuery) -> Result<HistoryPage> {
+    async fn edit_history(&self, query: &sync_core::history::HistoryQuery) -> Result<HistoryPage> {
         let _ = query;
         anyhow::bail!("this store keeps no edit history")
     }

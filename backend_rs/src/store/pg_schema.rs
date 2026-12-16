@@ -208,8 +208,12 @@ pub const POSTGRES_SCHEMA: &[&str] = &[
     "ALTER TABLE operations_log ADD COLUMN IF NOT EXISTS seq BIGINT GENERATED ALWAYS AS IDENTITY;",
     "CREATE INDEX IF NOT EXISTS idx_ops_log_created ON operations_log (when_created DESC);",
     "CREATE INDEX IF NOT EXISTS idx_ops_log_op ON operations_log (op);",
-    // Edit history: what each edit touched (from its payload, see ops_log::edit_targets), for the history views.
+    // Edit history: what each edit touched (from its payload, see sync_core::history::edit_targets), for the history views.
     "ALTER TABLE operations_log ADD COLUMN IF NOT EXISTS table_id TEXT, ADD COLUMN IF NOT EXISTS row_id TEXT, ADD COLUMN IF NOT EXISTS column_id TEXT, ADD COLUMN IF NOT EXISTS node_ids TEXT[] NOT NULL DEFAULT '{}';",
+    // The device an edit was made on and its clock (sync_core::hlc): who made it when nobody was signed in, and what
+    // a device and the server compare to tell which operations the other lacks.
+    "ALTER TABLE operations_log ADD COLUMN IF NOT EXISTS device_id TEXT, ADD COLUMN IF NOT EXISTS hlc TEXT;",
+    "CREATE INDEX IF NOT EXISTS idx_ops_log_device ON operations_log (device_id, hlc);",
     "CREATE INDEX IF NOT EXISTS idx_ops_log_table_history ON operations_log (table_id, when_created DESC);",
     "CREATE INDEX IF NOT EXISTS idx_ops_log_cell_history ON operations_log (row_id, column_id, when_created DESC);",
     "CREATE INDEX IF NOT EXISTS idx_ops_log_node_history ON operations_log USING GIN (node_ids);",

@@ -2,7 +2,7 @@
 
 import { useState, type KeyboardEvent } from 'react';
 import * as Popover from '@radix-ui/react-popover';
-import { nanoid } from 'nanoid';
+import { newId } from '../../utils/ids';
 import { Sigma, X } from 'lucide-react';
 import type { SummaryPart, ViewSummary } from '../../services/viewSummaries';
 
@@ -115,7 +115,7 @@ function SummarySlot({ summary, resultOf, rowCount, onChange }: Omit<Props, 'sum
   const close = () => setOpen(false);
   /** Only the parts that changed are written (one field each). */
   const save = (formula: string, title: string) => {
-    const id = summary?.id ?? nanoid();
+    const id = summary?.id ?? newId();
     if (formula !== summary?.formula) onChange(id, 'formula', formula);
     if (title !== (summary?.title ?? '')) onChange(id, 'title', title || null);
     close();

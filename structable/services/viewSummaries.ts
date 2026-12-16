@@ -4,20 +4,21 @@ import type { ViewOptions } from '../types/table';
  * A view's summaries (formulas over its rows, see summaryFormula.ts) travel as cells of its row in the `tables`
  * registry, one part per write: `summary__<summary id>` = its formula, `summary_title__<summary id>` = its
  * optional title (null removes either). The backend keeps them in the view's `view_options.summaries` and
- * `view_options.summary_titles`.
+ * `view_options.summary_titles`. A view's pivot tables travel the same way: `pivot__<pivot id>` = its setup (see
+ * pivot.ts), kept in `view_options.pivots`.
  */
-export type SummaryPart = 'formula' | 'title';
+export type SummaryPart = 'formula' | 'title' | 'pivot';
 
 export type ViewSummary = { id: string; formula: string; title?: string };
 
-const PREFIXES: Record<SummaryPart, string> = { formula: 'summary__', title: 'summary_title__' };
-const OPTION_KEYS = { formula: 'summaries', title: 'summary_titles' } as const satisfies Record<SummaryPart, keyof ViewOptions>;
+const PREFIXES: Record<SummaryPart, string> = { formula: 'summary__', title: 'summary_title__', pivot: 'pivot__' };
+const OPTION_KEYS = { formula: 'summaries', title: 'summary_titles', pivot: 'pivots' } as const satisfies Record<SummaryPart, keyof ViewOptions>;
 
 export function viewSummaryField(summaryId: string, part: SummaryPart): string {
   return `${PREFIXES[part]}${summaryId}`;
 }
 
-/** The summary and part a `summary__<id>` / `summary_title__<id>` field sets; undefined for any other field. */
+/** The summary (or pivot) and part a `summary__<id>` / `summary_title__<id>` / `pivot__<id>` field sets; undefined for any other field. */
 export function parseViewSummaryField(field: string): { summaryId: string; part: SummaryPart } | undefined {
   for (const part of Object.keys(PREFIXES) as SummaryPart[]) {
     const prefix = PREFIXES[part];

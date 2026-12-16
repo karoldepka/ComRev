@@ -19,6 +19,8 @@ type Props = {
   columnTitle: (columnId: string) => string;
   /** Class icons of a node with these classes. */
   badgesFor: (classIds: string[]) => ClassBadge[];
+  /** The choice between values in conflict, given the history read so far (who made which). */
+  conflictChooser?: (entries: HistoryEntry[]) => React.ReactNode;
   onClose: () => void;
 };
 
@@ -75,7 +77,7 @@ function byDay(entries: HistoryEntry[]): [string, HistoryEntry[]][] {
  * Who changed what and when: every stored edit of a cell, a node, a table, or (Everywhere) of all tables the
  * reader can see, newest first. Clicking a person shows only their edits.
  */
-export default function HistoryDialog({ scope, subject, columnTitle, badgesFor, onClose }: Props) {
+export default function HistoryDialog({ scope, subject, columnTitle, badgesFor, conflictChooser, onClose }: Props) {
   const [everywhere, setEverywhere] = useState(false);
   const [person, setPerson] = useState<{ id: string; label: string } | null>(null);
   const [loaded, setLoaded] = useState<Loaded | null>(null);
@@ -153,6 +155,7 @@ export default function HistoryDialog({ scope, subject, columnTitle, badgesFor, 
             </button>
           )}
         </div>
+        {conflictChooser?.(loaded?.entries ?? [])}
         {error && <p className="dialog-error">Could not load the history: {error}</p>}
         {!loaded && !error && <p className="dialog-context"><LoadingLabel /></p>}
         {loaded && loaded.entries.length === 0 && <p className="dialog-body">No changes recorded yet.</p>}

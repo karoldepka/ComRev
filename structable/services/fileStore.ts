@@ -1,5 +1,5 @@
 import { openDB, type IDBPDatabase } from 'idb';
-import { nanoid } from 'nanoid';
+import { newId } from '../utils/ids';
 import { backendFetch, REST_BASE } from './apiBase';
 import logger from '../utils/logger';
 
@@ -112,7 +112,7 @@ async function upload(id: string): Promise<void> {
 
 /** Keep a picked/dropped file locally and start uploading it; returns the ref to store in the cell. */
 export async function addFile(file: File): Promise<FileRef> {
-  const ref: FileRef = { id: nanoid(), name: file.name, mime_type: file.type || 'application/octet-stream', size_bytes: file.size };
+  const ref: FileRef = { id: newId(), name: file.name, mime_type: file.type || 'application/octet-stream', size_bytes: file.size };
   await (await db()).put(STORE, { ref, blob: file } satisfies PendingFile, ref.id);
   objectUrls.set(ref.id, URL.createObjectURL(file));
   void upload(ref.id);
@@ -124,7 +124,7 @@ export async function addFile(file: File): Promise<FileRef> {
  * the file shows from memory right away, and is kept on the device, then uploaded, as with addFile.
  */
 export function addFileNow(file: File): FileRef {
-  const ref: FileRef = { id: nanoid(), name: file.name || 'image', mime_type: file.type || 'application/octet-stream', size_bytes: file.size };
+  const ref: FileRef = { id: newId(), name: file.name || 'image', mime_type: file.type || 'application/octet-stream', size_bytes: file.size };
   objectUrls.set(ref.id, URL.createObjectURL(file));
   keepPending({ ref, blob: file });
   return ref;
@@ -160,7 +160,7 @@ export function addImageFromSource(source: string, name?: string): FileRef | nul
     return blob ? addFileNow(new File([blob], name || 'image', { type: blob.type })) : null;
   }
   if (!/^https?:\/\//i.test(source)) return null;
-  const ref: FileRef = { id: nanoid(), name: name?.trim() || nameFromUrl(source), mime_type: 'image/*', size_bytes: 0 };
+  const ref: FileRef = { id: newId(), name: name?.trim() || nameFromUrl(source), mime_type: 'image/*', size_bytes: 0 };
   objectUrls.set(ref.id, source);
   keepPending({ ref, sourceUrl: source });
   return ref;

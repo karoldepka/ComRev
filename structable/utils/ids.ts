@@ -1,3 +1,8 @@
+import { customAlphabet } from 'nanoid';
+
+/** A new random id: letters and digits only (no - or _: `__` joins a column and its sub-column), as sync_core makes them. */
+export const newId: () => string = customAlphabet('0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz', 21);
+
 /**
  * Human-readable ids (a power user's own column id): letters (either case, e.g. isAbstract), digits and `_` only
  * (`__` joins a column and its sub-column, e.g. stars_diff__7d). Any other character becomes `_`.

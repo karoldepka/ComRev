@@ -202,6 +202,9 @@ impl SyncBackend for AppState {
             CellWrite::Written => CellWriteResult::Written,
             CellWrite::Merged { value } => CellWriteResult::Merged(value.to_string()),
             CellWrite::Older { current } => CellWriteResult::NotApplied(current.to_string()),
+            CellWrite::Conflict { value, values, field, field_hlc } => {
+                CellWriteResult::Conflict { value: value.to_string(), field, values: values.to_string(), field_hlc }
+            }
         })
     }
 

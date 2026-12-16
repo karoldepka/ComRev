@@ -62,6 +62,8 @@ export type ViewOptions = {
   summaries?: Record<string, string>;
   /** Optional titles of the summaries (by summary id), shown instead of their formulas. */
   summary_titles?: Record<string, string>;
+  /** Pivot tables over the view's rows, by pivot id: their setups (see services/pivot.ts). */
+  pivots?: Record<string, string>;
 } & ViewRules;
 
 export type ApiCustomColumn = {

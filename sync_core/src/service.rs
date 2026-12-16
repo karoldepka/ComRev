@@ -44,8 +44,10 @@ pub enum CellWriteResult {
     Merged(String),
     /// An older edit than the one stored: not written; the stored value.
     NotApplied(String),
+    /// Two edits that cannot both stand (see conflict.rs): the cell shows `value`; `values`, all of them, are in
+    /// the row's cell `field`, until someone chooses.
+    Conflict { value: String, field: String, values: String, field_hlc: String },
 }
-
 
 #[async_trait]
 pub trait SyncBackend: Send + std::marker::Sync + 'static {
@@ -538,13 +540,20 @@ impl<B: SyncBackend> SyncServiceImpl<B> {
                 let sent_value = p.value_json.clone();
                 // Everyone (the sender too, whose screen shows its own value) gets what is stored now: the sent
                 // value, both edits merged, or (an older edit, not written) the value that won.
+                let mut conflict = None;
                 let (applied, merged, value) = match self.backend.patch_cell(p, hlc).await? {
                     CellWriteResult::Written => (true, false, sent_value),
                     CellWriteResult::Merged(value) => (true, true, value),
                     CellWriteResult::NotApplied(value) => (false, false, value),
+                    CellWriteResult::Conflict { value, field, values, field_hlc } => {
+                        conflict = Some(cell_value_event_at(&table_id, &row_id, field, values, field_hlc));
+                        (true, false, value)
+                    }
                 };
-                let resp = serde_json::to_vec(&serde_json::json!({ "applied": applied, "merged": merged }))?;
-                Ok((vec![cell_value_event(table_id, row_id, col_id, value)], resp))
+                let resp = serde_json::to_vec(&serde_json::json!({ "applied": applied, "merged": merged, "conflict": conflict.is_some() }))?;
+                let mut events = vec![cell_value_event(table_id, row_id, col_id, value)];
+                events.extend(conflict);
+                Ok((events, resp))
             }
             OpPayload::MoveRelationItem(p) => {
                 require_table_id(p.table_id.clone(), "MoveRelationItem").map_err(refused_status)?;
@@ -770,12 +779,22 @@ pub fn many_to_many_event(kind: EventKind, data: ManyToManyValue) -> ServerEvent
     ServerEvent { payload: Some(server_event::Payload::ManyToMany(ManyToManyEvent { kind: kind.into(), data: Some(data) })), ..Default::default() }
 }
 pub fn cell_value_event(table_id: impl Into<String>, row_id: impl Into<String>, col_id: impl Into<String>, value_json: impl Into<String>) -> ServerEvent {
+    cell_value_event_at(table_id, row_id, col_id, value_json, current_edit_clock())
+}
+/// `cell_value_event` of a cell the current edit changed besides its own, with that cell's clock.
+fn cell_value_event_at(
+    table_id: impl Into<String>,
+    row_id: impl Into<String>,
+    col_id: impl Into<String>,
+    value_json: impl Into<String>,
+    hlc: String,
+) -> ServerEvent {
     ServerEvent { payload: Some(server_event::Payload::CellValue(CellValueEvent {
         table_id: table_id.into(),
         row_id: row_id.into(),
         col_id: col_id.into(),
         value_json: value_json.into(),
-        hlc: current_edit_clock(),
+        hlc,
     })), ..Default::default() }
 }
 pub fn row_deleted_event(table_id: impl Into<String>, row_id: impl Into<String>) -> ServerEvent {
