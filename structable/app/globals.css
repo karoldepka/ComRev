@@ -4681,6 +4681,31 @@ tr.row-cut > td {
   padding: 1px 6px;
 }
 
+/* A long branch name is cut with "…" (whole in its tooltip); the version beside it never is. */
+.about-branch {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 4px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--surface-soft);
+  color: var(--text-muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.75rem;
+  padding: 1px 6px;
+}
+
+.about-branch > svg {
+  flex: none;
+}
+
+.about-branch-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .about-commits-section {
   display: flex;
   flex-direction: column;

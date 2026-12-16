@@ -11,6 +11,7 @@
 
 import { execSync } from 'child_process';
 import { fileURLToPath } from 'url';
+import { readBranchName } from '../lib/gitInfo.mjs';
 
 const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url));
 
@@ -22,7 +23,9 @@ function run(command) {
   return execSync(command, { cwd: REPO_ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] });
 }
 
-const deployOutput = run('vercel deploy --yes');
+// The upload has no `.git`: the About dialog's branch name goes along (quoted: it may hold characters of the shell).
+const branch = readBranchName().replace(/[^\w./-]/g, '');
+const deployOutput = run(`vercel deploy --yes${branch ? ` --build-env "NEXT_PUBLIC_GIT_BRANCH=${branch}"` : ''}`);
 const deploymentUrl = deployOutput.match(/"url":\s*"(https:\/\/[\w-]+\.vercel\.app)"/)?.[1];
 if (!deploymentUrl) {
   console.error(`✗ Could not find the deployment URL in vercel output:\n${deployOutput}`);

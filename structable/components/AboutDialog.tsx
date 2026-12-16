@@ -3,7 +3,7 @@
 import DialogCloseButton from './ui/DialogCloseButton';
 import { useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
-import { Check, ChevronRight, Copy, GitCommitHorizontal } from 'lucide-react';
+import { Check, ChevronRight, Copy, GitBranch, GitCommitHorizontal } from 'lucide-react';
 import { toast } from 'sonner';
 import { getBuildInfo, type CommitInfo } from '../lib/buildInfo';
 import logger from '../utils/logger';
@@ -57,7 +57,7 @@ function CommitRow({ commit }: { commit: CommitInfo }) {
 
 /** About Structable dialog showing app version and recent git commits (SHA, author, date, title). */
 export default function AboutDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
-  const { version, commits } = getBuildInfo();
+  const { version, branch, commits } = getBuildInfo();
   const [commitsExpanded, setCommitsExpanded] = useState(false);
 
   const handleOpenChange = (nextOpen: boolean) => {
@@ -74,6 +74,12 @@ export default function AboutDialog({ open, onOpenChange }: { open: boolean; onO
               <Dialog.Close asChild><DialogCloseButton /></Dialog.Close>
               <Dialog.Title className="dialog-title">About Structable</Dialog.Title>
               <span className="about-version">v{version}</span>
+              {branch && (
+                <span className="about-branch" title={`Built from the branch ${branch}`}>
+                  <GitBranch size={12} aria-hidden="true" />
+                  <span className="about-branch-name">{branch}</span>
+                </span>
+              )}
             </div>
             <Dialog.Description className="dialog-context">
               Open-source alternative to Airtable and Google Sheets.

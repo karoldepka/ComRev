@@ -57,6 +57,23 @@ export function readRecentCommits(limit = COMMIT_LIMIT) {
   return [];
 }
 
+/**
+ * The branch being built: given explicitly (`NEXT_PUBLIC_GIT_BRANCH`: builds without `.git`), else as Vercel knows
+ * it, else from git ('' when a commit and no branch is checked out, or nothing tells).
+ */
+export function readBranchName() {
+  const given = process.env.NEXT_PUBLIC_GIT_BRANCH || process.env.VERCEL_GIT_COMMIT_REF;
+  if (given) return given;
+  try {
+    return execFileSync('git', ['branch', '--show-current'], {
+      cwd: STRUCTABLE_DIR, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+  } catch {
+    // No git or no `.git`: the About dialog then shows no branch.
+    return '';
+  }
+}
+
 /** Reads the package version from `structable/package.json`. */
 export function readAppVersion() {
   try {

@@ -23,6 +23,7 @@ if ! fly status --app "$FLY_APP" >/dev/null 2>&1; then
 fi
 
 GIT_COMMITS="$(node -e "import('./structable/lib/gitInfo.mjs').then(m => console.log(JSON.stringify(m.readRecentCommits())))" 2>/dev/null || echo '[]')"
+GIT_BRANCH="$(git branch --show-current 2>/dev/null || true)"
 
 timed fly deploy . \
   --app "$FLY_APP" \
@@ -31,6 +32,7 @@ timed fly deploy . \
   --ignorefile deploy/frontend.Dockerfile.dockerignore \
   --build-arg "NEXT_PUBLIC_API_URL=$API_URL" \
   --build-arg "NEXT_PUBLIC_GRPC_URL=$GRPC_URL" \
-  --build-arg "NEXT_PUBLIC_GIT_COMMITS=$GIT_COMMITS"
+  --build-arg "NEXT_PUBLIC_GIT_COMMITS=$GIT_COMMITS" \
+  --build-arg "NEXT_PUBLIC_GIT_BRANCH=$GIT_BRANCH"
 
 echo "✓ https://$FLY_APP.fly.dev"
