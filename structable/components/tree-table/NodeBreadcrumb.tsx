@@ -1,7 +1,7 @@
 'use client';
 
 import { ChevronRight, Home } from 'lucide-react';
-import { useLayoutEffect, useRef } from 'react';
+import { useLayoutEffect, useRef, type MouseEvent } from 'react';
 import type { DataRow } from '../../types/table';
 import type { ClassBadge } from './classBadges';
 import { rowRichTitle, rowTitle } from './search';
@@ -9,6 +9,7 @@ import { SHORTCUT_HINTS } from './outliner';
 import { hasRichTextMarkup } from '../RichText';
 import NodeLabel, { MAX_BADGES } from '../NodeLabel';
 import ClassBadgeIcons from './ClassBadgeIcons';
+import { LoadingLabel } from '../Spinner';
 
 type Props = {
   /** Zoomed in: top-down path to the zoomed node (last = the node shown; empty while it loads). */
@@ -19,9 +20,18 @@ type Props = {
   badgesOf: (row: DataRow) => ClassBadge[];
   /** Zooms to a node (null: the whole table). */
   onNavigate: (rowId: string | null) => void;
-  /** Opens a node's menu under its class icons (as pressing them in the table does). */
-  onNodeMenu?: (rowId: string, rect: DOMRect) => void;
+  /** Opens a node's menu at its class icons when they are pressed, or where its crumb is right-clicked. */
+  onNodeMenu?: OpenNodeMenu;
 };
+
+type OpenNodeMenu = (rowId: string, at: { top: number; bottom: number; left: number }) => void;
+
+/** Where a menu asked for with the right button (or a long press, or the menu key) opens. */
+function menuPlace(event: MouseEvent<HTMLElement>): { top: number; bottom: number; left: number } {
+  // The menu key has no pointer position in some browsers: under the crumb then.
+  if (event.clientX === 0 && event.clientY === 0) return event.currentTarget.getBoundingClientRect();
+  return { top: event.clientY, bottom: event.clientY, left: event.clientX };
+}
 
 const rowIdOf = (row: DataRow) => String(row['id'] ?? '');
 
@@ -31,7 +41,7 @@ function Crumb({ row, className, badges, current, onNavigate, onNodeMenu }: {
   badges: ClassBadge[];
   current?: 'page' | 'location';
   onNavigate?: (rowId: string) => void;
-  onNodeMenu?: (rowId: string, rect: DOMRect) => void;
+  onNodeMenu?: OpenNodeMenu;
 }) {
   const richTitle = rowRichTitle(row);
   const title = rowTitle(row);
@@ -40,7 +50,10 @@ function Crumb({ row, className, badges, current, onNavigate, onNodeMenu }: {
   const menuButton = onNodeMenu && badges.length > 0;
   const label = <NodeLabel title={title} richTitle={richTitle} badges={menuButton ? [] : badges} />;
   return (
-    <span className="node-breadcrumb-step">
+    <span
+      className="node-breadcrumb-step"
+      onContextMenu={onNodeMenu && ((event) => { event.preventDefault(); onNodeMenu(rowIdOf(row), menuPlace(event)); })}
+    >
       <ChevronRight size={14} aria-hidden className="node-breadcrumb-separator" />
       {menuButton && (
         <button
@@ -93,7 +106,7 @@ export default function NodeBreadcrumb({ zoomPath, selectedPath, badgesOf, onNav
       {zoomPath?.length === 0 && (
         <span className="node-breadcrumb-step">
           <ChevronRight size={14} aria-hidden className="node-breadcrumb-separator" />
-          <span className="node-breadcrumb-current node-breadcrumb-loading" aria-current="page">Loading…</span>
+          <span className="node-breadcrumb-current node-breadcrumb-loading" aria-current="page"><LoadingLabel /></span>
         </span>
       )}
       {zoomPath?.map((row) => (row === zoomed

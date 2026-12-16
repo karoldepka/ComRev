@@ -9,6 +9,7 @@ import {
 import logger from '../../utils/logger';
 import ItemLink from '../ItemLink';
 import type { ClassBadge } from './classBadges';
+import { LoadingLabel } from '../Spinner';
 
 type Props = {
   /** Where it was opened: a table, a node or a cell. */
@@ -153,7 +154,7 @@ export default function HistoryDialog({ scope, subject, columnTitle, badgesFor, 
           )}
         </div>
         {error && <p className="dialog-error">Could not load the history: {error}</p>}
-        {!loaded && !error && <p className="dialog-context">Loading…</p>}
+        {!loaded && !error && <p className="dialog-context"><LoadingLabel /></p>}
         {loaded && loaded.entries.length === 0 && <p className="dialog-body">No changes recorded yet.</p>}
         {loaded && loaded.entries.length > 0 && (
           <div className="history-list">
@@ -193,7 +194,7 @@ export default function HistoryDialog({ scope, subject, columnTitle, badgesFor, 
             ))}
             {loaded.nextBefore && (
               <button type="button" className="dialog-btn-secondary history-older" disabled={loadingOlder} onClick={loadOlder}>
-                {loadingOlder ? 'Loading…' : 'Show older changes'}
+                {loadingOlder ? <LoadingLabel /> : 'Show older changes'}
               </button>
             )}
           </div>

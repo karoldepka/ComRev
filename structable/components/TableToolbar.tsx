@@ -13,6 +13,7 @@ import { useMenuFilter } from './MenuFilter';
 import { installTapSound } from '../services/tapSound';
 import { setSignInSkipped, signOut, useSession } from '../services/auth';
 import { toast } from 'sonner';
+import { showProblem } from './problemToast';
 
 type Props = {
   tableId?: string;
@@ -143,7 +144,7 @@ export default function TableToolbar({
                 type="button"
                 onClick={() => {
                   setMenuOpen(false);
-                  signOut().catch((error: unknown) => toast.error(`Sign out failed: ${String(error)}`));
+                  signOut().catch((error: unknown) => showProblem('Sign out failed', error));
                 }}
               >
                 Sign out

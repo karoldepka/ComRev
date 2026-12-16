@@ -4,7 +4,8 @@
  * (services/offlineReads.ts) plus this device's queued changes (services/queuedOverlay.ts).
  *
  * - Pages and Next data requests: network first (a slow or flaky network falls back after
- *   NETWORK_TIMEOUT_MS), else the copy from the last visit.
+ *   NETWORK_TIMEOUT_MS), else the copy from the last visit. A table zoomed into a node (/t/<table>/<node>)
+ *   is the same page as the table: without a copy of its own, the table's is used (zooming loads no page).
  * - /_next/static (content-hashed, immutable): cache first.
  * - /wasm and other files: network first, cached copy (ignoring ?v=) when offline.
  */
@@ -41,10 +42,20 @@ async function networkFirst(request, { ignoreSearch = false } = {}) {
   try {
     return await withTimeout(network, NETWORK_TIMEOUT_MS);
   } catch (error) {
-    const cached = await caches.match(request, { ignoreSearch });
+    const cached = await caches.match(request, { ignoreSearch }) ?? await cachedTablePage(request);
     if (cached) return cached;
     return network; // nothing cached: let the network (or its error) decide
   }
+}
+
+/** The page of the table a node's page belongs to, from its last visit (see services/nodeAddress.ts). */
+async function cachedTablePage(request) {
+  if (request.mode !== 'navigate') return undefined;
+  const page = new URL(request.url).pathname.match(/^\/(t\/[^/]+(\/columns(?=\/))?|tables)/);
+  if (!page) return undefined;
+  const cache = await caches.open(CACHE);
+  // Not a data request for the same address (kept next to the page, told apart by its search and headers).
+  return cache.match(page[0], { ignoreVary: true });
 }
 
 async function cacheFirst(request) {

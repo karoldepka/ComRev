@@ -93,10 +93,13 @@ async function readCache(path: string): Promise<CachedRead | undefined> {
   }
 }
 
-/** `live()` when a backend is configured and answers; otherwise the freshest offline copy of `path`. */
-export async function readThrough<T>(path: string, live: () => Promise<T>): Promise<T> {
+/**
+ * `live()` when a backend is configured and answers; otherwise the freshest offline copy of `path`. With when it was
+ * read: an offline copy misses every change made since it was saved, not only those made during this read.
+ */
+export async function readThrough<T>(path: string, live: () => Promise<T>): Promise<ReadCopy<T>> {
   if (!HAS_BACKEND) {
-    const offline = await offlineRead<T>(path);
+    const offline = await offlineCopy<T>(path);
     if (offline === undefined) throw new Error(`No backend configured (NEXT_PUBLIC_API_URL) and no offline copy of ${path}`);
     return offline;
   }
@@ -104,10 +107,10 @@ export async function readThrough<T>(path: string, live: () => Promise<T>): Prom
     const readAt = Date.now();
     const value = await live();
     saveRead(path, value, readAt);
-    return value;
+    return { value, readAt };
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') throw error;
-    const offline = await offlineRead<T>(path);
+    const offline = await offlineCopy<T>(path);
     if (offline === undefined) throw error;
     logger.warn({ path, error: String(error) }, 'backend read failed; showing offline copy');
     return offline;
@@ -120,10 +123,6 @@ function saveRead(path: string, value: unknown, readAt: number): void {
   openCache()
     .then((db) => db.put(CACHE_STORE, record))
     .catch((error) => logger.warn({ path, error: String(error) }, 'could not cache backend read'));
-}
-
-async function offlineRead<T>(path: string): Promise<T | undefined> {
-  return (await offlineCopy<T>(path))?.value;
 }
 
 /** The fresher of the IndexedDB copy and the bundled snapshot. */

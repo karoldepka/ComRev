@@ -17,6 +17,8 @@ import { columnOwnerClasses } from './tree-table/newColumn';
 import { localStore } from '../services/localStore';
 import { FULL_NAME_COL_ID, TABLES_TABLE_PATH } from './tree-table/columns';
 import logger from '../utils/logger';
+import { showProblem } from './problemToast';
+import { useTables } from '../hooks/useTables';
 
 type Props = { tableId: string };
 
@@ -27,24 +29,10 @@ function classDefaultViewTitle(className: string): string {
 
 export default function TablePage({ tableId }: Props) {
   const router = useRouter();
-  // Opened again (browser Back): this tab's copy at once, refreshed below.
-  const [tables, setTables] = useState<ApiTable[]>(() => peekSyncClient()?.peekTables() ?? []);
+  const [tables, setTables] = useTables();
   const [showAddTable, setShowAddTable] = useState(false);
   const [searchOpenRequest, setSearchOpenRequest] = useState(0);
   const [chatOpen, setChatOpen] = useState(false);
-
-  useEffect(() => {
-    let liveShown = false;
-    // Fresh page load: this device's copy of the names while the server answers.
-    getSyncClient()
-      .then((c) => c.cachedTables())
-      .then((cached) => { if (cached && !liveShown) setTables(cached); })
-      .catch((err: unknown) => logger.warn({ error: String(err) }, 'could not read the offline copy of the tables'));
-    getSyncClient()
-      .then((c) => c.fetchTables())
-      .then((live) => { liveShown = true; setTables(live); })
-      .catch((err: unknown) => toast.error(`Failed to load tables: ${err instanceof Error ? err.message : String(err)}`));
-  }, []);
 
   const handleCreateTable = useCallback((payload: AddTablePayload) => {
     const id = payload.customId ?? nanoid();
@@ -56,7 +44,7 @@ export default function TablePage({ tableId }: Props) {
         if (classIds) await c.setViewClasses(id, classIds);
         if (childClassIds) await c.setViewChildClasses(id, childClassIds);
       })
-      .catch((err: unknown) => toast.error(`Failed to create table: ${err instanceof Error ? err.message : String(err)}`));
+      .catch((err: unknown) => showProblem('Could not create table', err));
     setTables((prev) => [...prev, {
       id, title: payload.title, tagline: payload.tagline, description: payload.description,
       ...(classIds ? { class_ids: classIds } : {}),
@@ -88,7 +76,7 @@ export default function TablePage({ tableId }: Props) {
       .then((c) => c.setViewRule(tableId, scope, targetId, rule))
       .catch((err: unknown) => {
         logger.error({ error: String(err), tableId, scope, targetId }, 'could not queue the validation rule');
-        toast.error(`Could not save the validation rule: ${err instanceof Error ? err.message : String(err)}`);
+        showProblem('Could not save the validation rule', err);
       });
   }, [tableId]);
 
@@ -101,7 +89,7 @@ export default function TablePage({ tableId }: Props) {
       .then((c) => c.setViewSummary(tableId, summaryId, part, value))
       .catch((err: unknown) => {
         logger.error({ error: String(err), tableId, summaryId }, 'could not queue the summary');
-        toast.error(`Could not save the summary: ${err instanceof Error ? err.message : String(err)}`);
+        showProblem('Could not save the summary', err);
       });
   }, [tableId]);
 
@@ -111,7 +99,7 @@ export default function TablePage({ tableId }: Props) {
       const title = classDefaultViewTitle(className);
       getSyncClient()
         .then((c) => c.createTable({ id: classId, title }))
-        .catch((err: unknown) => toast.error(`Failed to create table for class "${className}": ${err instanceof Error ? err.message : String(err)}`));
+        .catch((err: unknown) => showProblem(`Could not create table for class "${className}"`, err));
       setTables((prev) => [...prev, { id: classId, title, tagline: null, description: null }]);
     }
     router.push(`/t/${classId}`);
@@ -120,7 +108,7 @@ export default function TablePage({ tableId }: Props) {
   const handleRenameTable = useCallback((id: string, title: string) => {
     getSyncClient()
       .then((c) => c.patchTable(id, { title }))
-      .catch((err: unknown) => toast.error(`Failed to rename table: ${err instanceof Error ? err.message : String(err)}`));
+      .catch((err: unknown) => showProblem('Could not rename table', err));
     setTables((prev) => prev.map((t) => (t.id === id ? { ...t, title } : t)));
   }, []);
 
@@ -134,7 +122,7 @@ export default function TablePage({ tableId }: Props) {
       if (id === tableId) router.push('/');
       toast.success(`Deleted table "${table.title}"`);
     } catch (err) {
-      toast.error(`Failed to delete table: ${err instanceof Error ? err.message : String(err)}`);
+      showProblem('Could not delete table', err);
     }
   }, [router, tableId, tables]);
 

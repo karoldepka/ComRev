@@ -14,6 +14,7 @@ import { backendFetch } from '../services/apiBase';
 import { formatCell } from '../utils/formatting';
 import TableToolbar from './TableToolbar';
 import { labelFor } from './tree-table/columns';
+import { LoadingLabel } from './Spinner';
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
 
@@ -78,7 +79,7 @@ export default function TanStackTable() {
     <>
       <TableToolbar title="TanStack Table" />
       <div className="tree-table-container">
-        {loading && <div className="table-loading-overlay"><span>Loading…</span></div>}
+        {loading && <div className="table-loading-overlay"><LoadingLabel /></div>}
         <div className="tree-table-wrap">
           <table className="tree-table">
             <colgroup>

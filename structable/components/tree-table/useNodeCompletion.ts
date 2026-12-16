@@ -6,7 +6,7 @@ import type { SyncClient } from '../../services/syncClient';
 import type { UndoHistory } from '../../services/undoHistory';
 import type { ApiCustomColumn, DataRow } from '../../types/table';
 import logger from '../../utils/logger';
-import { errMsg } from './dom';
+import { showProblem } from '../problemToast';
 
 /** When a node was marked complete (ISO timestamp); empty / null = not complete. */
 export const WHEN_DONE_FIELD = 'when_done';
@@ -95,7 +95,7 @@ export function useNodeCompletion({ api, tableId, rows, setRows, customColumns, 
       data_types: column.data_types,
     }, WHEN_DONE_FIELD).catch((err: unknown) => {
       logger.error({ err, tableId }, 'could not create the Done column');
-      toast.error(`Could not create the Done column: ${errMsg(err)}`);
+      showProblem('Could not create the Done column', err);
     });
   };
 

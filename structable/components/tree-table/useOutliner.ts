@@ -3,7 +3,6 @@
 import { useLayoutEffect, useRef, type Dispatch, type KeyboardEvent, type SetStateAction } from 'react';
 import { nanoid } from 'nanoid';
 import { toast } from 'sonner';
-import { errMsg } from './dom';
 import { NO_NAME, rowTitle } from './search';
 import { FULL_NAME_COL_ID, PARENT_CHILD_FIELD_ID, relationshipIds, type Column, type TreeRow } from './columns';
 import {
@@ -26,6 +25,7 @@ import type { MoveDelta } from '../../services/rowOrder';
 import type { SyncClient } from '../../services/syncClient';
 import type { DataRow } from '../../types/table';
 import logger from '../../utils/logger';
+import { showProblem } from '../problemToast';
 
 export type EditingCell = { rowIndex: number; rowId: string; colId: string; value: string };
 type CursorPos = { row: number; col: number };
@@ -161,7 +161,7 @@ export function useOutliner(deps: Deps) {
     deps.pushMoveUndo(`${description.replace(/ row$/, '')} "${title}"`, edit.rowId, before, edit.childLists);
     pendingFocusRef.current = focus;
     applyMove(api, tableId, edit.rowId, edit.childLists, deps.rows)
-      .catch((err: unknown) => toast.error(`Failed to ${description.toLowerCase()}: ${errMsg(err)}`));
+      .catch((err: unknown) => showProblem(`Could not ${description.toLowerCase()}`, err));
     if (edit.topLevelPlacement) {
       deps.placeTopLevelRow(edit.rowId, edit.topLevelPlacement.afterId, edit.topLevelPlacement.beforeId);
     }

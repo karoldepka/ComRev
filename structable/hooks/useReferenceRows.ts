@@ -23,7 +23,7 @@ export function useReferenceRows(api: SyncClient | null, refTableIds: string[]):
     const timers: ReturnType<typeof setTimeout>[] = [];
     const load = (tableId: string) => {
       const params = new URLSearchParams({ sort: `${MANUAL_ORDER_SORT.col}:${MANUAL_ORDER_SORT.dir}` });
-      fetchTablePage((chunkParams) => api.fetchDataRows(tableId, chunkParams), params, 1, MAX_REFERENCE_ROWS)
+      fetchTablePage((chunkParams) => api.fetchDataRows(tableId, chunkParams), (chunkParams) => api.peekDataRows(tableId, chunkParams), params, 1, MAX_REFERENCE_ROWS)
         .then((payload) => {
           if (active) setRowsByTable((prev) => new Map(prev).set(tableId, payload.data));
         })

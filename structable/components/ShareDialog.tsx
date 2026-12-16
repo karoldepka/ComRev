@@ -26,6 +26,7 @@ import {
 import { DEFAULT_SETTINGS, settings$, updateSetting } from '../services/settings';
 import type { SyncClient } from '../services/syncClient';
 import logger from '../utils/logger';
+import { LoadingLabel } from './Spinner';
 
 type Props = {
   api: SyncClient;
@@ -167,7 +168,7 @@ export default function ShareDialog({ api, tableId, rowIds, subject, onClose }: 
         )}
 
         <div className="share-people" aria-busy={loading}>
-          {loading && <p className="share-meta">Loading who has access…</p>}
+          {loading && <p className="share-meta"><LoadingLabel label="Loading who has access…" /></p>}
           {people.length > 0 && (
             <ul className="share-list" aria-label="People with access">
               {people.map((grant) => (

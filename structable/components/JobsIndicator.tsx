@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { Job, JobActions } from '../hooks/useJobs';
 import { jobProgressText } from '../hooks/useJobs';
+import { Spinner } from './Spinner';
 
 // ── Compact toolbar chip ──────────────────────────────────────────────────────
 
@@ -36,7 +37,7 @@ export default function JobsIndicator({ jobs, actions }: IndicatorProps) {
         onClick={() => setPanelOpen(true)}
         title="Click to see background jobs"
       >
-        {running.length > 0 && <span className="jobs-indicator-spinner" />}
+        {running.length > 0 && <Spinner />}
         <span className="jobs-indicator-label">
           {running.length > 0
             ? featured.errorCount > 0
@@ -124,7 +125,7 @@ function JobRow({ job, onDismiss }: { job: Job; onDismiss: () => void }) {
     <li className={`jobs-panel-row jobs-panel-row--${job.status}`}>
       <div className="jobs-panel-row-top">
         <span className="jobs-panel-status-icon">
-          {job.status === 'running' && <span className="jobs-indicator-spinner" />}
+          {job.status === 'running' && <Spinner />}
           {job.status === 'completed' && '✓'}
           {job.status === 'error' && '✗'}
         </span>

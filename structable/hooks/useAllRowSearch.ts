@@ -13,7 +13,7 @@ import {
   type Column,
 } from '../components/tree-table/columns';
 import { POSITION_FIELD } from '../services/rowOrder';
-import { errMsg } from '../components/tree-table/dom';
+import { problemOf } from '../utils/problems';
 import type { GlobalSearchTableData, SearchScope } from '../components/tree-table/search';
 
 const MAX_ROWS = 20;
@@ -74,8 +74,8 @@ export function useAllRowSearch({ api, enabled, term, scope, tableId, tableTitle
           const [columnResult, rowsResult] = await Promise.allSettled([columnsPromise, rowsPromise]);
           const loadedColumns = columnResult.status === 'fulfilled' ? columnResult.value : [];
           const rows = rowsResult.status === 'fulfilled' ? rowsResult.value.data : [];
-          if (columnResult.status === 'rejected') failures.push(`${table.title}: columns: ${errMsg(columnResult.reason)}`);
-          if (rowsResult.status === 'rejected') failures.push(`${table.title}: rows: ${errMsg(rowsResult.reason)}`);
+          if (columnResult.status === 'rejected') failures.push(`${table.title}: columns: ${problemOf(columnResult.reason).reason}`);
+          if (rowsResult.status === 'rejected') failures.push(`${table.title}: rows: ${problemOf(rowsResult.reason).reason}`);
           const columnTree = loadedColumns.length > 0
             ? columnsFromMetadata(loadedColumns)
             : rows[0] ? deriveColumns(rows[0]) : [];
@@ -100,7 +100,7 @@ export function useAllRowSearch({ api, enabled, term, scope, tableId, tableTitle
         }
       };
       void loadAllTables().catch((err: unknown) => {
-        if (active) setState({ query: term, loading: false, rows: [], total: 0, error: errMsg(err), tables: [] });
+        if (active) setState({ query: term, loading: false, rows: [], total: 0, error: problemOf(err).reason, tables: [] });
       });
       return () => {
         active = false;
@@ -124,7 +124,7 @@ export function useAllRowSearch({ api, enabled, term, scope, tableId, tableTitle
         if (active) setState({ query: term, loading: false, rows: payload.data, total: payload.total, error: null, tables: [] });
       })
       .catch((err: unknown) => {
-        if (active) setState({ query: term, loading: false, rows: [], total: 0, error: errMsg(err), tables: [] });
+        if (active) setState({ query: term, loading: false, rows: [], total: 0, error: problemOf(err).reason, tables: [] });
       });
 
     return () => {

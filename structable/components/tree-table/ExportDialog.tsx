@@ -6,7 +6,7 @@ import * as Dialog from '@radix-ui/react-dialog';
 import { toast } from 'sonner';
 import { downloadExport, EXPORT_FORMATS, exportFileName, exportOutline, type ExportFormat, type ExportInput } from '../../services/exportOutline';
 import logger from '../../utils/logger';
-import { errMsg } from './dom';
+import { showProblem } from '../problemToast';
 
 const FORMAT_KEY = 'structable.exportFormat';
 
@@ -64,7 +64,7 @@ export default function ExportDialog({ open, onOpenChange, tableTitle, zoomName,
       onOpenChange(false);
     } catch (error) {
       logger.error({ error: String(error), format, action }, 'export: failed');
-      toast.error(`Could not export: ${errMsg(error)}`, { id: 'export' });
+      showProblem('Could not export', error, { id: 'export' });
     } finally {
       setBusy(false);
     }

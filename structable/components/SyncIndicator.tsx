@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { HAS_BACKEND } from '../services/apiBase';
 import { useOnline } from '../hooks/useOnline';
 import type { ChangeDetail } from '../services/pendingChanges';
+import { Spinner } from './Spinner';
 
 /** `details`: everything about the change, shown when its line is clicked. */
 type PendingChange = { id: string; description: string; timestamp: number; details?: ChangeDetail[] };
@@ -143,7 +144,7 @@ export default function SyncIndicator({
           <CloudOff size={14} aria-hidden />
         ) : (
           <>
-            <span className="sync-dot" />
+            {state === 'downloading' ? <Spinner className="sync-spinner" /> : <span className="sync-dot" />}
             <span className="sync-label">{label}</span>
           </>
         )}

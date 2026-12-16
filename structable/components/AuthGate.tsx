@@ -4,6 +4,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { enabledProviders, sendSignInLink, setSignInSkipped, signInWithGoogle, useSession, useSignInSkipped } from '../services/auth';
 import logger from '../utils/logger';
+import { showProblem } from './problemToast';
 
 /** Shows the app to signed-in users and a sign-in screen to everyone else. */
 export default function AuthGate({ children }: { children: ReactNode }) {
@@ -72,7 +73,7 @@ function SignInScreen() {
               <button
                 type="button"
                 className="dialog-btn-secondary"
-                onClick={() => signInWithGoogle().catch((error: unknown) => toast.error(`Google sign-in failed: ${String(error)}`))}
+                onClick={() => signInWithGoogle().catch((error: unknown) => showProblem('Google sign-in failed', error))}
               >
                 Continue with Google
               </button>

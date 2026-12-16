@@ -1,4 +1,5 @@
 import { backendFetch, REST_BASE } from './apiBase';
+import { nodeAddress, tablePath } from './nodeAddress';
 
 /** Access levels, lowest first; each includes the ones before it (same order as sync_core::access). */
 export const ACCESS_LEVELS = ['view', 'note', 'comment', 'edit', 'admin', 'owner'] as const;
@@ -42,9 +43,8 @@ const LEVEL_ABILITIES: Record<AccessLevel, string> = {
 
 /** The link that opens what is shared: a table, or its table zoomed into the node. */
 export function sharedLink(tableId: string, rowIds: string[], location: Pick<Location, 'origin' | 'pathname'>): string {
-  if (tableId === TABLES_REGISTRY && rowIds.length === 1) return `${location.origin}/t/${encodeURIComponent(rowIds[0])}`;
-  const base = `${location.origin}${location.pathname}`;
-  return rowIds.length === 1 ? `${base}?${new URLSearchParams({ node: rowIds[0] })}` : base;
+  if (tableId === TABLES_REGISTRY && rowIds.length === 1) return `${location.origin}${tablePath(rowIds[0])}`;
+  return `${location.origin}${nodeAddress(location.pathname, rowIds.length === 1 ? rowIds[0] : null)}`;
 }
 
 /** A `mailto:` link telling `to` (empty: you pick who in your email app) that `subject` is shared at `level`. */

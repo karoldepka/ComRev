@@ -1,0 +1,47 @@
+/**
+ * Addresses of the pages that show a table. A node is inside its table, so its address is too:
+ *   /t/<table>            a table               /t/<table>/<node>            zoomed into a node
+ *   /t/<table>/columns    its columns           /t/<table>/columns/<node>    zoomed into a group of them
+ *   /tables (and /)       the list of tables    /tables/<node>
+ * A cell is the page's hash (#<row>--<column>).
+ */
+const COLUMNS_PAGE = 'columns';
+const TABLES_PAGE = '/tables';
+
+/** The node as a query (`?node=<id>`): how it was written before; still opened, and kept for an id the path can't hold. */
+export const NODE_PARAM = 'node';
+
+const segmentsOf = (path: string): string[] => path.split('/').filter(Boolean);
+
+/** How many segments name the page itself (what follows is the node). */
+function pageLength(segments: string[]): number {
+  if (segments[0] === 't') return segments[2] === COLUMNS_PAGE ? 3 : 2;
+  return 1;
+}
+
+/** The page without the node: `/t/<table>/<node>` → `/t/<table>`. */
+export function pagePath(path: string): string {
+  const segments = segmentsOf(path);
+  return `/${segments.slice(0, pageLength(segments)).join('/')}`;
+}
+
+/** The node a page is zoomed into, if any. */
+export function nodeOfAddress(path: string, search: string): string | null {
+  const segments = segmentsOf(path);
+  const node = segments[pageLength(segments)];
+  return node ? decodeURIComponent(node) : new URLSearchParams(search).get(NODE_PARAM) || null;
+}
+
+/** `page` (a path, with or without a node) zoomed into `nodeId`; null: not zoomed. */
+export function nodeAddress(page: string, nodeId: string | null): string {
+  const base = pagePath(page);
+  if (!nodeId) return base;
+  // A node whose id is "columns" would be the table's columns page.
+  if (nodeId === COLUMNS_PAGE && segmentsOf(base).length === 2) return `${base}?${NODE_PARAM}=${nodeId}`;
+  return `${base === '/' ? TABLES_PAGE : base}/${encodeURIComponent(nodeId)}`;
+}
+
+export const tablePath = (tableId: string): string => `/t/${encodeURIComponent(tableId)}`;
+
+/** Address of an item: its table, zoomed into it. */
+export const itemHref = (tableId: string, rowId: string): string => nodeAddress(tablePath(tableId), rowId);

@@ -19,7 +19,10 @@ const allRowsPage = (page: number) =>
 
 /** Every row of the table (all pages): moves must see parents that aren't on the loaded page. */
 export async function fetchAllRows(api: SyncClient, tableId: string): Promise<DataRow[]> {
-  return (await collectAllRows((params) => api.fetchDataRows(tableId, params)))!;
+  const rows = (await collectAllRows((params) => api.fetchDataRows(tableId, params)))!;
+  // What was changed here while the later pages were on their way applies to the earlier pages too (a node deleted
+  // meanwhile must not come back): the same pages again, from this tab's copies, with every change made by now.
+  return peekAllRows(api, tableId) ?? rows;
 }
 
 /**

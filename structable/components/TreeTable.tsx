@@ -6,6 +6,7 @@ import { useUnloadWarning } from '../hooks/useUnloadWarning';
 import { useFrozenColumnAxisLock } from './tree-table/useFrozenColumnAxisLock';
 import { toast } from 'sonner';
 import { nanoid } from 'nanoid';
+import { nodeScope } from '../services/nodeScope';
 import { getSyncClient, isRowDeletedError, peekSyncClient, SyncClient, type QueuedChange, type RejectedChange, type TableExtras } from '../services/syncClient';
 import { describeQueuedChange, queuedChangeDetails, type ChangeDetail, type ChangeNames } from '../services/pendingChanges';
 import { MANUAL_ORDER_SORT, moveRowInList, planChildPlace, POSITION_FIELD, sortByPosition, type MoveDelta } from '../services/rowOrder';
@@ -124,6 +125,7 @@ import {
 import { childListWith, childRelation, ROOT_RELATION, SHORTCUT_HINTS, siblingTreeRows, type RowRelation, type TreeEdit } from './tree-table/outliner';
 import { useOutliner } from './tree-table/useOutliner';
 import { useNodeZoom } from './tree-table/useNodeZoom';
+import { nodeAddress } from '../services/nodeAddress';
 import NodeBreadcrumb from './tree-table/NodeBreadcrumb';
 import AddNodeButton from './tree-table/AddNodeButton';
 import RowBulletButton from './tree-table/RowBulletButton';
@@ -207,11 +209,12 @@ import {
 } from '../services/columnsSetup';
 
 /** Store-error toasts stay short; the full message goes to the console. */
-const STORE_ERROR_TOAST_MAX_CHARS = 240;
 import {
-  errMsg,
   dragSelectKeyFromTarget,
 } from './tree-table/dom';
+import { LoadingLabel } from './Spinner';
+import { problemOf, type Problem } from '../utils/problems';
+import { clearLoadProblem, showLoadProblem, showProblem, showRefusedChange, showStoreProblem } from './problemToast';
 
 // ── Component ──────────────────────────────────────────────────────────────────
 
@@ -355,7 +358,7 @@ export default function TreeTable({
   useEffect(() => {
     getSyncClient()
       .then(setApi)
-      .catch((err) => toast.error(`Sync init failed: ${errMsg(err)}`));
+      .catch((err) => showProblem('Sync init failed', err));
   }, []);
 
   useEffect(() => {
@@ -389,7 +392,7 @@ export default function TreeTable({
     setAddRowRelation(null);
     setTotal(0);
     setPage(1);
-    setFetchError(null);
+    setFetchProblem(null);
   }, [tableId]);
 
   useEffect(() => {
@@ -429,11 +432,13 @@ export default function TreeTable({
     }, 330);
   }, []);
 
+  /** Names for describing changes to the user, as of the last render (set where they are worked out, below). */
+  const changeNamesRef = useRef<ChangeNames>({ rowTitle: () => undefined, columnLabel: () => undefined });
   useEffect(() => {
     if (!api) return;
-    // A queued change the server refused is gone: say so, never fail silently.
-    const rejectionsSub = api.rejections$.subscribe((message) => {
-      toast.error(`A change could not be saved: ${truncateText(message, STORE_ERROR_TOAST_MAX_CHARS)}`, { duration: 10000 });
+    // A change the server refused is not sent again by itself: say which and why, never fail silently.
+    const rejectionsSub = api.refusals$.subscribe((change) => {
+      showRefusedChange(describeQueuedChange(change, changeNamesRef.current), change.reason);
     });
     /**
      * The value is already on screen: our own change coming back from the server (or no change at all).
@@ -443,6 +448,9 @@ export default function TreeTable({
       const row = rowsRef.current.find((candidate) => String(candidate['id'] ?? '') === rowId);
       return row !== undefined && JSON.stringify(row[colId] ?? null) === JSON.stringify(value ?? null);
     };
+    /** The event is about a row of this table, or about a node shown here that was changed in another view of it. */
+    const isAboutRowHere = (changedTableId: string, rowId: string) => changedTableId === tableId
+      || (nodeScope(changedTableId) === nodeScope(tableId) && rowsRef.current.some((row) => String(row['id'] ?? '') === rowId));
     const sub = api.events$.subscribe((ev) => {
       // A row created on another device (or tab) of this table: show it unless it is already here.
       if ('row_created' in ev && ev.row_created.table_id === tableId && ev.row_created.row) {
@@ -452,10 +460,7 @@ export default function TreeTable({
       if ('store_error' in ev) {
         // Full text to the console; the toast stays readable (divergence messages can list many ids).
         logger.error({ method: ev.store_error.method, message: ev.store_error.message }, 'store error');
-        toast.error(`Store error (${ev.store_error.method}): ${truncateText(ev.store_error.message, STORE_ERROR_TOAST_MAX_CHARS)}`, {
-          id: `store-error-${ev.store_error.method}`,
-          duration: 8000,
-        });
+        showStoreProblem(ev.store_error.method, ev.store_error.message);
       }
       if ('row_class' in ev && ev.row_class.data.table_id === 'classes') {
         const cls = ev.row_class.data;
@@ -469,7 +474,7 @@ export default function TreeTable({
             }],
         );
       }
-      if ('many_to_many' in ev && ev.many_to_many.data.table_id === tableId && ev.many_to_many.data.field_id === CLASSES_COL_ID) {
+      if ('many_to_many' in ev && isAboutRowHere(ev.many_to_many.data.table_id, ev.many_to_many.data.row_id) && ev.many_to_many.data.field_id === CLASSES_COL_ID) {
         const assignment = ev.many_to_many.data;
         if (alreadyShown(assignment.row_id, CLASSES_COL_ID, assignment.item_ids)) return;
         setRows((prev) => prev.map((row) =>
@@ -479,7 +484,7 @@ export default function TreeTable({
         ));
         flashCell(assignment.row_id, CLASSES_COL_ID);
       }
-      if ('many_to_many' in ev && ev.many_to_many.data.table_id === tableId && ev.many_to_many.data.field_id === PARENT_CHILD_FIELD_ID) {
+      if ('many_to_many' in ev && isAboutRowHere(ev.many_to_many.data.table_id, ev.many_to_many.data.row_id) && ev.many_to_many.data.field_id === PARENT_CHILD_FIELD_ID) {
         const assignment = ev.many_to_many.data;
         if (alreadyShown(assignment.row_id, PARENT_CHILD_FIELD_ID, assignment.item_ids)) return;
         setRows((prev) => prev.map((row) =>
@@ -489,7 +494,7 @@ export default function TreeTable({
         ));
         flashCell(assignment.row_id, PARENT_CHILD_FIELD_ID);
       }
-      if ('matrix_cell' in ev && ev.matrix_cell.table_id === tableId) {
+      if ('matrix_cell' in ev && isAboutRowHere(ev.matrix_cell.table_id, ev.matrix_cell.row_id)) {
         const { row_id, col_id, instance_id, value } = ev.matrix_cell;
         const current = rowsRef.current.find((candidate) => String(candidate['id'] ?? '') === row_id)?.[col_id];
         const shown = current && typeof current === 'object' ? (current as Record<string, unknown>)[instance_id] : undefined;
@@ -499,7 +504,7 @@ export default function TreeTable({
         flashCell(row_id, `${col_id}__${instance_id}`);
         return;
       }
-      if ('cell_value' in ev && ev.cell_value.table_id === tableId) {
+      if ('cell_value' in ev && isAboutRowHere(ev.cell_value.table_id, ev.cell_value.row_id)) {
         const { row_id, col_id, value } = ev.cell_value;
         if (alreadyShown(row_id, col_id, value)) return;
         // The key the server computed for our own move: the page already shows that order.
@@ -526,7 +531,7 @@ export default function TreeTable({
           return prev.map((candidate) => (candidate.id === columnId ? updated : candidate));
         });
       }
-      if ('row_deleted' in ev && ev.row_deleted.table_id === tableId) {
+      if ('row_deleted' in ev && isAboutRowHere(ev.row_deleted.table_id, ev.row_deleted.row_id)) {
         removeLocalRow(ev.row_deleted.row_id);
       }
       if ('resync' in ev) {
@@ -583,7 +588,8 @@ export default function TreeTable({
   bootstrappingRef.current = bootstrapping;
   /** The server's columns are on screen (an offline copy must not replace them). */
   const liveColumnsShownRef = useRef(false);
-  const [fetchError, setFetchError] = useState<string | null>(null);
+  /** Why the last read of the rows failed; kept while it is tried again, so the message does not blink. */
+  const [fetchProblem, setFetchProblem] = useState<Problem | null>(null);
   const [retryKey, setRetryKey] = useState(0);
   const [bootstrapRetryKey, setBootstrapRetryKey] = useState(0);
   const [customColsRetryKey, setCustomColsRetryKey] = useState(0);
@@ -823,7 +829,7 @@ export default function TreeTable({
         showTableExtras({ flags, hiddenColumns, hiddenRows, remarks });
         setBootstrapping(false);
       } catch (err) {
-        toast.error(`Failed to load remarks: ${errMsg(err)}`, { id: 'bootstrap-error' });
+        showLoadProblem('Could not load remarks', err, 'bootstrap-error');
         bootstrapRetryTimerRef.current = setTimeout(() => {
           bootstrapRetryTimerRef.current = null;
           setBootstrapRetryKey((k) => k + 1);
@@ -915,20 +921,20 @@ export default function TreeTable({
         const view = allRowsView(allRows);
         logger.info({ tableId, rows: allRows.length, zoomed: Boolean(zoomRowId), ms: elapsedMs() }, 'view: every row from the server');
         if (!view) {
-          toast.error('That node no longer exists; showing the whole table.');
+          toast.info('That node no longer exists; showing the whole table.');
           zoomTo(null, { replace: true });
           return;
         }
         showViewRows(view);
         setLoading(false);
         setShowingCopy(false);
-        setFetchError(null);
+        setFetchProblem(null);
+        clearLoadProblem();
       })
       .catch((err: unknown) => {
         if (signal.aborted) return;
-        const msg = errMsg(err);
-        setFetchError(msg);
-        toast.error(`Failed to load ${zoomRowId ? 'node' : 'rows'}: ${msg}`, { id: 'fetch-data-rows-error' });
+        setFetchProblem(problemOf(err));
+        showLoadProblem(zoomRowId ? 'Could not load the node' : 'Could not load the rows', err, 'fetch-data-rows-error');
         // Retry forever, like the paged load.
         fetchRetryTimerRef.current = setTimeout(() => {
           fetchRetryTimerRef.current = null;
@@ -947,7 +953,6 @@ export default function TreeTable({
     fetchAbortRef.current = aborter;
 
     setLoading(true);
-    setFetchError(null);
     const started = performance.now();
     const elapsedMs = () => Math.round(performance.now() - started);
     const quiet = quietRefreshRef.current;
@@ -991,7 +996,11 @@ export default function TreeTable({
           params.set('per_page', String(perPage));
           return queryColumnsSetupRows(setup.rows, params);
         })
-      : fetchTablePage((chunkParams) => api.fetchDataRows(tableId, chunkParams, aborter.signal), pageQuery(customColumnsRef.current), page, perPage);
+      : fetchTablePage(
+          (chunkParams) => api.fetchDataRows(tableId, chunkParams, aborter.signal),
+          (chunkParams) => api.peekDataRows(tableId, chunkParams),
+          pageQuery(customColumnsRef.current), page, perPage,
+        );
     loadPage
       .then((payload: PagedResponse) => {
         if (aborter.signal.aborted) return;
@@ -999,7 +1008,8 @@ export default function TreeTable({
         showViewRows(pagedView(payload));
         setLoading(false);
         setShowingCopy(false);
-        setFetchError(null);
+        setFetchProblem(null);
+        clearLoadProblem();
         if (payload.errors?.length) {
           toast.error(
             `Data discrepancy detected:\n${payload.errors.join('\n')}`,
@@ -1011,9 +1021,8 @@ export default function TreeTable({
       })
       .catch((err: Error) => {
         if (err instanceof Error && err.name === 'AbortError') return;
-        const msg = errMsg(err);
-        setFetchError(msg);
-        toast.error(`Failed to load rows: ${msg}`, { id: 'fetch-data-rows-error' });
+        setFetchProblem(problemOf(err));
+        showLoadProblem('Could not load the rows', err, 'fetch-data-rows-error');
         // Keep loading=true so ↓ indicator stays on; retry forever
         fetchRetryTimerRef.current = setTimeout(() => {
           fetchRetryTimerRef.current = null;
@@ -1044,7 +1053,7 @@ export default function TreeTable({
       .then((classes) => { if (active) setRowClasses(classes); })
       .catch((err: unknown) => {
         if (!active) return;
-        toast.error(`Failed to load row classes: ${errMsg(err)}`, { id: 'fetch-row-classes-error' });
+        showLoadProblem('Could not load row classes', err, 'fetch-row-classes-error');
         rowClassesRetryTimerRef.current = setTimeout(() => {
           rowClassesRetryTimerRef.current = null;
           setRowClassesRetryKey((key) => key + 1);
@@ -1086,7 +1095,7 @@ export default function TreeTable({
       })
       .catch((err: unknown) => {
         if (!active) return;
-        toast.error(`Failed to load custom columns: ${errMsg(err)}`, { id: 'fetch-custom-cols-error' });
+        showLoadProblem('Could not load custom columns', err, 'fetch-custom-cols-error');
         // Retry forever
         customColsRetryTimerRef.current = setTimeout(() => {
           customColsRetryTimerRef.current = null;
@@ -2468,10 +2477,10 @@ export default function TreeTable({
   const handleCellWriteError = useCallback((rowId: string, err: unknown) => {
     if (isRowDeletedError(err)) {
       removeLocalRow(rowId);
-      toast.error('This row was deleted (maybe in another window); the edit was not saved.');
+      toast.warning('This row was deleted (maybe in another window); the edit was not saved.');
       return;
     }
-    toast.error(`Failed to save cell edit: ${errMsg(err)}`);
+    showProblem('Could not save cell edit', err);
   }, [removeLocalRow]);
 
   /** Write a cell through the sync queue (local first, counted in the sync indicator). */
@@ -2527,7 +2536,7 @@ export default function TreeTable({
           if (updatedCols) targetCustomColsRef.current = updatedCols;
         })
         .catch((err: unknown) => {
-          toast.error(`Failed to update column setup: ${errMsg(err)}`);
+          showProblem('Could not update column setup', err);
           setRetryKey((k) => k + 1);
         });
       return;
@@ -2576,7 +2585,7 @@ export default function TreeTable({
     if (col && isTriangularTypes(col.types)) {
       const parsed = parseTriangular(text);
       if (!parsed.ok) {
-        toast.error(parsed.error, { id: 'triangular-cell-invalid' });
+        toast.warning(parsed.error, { id: 'triangular-cell-invalid' });
         return { ok: false };
       }
       return { ok: true, value: parsed.value };
@@ -2584,7 +2593,7 @@ export default function TreeTable({
     if (col && isTimestampColumn(col)) {
       const parsed = parseTimestampInput(text);
       if (parsed === undefined) {
-        toast.error(`"${text.trim()}" is not a date — try 2026-12-09 14:03, 9.12.2026, today or now`, { id: 'timestamp-cell-invalid' });
+        toast.warning(`"${text.trim()}" is not a date — try 2026-12-09 14:03, 9.12.2026, today or now`, { id: 'timestamp-cell-invalid' });
         return { ok: false };
       }
       return { ok: true, value: parsed };
@@ -2592,7 +2601,7 @@ export default function TreeTable({
     if (col && isNumberColumn(col)) {
       const parsed = parseNumberInput(text);
       if (!parsed.ok) {
-        toast.error(`"${text.trim()}" is not a number`, { id: 'number-cell-invalid' });
+        toast.warning(`"${text.trim()}" is not a number`, { id: 'number-cell-invalid' });
         return { ok: false };
       }
       return { ok: true, value: parsed.value };
@@ -2678,14 +2687,14 @@ export default function TreeTable({
       try {
         await api.createRowClass('classes', cls.id, cls.name, cls.color);
       } catch (err) {
-        toast.error(`Failed to create class "${cls.name}": ${errMsg(err)}`);
+        showProblem(`Could not create class "${cls.name}"`, err);
       }
     }
     try {
       await api.setRowClasses(tableId, rowId, selectedIds);
       flashCell(rowId, CLASSES_COL_ID);
     } catch (err) {
-      toast.error(`Failed to save row classes: ${errMsg(err)}`);
+      showProblem('Could not save row classes', err);
     }
   }, [api, tableId, flashCell]);
 
@@ -2745,7 +2754,7 @@ export default function TreeTable({
           const rowId = String(row['id'] ?? '');
           const hash = `#${encodeURIComponent(rowId)}--${encodeURIComponent(colId)}`;
           appliedHashRef.current = hash.slice(1);
-          const targetUrl = tableId === TABLES_TABLE_ID ? `${TABLES_TABLE_PATH}${hash}` : hash;
+          const targetUrl = tableId === TABLES_TABLE_ID ? `${nodeAddress(TABLES_TABLE_PATH, zoomRowId)}${hash}` : hash;
           const target = new URL(targetUrl, window.location.href);
           // Cell selection is navigation: Back should return to the previously selected cell.
           if (target.hash !== window.location.hash) {
@@ -3119,7 +3128,7 @@ export default function TreeTable({
     // Said in full: the item goes where `lists` has it and leaves the other parents involved, whatever this
     // device's copy of their lists shows (it can lag behind edits still on their way).
     const edits = childEditsForItem(itemId, lists, (listParentId) => (lists.get(listParentId)?.includes(itemId) ? [] : [itemId]));
-    applyChildEdits(api, tableId, edits).catch((err: unknown) => toast.error(`Failed to ${description.toLowerCase()}: ${errMsg(err)}`));
+    applyChildEdits(api, tableId, edits).catch((err: unknown) => showProblem(`Could not ${description.toLowerCase()}`, err));
     putCursorOnRowRef.current(itemId, parentId);
   };
   const placeNodeAsInRef = useRef(placeNodeAsIn);
@@ -3233,7 +3242,7 @@ export default function TreeTable({
         new Map([[parentId, relationshipIds(parentRow, PARENT_CHILD_FIELD_ID)]]), new Map([[parentId, childIds]]));
       recordChange('Reorder row');
       applyChildEdits(api, tableId, childEditsForItem(rowId, new Map([[parentId, childIds]]), () => relationshipIds(parentRow, PARENT_CHILD_FIELD_ID)))
-        .catch((err: unknown) => toast.error(`Failed to reorder row: ${errMsg(err)}`));
+        .catch((err: unknown) => showProblem('Could not reorder row', err));
       keepCursorOn(rowId);
       return;
     }
@@ -3363,7 +3372,7 @@ export default function TreeTable({
       try {
         changes = planMove(working, rowId, newParentId);
       } catch (err) {
-        toast.error(errMsg(err));
+        toast.warning(err instanceof Error ? err.message : String(err));
         return false;
       }
       if (changes.size === 0) continue;
@@ -3395,7 +3404,7 @@ export default function TreeTable({
     moves.reduce(
       (previous, move) => previous.then(() => applyMove(api, tableId, move.rowId, move.changes, move.before)),
       Promise.resolve(),
-    ).catch((err: unknown) => toast.error(`Failed to move: ${errMsg(err)}`));
+    ).catch((err: unknown) => showProblem('Could not move', err));
     putCursorOnRow(moves[0].rowId, newParentId ?? undefined);
     return true;
   }, [api, recordChange, tableId, putCursorOnRow, undoHistory, pushMoveUndo]);
@@ -3464,7 +3473,7 @@ export default function TreeTable({
       })
       .catch((error: unknown) => {
         logger.error({ error: String(error), rowIds }, 'clipboard: could not read the nodes to copy');
-        toast.error(`Could not ${mode} the nodes: ${errMsg(error)}`);
+        showProblem(`Could not ${mode} the nodes`, error);
       });
   }, [api, tableId]);
 
@@ -3517,7 +3526,7 @@ export default function TreeTable({
     if (!api || !clipboard) return;
     if (clipboard.mode === 'cut') {
       if (clipboard.tableId !== tableId) {
-        toast.error('A cut node can only be pasted in its own table for now; copy it to paste it here.');
+        toast.info('A cut node can only be pasted in its own table for now; copy it to paste it here.');
         return;
       }
       // The cut nodes' old parents may be outside this view (cut in another zoom, page or tab): without them the
@@ -3752,7 +3761,7 @@ export default function TreeTable({
       })
       .catch((error: unknown) => {
         logger.warn({ error: String(error) }, 'clipboard: could not copy the cell values');
-        toast.error(`Could not ${cut ? 'cut (nothing was cleared)' : 'copy the values'}: ${errMsg(error)}`);
+        showProblem(`Could not ${cut ? 'cut (nothing was cleared)' : 'copy the values'}`, error);
       });
   };
 
@@ -4049,7 +4058,7 @@ export default function TreeTable({
       {
         loading: `${action.runningLabel} "${title}"`,
         success: (message) => message,
-        error: (err: unknown) => `${action.label} failed: ${errMsg(err)}`,
+        error: (err: unknown) => ({ message: `${action.label} failed`, description: problemOf(err).reason }),
       },
     );
   }, [persistCellValue, recordChange, rows]);
@@ -4158,7 +4167,7 @@ export default function TreeTable({
       .then(() => moveColumnsIntoNewGroup(tableId, columnsBefore, id, payload.groupColumnIds))
       .catch((err: unknown) => {
         logger.error({ err, columnId: id }, 'create column failed');
-        toast.error(`Failed to create column "${col.title ?? id}": ${errMsg(err)}`);
+        showProblem(`Could not create column "${col.title ?? id}"`, err);
         setCustomColumns((prev) => prev
           .filter((candidate) => candidate.id !== id)
           .map((candidate) => (grouped.has(candidate.id)
@@ -4195,7 +4204,7 @@ export default function TreeTable({
       .then(() => moveColumnsIntoNewGroup(columnsSetupForTableId, targetColumns, id, payload.groupColumnIds))
       .catch((err: unknown) => {
         logger.error({ err, columnId: id, tableId: columnsSetupForTableId }, 'columns setup: create column failed');
-        toast.error(`Failed to create column "${col.title ?? id}": ${errMsg(err)}`);
+        showProblem(`Could not create column "${col.title ?? id}"`, err);
         setRetryKey((key) => key + 1);
       });
   };
@@ -4270,7 +4279,7 @@ export default function TreeTable({
     recordChange(`${isFrozen ? 'Freeze' : 'Unfreeze'} column "${col?.label ?? colId}"`);
     api.setColumnFrozen(tableId, customId, isFrozen)
       .then((saved) => setCustomColumns((prev) => prev.map((cc) => cc.id === saved.id ? saved : cc)))
-      .catch((err: unknown) => toast.error(`Failed to update column: ${errMsg(err)}`));
+      .catch((err: unknown) => showProblem('Could not update column', err));
   }, [allLeafColumns, customColByColumnId, recordChange, tableId, api, undoHistory]);
   toggleColumnFrozenRef.current = toggleColumnFrozen;
 
@@ -4290,7 +4299,7 @@ export default function TreeTable({
     recordChange(label);
     api.setColumnSetting(columnId, 'expression', formula).catch((err: unknown) => {
       logger.error({ err, columnId, formula }, 'queueing the column formula failed');
-      toast.error(`Failed to save the formula: ${errMsg(err)}`);
+      showProblem('Could not save the formula', err);
     });
   }, [api, customColumns, recordChange, undoHistory]);
   setColumnFormulaRef.current = setColumnFormula;
@@ -4317,7 +4326,7 @@ export default function TreeTable({
     for (const [setting, value] of changes) {
       api.setColumnSetting(columnId, setting, value).catch((err: unknown) => {
         logger.error({ err, columnId, setting }, 'queueing a column setting failed');
-        toast.error(`Failed to update the column: ${errMsg(err)}`);
+        showProblem('Could not update the column', err);
       });
     }
   }, [api, customColumns, recordChange, setColumnFormula]);
@@ -4442,7 +4451,7 @@ export default function TreeTable({
     if (!column || (newParentId === oldParentId && !positionAfter && !positionBefore)) return;
     placeColumnInTree(targetId, setup.customColumns, edit.rowId, newParentId, positionAfter, positionBefore).catch((err: unknown) => {
       logger.error({ err, columnId: edit.rowId, tableId: targetId }, 'columns setup: could not change the group of a column');
-      toast.error(`Could not move "${labelOf(edit.rowId)}"${newParentId === oldParentId ? '' : newParentId ? ` into "${labelOf(newParentId)}"` : ' out of its group'}: ${errMsg(err)}`);
+      showProblem(`Could not move "${labelOf(edit.rowId)}"${newParentId === oldParentId ? '' : newParentId ? ` into "${labelOf(newParentId)}"` : ' out of its group'}`, err);
       setRetryKey((key) => key + 1);
     });
   };
@@ -4475,7 +4484,7 @@ export default function TreeTable({
     Promise.all(ids.map((id) => api.deleteCustomColumn(id)))
       .catch((err: unknown) => {
         logger.error({ err, ids, tableId: columnsSetupForTableId }, 'columns setup: delete columns failed');
-        toast.error(`Failed to delete ${ids.length === 1 ? `column "${labels[0]}"` : `${ids.length} columns`}: ${errMsg(err)}`);
+        showProblem(`Could not delete ${ids.length === 1 ? `column "${labels[0]}"` : `${ids.length} columns`}`, err);
         setRetryKey((key) => key + 1);
       });
   };
@@ -4555,7 +4564,7 @@ export default function TreeTable({
         const existingIds = relationshipIds(parent, PARENT_CHILD_FIELD_ID);
         const nextChildren = childListWith(existingIds, relation, payload.id);
         applyChildEdits(api, tableId, childEditsForItem(payload.id, new Map([[parentId, nextChildren]]), () => existingIds))
-          .catch((err: unknown) => toast.error(`Failed to attach child row: ${errMsg(err)}`));
+          .catch((err: unknown) => showProblem('Could not attach child row', err));
       });
     }
   }, [api, recordChange, rows, tableId, isColumnsSetup, openAddColumnDialog, placeTopLevelRow, newNodeClassIds, pushCreatedUndo]);
@@ -4709,6 +4718,10 @@ export default function TreeTable({
   // ── Render ─────────────────────────────────────────────────────────────────
 
   const isDownloading = loading || bootstrapping;
+  /** What is on its way, or why it has not come yet (it is tried again until it does). */
+  const loadingLabel = fetchProblem
+    ? <LoadingLabel label={`${fetchProblem.reason} Trying again…`} className={fetchProblem.kind === 'connection' ? '' : 'loading-label-problem'} />
+    : <LoadingLabel label="Loading rows…" />;
   /**
    * The row showing the open editor: the edited node where it is now. Rows can move during an edit (a new
    * node's row once the server's page arrives, a remote change), and the editor must move with its node.
@@ -4728,6 +4741,7 @@ export default function TreeTable({
     },
     columnLabel: shownColumnLabel,
   };
+  changeNamesRef.current = changeNames;
   const queueChanges: PendingChange[] = [
     ...cellQueueSummary,
     ...syncQueueSummary.map((change) => ({
@@ -4750,7 +4764,7 @@ export default function TreeTable({
   const handleRefused = (action: 'retry' | 'discard') => (id: string) => {
     if (!api) return;
     (action === 'retry' ? api.retryRejected(id) : api.discardRejected(id))
-      .catch((err: unknown) => toast.error(`Could not ${action} the refused change: ${errMsg(err)}`));
+      .catch((err: unknown) => showProblem(`Could not ${action} the refused change`, err));
   };
 
   /** Everything the Properties dialog shows about the open node (null when closed or the row is gone). */
@@ -5155,18 +5169,16 @@ export default function TreeTable({
           selectedPath={selectedPath}
           badgesOf={rowClassBadges}
           onNavigate={(rowId) => rowId !== zoomRowId && zoomTo(rowId)}
-          onNodeMenu={(rowId, rect) => openRowMenuAt(rowId, rect)}
+          onNodeMenu={(rowId, at) => openRowMenuAt(rowId, at)}
         />
         {onSummaryChange && !isColumnsSetup && (
           <SummaryBar summaries={summaries} resultOf={summaryResults.resultOf} rowCount={summaryResults.rowCount} onChange={onSummaryChange} />
         )}
       </div>
       {rows.length === 0 && columns.length === 0 ? (
-        fetchError
-          ? <div style={{ padding: '1rem', color: 'red' }}>Error: {fetchError}</div>
-          : loading
-            ? <div style={{ padding: '1rem', opacity: 0.6 }}>Loading…</div>
-            : <div className="table-empty-state">No rows yet. Use the column menu to add a column.</div>
+        loading
+          ? <div className="table-loading-state">{loadingLabel}</div>
+          : <div className="table-empty-state">No rows yet. Use the column menu to add a column.</div>
       ) : (
       <>
       <TagClickContext.Provider value={filterByTag}>
@@ -5179,9 +5191,7 @@ export default function TreeTable({
       >
       <div className="tree-table-container" style={cellMaxHeightStyle(maxCellLines)}>
         {loading && !showingCopy && (
-          <div className="table-loading-overlay">
-            <span>Loading…</span>
-          </div>
+          <div className="table-loading-overlay">{loadingLabel}</div>
         )}
         <div
           ref={wrapperRef}
@@ -5793,12 +5803,17 @@ export default function TreeTable({
           >
             <MenuIcon icon={CornerDownRight} />Add child<MenuShortcut keys={SHORTCUT_HINTS.addChild} />
           </button>
-          <button type="button" data-rare="true" title={SHORTCUT_HINTS.moveUp} onClick={() => { setRowMenu(null); moveRowBy(rowMenu.rowId, -1); }}>
-            <MenuIcon icon={ArrowUp} />Move up<MenuShortcut keys={SHORTCUT_HINTS.moveUp} />
-          </button>
-          <button type="button" data-rare="true" title={SHORTCUT_HINTS.moveDown} onClick={() => { setRowMenu(null); moveRowBy(rowMenu.rowId, 1); }}>
-            <MenuIcon icon={ArrowDown} />Move down<MenuShortcut keys={SHORTCUT_HINTS.moveDown} />
-          </button>
+          {/* A node above the view (opened from the breadcrumb) has no siblings here to move among. */}
+          {treeRows.some((treeRow) => treeRow.rowId === rowMenu.rowId) && (
+            <>
+              <button type="button" data-rare="true" title={SHORTCUT_HINTS.moveUp} onClick={() => { setRowMenu(null); moveRowBy(rowMenu.rowId, -1); }}>
+                <MenuIcon icon={ArrowUp} />Move up<MenuShortcut keys={SHORTCUT_HINTS.moveUp} />
+              </button>
+              <button type="button" data-rare="true" title={SHORTCUT_HINTS.moveDown} onClick={() => { setRowMenu(null); moveRowBy(rowMenu.rowId, 1); }}>
+                <MenuIcon icon={ArrowDown} />Move down<MenuShortcut keys={SHORTCUT_HINTS.moveDown} />
+              </button>
+            </>
+          )}
           <button
             type="button"
             title={SHORTCUT_HINTS.moveInto}

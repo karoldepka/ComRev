@@ -3,6 +3,7 @@ import { COLUMN_SETTING_FIELDS, COLUMNS_SCOPE, withColumnSetting } from '../type
 import { parseViewRuleField, withViewRule } from './viewRules';
 import { parseViewSummaryField, withViewSummary } from './viewSummaries';
 import { withDirectGrant, type AccessLevel, type NodeSharing } from './sharing';
+import { nodeScope } from './nodeScope';
 import { moveRowInList, POSITION_FIELD } from './rowOrder';
 import type { QueuedChange, ServerEvent } from './syncClient';
 
@@ -15,6 +16,8 @@ import type { QueuedChange, ServerEvent } from './syncClient';
 
 const text = (value: unknown): string => (typeof value === 'string' ? value : '');
 const idOf = (row: DataRow) => String(row['id'] ?? '');
+/** Whether a change or event in one view is about nodes `tableId` may show too (nodes are shared by all views). */
+const inScopeOf = (changedTableId: unknown, tableId: string) => nodeScope(text(changedTableId)) === nodeScope(tableId);
 const listOf = (value: unknown): string[] => (Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []);
 
 /** Paging params: any other one (search, filters, the bin) narrows the rows, so new rows are not added to it. */
@@ -76,7 +79,7 @@ export function olderThanQueued(event: ServerEvent, queue: QueuedChange[]): bool
   if (!cell) return false;
   const clock = cell.hlc ?? '';
   return queue.some((change) => change.kind === cell.kind
-    && text(change.data?.['table_id']) === cell.table_id
+    && inScopeOf(change.data?.['table_id'], cell.table_id)
     && text(change.data?.['row_id']) === cell.row_id
     && text(change.data?.['col_id']) === cell.col_id
     && (cell.instance_id === undefined || text(change.data?.['instance_id']) === cell.instance_id)
@@ -93,9 +96,24 @@ export function relationEditedBy(event: ServerEvent, changes: QueuedChange[]): b
   if (!('many_to_many' in event)) return false;
   const { table_id: tableId, row_id: rowId, field_id: fieldId } = event.many_to_many.data;
   return changes.some((change) => RELATION_CHANGE_KINDS.has(change.kind)
-    && text(change.data?.['table_id']) === tableId
+    && inScopeOf(change.data?.['table_id'], tableId)
     && text(change.data?.['field_id']) === fieldId
     && (text(change.data?.['row_id']) === rowId || text(change.data?.['from_row_id']) === rowId));
+}
+
+/**
+ * Whether a server event says a node is there (or gone) that the last of `changes` about it deleted (or restored)
+ * since: our own earlier step coming back, e.g. the creation of a node deleted right after it was made. Showing it
+ * would bring the node back for a moment.
+ */
+export function existenceEditedBy(event: ServerEvent, changes: QueuedChange[]): boolean {
+  const created = 'row_created' in event;
+  const row = 'row_created' in event ? event.row_created : 'row_deleted' in event ? event.row_deleted : null;
+  if (!row) return false;
+  const last = changes.filter((change) => (change.kind === 'delete_row' || change.kind === 'restore_row')
+    && inScopeOf(change.data?.['table_id'], row.table_id)
+    && text(change.data?.['row_id']) === row.row_id).at(-1);
+  return last?.kind === (created ? 'delete_row' : 'restore_row');
 }
 
 /** A row created on this device and not yet synced, as a read would return it. */
@@ -104,9 +122,16 @@ function createdRow(change: QueuedChange): DataRow {
   return { classes: [], parent_child: [], ...values, id: text(change.data['id']), when_created: values['when_created'] ?? new Date(change.enqueued_at).toISOString() };
 }
 
+/** Whether the deletion was undone by a later one of `changes`. */
+const restoredAfter = (deletion: QueuedChange, changes: QueuedChange[]) => changes.slice(changes.indexOf(deletion) + 1)
+  .some((change) => change.kind === 'restore_row' && change.data['row_id'] === deletion.data['row_id']);
+
 /** A page of a table's rows with this device's queued row changes applied, in queue order. */
 export function overlayRows(page: PagedResponse, tableId: string, params: URLSearchParams, queue: QueuedChange[]): PagedResponse {
-  const changes = queue.filter((change) => text(change.data?.['table_id']) === tableId);
+  // Cells, lists and deletions are the node's, whichever view they were made in; new rows and places are the view's.
+  const changes = queue.filter((change) => (change.kind === 'create_row' || change.kind === 'place_row'
+    ? text(change.data?.['table_id']) === tableId
+    : inScopeOf(change.data?.['table_id'], tableId)));
   if (changes.length === 0) return page;
   const deletedOnly = params.get('deleted') === 'only';
   let rows = page.data;
@@ -127,7 +152,7 @@ export function overlayRows(page: PagedResponse, tableId: string, params: URLSea
       if (isLastPage) rows = [...rows, createdRow(change)];
     } else if (change.kind === 'delete_row') {
       const rowId = text(change.data['row_id']);
-      if (deletedOnly || !rows.some((row) => idOf(row) === rowId)) continue;
+      if (deletedOnly || restoredAfter(change, changes) || !rows.some((row) => idOf(row) === rowId)) continue;
       rows = rows.filter((row) => idOf(row) !== rowId);
       total -= 1;
     } else {

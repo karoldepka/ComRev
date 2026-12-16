@@ -6,6 +6,7 @@ import { useVisibleViewport, type VisibleViewport } from '../hooks/useVisibleVie
 import SearchFilterPopup, { type SearchFilterItemProps } from './SearchFilterPopup';
 import NodeLabel from './NodeLabel';
 import type { ClassBadge } from './tree-table/classBadges';
+import { LoadingLabel } from './Spinner';
 
 export type PickerItem = {
   id: string;
@@ -299,7 +300,7 @@ export default function ItemPicker({
           searchClassName="item-picker-search-wrap"
           afterSearch={options && <div className="item-picker-options">{options}</div>}
           listClassName="item-picker-list"
-          emptyContent={<div className="item-picker-empty">{emptyText(loading, search, allowCreate)}</div>}
+          emptyContent={<div className="item-picker-empty">{loading ? <LoadingLabel /> : emptyText(search, allowCreate)}</div>}
         />
 
         {allowCreate && createItem && (
@@ -358,8 +359,7 @@ export default function ItemPicker({
   );
 }
 
-function emptyText(loading: boolean, search: string, allowCreate: boolean): string {
-  if (loading) return 'Loading…';
+function emptyText(search: string, allowCreate: boolean): string {
   if (search) return 'No matches.';
   return allowCreate ? 'No items yet. Add one below.' : 'Nothing to choose from.';
 }

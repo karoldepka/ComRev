@@ -50,11 +50,12 @@ export function historyPath(scope: HistoryScope, before?: string): string {
 /** A page of edits, newest first (offline: the copy last read). */
 export async function fetchHistory(scope: HistoryScope, before?: string): Promise<HistoryPage> {
   const path = historyPath(scope, before);
-  return readThrough(path, async () => {
+  const copy = await readThrough(path, async () => {
     const response = await backendFetch(`${REST_BASE}${path}`);
     if (!response.ok) throw new Error(`Could not read the history (${response.status}): ${await response.text()}`);
     return response.json() as Promise<HistoryPage>;
   });
+  return copy.value;
 }
 
 const VALUE_CHARS = 80;

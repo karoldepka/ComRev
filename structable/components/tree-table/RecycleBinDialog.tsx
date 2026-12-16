@@ -9,6 +9,7 @@ import { nodesToRestore } from '../../services/nodeDeletion';
 import { rowRichTitle, rowTitle } from './search';
 import NodeLabel from '../NodeLabel';
 import type { ClassBadge } from './classBadges';
+import { LoadingLabel } from '../Spinner';
 
 type Props = {
   /** Deleted rows of the table, newest deletion first; null while loading. */
@@ -69,7 +70,7 @@ export default function RecycleBinDialog({ deletedRows, error, onRestore, badges
         <h2 className="dialog-title">Recycle bin</h2>
         <p className="dialog-context">Deleted nodes of this table. Restoring a node brings back what was under it, in its place.</p>
         {error && <p className="dialog-error">Could not load the recycle bin: {error}</p>}
-        {!tops && !error && <p className="dialog-context">Loading…</p>}
+        {!tops && !error && <p className="dialog-context"><LoadingLabel /></p>}
         {tops && tops.length === 0 && <p className="dialog-body">The recycle bin is empty.</p>}
         {tops && tops.length > 0 && (
           <ul className="recycle-bin-list">

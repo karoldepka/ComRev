@@ -15,7 +15,7 @@ import { backendFetch, HAS_BACKEND, REST_BASE } from './apiBase';
 import { cachedRead, peekRead, readThrough, type ReadCopy } from './offlineReads';
 import { supabase } from './auth';
 import { reloadIfStreamLeaked, startSharedServerEvents } from './sharedEventStream';
-import { CREATE_TABLE_KIND, olderThanQueued, overlayColumns, relationEditedBy, overlayFlags, overlayGrants, overlayHiddenColumns, overlayHiddenRows, overlayRemarks, overlayRows, overlayTables } from './queuedOverlay';
+import { CREATE_TABLE_KIND, existenceEditedBy, olderThanQueued, overlayColumns, relationEditedBy, overlayFlags, overlayGrants, overlayHiddenColumns, overlayHiddenRows, overlayRemarks, overlayRows, overlayTables } from './queuedOverlay';
 import { fetchLiveNodeSharing, sharingPath, type NodeSharing } from './sharing';
 import type { RuleScope } from './validation';
 import { viewRuleField } from './viewRules';
@@ -237,8 +237,8 @@ function parseSummary<T>(json: string, what: string): T[] {
 export class SyncClient {
   readonly events$:      Observable<ServerEvent>;
   readonly queueLength$: BehaviorSubject<number>;
-  /** Queued changes the server refused (dropped from the queue): the user must be told. */
-  readonly rejections$ = new Subject<string>();
+  /** Each change the server refuses (out of the queue, kept in `rejected$`), as it happens: the user must be told. */
+  readonly refusals$ = new Subject<RejectedChange>();
   /** Refused changes kept on this device (Retry / Discard in the sync panel). */
   readonly rejected$ = new BehaviorSubject<RejectedChange[]>([]);
 
@@ -275,8 +275,13 @@ export class SyncClient {
     inner.set_on_error((msg) => {
       logger.error({ msg }, 'sync_core: change rejected');
       const refusedId = /^Op (\S+) rejected/.exec(msg)?.[1];
-      if (refusedId) client?.refusedIds.add(refusedId);
-      client?.rejections$.next(msg);
+      if (!refusedId) return;
+      client?.refusedIds.add(refusedId);
+      // Read after this callback: sync_core is still at work in it.
+      queueMicrotask(() => {
+        const refused = client?.getRejectedChanges().find((change) => change.id === refusedId);
+        if (refused) client?.refusals$.next(refused);
+      });
     });
 
     // Server events for this tab's whole life, from the one stream all tabs share (a stream can't be stopped, so
@@ -340,14 +345,16 @@ export class SyncClient {
 
   /**
    * Whether this device changed what a server event shows since: a queued edit of the same cell, or an edit of the
-   * same relation list queued or sent moments ago (our own earlier step coming back after the next one, e.g. indent
-   * then outdent at once). Showing it would undo the newer step on screen until the next echo.
+   * same relation list, or a deletion / restore of the same node, queued or sent moments ago (our own earlier step
+   * coming back after the next one, e.g. indent then outdent at once, or a node made and deleted at once).
+   * Showing it would undo the newer step on screen until the next echo.
    */
   private supersedes(event: ServerEvent): boolean {
     if (olderThanQueued(event, this.lastQueue)) return true;
     const since = Date.now() - OWN_ECHO_WINDOW_MS;
     const justSent = this.sent.filter((entry) => entry.sentAt >= since).map((entry) => entry.change);
-    return relationEditedBy(event, [...this.lastQueue, ...justSent]);
+    const changes = [...justSent, ...this.lastQueue];
+    return relationEditedBy(event, changes) || existenceEditedBy(event, changes);
   }
 
   /** Changes that left the queue since it was last seen were sent, except the refused ones. */
@@ -439,8 +446,8 @@ export class SyncClient {
     return copy && overlay(copy.value, this.changesSince(copy.readAt));
   }
   private async readLive<T>(read: ReadSpec<T>): Promise<T> {
-    const readAt = Date.now();
-    return read.overlay(await readThrough(read.path, read.live), this.changesSince(readAt));
+    const copy = await readThrough(read.path, read.live);
+    return read.overlay(copy.value, this.changesSince(copy.readAt));
   }
   private peekRead<T>(read: ReadSpec<T>): T | undefined {
     return this.withChanges(peekRead<T>(read.path), read.overlay);
@@ -600,7 +607,7 @@ export class SyncClient {
   /** Who has access to a node: the server's answer (or its offline copy) with this device's queued changes on top. */
   async fetchNodeSharing(tableId: string, rowId: string): Promise<NodeSharing> {
     const live = await readThrough(sharingPath(tableId, rowId), () => fetchLiveNodeSharing(tableId, rowId));
-    return overlayGrants(live, tableId, rowId, this.getQueueSummary());
+    return overlayGrants(live.value, tableId, rowId, this.changesSince(live.readAt));
   }
   /** Share a node with a principal at a level ('' stops sharing); queued. A table is row `id` of "tables". */
   async setNodeGrant(tableId: string, rowId: string, principal: string, level: string): Promise<void> {
@@ -635,11 +642,12 @@ export class SyncClient {
 
   async fetchRowClasses(tableId: string): Promise<import('../types/table').RowClass[]> {
     const path = rowClassesPath(tableId);
-    return readThrough(path, async () => {
+    const copy = await readThrough<import('../types/table').RowClass[]>(path, async () => {
       const res = await backendFetch(`${this.restBase}${path}`);
       if (!res.ok) throw new Error(`fetchRowClasses: HTTP ${res.status}`);
       return res.json();
     });
+    return copy.value;
   }
 
   createRowClass(tableId: string, id: string, name: string, color?: string | null): Promise<void> {

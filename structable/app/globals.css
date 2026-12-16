@@ -205,8 +205,39 @@
     @apply pointer-events-none absolute inset-0 z-10 flex items-start justify-center bg-white/55 pt-14 backdrop-blur-sm;
   }
 
-  .table-loading-overlay span {
+  .table-loading-overlay .loading-label {
     @apply rounded-md border border-app-border bg-app-raised px-5 py-2 text-sm text-app-muted shadow-panel;
+  }
+
+  /* Nothing to show yet (not even the columns). */
+  .table-loading-state {
+    @apply flex justify-center px-4 pt-16 text-sm text-app-muted;
+  }
+
+  /* A ring with a quarter in the colour of the text, turning. */
+  .spinner {
+    @apply inline-block h-[1em] w-[1em] flex-shrink-0 rounded-full border-2;
+    border-color: color-mix(in srgb, currentColor 25%, transparent);
+    border-top-color: currentColor;
+    animation: spinner-turn 0.8s linear infinite;
+  }
+
+  /* Shown only when the wait is noticeable, so a quick answer does not flicker. */
+  .loading-label {
+    @apply inline-flex items-center gap-2;
+    animation: loading-label-in 0.2s ease-out 0.15s backwards;
+  }
+
+  .loading-label .spinner {
+    color: var(--color-primary);
+  }
+
+  .loading-label-problem {
+    color: var(--danger) !important;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .spinner { animation-duration: 3s; }
   }
 
   @media (prefers-color-scheme: dark) {
@@ -246,10 +277,9 @@
   }
 
   .sync-indicator--synced .sync-dot { background: var(--success); }
-  .sync-indicator--uploading .sync-dot,
-  .sync-indicator--downloading .sync-dot { animation: sync-pulse 1.4s ease-in-out infinite; }
+  .sync-indicator--uploading .sync-dot { animation: sync-pulse 1.4s ease-in-out infinite; }
   .sync-indicator--uploading .sync-dot { background: var(--color-secondary); }
-  .sync-indicator--downloading .sync-dot { background: var(--cyan); }
+  .sync-indicator--downloading .sync-spinner { @apply h-2.5 w-2.5 border-[1.5px]; color: var(--cyan); }
   .sync-indicator--offline .sync-dot { background: var(--danger); }
   .sync-indicator--attention { color: var(--warning); }
   .sync-indicator--attention .sync-dot { background: var(--warning); }
@@ -2374,11 +2404,6 @@
   .jobs-indicator-error:hover {
     background: color-mix(in srgb, #ef4444 14%, transparent);
   }
-  .jobs-indicator-spinner {
-    @apply inline-block h-3 w-3 flex-shrink-0 rounded-full border-2;
-    border-color: currentColor transparent transparent transparent;
-    animation: spin 0.7s linear infinite;
-  }
   .jobs-indicator-label {
     max-width: 280px;
     overflow: hidden;
@@ -2593,12 +2618,6 @@
     @apply cursor-pointer whitespace-nowrap pb-0.5 text-sm;
   }
 
-  .ai-fill-spinner {
-    @apply inline-block h-3 w-3 rounded-full border-2 border-white/40;
-    animation: ai-fill-spin 0.7s linear infinite;
-    border-top-color: #fff;
-  }
-
   .ai-fill-stat {
     @apply flex flex-col items-center rounded-lg border border-app-border px-4 py-3;
   }
@@ -2692,8 +2711,12 @@ tr.row-fold-ghost {
   50% { opacity: 0.35; }
 }
 
-@keyframes ai-fill-spin {
+@keyframes spinner-turn {
   to { transform: rotate(360deg); }
+}
+
+@keyframes loading-label-in {
+  from { opacity: 0; }
 }
 
 /* ── Chat panel ──────────────────────────────────────────────────────────────── */

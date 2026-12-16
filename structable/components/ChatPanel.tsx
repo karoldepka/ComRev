@@ -3,6 +3,7 @@
 import { TextStreamChatTransport, isTextUIPart, type UIMessage } from 'ai';
 import { useChat } from '@ai-sdk/react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { Spinner } from './Spinner';
 
 export type ChatMode = 'table' | 'cv';
 
@@ -211,7 +212,7 @@ export default function ChatPanel({ onClose, systemPrompt, initialMode = 'table'
           <div className="chat-msg chat-msg--assistant">
             <span className="chat-msg-role">AI</span>
             <div className="chat-msg-content chat-msg-thinking">
-              <span className="jobs-indicator-spinner" />
+              <Spinner />
             </div>
           </div>
         )}

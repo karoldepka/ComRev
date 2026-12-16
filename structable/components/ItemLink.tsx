@@ -4,12 +4,9 @@ import type { ReactNode } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import type { ClassBadge } from './tree-table/classBadges';
-import { requestZoom, ZOOM_PARAM } from './tree-table/useNodeZoom';
+import { itemHref } from '../services/nodeAddress';
+import { requestZoom } from './tree-table/useNodeZoom';
 import NodeLabel, { nodeTooltip } from './NodeLabel';
-
-/** Address of an item: its table, zoomed into it. */
-export const itemHref = (tableId: string, rowId: string): string =>
-  `/t/${encodeURIComponent(tableId)}?${ZOOM_PARAM}=${encodeURIComponent(rowId)}`;
 
 /** Table shown on this page (`/t/<id>`), if any. */
 const tableIdOfPath = (path: string | null): string | null => {

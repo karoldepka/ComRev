@@ -38,14 +38,18 @@ function joinPages(responses: PagedResponse[], page: number, perPage: number): P
 /**
  * One table page of `perPage` rows, fetched as parallel backend pages when perPage exceeds
  * the backend's per_page limit. `params` carries sort/filters; page and per_page are set here.
+ * `peekPage` reads this tab's copies: the pages that came first then show what was changed here while the others
+ * were still on their way (a node deleted meanwhile must not come back).
  */
 export async function fetchTablePage(
   fetchPage: (params: URLSearchParams) => Promise<PagedResponse>,
+  peekPage: (params: URLSearchParams) => PagedResponse | undefined,
   params: URLSearchParams,
   page: number,
   perPage: number,
 ): Promise<PagedResponse> {
-  return joinPages(await Promise.all(backendPagesOf(params, page, perPage).map(fetchPage)), page, perPage);
+  const fetched = await Promise.all(backendPagesOf(params, page, perPage).map(fetchPage));
+  return peekTablePage(peekPage, params, page, perPage) ?? joinPages(fetched, page, perPage);
 }
 
 /** The same table page from copies only (`readPage` answers undefined for a page it has no copy of). */

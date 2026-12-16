@@ -5,6 +5,7 @@ import { X } from 'lucide-react';
 import { toast } from 'sonner';
 import { addFile, type FileRef } from '../services/fileStore';
 import MediaPreviewList from './MediaPreviewList';
+import { showProblem } from './problemToast';
 
 type Props = {
   files: FileRef[];
@@ -22,7 +23,7 @@ export default function FileCell({ files, editable, onChange }: Props) {
       const refs = await Promise.all([...list].map(addFile));
       onChange([...files, ...refs]);
     } catch (err) {
-      toast.error(`Could not add file: ${err instanceof Error ? err.message : String(err)}`);
+      showProblem('Could not add file', err);
     }
   };
 

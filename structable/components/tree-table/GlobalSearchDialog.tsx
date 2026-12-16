@@ -11,6 +11,7 @@ import NodeLabel from '../NodeLabel';
 import SegmentedControl from '../ui/SegmentedControl';
 import type { ClassBadge } from './classBadges';
 import { SEARCH_SCOPES, type GlobalSearchResult, type SearchScope } from './search';
+import { LoadingLabel } from '../Spinner';
 
 type ResultGroup = { kind: GlobalSearchResult['kind']; heading: string };
 const COLUMN_GROUP: ResultGroup = { kind: 'column', heading: 'Columns' };
@@ -164,7 +165,7 @@ export default function GlobalSearchDialog({
           <>
             {hasTerm && allRowSearch.loading && (
               <div className="px-3 py-4 text-sm text-app-muted">
-                {scope === 'all-tables' ? 'Searching all tables and columns...' : 'Searching all rows...'}
+                <LoadingLabel label={scope === 'all-tables' ? 'Searching all tables and columns…' : 'Searching all rows…'} />
               </div>
             )}
             {hasTerm && allRowSearch.error && (

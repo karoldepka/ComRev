@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom';
 import { backendFetch } from '../services/apiBase';
 import logger from '../utils/logger';
 import type { JobActions, RowLogEntry } from '../hooks/useJobs';
+import { Spinner } from './Spinner';
 
 const BACKEND_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
 
@@ -278,7 +279,7 @@ export default function AiFillClassesDialog({ tableId, jobActions, onClose, sort
               className="dialog-btn-primary ai-fill-submit"
               disabled={submitting || selectedFields.size === 0}
             >
-              {submitting && <span className="ai-fill-spinner" />}
+              {submitting && <Spinner />}
               {submitting ? 'Starting…' : 'Run AI Fill Classes'}
             </button>
           </div>

@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { backendFetch } from '../services/apiBase';
 import type { ApiCustomColumn } from '../types/table';
+import { Spinner } from './Spinner';
 
 const BACKEND_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
 
@@ -224,7 +225,7 @@ export default function AiFillDialog({ tableId, columns, onClose }: Props) {
             <div className="dialog-actions">
               <button type="button" className="dialog-btn-secondary" onClick={onClose}>Cancel</button>
               <button type="submit" className="dialog-btn-primary ai-fill-submit" disabled={!canSubmit}>
-                {loading && <span className="ai-fill-spinner" />}
+                {loading && <Spinner />}
                 {loading ? 'Filling…' : 'Run AI Fill'}
               </button>
             </div>

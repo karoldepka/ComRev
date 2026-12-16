@@ -6,7 +6,7 @@ import type { SyncClient } from '../../services/syncClient';
 import type { ApiCustomColumn } from '../../types/table';
 import logger from '../../utils/logger';
 import { columnTreeMove, isGroupColumn, withColumnMoved } from './columns';
-import { errMsg } from './dom';
+import { showProblem } from '../problemToast';
 
 type Deps = {
   api: SyncClient | null;
@@ -70,7 +70,7 @@ export function useColumnTreeEdits({ api, tableId, customColumns, setCustomColum
     recordChange(`Move ${columnNames([columnId])} into group "${groupLabel}"`);
     placeColumnInTree(tableId, before, columnId, groupId, lastInGroup, '').catch((err: unknown) => {
       logger.error({ err, columnId, groupId }, 'could not move a column into a group');
-      toast.error(`Could not move ${columnNames([columnId])} into "${groupLabel}": ${errMsg(err)}`);
+      showProblem(`Could not move ${columnNames([columnId])} into "${groupLabel}"`, err);
       setCustomColumns((prev) => prev.map((candidate) => (candidate.id === columnId ? before.find((old) => old.id === columnId) ?? candidate : candidate)));
     });
   };
@@ -86,7 +86,7 @@ export function useColumnTreeEdits({ api, tableId, customColumns, setCustomColum
     if (!column || !sibling || groupId !== (sibling.parent_ids?.at(-1) ?? null)) return;
     placeColumnInTree(tableId, customColumns, columnId, groupId, '', beforeId).catch((err: unknown) => {
       logger.error({ err, columnId, beforeId, tableId }, 'could not save the order of a column');
-      toast.error(`Could not save the new place of ${columnNames([columnId])}: ${errMsg(err)}`);
+      showProblem(`Could not save the new place of ${columnNames([columnId])}`, err);
     });
   };
 
@@ -100,7 +100,7 @@ export function useColumnTreeEdits({ api, tableId, customColumns, setCustomColum
     api.setColumnSetting(columnId, 'full_name', title)
       .catch((err: unknown) => {
         logger.error({ err, columnId, title }, 'could not rename a group column');
-        toast.error(`Could not rename the group "${before ?? columnId}": ${errMsg(err)}`);
+        showProblem(`Could not rename the group "${before ?? columnId}"`, err);
         setTitle(before);
       });
   };
