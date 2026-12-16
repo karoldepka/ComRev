@@ -1,0 +1,47 @@
+# Every push to develop that touches the frontend goes to https://structable-develop.vercel.app, with the same
+# script as by hand (npm run deploy:develop). Vercel's own GitHub link can't be used: the repository belongs to
+# another GitHub account than the Vercel user's. Needs the secret VERCEL_TOKEN (vercel.com/account/settings/tokens).
+name: Deploy develop
+
+on:
+  push:
+    branches: [develop]
+    paths: ['structable/**', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'package.json', 'vercel.json', '.vercelignore', '.github/workflows/deploy-develop.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Only the newest push matters.
+concurrency:
+  group: deploy-develop
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      # Which project (not secret).
+      VERCEL_ORG_ID: team_IVLEvoOee02ZCFotCcRP0B1D
+      VERCEL_PROJECT_ID: prj_lORENIkJpu1qhlNmoSJdLIQurg6E
+    steps:
+      - name: Is there a Vercel token?
+        id: token
+        run: |
+          if [ -n "$VERCEL_TOKEN" ]; then echo "present=true" >> "$GITHUB_OUTPUT"
+          else echo "::warning::Not deployed: the repository secret VERCEL_TOKEN is not set."; fi
+      - uses: actions/checkout@v4
+        if: steps.token.outputs.present
+      - uses: actions/setup-node@v4
+        if: steps.token.outputs.present
+        with:
+          node-version: 24
+      - name: Install the Vercel CLI
+        if: steps.token.outputs.present
+        run: npm install --global vercel@58.9.1
+      - name: Deploy
+        if: steps.token.outputs.present
+        working-directory: structable
+        run: time npm run deploy:develop

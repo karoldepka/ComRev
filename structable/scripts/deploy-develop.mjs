@@ -26,7 +26,9 @@ function run(command) {
 // The upload has no `.git`: the About dialog's branch name goes along (quoted: it may hold characters of the shell).
 const branch = readBranchName().replace(/[^\w./-]/g, '');
 const deployOutput = run(`vercel deploy --yes${branch ? ` --build-env "NEXT_PUBLIC_GIT_BRANCH=${branch}"` : ''}`);
-const deploymentUrl = deployOutput.match(/"url":\s*"(https:\/\/[\w-]+\.vercel\.app)"/)?.[1];
+// JSON, or only the address, depending on where the CLI runs (an agent's shell, GitHub Actions…).
+const deploymentUrl = deployOutput.match(/"url":\s*"(https:\/\/[\w-]+\.vercel\.app)"/)?.[1]
+  ?? deployOutput.match(/^\s*(https:\/\/[\w-]+\.vercel\.app)\s*$/m)?.[1];
 if (!deploymentUrl) {
   console.error(`✗ Could not find the deployment URL in vercel output:\n${deployOutput}`);
   process.exit(1);
