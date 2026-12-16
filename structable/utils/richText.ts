@@ -2,17 +2,20 @@ import DOMPurify from 'dompurify';
 import { fileImageLink } from './markdown';
 import { settings$ } from '../services/settings';
 import { looksLikeMarkdown, markdownWords } from './markdown';
+import { COLORED, keepOnlyTextStyles, selectedTexts, storedStyleElement, STYLE_TAG, styleClassesToMarkers } from './textStyles';
 import { showEmbeddedCells, showUrlPreviews, urlLink, urlLinkPattern, withEmbeddedLinks } from './embeddedCells';
 import { addImageFromSource, imageLink, imageLinkPattern } from '../services/fileStore';
 
 /**
- * Basic formatting inside cell text: bold, italic, underline, strikethrough and line breaks, stored as those
- * HTML tags in the cell's string ("<b>Creator</b> Consciousness"). Text without them stays plain text (a "<"
+ * Basic formatting inside cell text: bold, italic, underline, strikethrough, line breaks and text styles (a <span>
+ * with only a style's class, textStyles.ts), stored as those HTML tags in the cell's string ("<b>Creator</b> Consciousness"). Text without them stays plain text (a "<"
  * typed in plain text is never read as markup), so only text that has formatting is HTML.
  */
 
 const FORMAT_TAGS = ['b', 'strong', 'i', 'em', 'u', 's', 'mark', 'br'];
-const HAS_FORMATTING = new RegExp(`<\\/?(${FORMAT_TAGS.join('|')})\\b[^>]*>`, 'i');
+const HAS_FORMATTING = new RegExp(`<\\/?(${FORMAT_TAGS.join('|')})\\b[^>]*>|${STYLE_TAG}`, 'i');
+/** Also a style's span with more on it, as pasted from a page: sanitizing leaves it only the class. */
+const MAY_HAVE_STYLES = /<span\b[^>]*\bclass="[^"]*\btext-/i;
 
 /** False where there is no DOM to sanitize with (server rendering): formatted text then shows as typed. */
 export const canFormat = (): boolean => DOMPurify.isSupported;
@@ -20,9 +23,16 @@ export const canFormat = (): boolean => DOMPurify.isSupported;
 /** The string carries formatting tags (so it is HTML, shown formatted). */
 export const hasFormatting = (text: string): boolean => HAS_FORMATTING.test(text);
 
-/** Only the formatting tags, no attributes: everything else (scripts, links, styles, pasted markup) is dropped. */
+/** Only the formatting tags, no attributes but a text style's class: everything else (scripts, links, pasted markup) is dropped. */
 export function sanitizeFormatting(html: string): string {
-  return DOMPurify.sanitize(html, { ALLOWED_TAGS: FORMAT_TAGS, ALLOWED_ATTR: [] });
+  if (!MAY_HAVE_STYLES.test(html)) return DOMPurify.sanitize(html, { ALLOWED_TAGS: FORMAT_TAGS, ALLOWED_ATTR: [] });
+  const clean = DOMPurify.sanitize(html, {
+    ALLOWED_TAGS: [...FORMAT_TAGS, 'span'], ALLOWED_ATTR: ['class'], ALLOW_DATA_ATTR: false, ALLOW_ARIA_ATTR: false, RETURN_DOM_FRAGMENT: true,
+  });
+  keepOnlyTextStyles(clean);
+  const holder = document.createElement('div');
+  holder.append(clean);
+  return holder.innerHTML;
 }
 
 /** Rich text can also contain image and page links (embedded cells); convert only those text nodes after sanitizing. */
@@ -66,7 +76,7 @@ export function storedText(content: HTMLElement): string {
 
 /** Removes formatting left around no text (its words were removed). */
 export function dropEmptyFormatting(content: HTMLElement): void {
-  [...content.querySelectorAll(FORMAT_TAGS.filter((tag) => tag !== 'br').join(','))].reverse().forEach((element) => {
+  [...content.querySelectorAll([...FORMAT_TAGS, 'span'].filter((tag) => tag !== 'br').join(','))].reverse().forEach((element) => {
     if (!element.textContent && !element.querySelector('br')) element.remove();
   });
 }
@@ -172,14 +182,7 @@ function selectionHighlighted(): boolean {
   const range = selection.getRangeAt(0);
   // At a caret the toggle may not be in the text yet: only the browser knows it (Chrome tells it as backColor).
   if (range.collapsed) return inHighlight(range.startContainer) || document.queryCommandValue('backColor') === EDITOR_HIGHLIGHT;
-  const walker = document.createTreeWalker(range.commonAncestorContainer, NodeFilter.SHOW_TEXT);
-  const selected: Node[] = [];
-  for (let node: Node | null = walker.currentNode; node; node = walker.nextNode()) {
-    if (!(node instanceof Text) || !range.intersectsNode(node)) continue;
-    const start = node === range.startContainer ? range.startOffset : 0;
-    const end = node === range.endContainer ? range.endOffset : node.length;
-    if (end > start) selected.push(node);
-  }
+  const selected = selectedTexts();
   return selected.length > 0 && selected.every(inHighlight);
 }
 
@@ -203,24 +206,24 @@ const renamed = (element: Element, tag: string): Element => {
   return replacement;
 };
 
-/** The editor's own marks as stored tags: its highlight colour as <mark>, <strike> as <s> (in place). */
+/** The editor's own marks as stored tags: its highlight colour as <mark>, a text style's as its <span>, <strike> as <s> (in place). */
 function toStoredTags(content: HTMLElement): void {
   // Highlights first: the browser may put the colour on the <b>, <strike>… itself, and renaming drops it.
-  content.querySelectorAll<HTMLElement>('[style]').forEach((element) => {
-    if (!isHighlight(element)) return;
-    if (element.tagName === 'SPAN') {
-      renamed(element, 'mark');
-      return;
-    }
-    const mark = document.createElement('mark');
-    mark.append(...element.childNodes);
-    element.append(mark);
+  content.querySelectorAll<HTMLElement>(COLORED).forEach((element) => {
+    // One element may carry both; the marked element itself stays if it is a tag of its own (<b>), a bare span goes.
+    const marks = [storedStyleElement(element), isHighlight(element) ? document.createElement('mark') : undefined];
+    marks.forEach((mark) => {
+      if (!mark) return;
+      mark.append(...element.childNodes);
+      element.append(mark);
+    });
   });
   content.querySelectorAll('strike').forEach((strike) => renamed(strike, 's'));
 }
 
-/** Stored <mark>s as the editor's highlight (so the browser's command can toggle them off). */
+/** Stored <mark>s and text styles as the editor's own marks (so the browser's command can toggle them off). */
 function toEditorTags(editor: HTMLElement): void {
+  styleClassesToMarkers(editor);
   editor.querySelectorAll('mark').forEach((mark) => {
     const span = renamed(mark, 'span') as HTMLElement;
     span.style.backgroundColor = EDITOR_HIGHLIGHT;
@@ -288,7 +291,7 @@ export function markdownText(value: string): string {
     if (node instanceof Text) return node.data;
     if (node.nodeName === 'BR') return '\n';
     const inner = [...node.childNodes].map(render).join('');
-    const marks = MARKDOWN_MARKS[node.nodeName];
+    const marks = node instanceof HTMLSpanElement ? [`<span class="${node.className}">`, '</span>'] : MARKDOWN_MARKS[node.nodeName];
     // Signs touch the words ("**a** b", not "**a **b"), else they are not read as formatting.
     const [, before, words, after] = /^(\s*)([\s\S]*?)(\s*)$/.exec(inner) ?? ['', '', inner, ''];
     return marks && words ? `${before}${marks[0]}${words}${marks[1]}${after}` : inner;

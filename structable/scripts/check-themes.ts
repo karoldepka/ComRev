@@ -15,7 +15,13 @@ extend([a11yPlugin]);
 const READABLE: [string, string, number][] = [
   ['--app-fg', '--surface', 4.5], ['--app-fg', '--app-bg', 4.5], ['--app-fg', '--surface-header', 4.5],
   ['--app-fg', '--selection-bg', 4.5], ['--app-fg', '--header-selection-bg', 4.5],
-  ['--text-muted', '--surface', 4.5], ['--text-muted', '--surface-header', 3.5], ['--text-subtle', '--surface', 3],
+  ['--text-muted', '--surface', 4.5], ['--text-muted', '--surface-header', 4.5],
+  ['--text-subtle', '--surface', 4.5], ['--text-subtle', '--surface-header', 4.5], ['--text-subtle', '--surface-soft', 4.5],
+  ['--color-primary-text', '--surface', 4.5], ['--color-secondary-text', '--surface', 4.5],
+  ...['positive', 'warning', 'negative'].flatMap((style): [string, string, number][] =>
+    ['--surface', `--text-${style}-bg`].map((background) => [`--text-${style}`, background, 4.5])),
+  ...['from', 'via', 'to'].flatMap((stop): [string, string, number][] =>
+    ['--surface', '--selection-bg'].map((background) => [`--text-fancy-${stop}`, background, 4.5])),
   ['--color-primary', '--surface', 3], ['--color-secondary', '--surface', 3], ['--danger', '--surface', 4.5],
   ...['--color-primary', '--color-primary-hover', '--color-secondary', '--danger', '--danger-hover', '--success', '--warning']
     .map((name): [string, string, number] => [`${name}-contrast`, name, 3]),
@@ -27,6 +33,17 @@ function checkReadable(name: string, vars: ThemeVars): string[] {
     const contrast = colord(value(text)).contrast(value(background));
     return contrast >= least ? [] : [`${name}: ${text} on ${background} has contrast ${contrast}, needs ${least}`];
   });
+}
+
+/** Fancy text is a gradient: the colours between its stops have to be readable too. */
+function checkFancy(name: string, vars: ThemeVars): string[] {
+  const stops = (['from', 'via', 'to'] as const).map((stop) => colord(vars[`--text-fancy-${stop}`]).toRgb());
+  const between = (start: typeof stops[0], end: typeof stops[0], at: number) =>
+    colord({ r: start.r + (end.r - start.r) * at, g: start.g + (end.g - start.g) * at, b: start.b + (end.b - start.b) * at });
+  return [0, 1].flatMap((part) => [0.2, 0.35, 0.5, 0.65, 0.8].flatMap((at) => {
+    const contrast = between(stops[part], stops[part + 1], at).contrast(vars['--surface']);
+    return contrast >= 4 ? [] : [`${name}: fancy text between colours ${part} and ${part + 1} has contrast ${contrast}`];
+  }));
 }
 
 const CSS_FILE = 'app/globals.css';
@@ -57,6 +74,6 @@ assert.equal(contrastOf('#ffffff'), '#111827');
 assert.equal(contrastOf('#000000'), '#ffffff');
 assert.equal(BUILT_IN_THEMES.length, 30);
 assert.equal(new Set(BUILT_IN_THEMES.map((theme) => theme.id)).size, 30, 'ids are unique');
-const problems = BUILT_IN_THEMES.flatMap((theme) => checkReadable(theme.name, themeVars(theme.colors)));
+const problems = BUILT_IN_THEMES.flatMap((theme) => [checkReadable, checkFancy].flatMap((check) => check(theme.name, themeVars(theme.colors))));
 assert.deepEqual(problems, []);
 console.log(`themes: ${BUILT_IN_THEMES.length} readable`);

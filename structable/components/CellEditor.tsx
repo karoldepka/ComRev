@@ -9,6 +9,7 @@ import { clipboardImageSources, clipboardImages } from '../services/fileStore';
 import { settings$ } from '../services/settings';
 import { insertEditorImages, insertUrlPreview, singleUrl } from '../utils/embeddedCells';
 import { editorValue, fillEditor, insertCellText, insertHtmlWithImages, toggleFormat, type ExtraFormat } from '../utils/richText';
+import { TEXT_STYLES, selectedTextStyle, textStyleShortcut, toggleTextStyle, type TextStyle } from '../utils/textStyles';
 import { handleAutoClosePair } from './tree-table/autoClosePairs';
 import { nowShortcut, nowText } from './tree-table/insertNow';
 
@@ -55,25 +56,56 @@ function selectionIn(editor: HTMLElement | null): { quote: string; rect: DOMRect
   return quote ? { quote, rect: range.getBoundingClientRect() } : null;
 }
 
-/** Buttons over the selected text: comment / note on it. */
-function SelectionRemarkButtons({ editorRef, onRemark }: {
+type Selected = { quote: string; rect: DOMRect; style?: TextStyle };
+
+/** Keeps the selection (a press would move the caret). */
+const keepSelection = (event: { preventDefault: () => void }) => event.preventDefault();
+
+const stopHere = (event: { stopPropagation: () => void }) => event.stopPropagation();
+
+/** One button per text style, each looking like what it does. */
+function TextStyleButtons({ current }: { current?: TextStyle }) {
+  return TEXT_STYLES.map((style) => (
+    <button
+      key={style.name}
+      type="button"
+      aria-pressed={current === style.name}
+      aria-label={`${style.label} text`}
+      title={`${style.label} (${textStyleShortcut(style)})`}
+      onMouseDown={keepSelection}
+      onClick={() => toggleTextStyle(style.name)}
+    >
+      <span className={style.className}>{style.label}</span>
+    </button>
+  ));
+}
+
+/** About how wide the toolbar is: kept on screen next to a selection near the right edge. */
+const TOOLBAR_WIDTH = { styles: 290, remarks: 160 };
+
+/** Buttons over the selected text: its style, and a comment / note on it. */
+function SelectionToolbar({ editorRef, styles, onRemark }: {
   editorRef: RefObject<HTMLDivElement | null>;
-  onRemark: NonNullable<Props['onRemarkOnSelection']>;
+  styles: boolean;
+  onRemark: Props['onRemarkOnSelection'];
 }) {
-  const [selected, setSelected] = useState<{ quote: string; rect: DOMRect } | null>(null);
+  const [selected, setSelected] = useState<Selected | null>(null);
   useEffect(() => {
-    const update = () => setSelected(selectionIn(editorRef.current));
+    const update = () => {
+      const selection = selectionIn(editorRef.current);
+      setSelected(selection && { ...selection, style: selectedTextStyle() });
+    };
     document.addEventListener('selectionchange', update);
     return () => document.removeEventListener('selectionchange', update);
   }, [editorRef]);
-  if (!selected) return null;
+  if (!selected || (!styles && !onRemark)) return null;
+  const width = (styles ? TOOLBAR_WIDTH.styles : 0) + (onRemark ? TOOLBAR_WIDTH.remarks : 0);
   const at = { top: selected.rect.bottom + 6, left: selected.rect.left };
   const button = (kind: 'comment' | 'note') => (
     <button
       type="button"
-      // Keeps the selection (a press would move the caret).
-      onMouseDown={(event) => event.preventDefault()}
-      onClick={() => onRemark(kind, selected.quote, at)}
+      onMouseDown={keepSelection}
+      onClick={() => onRemark?.(kind, selected.quote, at)}
       title={kind === 'comment' ? 'Comment on the selected text (Ctrl+Alt+M)' : 'Note on the selected text'}
     >
       {kind === 'comment' ? <MessageSquare size={14} /> : <StickyNote size={14} />}
@@ -81,9 +113,21 @@ function SelectionRemarkButtons({ editorRef, onRemark }: {
     </button>
   );
   return createPortal(
-    <div className="selection-remark-buttons" style={{ top: Math.max(4, selected.rect.top - 34), left: selected.rect.left }} role="toolbar" aria-label="Selected text">
-      {button('comment')}
-      {button('note')}
+    <div
+      className="selection-toolbar"
+      style={{ top: Math.max(4, selected.rect.top - 38), left: Math.max(4, Math.min(selected.rect.left, window.innerWidth - width)) }}
+      role="toolbar"
+      aria-label="Selected text"
+      // Drawn over the page, but to React inside the cell: a press here is not a press on the cell (it would end the edit).
+      onPointerDown={stopHere}
+      onMouseDown={stopHere}
+      onClick={stopHere}
+      onDoubleClick={stopHere}
+    >
+      {styles && <TextStyleButtons current={selected.style} />}
+      {styles && onRemark && <span className="selection-toolbar-divider" />}
+      {onRemark && button('comment')}
+      {onRemark && button('note')}
     </div>,
     document.body,
   );
@@ -95,6 +139,12 @@ const FORMAT_SHORTCUTS: Record<string, ExtraFormat> = { KeyH: 'highlight', KeyX:
 function formatShortcut(event: KeyboardEvent<HTMLDivElement>): ExtraFormat | undefined {
   if (!(event.ctrlKey || event.metaKey) || !event.shiftKey || event.altKey) return undefined;
   return FORMAT_SHORTCUTS[event.code];
+}
+
+/** Ctrl+Shift+1…4: the text styles. */
+function styleShortcut(event: KeyboardEvent<HTMLDivElement>): TextStyle | undefined {
+  if (!(event.ctrlKey || event.metaKey) || !event.shiftKey || event.altKey) return undefined;
+  return TEXT_STYLES.find((style) => event.code === `Digit${style.digit}`)?.name;
 }
 
 /** How long a just-opened editor is kept in view while the table settles (rows sliding, a new node placed). */
@@ -181,6 +231,12 @@ export default function CellEditor({
       toggleFormat(format);
       return;
     }
+    const style = styleShortcut(event);
+    if (style) {
+      event.preventDefault();
+      toggleTextStyle(style);
+      return;
+    }
     const now = nowShortcut(event);
     if (now) {
       // At the caret, as typed (one more edit of the text, undone with it).
@@ -203,7 +259,7 @@ export default function CellEditor({
 
   return (
     <>
-    {onRemarkOnSelection && <SelectionRemarkButtons editorRef={editorRef} onRemark={onRemarkOnSelection} />}
+    <SelectionToolbar editorRef={editorRef} styles={!imagesRefused} onRemark={onRemarkOnSelection} />
     <div
       ref={prepare}
       contentEditable

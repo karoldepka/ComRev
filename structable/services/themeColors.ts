@@ -67,6 +67,10 @@ function mix(from: string, to: string, amount: number): string {
   return colord({ r: between('r'), g: between('g'), b: between('b') }).toHex();
 }
 
+/** `color` made readable on every one of `backgrounds` (all light, or all dark). */
+const readableOnAll = (color: string, backgrounds: string[], ratio: number): string =>
+  backgrounds.reduce((adjusted, behind) => readableOn(adjusted, behind, ratio), color);
+
 const fade = (color: string, opacity: number): string => colord(color).alpha(opacity).toRgbString();
 
 const oppositeOf = (color: string): string => colord(color).rotate(180).toHex();
@@ -77,25 +81,33 @@ const STATUS_COLORS = { danger: '#dc2626', success: '#16a34a', cyan: '#0891b2', 
 function surfaceVars(surface: string, text: string, dark: boolean): ThemeVars {
   const soft = mix(surface, text, dark ? 0.08 : 0.025);
   const raised = dark ? mix(surface, text, 0.06) : surface;
+  const header = mix(surface, text, dark ? 0.08 : 0.05);
+  const behindText = [surface, soft, raised, header];
   return {
     '--surface': surface,
     '--surface-raised': fade(raised, 0.96),
     '--surface-soft': soft,
     '--surface-chrome': fade(soft, 0.78),
     '--surface-sticky': fade(surface, 0.74),
-    '--surface-header': mix(surface, text, dark ? 0.08 : 0.05),
-    '--text-muted': readableOn(mix(text, surface, 0.3), surface, TEXT_CONTRAST),
-    '--text-subtle': readableOn(mix(text, surface, 0.5), surface, PART_CONTRAST),
+    '--surface-header': header,
+    '--text-muted': readableOnAll(mix(text, surface, 0.3), behindText, TEXT_CONTRAST),
+    '--text-subtle': readableOnAll(mix(text, surface, 0.5), behindText, TEXT_CONTRAST),
     '--border': mix(surface, text, dark ? 0.17 : 0.11),
     '--border-strong': mix(surface, text, dark ? 0.27 : 0.2),
   };
 }
 
+/** How much of an accent tints the background of its own text (the conflict mark, a page link): CSS mixes the same. */
+const ACCENT_TINT = 0.16;
+
 function accentVars(primary: string, secondary: string, surface: string, dark: boolean): ThemeVars {
+  const asText = (accent: string) => readableOnAll(accent, [surface, mix(surface, accent, ACCENT_TINT)], TEXT_CONTRAST);
   return {
     '--color-primary': primary,
     '--color-primary-hover': mix(primary, dark ? WHITE : '#000000', 0.14),
     '--color-secondary': secondary,
+    '--color-primary-text': asText(primary),
+    '--color-secondary-text': asText(secondary),
     '--highlight': fade(secondary, dark ? 0.11 : 0.07),
     '--highlight-strong': fade(secondary, dark ? 0.18 : 0.12),
     '--selection-bg': mix(surface, secondary, dark ? 0.26 : 0.13),
@@ -113,6 +125,37 @@ function statusVars(surface: string, dark: boolean): ThemeVars {
     '--cyan': readableOn(STATUS_COLORS.cyan, surface, partContrast),
     '--warning': readableOn(STATUS_COLORS.warning, surface, dark ? PART_CONTRAST : 2),
   };
+}
+
+/** The text styles' own colours (utils/textStyles.ts): what they mean stays, their lightness follows the theme. */
+const TEXT_STYLE_COLORS = { positive: '#16a34a', warning: '#eab308', negative: '#dc2626' } as const;
+/** How strongly each tints its background: a warning is the yellow one. */
+const TEXT_STYLE_TINTS = { positive: 0.12, warning: 0.32, negative: 0.11 } as const;
+const FANCY_HUE_TURN = -50;
+
+function textStyleVars(surface: string, accents: ThemeVars, dark: boolean): ThemeVars {
+  const vars: ThemeVars = {};
+  for (const name of ['positive', 'warning', 'negative'] as const) {
+    const tint = mix(surface, TEXT_STYLE_COLORS[name], TEXT_STYLE_TINTS[name] * (dark ? 0.75 : 1));
+    vars[`--text-${name}-bg`] = tint;
+    vars[`--text-${name}`] = readableOnAll(TEXT_STYLE_COLORS[name], [surface, tint], dark ? BRIGHT_CONTRAST : TEXT_CONTRAST);
+  }
+  // Fancy has no background of its own: it is read on the cell, selected or not.
+  const behind = [surface, accents['--selection-bg']];
+  const readable = (color: string) => readableOnAll(color, behind, TEXT_CONTRAST);
+  const primary = accents['--color-primary'];
+  vars['--text-fancy-from'] = readable(primary);
+  vars['--text-fancy-via'] = readable(colord(primary).rotate(FANCY_HUE_TURN).toHex());
+  vars['--text-fancy-to'] = readable(accents['--color-secondary']);
+  return vars;
+}
+
+/** The marker's yellow behind highlighted text, as strong as `text` stays readable on it. */
+function highlightOf(surface: string, text: string, dark: boolean): string {
+  const [color, strongest] = dark ? ['#eab308', 0.38] : ['#fbbf24', 0.45];
+  let opacity = strongest;
+  while (opacity > 0.15 && colord(text).contrast(mix(surface, color, opacity)) < TEXT_CONTRAST) opacity -= 0.03;
+  return fade(color, Math.round(opacity * 100) / 100);
 }
 
 function shadowVars(dark: boolean): ThemeVars {
@@ -154,8 +197,9 @@ export function themeVars(colors: ThemeColors): ThemeVars {
     ...surfaceVars(surface, text, dark),
     ...accents,
     ...statusVars(surface, dark),
+    ...textStyleVars(surface, accents, dark),
     ...shadowVars(dark),
-    '--text-highlight': dark ? 'rgba(234, 179, 8, 0.38)' : 'rgba(251, 191, 36, 0.45)',
+    '--text-highlight': highlightOf(surface, text, dark),
   };
   for (const name of CARRY_TEXT) vars[`${name}-contrast`] = contrastOf(vars[name]);
   return vars;

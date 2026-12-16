@@ -1,9 +1,10 @@
 'use client';
 
 import type { ComponentType, MouseEvent } from 'react';
-import { ArrowDown, ArrowUp, Bold, Check, CircleCheck, CornerDownRight, Focus, Highlighter, IndentDecrease, IndentIncrease, Italic, Pencil, Plus, Redo2, Strikethrough, Underline, Undo2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, Bold, Check, CircleCheck, CornerDownRight, Focus, Highlighter, IndentDecrease, IndentIncrease, Italic, Pencil, Plus, Redo2, Sparkles, Strikethrough, ThumbsDown, ThumbsUp, TriangleAlert, Underline, Undo2 } from 'lucide-react';
 import { SHORTCUT_HINTS } from './outliner';
 import { toggleFormat, type ExtraFormat } from '../../utils/richText';
+import { TEXT_STYLES, textStyleShortcut, toggleTextStyle, type TextStyle } from '../../utils/textStyles';
 
 export type OutlinerToolbarAction =
   | 'add-sibling' | 'add-child' | 'indent' | 'outdent' | 'move-up' | 'move-down' | 'zoom-in' | 'toggle-complete' | 'undo' | 'redo' | 'edit' | 'done';
@@ -47,6 +48,10 @@ const FORMATS: FormatSpec[] = [
   { command: 'strike', label: 'Strikethrough', hint: 'Ctrl+Shift+X', Icon: Strikethrough },
   { command: 'highlight', label: 'Highlight', hint: 'Ctrl+Shift+H', Icon: Highlighter },
 ];
+
+const STYLE_ICONS: Record<TextStyle, FormatSpec['Icon']> = {
+  positive: ThumbsUp, fancy: Sparkles, warning: TriangleAlert, negative: ThumbsDown,
+};
 
 /** Applies to the selection in the focused cell editor (the toolbar never takes focus). */
 // execCommand is the only cross-browser way to toggle bold / italic / underline in a contentEditable selection.
@@ -98,6 +103,15 @@ export default function OutlinerToolbar({ enabled, editing, completionLabel, onA
       {outline.map(actionButton)}
       {editing && FORMATS.map(({ command, label, hint, Icon }) => (
         <ToolbarButton key={command} label={label} hint={hint} Icon={Icon} onPress={() => applyFormat(command)} />
+      ))}
+      {editing && TEXT_STYLES.map((style) => (
+        <ToolbarButton
+          key={style.name}
+          label={`${style.label} text`}
+          hint={textStyleShortcut(style)}
+          Icon={STYLE_ICONS[style.name]}
+          onPress={() => toggleTextStyle(style.name)}
+        />
       ))}
       {actionButton(editButton)}
     </div>

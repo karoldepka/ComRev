@@ -18,12 +18,14 @@
     --surface-sticky: rgba(255, 255, 255, 0.74);
     --surface-header: #f3f3f4;
     --text-muted: #585d68;
-    --text-subtle: #888c93;
+    --text-subtle: #696c72;
     --border: #e5e6e7;
     --border-strong: #cfd1d4;
     --color-primary: #ea580c;
     --color-primary-hover: #c94c0a;
     --color-secondary: #2563eb;
+    --color-primary-text: #b44409;
+    --color-secondary-text: #235ddd;
     --highlight: rgba(37, 99, 235, 0.07);
     --highlight-strong: rgba(37, 99, 235, 0.12);
     --selection-bg: #e3ebfc;
@@ -33,6 +35,15 @@
     --success: #16a34a;
     --cyan: #0891b2;
     --warning: #f59e0b;
+    --text-positive-bg: #e3f4e9;
+    --text-positive: #117e39;
+    --text-warning-bg: #f8e7b0;
+    --text-warning: #806205;
+    --text-negative-bg: #fbe7e7;
+    --text-negative: #c22121;
+    --text-fancy-from: #b44409;
+    --text-fancy-via: #c20a64;
+    --text-fancy-to: #235ddd;
     --shadow-panel: 0 8px 32px rgba(15, 23, 42, 0.15);
     --shadow-popover: 0 18px 56px rgba(15, 23, 42, 0.16);
     --shadow-sticky: 2px 0 6px -2px rgba(15, 23, 42, 0.08);
@@ -64,12 +75,14 @@
       --surface-sticky: rgba(15, 23, 42, 0.74);
       --surface-header: #21293b;
       --text-muted: #adb2bb;
-      --text-subtle: #808692;
+      --text-subtle: #8f959f;
       --border: #353d4d;
       --border-strong: #4c5362;
       --color-primary: #f97316;
       --color-primary-hover: #fa8737;
       --color-secondary: #60a5fa;
+      --color-primary-text: #f97316;
+      --color-secondary-text: #60a5fa;
       --highlight: rgba(96, 165, 250, 0.11);
       --highlight-strong: rgba(96, 165, 250, 0.18);
       --selection-bg: #243c60;
@@ -79,6 +92,15 @@
       --success: #32ae60;
       --cyan: #34a5c0;
       --warning: #f59e0b;
+      --text-positive-bg: #10242d;
+      --text-positive: #4bb873;
+      --text-warning-bg: #443c22;
+      --text-warning: #edbc26;
+      --text-negative-bg: #20182a;
+      --text-negative: #ea7c7c;
+      --text-fancy-from: #fa8c40;
+      --text-fancy-via: #fc86b8;
+      --text-fancy-to: #6aaafa;
       --shadow-panel: 0 8px 32px rgba(0, 0, 0, 0.45);
       --shadow-popover: 0 18px 56px rgba(0, 0, 0, 0.48);
       --shadow-sticky: 2px 0 6px -2px rgba(0, 0, 0, 0.24);
@@ -204,7 +226,7 @@
   .table-actions-trigger:focus-visible,
   .table-actions-trigger[data-state='open'] {
     background: color-mix(in srgb, var(--color-primary) 10%, transparent);
-    color: var(--color-primary);
+    color: var(--color-primary-text);
   }
 
   .table-actions-item:focus-visible,
@@ -216,7 +238,7 @@
   .table-actions-filter {
     @apply ml-auto rounded-full px-1.5 py-0.5 text-xs;
     background: color-mix(in srgb, var(--color-primary) 12%, transparent);
-    color: var(--color-primary);
+    color: var(--color-primary-text);
   }
 
   .table-pager {
@@ -257,7 +279,7 @@
   }
 
   .loading-label .spinner {
-    color: var(--color-primary);
+    color: var(--color-primary-text);
   }
 
   .loading-label-problem {
@@ -542,7 +564,7 @@
     padding: 0;
   }
   .row-num-th:hover {
-    color: var(--color-primary);
+    color: var(--color-primary-text);
     text-decoration: line-through;
   }
 
@@ -558,12 +580,12 @@
   }
   .row-num-td:hover {
     background: color-mix(in srgb, var(--color-primary) 10%, transparent);
-    color: var(--color-primary);
+    color: var(--color-primary-text);
   }
 
   /* Current / selected row: the number lights up with the row's cells. */
   .row-num-td.row-highlight {
-    color: var(--color-primary);
+    color: var(--color-primary-text);
   }
 
   .tree-table thead th {
@@ -714,7 +736,7 @@
 
   .row-ancestor-path .row-ancestor-link:hover,
   .row-ancestor-path .row-ancestor-link:focus-visible {
-    color: var(--color-secondary);
+    color: var(--color-secondary-text);
   }
 
   .row-ancestor-separator,
@@ -868,7 +890,7 @@
   .column-sort-button:hover,
   .column-sort-button:focus-visible {
     background: var(--highlight);
-    color: var(--color-secondary);
+    color: var(--color-secondary-text);
   }
 
   .column-sort-button:focus-visible {
@@ -902,7 +924,7 @@
   .add-col-button:hover,
   .add-row-tr:hover .add-row-td {
     background: color-mix(in srgb, var(--color-primary) 10%, transparent);
-    color: var(--color-primary);
+    color: var(--color-primary-text);
   }
 
   .add-col-button:focus-visible {
@@ -933,7 +955,7 @@
   /* A #tag or @mention in text (Workflowy): a click shows only the nodes that have it. */
   .tag-chip {
     @apply inline rounded-app px-1 font-[inherit] text-[length:inherit] leading-[inherit];
-    color: var(--color-secondary);
+    color: var(--color-secondary-text);
     background: color-mix(in srgb, var(--color-secondary) 10%, transparent);
   }
 
@@ -1079,7 +1101,7 @@
   .ai-menu-popover > button:hover,
   .ai-menu-popover > button:focus-visible {
     background: color-mix(in srgb, var(--color-primary) 10%, transparent);
-    color: var(--color-primary);
+    color: var(--color-primary-text);
     outline: none;
   }
 
@@ -1162,7 +1184,7 @@
   /* A row in the search results: class icons + name, in the item-link colour (see .item-link). */
   .search-result-title {
     @apply inline-flex min-w-0 items-center gap-1 overflow-hidden whitespace-nowrap font-semibold;
-    color: var(--color-secondary);
+    color: var(--color-secondary-text);
   }
 
   .search-match {
@@ -1206,7 +1228,7 @@
   .segmented-option[aria-checked='true'] {
     border-color: color-mix(in srgb, var(--color-primary) 42%, transparent);
     background: color-mix(in srgb, var(--color-primary) 10%, transparent);
-    color: var(--color-primary);
+    color: var(--color-primary-text);
   }
 
   .hidden-columns-popover {
@@ -1456,7 +1478,7 @@
   .dialog-close-x:hover,
   .dialog-close-x:focus-visible {
     background: var(--surface-soft);
-    color: var(--color-primary);
+    color: var(--color-primary-text);
   }
 
   .dialog-close-x + .dialog-title {
@@ -1757,7 +1779,7 @@
     @apply inline-flex min-w-0 max-w-full items-center gap-1 align-bottom no-underline;
     padding: 0 4px;
     border-radius: 5px;
-    color: var(--color-secondary);
+    color: var(--color-secondary-text);
     transition: background-color 150ms ease;
   }
 
@@ -1831,7 +1853,7 @@
   .table-chat-btn--active {
     background: color-mix(in srgb, var(--color-primary) 15%, transparent) !important;
     border-color: var(--color-primary) !important;
-    color: var(--color-primary) !important;
+    color: var(--color-primary-text) !important;
   }
 
   .table-dropdown {
@@ -1893,12 +1915,21 @@
   }
 
   /* Comment / Note on the text selected in the editor, just above it. */
-  .selection-remark-buttons {
+  .selection-toolbar {
     @apply fixed z-50 flex gap-1 rounded-app border border-app-border bg-app-raised p-1 shadow-popover;
   }
 
-  .selection-remark-buttons button {
+  .selection-toolbar button {
     @apply flex items-center gap-1 rounded-app px-2 py-0.5 text-xs text-app-fg hover:bg-app-soft;
+  }
+
+  .selection-toolbar button[aria-pressed='true'] {
+    background: var(--selection-bg);
+    box-shadow: inset 0 0 0 1px var(--color-secondary);
+  }
+
+  .selection-toolbar-divider {
+    @apply my-1 w-px bg-app-border;
   }
 
   /* The text a remark is about, above the remark's box. */
@@ -1955,7 +1986,7 @@
     padding: 0 4px 0 2px;
     vertical-align: middle;
     border-radius: 5px;
-    color: var(--color-secondary);
+    color: var(--color-secondary-text);
     text-decoration: none;
     background: color-mix(in srgb, var(--color-secondary) 8%, transparent);
   }
@@ -2148,7 +2179,7 @@
   }
 
   .markdown-text a {
-    color: var(--color-secondary);
+    color: var(--color-secondary-text);
     text-decoration: underline;
     text-underline-offset: 2px;
   }
@@ -2172,12 +2203,128 @@
     background: var(--warning);
   }
 
+  ::placeholder {
+    color: var(--text-subtle);
+    opacity: 1;
+  }
+
   /* Highlighted text in cells, notes and names (Ctrl+Shift+H). */
   mark {
     background: var(--text-highlight);
     color: inherit;
     border-radius: 2px;
     padding: 0 1px;
+  }
+
+  /*
+   * Text styles (utils/textStyles.ts): .text-… where text is shown; while editing, the browser's own colour as a
+   * marker. The colour is drawn with text-fill, so the marker itself stays readable to the editor and when copied.
+   */
+  .text-positive,
+  .cell-editor [style*='color: rgb(22, 163, 75)'],
+  .cell-editor font[color='#16a34b'] {
+    --style-color: var(--text-positive);
+    --style-background: var(--text-positive-bg);
+  }
+
+  .text-warning,
+  .cell-editor [style*='color: rgb(202, 138, 5)'],
+  .cell-editor font[color='#ca8a05'] {
+    --style-color: var(--text-warning);
+    --style-background: var(--text-warning-bg);
+  }
+
+  .text-negative,
+  .cell-editor [style*='color: rgb(220, 38, 39)'],
+  .cell-editor font[color='#dc2627'] {
+    --style-color: var(--text-negative);
+    --style-background: var(--text-negative-bg);
+  }
+
+  .text-positive,
+  .text-warning,
+  .text-negative,
+  .cell-editor [style*='color: rgb(22, 163, 75)'],
+  .cell-editor font[color='#16a34b'],
+  .cell-editor [style*='color: rgb(202, 138, 5)'],
+  .cell-editor font[color='#ca8a05'],
+  .cell-editor [style*='color: rgb(220, 38, 39)'],
+  .cell-editor font[color='#dc2627'] {
+    -webkit-text-fill-color: var(--style-color);
+    text-decoration-color: var(--style-color);
+    background-image: linear-gradient(100deg, var(--style-background), color-mix(in srgb, var(--style-background) 55%, var(--surface)));
+    border-radius: 5px;
+    padding: 0.05em 0.35em;
+    font-weight: 600;
+    box-shadow:
+      inset 0 0 0 1px color-mix(in srgb, var(--style-color) 26%, transparent),
+      0 1px 8px -2px color-mix(in srgb, var(--style-color) 45%, transparent);
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
+  }
+
+  /* The second, empty background keeps a highlight behind the words (only the gradient is cut to them); one inside draws the gradient again, over itself. */
+  .text-fancy,
+  .text-fancy mark,
+  .cell-editor [style*='color: rgb(147, 51, 235)'],
+  .cell-editor [style*='color: rgb(147, 51, 235)'] [style*='background-color: rgb(253, 224, 71)'],
+  .cell-editor font[color='#9333eb'] {
+    --style-color: var(--text-fancy-via);
+    -webkit-text-fill-color: transparent;
+    text-decoration-color: var(--style-color);
+    background-image:
+      linear-gradient(100deg, var(--text-fancy-from), var(--text-fancy-via), var(--text-fancy-to), var(--text-fancy-via), var(--text-fancy-from)),
+      linear-gradient(transparent, transparent);
+    background-size: 200% 100%, auto;
+    background-position: 0% 0, 0 0;
+    -webkit-background-clip: text, border-box;
+    background-clip: text, border-box;
+    font-weight: 700;
+    letter-spacing: 0.01em;
+    transition: background-position 1.4s ease;
+  }
+
+  /* The colours flow once when pointed at, never on their own (movement at the edge of sight distracts). */
+  .text-fancy:hover,
+  td:hover .text-fancy {
+    background-position: 100% 0, 0 0;
+  }
+
+  .text-fancy ::selection,
+  .text-fancy::selection,
+  .cell-editor [style*='color: rgb(147, 51, 235)']::selection,
+  .cell-editor [style*='color: rgb(147, 51, 235)'] ::selection {
+    -webkit-text-fill-color: var(--app-fg);
+    background: var(--header-selection-bg);
+  }
+
+  /* A picture or page link inside styled text keeps its own look; so does text whose style was taken off. */
+  .embedded-cell,
+  .url-preview-cell {
+    -webkit-text-fill-color: currentcolor;
+  }
+
+  :where(.cell-editor :is([style^='color:'], [style*=' color:'], font)) {
+    -webkit-text-fill-color: currentcolor;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .text-fancy {
+      transition: none;
+    }
+  }
+
+  /* The system's own high-contrast colours: plain words, told apart by weight and underline. */
+  @media (forced-colors: active) {
+    .text-positive,
+    .text-warning,
+    .text-negative,
+    .text-fancy,
+    .cell-editor [style*='color: rgb('] {
+      -webkit-text-fill-color: currentcolor;
+      background-image: none;
+      text-decoration: underline;
+    }
   }
 
   /* While editing, a highlight is the browser's own (a fixed colour inline); shown themed like a mark. */
@@ -2242,7 +2389,7 @@
 
   .rating-star-fill {
     @apply overflow-hidden;
-    color: var(--color-primary);
+    color: var(--color-primary-text);
   }
 
   .rating-stars-unset {
@@ -2414,7 +2561,7 @@
     @apply flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-app border px-2.5 py-0.5 text-xs font-semibold;
     border-color: color-mix(in srgb, var(--color-primary) 42%, transparent);
     background: color-mix(in srgb, var(--color-primary) 8%, transparent);
-    color: var(--color-primary);
+    color: var(--color-primary-text);
     transition: background 0.15s, color 0.15s;
   }
   .jobs-indicator-chip:hover {
@@ -2481,7 +2628,7 @@
   }
   .jobs-panel-row--completed .jobs-panel-status-icon { color: var(--success); }
   .jobs-panel-row--error    .jobs-panel-status-icon { color: var(--danger); }
-  .jobs-panel-row--running  .jobs-panel-status-icon { color: var(--color-primary); }
+  .jobs-panel-row--running  .jobs-panel-status-icon { color: var(--color-primary-text); }
   .jobs-panel-row-body {
     @apply flex flex-1 flex-col gap-1.5 min-w-0;
   }
@@ -2822,7 +2969,7 @@ tr.row-fold-ghost {
   color: var(--text-muted);
 }
 
-.chat-msg--user .chat-msg-role { color: var(--color-primary); }
+.chat-msg--user .chat-msg-role { color: var(--color-primary-text); }
 
 .chat-msg-content {
   background: var(--surface-raised);
@@ -2969,7 +3116,7 @@ tr.row-fold-ghost {
 .chat-suggestion-chip:hover:not(:disabled) {
   background: color-mix(in srgb, var(--color-primary) 10%, transparent);
   border-color: var(--color-primary);
-  color: var(--color-primary);
+  color: var(--color-primary-text);
 }
 
 .chat-suggestion-chip:disabled {
@@ -2982,7 +3129,7 @@ tr.row-fold-ghost {
 /* Bold inside CV messages renders as orange highlight */
 .chat-msg-content--cv strong {
   background: color-mix(in srgb, var(--color-primary) 18%, transparent);
-  color: var(--color-primary);
+  color: var(--color-primary-text);
   border-radius: 3px;
   padding: 0 3px;
   font-weight: 700;
@@ -3367,7 +3514,7 @@ tr.row-done .row-object-button {
   border: none;
   border-radius: 5px;
   background: transparent;
-  color: var(--color-primary);
+  color: var(--color-primary-text);
   font-size: 0.85rem;
   text-align: left;
   cursor: pointer;
@@ -3657,7 +3804,7 @@ html.no-animations *::after {
 }
 
 button.history-who:hover {
-  color: var(--color-primary);
+  color: var(--color-primary-text);
   text-decoration: underline;
 }
 
@@ -3725,7 +3872,7 @@ button.history-who:hover {
 .share-icon-btn:hover,
 .share-icon-btn:focus-visible {
   background: var(--surface-soft);
-  color: var(--color-primary);
+  color: var(--color-primary-text);
 }
 
 .share-general-warning {
@@ -3793,7 +3940,7 @@ button.history-who:hover {
 
 .share-hint {
   margin: 0;
-  color: var(--color-primary);
+  color: var(--color-primary-text);
   font-size: 0.8125rem;
 }
 
@@ -3874,7 +4021,7 @@ button.history-who:hover {
 }
 
 .properties-link {
-  color: var(--color-secondary);
+  color: var(--color-secondary-text);
   text-decoration: underline;
 }
 
@@ -3927,7 +4074,7 @@ button.history-who:hover {
 
 .timer-chip-icon {
   flex: none;
-  color: var(--color-primary);
+  color: var(--color-primary-text);
 }
 
 .timer-chip-elapsed {
@@ -3952,7 +4099,7 @@ button.history-who:hover {
   align-items: center;
   justify-content: center;
   border-radius: 9999px;
-  color: var(--color-primary);
+  color: var(--color-primary-text);
   touch-action: manipulation;
 }
 
@@ -4139,7 +4286,7 @@ button.history-who:hover {
 .node-breadcrumb-item:hover,
 .node-breadcrumb-item:focus-visible {
   background: var(--highlight);
-  color: var(--color-secondary);
+  color: var(--color-secondary-text);
 }
 
 /* The zoomed node reads as the page title. */
@@ -4253,7 +4400,7 @@ button.history-who:hover {
 
   .outliner-toolbar-button:active:not(:disabled) {
     background: var(--highlight-strong);
-    color: var(--color-primary);
+    color: var(--color-primary-text);
   }
 
   .outliner-toolbar-button:disabled {
@@ -4433,7 +4580,7 @@ button.history-who:hover {
 }
 
 .view-settings-class-default:has(input:checked) {
-  color: var(--color-primary);
+  color: var(--color-primary-text);
   font-weight: 600;
 }
 
@@ -4526,7 +4673,7 @@ tr.row-cut > td {
   border-radius: 5px;
   border: 1px solid color-mix(in srgb, var(--color-primary) 35%, transparent);
   background: color-mix(in srgb, var(--color-primary) 12%, transparent);
-  color: var(--color-primary);
+  color: var(--color-primary-text);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 0.75rem;
   font-weight: 600;
@@ -4628,7 +4775,7 @@ tr.row-cut > td {
   border: 1px solid var(--border-strong);
   border-radius: 5px;
   background: var(--surface);
-  color: var(--color-primary);
+  color: var(--color-primary-text);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 0.75rem;
   font-weight: 600;
@@ -4692,7 +4839,7 @@ tr.row-cut > td {
 .table-back-link:hover {
   border-color: var(--color-primary);
   background: color-mix(in srgb, var(--color-primary) 10%, var(--surface-soft));
-  color: var(--color-primary);
+  color: var(--color-primary-text);
 }
 
 /* A chunk of a cell's text with a remark on it (CSS Custom Highlight API, see remarkQuotes.ts). */
@@ -4750,7 +4897,7 @@ tr.row-cut > td {
   border: none;
   border-radius: 5px;
   background: var(--surface);
-  color: var(--color-primary);
+  color: var(--color-primary-text);
 }
 
 .pivot-chip button,
@@ -4856,7 +5003,7 @@ tr.row-cut > td {
   gap: 2px;
   border-radius: 5px;
   background: color-mix(in srgb, var(--color-primary) 16%, transparent);
-  color: var(--color-primary);
+  color: var(--color-primary-text);
   font-weight: 600;
   transition: background-color 150ms ease;
 }

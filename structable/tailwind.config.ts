@@ -28,6 +28,10 @@ const config: Config = {
           danger: 'var(--danger)',
         },
       },
+      // As text (links, active names) the accents need more contrast than as buttons and marks.
+      textColor: {
+        app: { primary: 'var(--color-primary-text)', secondary: 'var(--color-secondary-text)' },
+      },
       boxShadow: {
         panel: 'var(--shadow-panel)',
         popover: 'var(--shadow-popover)',
