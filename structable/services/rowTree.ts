@@ -125,14 +125,14 @@ const NOT_COPIED_FIELDS = new Set([
 
 /**
  * Fresh copies of the subtrees under `rootIds`: new ids, the same content (minus `skipFields`), the same tree
- * among the copies (children outside the copied nodes are left out).
+ * among the copies (children outside the copied nodes are left out). `idOfCopy`: each node's copy.
  */
 export function copySubtrees(
   nodes: DataRow[],
   rootIds: string[],
   newId: () => string,
   skipFields: ReadonlySet<string> = new Set(),
-): { rows: DataRow[]; rootIds: string[] } {
+): { rows: DataRow[]; rootIds: string[]; idOfCopy: ReadonlyMap<string, string> } {
   const ids = new Map(nodes.map((node) => [rowId(node), newId()]));
   const rows = nodes.map((node) => {
     const copy: DataRow = {};
@@ -143,7 +143,7 @@ export function copySubtrees(
     copy[PARENT_CHILD_FIELD] = childIdsOf(node).filter((id) => ids.has(id)).map((id) => ids.get(id)!);
     return copy;
   });
-  return { rows, rootIds: rootIds.map((id) => ids.get(id)).filter((id): id is string => Boolean(id)) };
+  return { rows, rootIds: rootIds.map((id) => ids.get(id)).filter((id): id is string => Boolean(id)), idOfCopy: ids };
 }
 
 /** Ids of all rows below `id` in the tree (cycle-safe). */

@@ -16,6 +16,8 @@ export type NodeClipboard = {
   /** Those nodes and everything under them, as they were when copied. */
   nodes: DataRow[];
   when: number;
+  /** Notes on the nodes, by node id (an outline pasted from another app). */
+  notes?: Record<string, string>;
   /** Cut nodes: the parents each had when cut (as far as known), to tell when it was pasted elsewhere. */
   parentIdsAtCut?: Record<string, string[]>;
 };

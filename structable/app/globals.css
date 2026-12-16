@@ -496,10 +496,12 @@
   .row-num-td {
     @apply select-none text-right text-xs;
     color: var(--text-muted);
-    padding-right: 6px;
-    padding-left: 4px;
     cursor: pointer;
     transition: background 0.12s, color 0.12s;
+  }
+  /* .tree-table: narrower than its cells' padding, so the number stays on one line (width: rowNumColWidth). */
+  .tree-table .row-num-td {
+    @apply whitespace-nowrap pl-1 pr-1.5;
   }
   .row-num-td:hover {
     background: color-mix(in srgb, var(--color-primary) 10%, transparent);
@@ -830,13 +832,17 @@
 
   /* The "+" column takes the table's spare width (so '#' and the data columns keep theirs); only its first
      48px look like a column. */
+  /* .tree-table: else its cells' padding pushes the button out of the column. */
+  .tree-table .add-col-th {
+    @apply p-0;
+  }
   .add-col-th {
-    @apply sticky top-0 z-[1] border-l border-app-border p-0 text-left align-middle;
+    @apply sticky top-0 z-[1] border-l border-app-border text-left align-middle;
     background: var(--surface-header);
   }
 
   .add-col-button {
-    @apply flex h-full min-h-8 w-12 cursor-pointer items-center justify-center border-none bg-transparent text-lg text-app-subtle;
+    @apply flex h-full min-h-8 w-full cursor-pointer items-center justify-center border-none bg-transparent text-lg text-app-subtle;
     transition: background 0.15s, color 0.15s;
   }
 

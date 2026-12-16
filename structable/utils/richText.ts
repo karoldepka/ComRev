@@ -2,7 +2,7 @@ import DOMPurify from 'dompurify';
 import { fileImageLink } from './markdown';
 import { settings$ } from '../services/settings';
 import { looksLikeMarkdown, markdownWords } from './markdown';
-import { showEmbeddedCells, showUrlPreviews, urlLinkPattern, withEmbeddedLinks } from './embeddedCells';
+import { showEmbeddedCells, showUrlPreviews, urlLink, urlLinkPattern, withEmbeddedLinks } from './embeddedCells';
 import { addImageFromSource, imageLink, imageLinkPattern } from '../services/fileStore';
 
 /**
@@ -197,7 +197,7 @@ export function toggleFormat(format: ExtraFormat): void {
 }
 
 const renamed = (element: Element, tag: string): Element => {
-  const replacement = document.createElement(tag);
+  const replacement = element.ownerDocument.createElement(tag);
   replacement.append(...element.childNodes);
   element.replaceWith(replacement);
   return replacement;
@@ -233,6 +233,67 @@ export function fillEditor(editor: HTMLElement, value: string): void {
   else editor.textContent = value;
   toEditorTags(editor);
   showEmbeddedCells(editor);
+}
+
+/** Signs that text from another app is HTML: the tags outliners write in names and notes, or an entity. */
+const HTML_SIGNS = /<\/?(b|strong|i|em|u|s|strike|del|mark|a|span|code|br|time|mention)\b[^>]*>|&(amp|lt|gt|quot|apos|nbsp|#\d+|#x[\da-f]+);/i;
+
+/**
+ * Text of another app's outline as a cell's value. Workflowy writes names and notes as HTML ("a <b>b</b> &amp; c"):
+ * formatting is kept, links become page links. Text that is not HTML stays as it is.
+ */
+export function textFromHtml(text: string): string {
+  if (!canFormat() || !HTML_SIGNS.test(text)) return text;
+  const content = new DOMParser().parseFromString(text, 'text/html').body;
+  content.querySelectorAll('a[href]').forEach((link) => {
+    const address = link.getAttribute('href') ?? '';
+    const title = link.textContent?.trim() ?? '';
+    if (/^https?:\/\//i.test(address)) link.replaceWith(title && title !== address ? urlLink(title, address) : address);
+  });
+  content.querySelectorAll('strike, del').forEach((element) => renamed(element, 's'));
+  content.normalize();
+  const stored = storedText(content);
+  // In formatted (HTML) text a line break is <br>; a newline would vanish.
+  return hasFormatting(stored) ? stored.replace(/\r?\n/g, '<br>') : stored;
+}
+
+/** Text whose pictures (kept only here) are their names: what other apps can show of them. */
+const withImageNames = (text: string): string => text.replace(imageLinkPattern(), (_link, name: string) => name || 'image');
+
+const escapeText = (text: string): string => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+/**
+ * A cell's value for apps that read HTML in names (Workflowy): formatting kept, page links as links. Text with
+ * neither is given as it is (most outliners read names as plain text).
+ */
+export function htmlForOtherApps(value: string): string {
+  const text = withImageNames(value);
+  const formatted = canFormat() && hasFormatting(text);
+  if (!formatted && !urlLinkPattern().test(text)) return text;
+  return (formatted ? sanitizeFormatting(text) : escapeText(text))
+    .replace(urlLinkPattern(), (_link, title: string, address: string) => `<a href="${address.replace(/"/g, '%22')}">${title || address}</a>`);
+}
+
+const MARKDOWN_MARKS: Record<string, [string, string]> = {
+  B: ['**', '**'], STRONG: ['**', '**'], I: ['*', '*'], EM: ['*', '*'], S: ['~~', '~~'],
+  // Markdown has none of its own for these; it allows the tags.
+  U: ['<u>', '</u>'], MARK: ['<mark>', '</mark>'],
+};
+
+/** A cell's value as Markdown: formatting as its signs (Markdown typed in the cell, and page links, are it already). */
+export function markdownText(value: string): string {
+  const text = withImageNames(value);
+  if (!canFormat() || !hasFormatting(text)) return text;
+  const render = (node: Node): string => {
+    if (node instanceof Text) return node.data;
+    if (node.nodeName === 'BR') return '\n';
+    const inner = [...node.childNodes].map(render).join('');
+    const marks = MARKDOWN_MARKS[node.nodeName];
+    // Signs touch the words ("**a** b", not "**a **b"), else they are not read as formatting.
+    const [, before, words, after] = /^(\s*)([\s\S]*?)(\s*)$/.exec(inner) ?? ['', '', inner, ''];
+    return marks && words ? `${before}${marks[0]}${words}${marks[1]}${after}` : inner;
+  };
+  return render(formattedContent(text));
 }
 
 /** The words only (titles, menus, search, toasts): formatting tags and Markdown signs removed, entities decoded. */

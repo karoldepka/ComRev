@@ -1396,7 +1396,7 @@ export default function TreeTable({
 
   const rowNumColWidth = useMemo(() => {
     const digits = String(Math.max(treeRows.length, 1)).length;
-    return Math.max(ROW_NUM_COL_MIN_WIDTH, digits * 8 + 10);
+    return Math.max(ROW_NUM_COL_MIN_WIDTH, digits * 9 + 12);
   }, [treeRows.length]);
 
   /**
@@ -3326,9 +3326,15 @@ export default function TreeTable({
         const col = columnById.get(columnId);
         return cellCopyText(rowVal(row, columnId, col?.sourcePath), nameOf);
       },
+      richText: (row, columnId) => {
+        const value = rowVal(row, columnId ?? FULL_NAME_COL_ID, columnId === null ? undefined : columnById.get(columnId)?.sourcePath);
+        return typeof value === 'string' ? value : undefined;
+      },
+      notesOf: (row) => (cellRemarks[`${String(row['id'] ?? '')}:${NODE_REMARK_COLUMN_ID}`] ?? [])
+        .map((remark) => (remark.kind === 'note' ? remark.body : `Comment: ${remark.body}`)),
       isDone,
     };
-  }, [wholeTableRows, hiddenRowIds, visibleLeafColumns, allLeafColumns, zoomRowId]);
+  }, [wholeTableRows, hiddenRowIds, visibleLeafColumns, allLeafColumns, zoomRowId, cellRemarks]);
 
   /** "Move into…": pick a new parent (searchable, whole table) for one or several nodes. */
   const openMoveRows = useCallback((rowIds: string[], anchor: { top: number; left: number }, purpose: 'move' | 'add-child' = 'move') => {
@@ -3501,9 +3507,11 @@ export default function TreeTable({
       }
       previousId = rootId;
     }
-    return { rootIds: copy.rootIds, ids: created.map((row) => String(row['id'] ?? '')) };
+    return { rootIds: copy.rootIds, ids: created.map((row) => String(row['id'] ?? '')), idOfCopy: copy.idOfCopy };
   }, [api, tableId, allLeafColumns, placeTopLevelRow]);
 
+  /** Set below, where remarks are saved. */
+  const putRemarkRef = useRef<(id: string, kind: 'note' | 'comment', body: string, targets: RemarkTarget[]) => void>(() => {});
   /** Paste inside `targetId` (as its last children): cut nodes move, copied ones are copied. */
   const pasteInside = useCallback((targetId: string, clipboard: NodeClipboard | null = appClipboard$.value) => {
     if (!api || !clipboard) return;
@@ -3527,6 +3535,11 @@ export default function TreeTable({
     const existingChildren = childIdsOf(target);
     // In another table the copies take that table's class.
     const copy = addCopies(clipboard.nodes, clipboard.rootIds, targetId, existingChildren[existingChildren.length - 1] ?? '', clipboard.tableId !== tableId);
+    // Notes follow their nodes (queued after them); undoing the paste takes both away.
+    for (const [nodeId, body] of Object.entries(clipboard.notes ?? {})) {
+      const rowId = copy.idOfCopy.get(nodeId);
+      if (rowId) putRemarkRef.current(nanoid(), 'note', body, [{ row_id: rowId, column_id: NODE_REMARK_COLUMN_ID }]);
+    }
     setCollapsedRowIds((prev) => { const next = new Set(prev); next.delete(targetId); return next; });
     const pasted = `Paste ${copy.ids.length === 1 ? 'a node' : `${copy.ids.length} nodes`} inside "${rowTitle(target)}"`;
     recordChange(pasted);
@@ -4634,6 +4647,21 @@ export default function TreeTable({
 
   const cellRemarksRef = useRef(cellRemarks);
   cellRemarksRef.current = cellRemarks;
+  /** A remark shown at once and queued (no undo step of its own). */
+  const putRemark = useCallback((id: string, kind: 'note' | 'comment', body: string, targets: RemarkTarget[]) => {
+    const optimistic: ApiRemark = { id, body, kind, is_private: false, user_ids_can_read: [], resolved_at: null, targets };
+    setCellRemarks((prev) => {
+      const next = { ...prev };
+      for (const t of targets) {
+        const key = `${t.row_id}:${t.column_id}`;
+        next[key] = [...(next[key] ?? []).filter((remark) => remark.id !== id), optimistic];
+      }
+      return next;
+    });
+    api?.upsertRemark(id, kind, body, targets.map((target) => ({ ...target, table_id: tableId })))
+      .catch((error: unknown) => logger.error({ error: String(error), remarkId: id }, 'remark: could not queue it'));
+  }, [api, tableId]);
+  putRemarkRef.current = putRemark;
   const saveRemarkRef = useRef<(targets: RemarkTarget[], kind: 'note' | 'comment', body: string, existingId: string | null) => void>(() => {});
   const saveRemark = useCallback((
     targets: RemarkTarget[],
@@ -4673,19 +4701,8 @@ export default function TreeTable({
     const rid = existingId ?? nanoid();
     pushRemarkUndo(rid);
     recordChange(`Save ${kind}`);
-    // Optimistic update
-    const optimistic: ApiRemark = { id: rid, body, kind, is_private: false, user_ids_can_read: [], resolved_at: null, targets };
-    setCellRemarks((prev) => {
-      const next = { ...prev };
-      for (const t of targets) {
-        const key = `${t.row_id}:${t.column_id}`;
-        const others = (next[key] ?? []).filter((r) => r.id !== rid);
-        next[key] = [...others, optimistic];
-      }
-      return next;
-    });
-    api.upsertRemark(rid, kind, body, targets.map((target) => ({ ...target, table_id: tableId })));
-  }, [api, recordChange, undoHistory, tableId]);
+    putRemark(rid, kind, body, targets);
+  }, [api, recordChange, undoHistory, putRemark]);
   saveRemarkRef.current = saveRemark;
   useRemarkQuoteHighlights(wrapperRef, cellRemarks);
 

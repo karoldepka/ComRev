@@ -1,13 +1,14 @@
 import type { DataRow } from '../types/table';
+import { textFromHtml } from '../utils/richText';
 import type { NodeClipboard } from './appClipboard';
 
 /**
  * Text pasted from elsewhere (Workflowy, a Markdown or plain-text list, an email) as an outline: one node per
  * line, nested by indentation. List markers ("- ", "* ", "• ", "1. ", "a) ") and Markdown checkboxes are not
  * part of the name (a ticked box marks the node complete). Blank lines are skipped. OPML (Workflowy's, or any
- * outliner's export) is read as its outline elements.
+ * outliner's export) is read as its outline elements, with their notes, formatting and links.
  */
-export type OutlineItem = { name: string; done?: boolean; children: OutlineItem[] };
+export type OutlineItem = { name: string; note?: string; done?: boolean; children: OutlineItem[] };
 
 /** When a node was marked complete (the same field the table's Mark complete writes). */
 const WHEN_DONE_FIELD = 'when_done';
@@ -45,12 +46,13 @@ function parseOpml(text: string): OutlineItem[] | null {
   const read = (parent: Element): OutlineItem[] => [...parent.children]
     .filter((element) => element.tagName.toLowerCase() === 'outline')
     .flatMap((element) => {
-      const name = (element.getAttribute('text') ?? element.getAttribute('title') ?? '').trim();
+      const name = textFromHtml((element.getAttribute('text') ?? element.getAttribute('title') ?? '').trim());
+      const note = textFromHtml((element.getAttribute('_note') ?? '').trim());
       const children = read(element);
-      // A nameless outline element still holds its children (they move up a level).
-      if (!name) return children;
+      // A nameless outline element still holds its children (they move up a level), and may hold a note.
+      if (!name && !note) return children;
       const done = element.getAttribute('_complete') === 'true';
-      return [{ name, ...(done ? { done } : {}), children }];
+      return [{ name, ...(note ? { note } : {}), ...(done ? { done } : {}), children }];
     });
   return read(body);
 }
@@ -85,15 +87,17 @@ export function outlineClipboard(text: string, tableId: string): NodeClipboard |
   const roots = parseOutline(text);
   if (roots.length === 0) return null;
   const nodes: DataRow[] = [];
+  const notes: Record<string, string> = {};
   let next = 0;
   const whenDone = new Date().toISOString();
   const add = (item: OutlineItem): string => {
     const id = `pasted${next++}`;
     const node: DataRow = { id, full_name: item.name, parent_child: [], ...(item.done ? { [WHEN_DONE_FIELD]: whenDone } : {}) };
     nodes.push(node);
+    if (item.note) notes[id] = item.note;
     node['parent_child'] = item.children.map(add);
     return id;
   };
   const rootIds = roots.map(add);
-  return { mode: 'copy', tableId, rootIds, nodes, when: Date.now() };
+  return { mode: 'copy', tableId, rootIds, nodes, when: Date.now(), ...(Object.keys(notes).length > 0 ? { notes } : {}) };
 }

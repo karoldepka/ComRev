@@ -22,6 +22,8 @@ const input: ExportInput = {
   nameLabel: 'Full Name',
   nameOf: (row) => String(row['full_name'] ?? ''),
   cellText: (row, id) => (row[id] == null ? '' : String(row[id])),
+  richText: (row, id) => { const value = row[id ?? 'full_name']; return typeof value === 'string' ? value : undefined; },
+  notesOf: () => [],
   isDone: (row) => Boolean(row['when_done']),
 };
 
@@ -45,6 +47,14 @@ assert.ok(opml.includes('<outline text="Milk, 2 l" _note="Price: 1.5" _complete=
 assert.ok(opml.includes('<outline text="Work &lt;&amp;&gt;"/>'), opml);
 assert.equal((opml.match(/<outline /g) ?? []).length, 5);
 assert.equal((opml.match(/<\/outline>/g) ?? []).length, 2);
+
+// Notes: a column in tables (only when there are any), a quote under the bullet, first in the node's OPML note.
+const withNotes: ExportInput = { ...input, notesOf: (row) => (row['id'] === 'b' ? ['Semi-skimmed', 'See [shop](https://shop.example/)'] : []) };
+assert.ok(!csv.includes('Notes'));
+const notesCsv = exportOutline('csv', withNotes, 'T').text;
+assert.equal(notesCsv.split('\r\n')[0], 'Level,Full Name,Price,Notes');
+assert.ok(exportOutline('markdown-list', withNotes, 'T').text.includes('  - [x] Milk, 2 l\n    > Semi-skimmed\n    > See [shop](https://shop.example/)\n'));
+assert.ok(exportOutline('opml', withNotes, 'T').text.includes('_note="Semi-skimmed&#10;See &lt;a href=&quot;https://shop.example/&quot;&gt;shop&lt;/a&gt;&#10;Price: 1.5"'));
 
 // Plain text and the Markdown list read back as the same outline (ticked boxes as complete).
 const text = exportOutline('text', input, 'T').text;
