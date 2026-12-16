@@ -161,14 +161,15 @@ import { isPinned, refreshPins, togglePin, toolbarPins$, type PinLook } from '..
 import { DEFAULT_SETTINGS, settings$ } from '../services/settings';
 import { createUndoHistory } from '../services/undoHistory';
 import { placeAsIn } from '../services/childPlace';
-import { parseTsv, toTsv } from '../services/tsv';
+import { parseTsv } from '../services/tsv';
+import { copiedCellsFromHtml, copyCells, type CopiedCells } from '../services/cellClipboard';
 import { describeFailures, ruleOptions, type RuleScope } from '../services/validation';
 import { nodeHasRule, nodeRuleLabel, viewRule } from '../services/viewRules';
 import { cellRuleValue, useCellRules } from './tree-table/useCellRules';
 import ValidationRuleDialog, { type RuleReach } from './ValidationRuleDialog';
 import ColumnRuleBadge from './tree-table/ColumnRuleBadge';
 import RuleOptions from './tree-table/RuleOptions';
-import { cellCopyText, cellEditText, imagePasteKind, parseCellText } from './tree-table/cellText';
+import { cellCopyText, cellEditText, copiedCellValue, imagePasteKind, parseCellText } from './tree-table/cellText';
 import { NOW_LABELS, nowShortcut, nowText, type NowKind } from './tree-table/insertNow';
 import { useBehaviorSubject } from '../hooks/useBehaviorSubject';
 import FileCell from './FileCell';
@@ -3647,7 +3648,7 @@ export default function TreeTable({
     // Into value cells: the values (from a spreadsheet, or copied here), as a spreadsheet pastes them.
     const block = selectedCellBlock();
     if (!fromSystem && block && actsOnValues(block)) {
-      pasteValues(text, block);
+      pasteValues(text, block, copiedCellsFromHtml(data.getData('text/html')));
       return;
     }
     const localStillCopied = local && (!text || sameClipboardText(text, clipboardTitles(local, rowTitle).join('\n')));
@@ -3722,18 +3723,24 @@ export default function TreeTable({
 
   const cellsLabel = (count: number) => (count === 1 ? '1 cell' : `${count} cells`);
 
-  /** The block's values as tab-separated text (what spreadsheets read); cut also clears them. */
+  /**
+   * The block's values on the clipboard (for this app as they are, for others as text); cut also clears them, but
+   * only once they are there: a refused clipboard must not cost the values.
+   */
   const copyValues = (block: { rowIndexes: number[]; columns: Column[] }, cut: boolean) => {
-    const grid = block.rowIndexes.map((rowIndex) =>
-      block.columns.map((col) => cellCopyText(rowVal(treeRows[rowIndex].row, col.id, col.sourcePath), nameOfNode)));
+    const values = block.rowIndexes.map((rowIndex) =>
+      block.columns.map((col) => rowVal(treeRows[rowIndex].row, col.id, col.sourcePath) ?? null));
+    const texts = values.map((row) => row.map((value) => cellCopyText(value, nameOfNode)));
     const count = block.rowIndexes.length * block.columns.length;
-    navigator.clipboard?.writeText(toTsv(grid))
-      .then(() => toast.success(`${cut ? 'Cut' : 'Copied'} ${cellsLabel(count)}.`, { id: 'app-clipboard', duration: 1500 }))
+    copyCells({ tableId, columnIds: block.columns.map((col) => col.id), values }, texts)
+      .then(() => {
+        if (cut) clearValues(block);
+        toast.success(`${cut ? 'Cut' : 'Copied'} ${cellsLabel(count)}.`, { id: 'app-clipboard', duration: 1500 });
+      })
       .catch((error: unknown) => {
         logger.warn({ error: String(error) }, 'clipboard: could not copy the cell values');
-        toast.error(`Could not copy the values: ${errMsg(error)}`);
+        toast.error(`Could not ${cut ? 'cut (nothing was cleared)' : 'copy the values'}: ${errMsg(error)}`);
       });
-    if (cut) clearValues(block);
   };
 
   /** Empty the block's cells (those that can be written). */
@@ -3749,8 +3756,8 @@ export default function TreeTable({
   type CellCopy = { from: { rowIndex: number; col: Column }; to: { rowIndex: number; col: Column }; value?: number };
 
   /**
-   * Each copy's value into its target cell, as one undo step. Into the same column the value goes as it is; into
-   * another column (types differ) as its text, as if pasted. A cell that cannot take it is left as it is, and said so.
+   * Each copy's value into its target cell, as one undo step (`copiedCellValue`: as it is where it fits). A cell
+   * that cannot take it is left as it is, and said so.
    */
   const fillCells = (label: string, copies: CellCopy[]) => {
     const refused = new Set<string>();
@@ -3760,9 +3767,9 @@ export default function TreeTable({
         const target = treeRows[to.rowIndex];
         if (!target || !isCellEditable(to.col.id, target.rowId) || !parseCellText(to.col, '').ok) continue;
         const sourceValue = value ?? rowVal(treeRows[from.rowIndex].row, from.col.id, from.col.sourcePath);
-        const parsed = from.col.id === to.col.id
-          ? { ok: true as const, value: sourceValue }
-          : parseCellText(to.col, cellCopyText(sourceValue, nameOfNode));
+        const parsed = copiedCellValue(to.col, {
+          value: sourceValue, sameColumn: from.col.id === to.col.id, text: cellCopyText(sourceValue, nameOfNode),
+        });
         if (!parsed.ok) { refused.add(parsed.reason); continue; }
         persistCellValue(target.rowId, to.col.id, parsed.value ?? (to.col.id === FULL_NAME_COL_ID ? '' : null));
         written += 1;
@@ -3920,11 +3927,6 @@ export default function TreeTable({
   };
 
   /**
-   * Paste tab-separated text (a range from a spreadsheet) as a spreadsheet does: one value fills every selected
-   * cell; a block goes right and down from the selection's top-left cell. Cells that cannot take a value are
-   * left as they are, and said so.
-   */
-  /**
    * A web address pasted into a text cell: the page's preview (UrlPreviewCell), at once named after the address,
    * then after the page's title when it arrives (unless the cell changed meanwhile).
    */
@@ -3938,8 +3940,18 @@ export default function TreeTable({
     });
   };
 
-  const pasteValues = (text: string, block: { rowIndexes: number[]; columns: Column[] }) => {
-    const pasted = parseTsv(text);
+  /**
+   * Paste cells as a spreadsheet does: one value fills every selected cell; a block goes right and down from the
+   * selection's top-left cell. Cells copied in this app (`copied`) keep their formatting, pictures and links; from
+   * elsewhere, tab-separated text. Cells that cannot take a value are left as they are, and said so.
+   */
+  const pasteValues = (text: string, block: { rowIndexes: number[]; columns: Column[] }, copied: CopiedCells | null) => {
+    const texts = parseTsv(text);
+    type PastedCell = { text: string; copied?: { value: unknown; columnId: string } };
+    const pasted: PastedCell[][] = copied
+      ? copied.values.map((row, rowIndex) => row.map((value, columnIndex) => (
+        { text: texts[rowIndex]?.[columnIndex] ?? '', copied: { value, columnId: copied.columnIds[columnIndex] } })))
+      : texts.map((row) => row.map((cellText) => ({ text: cellText })));
     if (pasted.length === 0) {
       toast.info('Nothing to paste.');
       return;
@@ -3947,30 +3959,33 @@ export default function TreeTable({
     const startColumn = selectableColumns.indexOf(block.columns[0]);
     const fillSelection = pasted.length === 1 && pasted[0].length === 1 && block.rowIndexes.length * block.columns.length > 1;
     const targets = fillSelection
-      ? block.rowIndexes.flatMap((rowIndex) => block.columns.map((col) => ({ rowIndex, col, text: pasted[0][0] })))
-      : pasted.flatMap((cells, rowOffset) => cells.map((cellText, columnOffset) => ({
-        rowIndex: block.rowIndexes[0] + rowOffset, col: selectableColumns[startColumn + columnOffset], text: cellText,
+      ? block.rowIndexes.flatMap((rowIndex) => block.columns.map((col) => ({ rowIndex, col, cell: pasted[0][0] })))
+      : pasted.flatMap((cells, rowOffset) => cells.map((cell, columnOffset) => ({
+        rowIndex: block.rowIndexes[0] + rowOffset, col: selectableColumns[startColumn + columnOffset], cell,
       })));
     const isOutside = (rowIndex: number, col: Column | undefined) => !col || col.id === ADD_COL_VIRTUAL_ID || rowIndex >= treeRows.length;
     const outside = targets.filter(({ rowIndex, col }) => isOutside(rowIndex, col)).length;
     const refused: string[] = [];
     let written = 0;
     undoHistory.group(`Paste ${cellsLabel(targets.length - outside)}`, () => {
-      for (const { rowIndex, col, text: cellText } of targets) {
+      for (const { rowIndex, col, cell } of targets) {
         if (isOutside(rowIndex, col) || col.id === ROW_NUM_COL_ID) continue;
         const rowId = treeRows[rowIndex].rowId;
         if (!isCellEditable(col.id, rowId)) {
           refused.push(`${col.label} cannot be edited`);
           continue;
         }
-        const parsed = parseCellText(col, cellText);
+        const parsed = cell.copied
+          ? copiedCellValue(col, { value: cell.copied.value, sameColumn: copied?.tableId === tableId && cell.copied.columnId === col.id, text: cell.text })
+          : parseCellText(col, cell.text);
         if (!parsed.ok) {
           refused.push(parsed.reason);
           continue;
         }
-        const url = targets.length === 1 && typeof parsed.value === 'string' && settings$.value.urlPreviewOnPaste ? singleUrl(cellText) : null;
+        const mayPreview = !cell.copied && targets.length === 1 && typeof parsed.value === 'string' && settings$.value.urlPreviewOnPaste;
+        const url = mayPreview ? singleUrl(cell.text) : null;
         if (url) pasteUrlPreview(rowId, col.id, url);
-        else persistCellValue(rowId, col.id, parsed.value);
+        else persistCellValue(rowId, col.id, parsed.value ?? (col.id === FULL_NAME_COL_ID ? '' : null));
         written += 1;
       }
     });

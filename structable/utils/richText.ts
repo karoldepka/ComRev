@@ -51,15 +51,70 @@ export function sanitizeFormattingWithImages(html: string, interactive = true): 
   return holder.innerHTML;
 }
 
-/** What a cell editor holds, as the cell's value: formatted HTML, or plain text when nothing is formatted. */
-export function editorValue(editor: HTMLElement): string {
-  const content = withEmbeddedLinks(editor);
-  toStoredTags(content);
+/** Formatted text as elements (only formatting tags), to change its words; `storedText` turns it back. */
+export function formattedContent(text: string): HTMLElement {
+  const content = document.createElement('div');
+  content.innerHTML = sanitizeFormatting(text);
+  return content;
+}
+
+/** Content as a cell's value: formatted HTML, or plain text when nothing (left) is formatted. */
+export function storedText(content: HTMLElement): string {
   const html = sanitizeFormatting(content.innerHTML);
   return hasFormatting(html) ? html : content.textContent ?? '';
 }
 
-const BLOCK_TAGS = 'p, div, li, h1, h2, h3, h4, h5, h6, tr, blockquote, pre';
+/** Removes formatting left around no text (its words were removed). */
+export function dropEmptyFormatting(content: HTMLElement): void {
+  [...content.querySelectorAll(FORMAT_TAGS.filter((tag) => tag !== 'br').join(','))].reverse().forEach((element) => {
+    if (!element.textContent && !element.querySelector('br')) element.remove();
+  });
+}
+
+/** What a cell editor holds, as the cell's value: formatted HTML, or plain text when nothing is formatted. */
+export function editorValue(editor: HTMLElement): string {
+  const content = withEmbeddedLinks(editor);
+  blocksAsLines(content);
+  toStoredTags(content);
+  return storedText(content);
+}
+
+const BLOCK_TAGS = 'p, div, ul, ol, li, h1, h2, h3, h4, h5, h6, table, tr, blockquote, pre';
+
+/**
+ * Pasted blocks (paragraphs, list items, table rows) as lines, in place: a cell keeps only basic formatting, so
+ * without line breaks "one" and "two" in two paragraphs would be saved as "onetwo".
+ */
+function blocksAsLines(content: HTMLElement): void {
+  if (!content.querySelector(BLOCK_TAGS)) return;
+  content.querySelectorAll('td + td, td + th, th + td, th + th').forEach((cell) => cell.prepend(' '));
+  let hasText = false;
+  let breakDue = false;
+  const beginLine = (node: Node) => {
+    if (breakDue) node.parentNode?.insertBefore(document.createElement('br'), node);
+    breakDue = false;
+    hasText = true;
+  };
+  const visit = (parent: Node) => {
+    for (const node of [...parent.childNodes]) {
+      if (node instanceof Text) {
+        // The spaces and newlines between blocks in the copied page's source are not text.
+        if (!node.data.trim() && (breakDue || !hasText)) node.remove();
+        else beginLine(node);
+      } else if (node.nodeName === 'BR') {
+        beginLine(node);
+        // The last break of a block only holds its (empty) line open.
+        if (parent !== content && parent instanceof Element && parent.matches(BLOCK_TAGS) && node === parent.lastChild) parent.removeChild(node);
+      } else if (node instanceof Element) {
+        const isBlock = node.matches(BLOCK_TAGS);
+        if (isBlock && hasText) breakDue = true;
+        visit(node);
+        if (isBlock && hasText) breakDue = true;
+      }
+    }
+  };
+  visit(content);
+}
 
 /**
  * Copied HTML holding pictures (part of a web page, a document) pasted at the caret: its words and basic
@@ -72,9 +127,18 @@ export function insertHtmlWithImages(editor: HTMLElement, html: string): void {
     const ref = addImageFromSource(image.getAttribute('src') ?? '', image.getAttribute('alt') ?? '');
     image.replaceWith(ref ? imageLink(ref.name, ref.id) : '');
   });
-  page.body.querySelectorAll(BLOCK_TAGS).forEach((block) => block.append(page.createElement('br')));
+  blocksAsLines(page.body);
   const content = sanitizeFormatting(page.body.innerHTML).trim().replace(/(<br\s*\/?>\s*)+$/i, '');
   document.execCommand('insertHTML', false, content);
+  showEmbeddedCells(editor);
+}
+
+/** A cell's value (formatting, pictures and page links included) put in at the caret. Undoable like typing. */
+export function insertCellText(editor: HTMLElement, value: string): void {
+  const html = hasFormatting(value) ? formattedContent(value) : document.createElement('div');
+  if (!hasFormatting(value)) html.textContent = value;
+  toEditorTags(html);
+  document.execCommand('insertHTML', false, html.innerHTML);
   showEmbeddedCells(editor);
 }
 

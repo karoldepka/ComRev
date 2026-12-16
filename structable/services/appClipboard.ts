@@ -85,7 +85,7 @@ if (typeof window !== 'undefined') {
 /** Attribute of the HTML list that carries the clipboard (JSON); other apps paste just the list of names. */
 const HTML_ATTRIBUTE = 'data-structable-nodes';
 
-const escapeHtml = (text: string): string =>
+export const escapeHtml = (text: string): string =>
   text.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 /** The clipboard as HTML: a list of the copied nodes' names carrying the nodes themselves. */
@@ -103,48 +103,46 @@ const isNodeClipboard = (value: unknown): value is NodeClipboard => {
     && Array.isArray(candidate!.nodes);
 };
 
-/** The nodes inside pasted HTML, or null when it is not from this app (or is damaged: logged). */
-export function clipboardFromHtml(html: string): NodeClipboard | null {
-  if (!html.includes(HTML_ATTRIBUTE)) return null;
-  const carrier = new DOMParser().parseFromString(html, 'text/html').querySelector(`[${HTML_ATTRIBUTE}]`);
+/** What pasted HTML carries (as JSON) in `attribute`, or null when it is not from this app (or is damaged: logged). */
+export function carriedInHtml<T>(html: string, attribute: string, isExpected: (value: unknown) => value is T): T | null {
+  if (!html.includes(attribute)) return null;
+  const carrier = new DOMParser().parseFromString(html, 'text/html').querySelector(`[${attribute}]`);
   try {
-    const value: unknown = JSON.parse(carrier?.getAttribute(HTML_ATTRIBUTE) ?? '');
-    if (isNodeClipboard(value)) return value;
-    logger.warn({ html: html.slice(0, 200) }, 'clipboard: pasted nodes have an unexpected shape; ignored');
+    const value: unknown = JSON.parse(carrier?.getAttribute(attribute) ?? '');
+    if (isExpected(value)) return value;
+    logger.warn({ html: html.slice(0, 200) }, 'clipboard: what was pasted has an unexpected shape; ignored');
   } catch (error) {
-    logger.warn({ error: String(error), html: html.slice(0, 200) }, 'clipboard: could not read the pasted nodes');
+    logger.warn({ error: String(error), html: html.slice(0, 200) }, 'clipboard: could not read what was pasted');
   }
   return null;
 }
 
-export type ClipboardContent = { clipboard: NodeClipboard; titles: string[] };
+/** The nodes inside pasted HTML, or null when it has none. */
+export const clipboardFromHtml = (html: string): NodeClipboard | null => carriedInHtml(html, HTML_ATTRIBUTE, isNodeClipboard);
 
 /**
- * Put the nodes on the system clipboard. Called right away in the key press / click (browsers allow writing
- * only then) while `content` may still be loading (a subtree on another page).
+ * HTML and its plain text on the system clipboard; only the text when the browser refuses HTML. Called right away
+ * in the key press / click (browsers allow writing only then) while `content` may still be loading. Rejects when
+ * nothing could be written.
  */
-export function writeSystemClipboard(content: Promise<ClipboardContent>): void {
-  const textOnly = (reason: unknown) => {
-    logger.warn({ error: String(reason) }, 'clipboard: could not put the nodes on the system clipboard; names only (pasting in another browser will not work)');
-    content
-      .then(({ titles }) => navigator.clipboard?.writeText(titles.join('\n')))
-      .catch((error: unknown) => logger.warn({ error: String(error) }, 'clipboard: could not put the node names on the system clipboard'));
-  };
-  if (typeof ClipboardItem === 'undefined' || !navigator.clipboard?.write) {
-    textOnly('this browser cannot write HTML to the clipboard');
-    return;
-  }
-  const blob = (type: string, render: (value: ClipboardContent) => string) =>
-    content.then((value) => new Blob([render(value)], { type }));
+export async function writeHtmlAndText(content: Promise<{ html: string; text: string }>): Promise<void> {
+  if (!navigator.clipboard) throw new Error('this browser gives no access to the clipboard here (it needs https)');
+  const blob = (type: string, pick: 'html' | 'text') => content.then((value) => new Blob([value[pick]], { type }));
   try {
-    const item = new ClipboardItem({
-      'text/html': blob('text/html', ({ clipboard, titles }) => clipboardHtml(clipboard, titles)),
-      'text/plain': blob('text/plain', ({ titles }) => titles.join('\n')),
-    });
-    navigator.clipboard.write([item]).catch(textOnly);
+    if (typeof ClipboardItem === 'undefined') throw new Error('this browser cannot write HTML to the clipboard');
+    await navigator.clipboard.write([new ClipboardItem({ 'text/html': blob('text/html', 'html'), 'text/plain': blob('text/plain', 'text') })]);
   } catch (error) {
-    textOnly(error);
+    logger.warn({ error: String(error) }, 'clipboard: could not write HTML; plain text only');
+    await navigator.clipboard.writeText((await content).text);
   }
+}
+
+export type ClipboardContent = { clipboard: NodeClipboard; titles: string[] };
+
+/** Put the nodes on the system clipboard (`content` may still be loading: a subtree on another page). */
+export function writeSystemClipboard(content: Promise<ClipboardContent>): void {
+  writeHtmlAndText(content.then(({ clipboard, titles }) => ({ html: clipboardHtml(clipboard, titles), text: titles.join('\n') })))
+    .catch((error: unknown) => logger.warn({ error: String(error) }, 'clipboard: could not put the nodes on the system clipboard'));
 }
 
 /** Same text, ignoring how line ends are written (the system may turn \n into \r\n). */

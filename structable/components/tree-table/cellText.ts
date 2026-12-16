@@ -25,12 +25,15 @@ export function cellEditText(column: Column, value: unknown): string {
   return value == null ? '' : String(value);
 }
 
+/** The column's cells hold free text (which may be formatted and hold pictures), not a number, a date, links… */
+const holdsText = (column: Column): boolean => !(column.id === PARENT_CHILD_FIELD_ID || column.id === CLASSES_COL_ID
+  || isReferenceColumn(column) || isFileColumn(column) || Boolean(column.matrix) || isNumberColumn(column) || isRatingColumn(column)
+  || isBooleanColumn(column) || isTimestampColumn(column) || isTriangularTypes(column.types));
+
 /** How an image pasted into a cell of `column` is kept: as a file (file column), embedded in its text, or not at all. */
 export function imagePasteKind(column: Column): 'file' | 'text' | null {
   if (isFileColumn(column)) return 'file';
-  const holdsOtherThings = column.id === PARENT_CHILD_FIELD_ID || column.id === CLASSES_COL_ID || isReferenceColumn(column)
-    || Boolean(column.matrix) || isNumberColumn(column) || isRatingColumn(column) || isTriangularTypes(column.types);
-  return holdsOtherThings ? null : 'text';
+  return holdsText(column) ? 'text' : null;
 }
 
 /** Text pasted into a cell of `column`, as the value to store (as if typed into its editor). */
@@ -59,4 +62,13 @@ export function parseCellText(column: Column, text: string): ParsedCell {
     return parsed.ok ? { ok: true, value: parsed.value } : { ok: false, reason: `"${text.trim()}" is not a number` };
   }
   return { ok: true, value: text };
+}
+
+/**
+ * A value copied from another cell, as the value for a cell of `column`: as it is into the same column, and text
+ * into text (formatting, pictures and links kept); into a column of another kind, read from its text as if typed.
+ */
+export function copiedCellValue(column: Column, copied: { value: unknown; sameColumn: boolean; text: string }): ParsedCell {
+  const keepsValue = copied.sameColumn ? parseCellText(column, '').ok : typeof copied.value === 'string' && holdsText(column);
+  return keepsValue ? { ok: true, value: copied.value } : parseCellText(column, copied.text);
 }

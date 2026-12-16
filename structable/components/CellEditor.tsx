@@ -4,10 +4,11 @@ import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from 
 import { createPortal } from 'react-dom';
 import { MessageSquare, StickyNote } from 'lucide-react';
 import { toast } from 'sonner';
+import { copiedCellsFromHtml } from '../services/cellClipboard';
 import { clipboardImageSources, clipboardImages } from '../services/fileStore';
 import { settings$ } from '../services/settings';
 import { insertEditorImages, insertUrlPreview, singleUrl } from '../utils/embeddedCells';
-import { editorValue, fillEditor, insertHtmlWithImages, toggleFormat, type ExtraFormat } from '../utils/richText';
+import { editorValue, fillEditor, insertCellText, insertHtmlWithImages, toggleFormat, type ExtraFormat } from '../utils/richText';
 import { handleAutoClosePair } from './tree-table/autoClosePairs';
 import { nowShortcut, nowText } from './tree-table/insertNow';
 
@@ -223,6 +224,15 @@ export default function CellEditor({
           event.preventDefault();
           if (imagesRefused) { toast.info(imagesRefused); return; }
           insertEditorImages(images);
+          return;
+        }
+        // Cells copied in this app: one text cell goes in as it is (formatting, pictures, links); else as plain text.
+        const cells = copiedCellsFromHtml(event.clipboardData.getData('text/html'));
+        if (cells) {
+          event.preventDefault();
+          const [value] = cells.values.flat();
+          const asItIs = cells.values.flat().length === 1 && typeof value === 'string' && !plainPasteRef.current && !imagesRefused;
+          insertCellText(event.currentTarget, asItIs ? value : event.clipboardData.getData('text/plain').replace(/\r\n/g, '\n'));
           return;
         }
         // Pictures in copied HTML (part of a web page): kept as files too, with the words around them.
