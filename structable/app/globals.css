@@ -24,8 +24,8 @@
     --color-primary: #ea580c;
     --color-primary-hover: #c94c0a;
     --color-secondary: #2563eb;
-    --color-primary-text: #b44409;
-    --color-secondary-text: #235ddd;
+    --color-primary-text: #a94008;
+    --color-secondary-text: #2157d0;
     --highlight: rgba(37, 99, 235, 0.07);
     --highlight-strong: rgba(37, 99, 235, 0.12);
     --selection-bg: #e3ebfc;
@@ -81,8 +81,8 @@
       --color-primary: #f97316;
       --color-primary-hover: #fa8737;
       --color-secondary: #60a5fa;
-      --color-primary-text: #f97316;
-      --color-secondary-text: #60a5fa;
+      --color-primary-text: #fa8432;
+      --color-secondary-text: #6aaafa;
       --highlight: rgba(96, 165, 250, 0.11);
       --highlight-strong: rgba(96, 165, 250, 0.18);
       --selection-bg: #243c60;
@@ -2203,7 +2203,8 @@
     background: var(--warning);
   }
 
-  ::placeholder {
+  input::placeholder,
+  textarea::placeholder {
     color: var(--text-subtle);
     opacity: 1;
   }

@@ -18,6 +18,7 @@ const READABLE: [string, string, number][] = [
   ['--text-muted', '--surface', 4.5], ['--text-muted', '--surface-header', 4.5],
   ['--text-subtle', '--surface', 4.5], ['--text-subtle', '--surface-header', 4.5], ['--text-subtle', '--surface-soft', 4.5],
   ['--color-primary-text', '--surface', 4.5], ['--color-secondary-text', '--surface', 4.5],
+  ['--color-primary-text', '--surface-soft', 4.5], ['--color-secondary-text', '--surface-soft', 4.5],
   ...['positive', 'warning', 'negative'].flatMap((style): [string, string, number][] =>
     ['--surface', `--text-${style}-bg`].map((background) => [`--text-${style}`, background, 4.5])),
   ...['from', 'via', 'to'].flatMap((stop): [string, string, number][] =>

@@ -78,8 +78,10 @@ const oppositeOf = (color: string): string => colord(color).rotate(180).toHex();
 /** What keeps its meaning in every theme: only its lightness follows the background. */
 const STATUS_COLORS = { danger: '#dc2626', success: '#16a34a', cyan: '#0891b2', warning: '#f59e0b' } as const;
 
+const softOf = (surface: string, text: string, dark: boolean): string => mix(surface, text, dark ? 0.08 : 0.025);
+
 function surfaceVars(surface: string, text: string, dark: boolean): ThemeVars {
-  const soft = mix(surface, text, dark ? 0.08 : 0.025);
+  const soft = softOf(surface, text, dark);
   const raised = dark ? mix(surface, text, 0.06) : surface;
   const header = mix(surface, text, dark ? 0.08 : 0.05);
   const behindText = [surface, soft, raised, header];
@@ -100,8 +102,9 @@ function surfaceVars(surface: string, text: string, dark: boolean): ThemeVars {
 /** How much of an accent tints the background of its own text (the conflict mark, a page link): CSS mixes the same. */
 const ACCENT_TINT = 0.16;
 
-function accentVars(primary: string, secondary: string, surface: string, dark: boolean): ThemeVars {
-  const asText = (accent: string) => readableOnAll(accent, [surface, mix(surface, accent, ACCENT_TINT)], TEXT_CONTRAST);
+function accentVars(primary: string, secondary: string, surface: string, soft: string, dark: boolean): ThemeVars {
+  const asText = (accent: string) =>
+    readableOnAll(accent, [surface, soft].flatMap((behind) => [behind, mix(behind, accent, ACCENT_TINT)]), TEXT_CONTRAST);
   return {
     '--color-primary': primary,
     '--color-primary-hover': mix(primary, dark ? WHITE : '#000000', 0.14),
@@ -188,7 +191,7 @@ export function themeVars(colors: ThemeColors): ThemeVars {
   const surface = colors.surface ?? (dark ? colors.background : mix(colors.background, WHITE, 0.7));
   const primary = readableOn(colors.primary, surface, PART_CONTRAST);
   const secondary = readableOn(colors.secondary ?? oppositeOf(colors.primary), surface, PART_CONTRAST);
-  const accents = accentVars(primary, secondary, surface, dark);
+  const accents = accentVars(primary, secondary, surface, softOf(surface, colors.text, dark), dark);
   const text = [surface, colors.background, accents['--selection-bg'], accents['--header-selection-bg']]
     .reduce((color, behind) => readableOn(color, behind, TEXT_CONTRAST), colors.text);
   const vars: ThemeVars = {
