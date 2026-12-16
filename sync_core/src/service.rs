@@ -13,6 +13,7 @@ use tokio::sync::broadcast;
 use tokio_stream::{wrappers::BroadcastStream, StreamExt};
 use tonic::{Request, Response, Status};
 
+use crate::operations::AppliedOperations;
 use crate::access::{grant_change_refusal, is_valid_principal, principals_of, user_principal, AccessLevel, PUBLIC_PRINCIPAL};
 use crate::proto::{
     client_op::Payload as OpPayload,
@@ -110,12 +111,14 @@ pub trait SyncBackend: Send + std::marker::Sync + 'static {
 
 pub struct SyncServiceImpl<B: SyncBackend> {
     backend: Arc<B>,
+    /// A change sent again (its answer got lost) gets the same answer, without being applied or announced twice.
+    applied: Arc<std::sync::Mutex<AppliedOperations>>,
 }
 
 impl<B: SyncBackend> SyncServiceImpl<B> {
     /// The service without the gRPC server around it (tests call its methods directly).
     pub fn new(backend: B) -> Self {
-        Self { backend: Arc::new(backend) }
+        Self { backend: Arc::new(backend), applied: Arc::default() }
     }
 }
 
@@ -200,6 +203,11 @@ impl<B: SyncBackend> SyncGrpc for SyncServiceImpl<B> {
         let op_id = op.op_id.clone();
         let device_hlc = op.hlc.clone();
         let server_time_ms = now_ms();
+        let operation_id = operation_id_of(&op);
+        if let Some(response) = self.applied().answer(&operation_id) {
+            tracing::info!("apply_op({op_id}): operation {operation_id} was applied before; same answer again");
+            return Ok(Response::new(OpResult { op_id, ok: true, error: String::new(), response, server_time_ms }));
+        }
         // When it was done: the device's clock, unless it has none or runs too far ahead (see hlc.rs).
         let hlc = crate::hlc::effective(&op.hlc, server_time_ms);
         let payload = op.payload.ok_or_else(|| {
@@ -213,9 +221,11 @@ impl<B: SyncBackend> SyncGrpc for SyncServiceImpl<B> {
             }
             Ok::<_, anyhow::Error>(applied)
         };
-        match with_actor(actor, with_edit_clock(&device_hlc, work)).await {
+        match with_actor(actor, with_edit(&operation_id, &device_hlc, work)).await {
             Ok((events, response)) => {
-                for event in events {
+                self.applied().remember(&operation_id, &response);
+                for (part, event) in events.into_iter().enumerate() {
+                    let event = ServerEvent { operation_id: operation_id.clone(), operation_part: part as u32, ..event };
                     let _ = self.backend.event_tx().send(event);
                 }
                 Ok(Response::new(OpResult { op_id, ok: true, error: String::new(), response, server_time_ms }))
@@ -336,14 +346,22 @@ tokio::task_local! {
     static CURRENT_EDIT: EditLog;
 }
 
-/// Runs `work` as the edit the device stamped `device_hlc` (unique per edit and device, the same when the edit is
-/// sent again: a retry, another tab): its writes are logged once (see next_edit_log_id).
-pub async fn with_edit_clock<F: std::future::Future>(device_hlc: &str, work: F) -> F::Output {
-    if device_hlc.is_empty() {
+/// The operation's own id; for an op from an older build without one, its clock (as unique, but not random).
+fn operation_id_of(op: &ClientOp) -> String {
+    if !op.operation_id.is_empty() {
+        return op.operation_id.clone();
+    }
+    op.hlc.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect()
+}
+
+/// Runs `work` as one operation, which the device stamped `device_hlc`. Its id is the same when it is sent again
+/// (a retry, another tab), so its writes are logged once (see next_edit_log_id).
+pub async fn with_edit<F: std::future::Future>(operation_id: &str, device_hlc: &str, work: F) -> F::Output {
+    if operation_id.is_empty() {
         return work.await;
     }
-    let base = device_hlc.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
-    CURRENT_EDIT.scope(EditLog { clock: device_hlc.to_string(), base, writes: std::sync::atomic::AtomicU32::new(0) }, work).await
+    let edit = EditLog { clock: device_hlc.to_string(), base: operation_id.to_string(), writes: std::sync::atomic::AtomicU32::new(0) };
+    CURRENT_EDIT.scope(edit, work).await
 }
 
 /// The device clock of the edit being applied (empty outside one): events carry it, so a device holding a later
@@ -352,8 +370,8 @@ pub fn current_edit_clock() -> String {
     CURRENT_EDIT.try_with(|edit| edit.clock.clone()).unwrap_or_default()
 }
 
-/// The operations-log id of the current edit's next write (its first: the clock; then `__2`, `__3`…);
-/// None outside an edit sent with a clock.
+/// The operations-log id of the current operation's next write (its first: the operation's id; then `__2`,
+/// `__3`…); None outside an operation.
 pub fn next_edit_log_id() -> Option<String> {
     CURRENT_EDIT
         .try_with(|edit| match edit.writes.fetch_add(1, std::sync::atomic::Ordering::Relaxed) {
@@ -366,6 +384,11 @@ pub fn next_edit_log_id() -> Option<String> {
 // ── Dispatch ──────────────────────────────────────────────────────────────────
 
 impl<B: SyncBackend> SyncServiceImpl<B> {
+    fn applied(&self) -> std::sync::MutexGuard<'_, AppliedOperations> {
+        // A panic while it was held left at worst one answer out: still usable.
+        self.applied.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
     pub fn record_id(op_id: &str, provided_id: &str) -> String {
         if !provided_id.is_empty() {
             return provided_id.to_string();
@@ -726,25 +749,25 @@ async fn may_read_event<B: SyncBackend + ?Sized>(backend: &B, principals: &[Stri
 // ── Event constructors ────────────────────────────────────────────────────────
 
 pub fn flag_event(kind: EventKind, data: Flag) -> ServerEvent {
-    ServerEvent { payload: Some(server_event::Payload::Flag(FlagEvent { kind: kind.into(), data: Some(data) })) }
+    ServerEvent { payload: Some(server_event::Payload::Flag(FlagEvent { kind: kind.into(), data: Some(data) })), ..Default::default() }
 }
 pub fn remark_event(kind: EventKind, data: Remark) -> ServerEvent {
-    ServerEvent { payload: Some(server_event::Payload::Remark(RemarkEvent { kind: kind.into(), data: Some(data) })) }
+    ServerEvent { payload: Some(server_event::Payload::Remark(RemarkEvent { kind: kind.into(), data: Some(data) })), ..Default::default() }
 }
 pub fn hidden_row_event(kind: EventKind, data: HiddenRow) -> ServerEvent {
-    ServerEvent { payload: Some(server_event::Payload::HiddenRow(HiddenRowEvent { kind: kind.into(), data: Some(data) })) }
+    ServerEvent { payload: Some(server_event::Payload::HiddenRow(HiddenRowEvent { kind: kind.into(), data: Some(data) })), ..Default::default() }
 }
 pub fn hidden_col_event(kind: EventKind, data: HiddenCol) -> ServerEvent {
-    ServerEvent { payload: Some(server_event::Payload::HiddenCol(HiddenColEvent { kind: kind.into(), data: Some(data) })) }
+    ServerEvent { payload: Some(server_event::Payload::HiddenCol(HiddenColEvent { kind: kind.into(), data: Some(data) })), ..Default::default() }
 }
 pub fn custom_col_event(kind: EventKind, data: CustomCol) -> ServerEvent {
-    ServerEvent { payload: Some(server_event::Payload::CustomCol(CustomColEvent { kind: kind.into(), data: Some(data) })) }
+    ServerEvent { payload: Some(server_event::Payload::CustomCol(CustomColEvent { kind: kind.into(), data: Some(data) })), ..Default::default() }
 }
 pub fn row_class_event(kind: EventKind, data: RowClass) -> ServerEvent {
-    ServerEvent { payload: Some(server_event::Payload::RowClass(RowClassEvent { kind: kind.into(), data: Some(data) })) }
+    ServerEvent { payload: Some(server_event::Payload::RowClass(RowClassEvent { kind: kind.into(), data: Some(data) })), ..Default::default() }
 }
 pub fn many_to_many_event(kind: EventKind, data: ManyToManyValue) -> ServerEvent {
-    ServerEvent { payload: Some(server_event::Payload::ManyToMany(ManyToManyEvent { kind: kind.into(), data: Some(data) })) }
+    ServerEvent { payload: Some(server_event::Payload::ManyToMany(ManyToManyEvent { kind: kind.into(), data: Some(data) })), ..Default::default() }
 }
 pub fn cell_value_event(table_id: impl Into<String>, row_id: impl Into<String>, col_id: impl Into<String>, value_json: impl Into<String>) -> ServerEvent {
     ServerEvent { payload: Some(server_event::Payload::CellValue(CellValueEvent {
@@ -753,13 +776,13 @@ pub fn cell_value_event(table_id: impl Into<String>, row_id: impl Into<String>, 
         col_id: col_id.into(),
         value_json: value_json.into(),
         hlc: current_edit_clock(),
-    }))}
+    })), ..Default::default() }
 }
 pub fn row_deleted_event(table_id: impl Into<String>, row_id: impl Into<String>) -> ServerEvent {
     ServerEvent { payload: Some(server_event::Payload::RowDeleted(RowDeletedEvent {
         table_id: table_id.into(),
         row_id: row_id.into(),
-    }))}
+    })), ..Default::default() }
 }
 pub fn matrix_cell_event(op: &SetMatrixCellOp) -> ServerEvent {
     ServerEvent { payload: Some(server_event::Payload::MatrixCell(MatrixCellEvent {
@@ -769,14 +792,14 @@ pub fn matrix_cell_event(op: &SetMatrixCellOp) -> ServerEvent {
         instance_id: op.instance_id.clone(),
         value_json: op.value_json.clone(),
         hlc: current_edit_clock(),
-    }))}
+    })), ..Default::default() }
 }
 pub fn row_created_event(table_id: impl Into<String>, row_id: impl Into<String>, row_json: impl Into<String>) -> ServerEvent {
     ServerEvent { payload: Some(server_event::Payload::RowCreated(RowCreatedEvent {
         table_id: table_id.into(),
         row_id: row_id.into(),
         row_json: row_json.into(),
-    }))}
+    })), ..Default::default() }
 }
 pub fn node_grant_event(op: &SetNodeGrantOp) -> ServerEvent {
     ServerEvent { payload: Some(server_event::Payload::NodeGrant(NodeGrantEvent {
@@ -784,10 +807,10 @@ pub fn node_grant_event(op: &SetNodeGrantOp) -> ServerEvent {
         row_id: op.row_id.clone(),
         principal: op.principal.clone(),
         level: op.level.clone(),
-    }))}
+    })), ..Default::default() }
 }
 pub fn store_error_event(method: impl Into<String>, message: impl Into<String>) -> ServerEvent {
-    ServerEvent { payload: Some(server_event::Payload::StoreError(StoreErrorEvent { method: method.into(), message: message.into() })) }
+    ServerEvent { payload: Some(server_event::Payload::StoreError(StoreErrorEvent { method: method.into(), message: message.into() })), ..Default::default() }
 }
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
@@ -988,12 +1011,12 @@ mod tests {
 
     #[tokio::test]
     async fn an_edit_sent_again_is_logged_under_the_same_ids() {
-        let ids = || with_edit_clock("1796640074140-00000-I3S5qbFf", async { (next_edit_log_id(), next_edit_log_id()) });
+        let ids = || with_edit("V1StGXR8Z5jdHi6BmyT3a", "1796640074140-00000-I3S5qbFf", async { (next_edit_log_id(), next_edit_log_id()) });
         let first = ids().await;
-        assert_eq!(first, (Some("1796640074140_00000_I3S5qbFf".into()), Some("1796640074140_00000_I3S5qbFf__2".into())));
+        assert_eq!(first, (Some("V1StGXR8Z5jdHi6BmyT3a".into()), Some("V1StGXR8Z5jdHi6BmyT3a__2".into())));
         assert_eq!(ids().await, first);
         assert_eq!(next_edit_log_id(), None);
-        assert_eq!(with_edit_clock("", async { next_edit_log_id() }).await, None);
+        assert_eq!(with_edit("", "", async { next_edit_log_id() }).await, None);
     }
 
     #[tokio::test]
@@ -1002,14 +1025,14 @@ mod tests {
             Some(server_event::Payload::CellValue(cell)) => cell.hlc,
             _ => panic!("not a cell event"),
         };
-        let event = with_edit_clock("1796640074140-00000-I3S5qbFf", async { cell_value_event("t", "r", "c", "1") }).await;
+        let event = with_edit("V1StGXR8Z5jdHi6BmyT3a", "1796640074140-00000-I3S5qbFf", async { cell_value_event("t", "r", "c", "1") }).await;
         assert_eq!(clock_of(event), "1796640074140-00000-I3S5qbFf");
         assert_eq!(clock_of(cell_value_event("t", "r", "c", "1")), "");
     }
 
     #[tokio::test]
     async fn dispatch_upsert_flag_broadcasts_flag_event() {
-        let svc = SyncServiceImpl { backend: Arc::new(DummyBackend) };
+        let svc = SyncServiceImpl::new(DummyBackend);
         let op = OpPayload::UpsertFlag(UpsertFlagOp {
             id: "f1".into(), key: "header:name".into(), color: "blue".into(),
         });
@@ -1020,7 +1043,7 @@ mod tests {
 
     #[tokio::test]
     async fn dispatch_delete_flag_returns_empty_response() {
-        let svc = SyncServiceImpl { backend: Arc::new(DummyBackend) };
+        let svc = SyncServiceImpl::new(DummyBackend);
         let op = OpPayload::DeleteFlag(DeleteFlagOp { key: "header:name".into() });
         let (_, resp) = svc.dispatch("op:del".into(), op, "").await.unwrap();
         assert!(resp.is_empty());
@@ -1028,7 +1051,7 @@ mod tests {
 
     #[tokio::test]
     async fn dispatch_create_row_broadcasts_row_created() {
-        let svc = SyncServiceImpl { backend: Arc::new(DummyBackend) };
+        let svc = SyncServiceImpl::new(DummyBackend);
         let op = OpPayload::CreateRow(CreateRowOp {
             table_id: "t1".into(), row_id: "r1".into(), values_json: r#"{"full_name":"A"}"#.into(),
         });
@@ -1044,7 +1067,7 @@ mod tests {
 
     #[tokio::test]
     async fn dispatch_patch_cell_broadcasts_cell_value() {
-        let svc = SyncServiceImpl { backend: Arc::new(DummyBackend) };
+        let svc = SyncServiceImpl::new(DummyBackend);
         let op = OpPayload::PatchCell(PatchCellOp {
             table_id: "t1".into(), row_id: "r1".into(), col_id: "when_done".into(), value_json: "null".into(), base_json: String::new(),
         });
@@ -1054,7 +1077,7 @@ mod tests {
 
     #[tokio::test]
     async fn dispatch_place_relation_item_broadcasts_resulting_list() {
-        let svc = SyncServiceImpl { backend: Arc::new(DummyBackend) };
+        let svc = SyncServiceImpl::new(DummyBackend);
         let op = OpPayload::PlaceRelationItem(PlaceRelationItemOp {
             table_id: "t1".into(), row_id: "parent".into(), field_id: "parent_child".into(),
             item_id: "child".into(), after_id: "older".into(), before_id: String::new(),
@@ -1070,7 +1093,7 @@ mod tests {
 
     #[tokio::test]
     async fn dispatch_row_ops_require_table_id() {
-        let svc = SyncServiceImpl { backend: Arc::new(DummyBackend) };
+        let svc = SyncServiceImpl::new(DummyBackend);
         let op = OpPayload::DeleteRow(DeleteRowOp { table_id: String::new(), row_id: "r1".into() });
         assert!(svc.dispatch("delete_row:r1".into(), op, "").await.is_err());
     }
@@ -1089,7 +1112,7 @@ mod tests {
 
     #[tokio::test]
     async fn dispatch_create_custom_col_requires_table_id() {
-        let svc = SyncServiceImpl { backend: Arc::new(DummyBackend) };
+        let svc = SyncServiceImpl::new(DummyBackend);
         let op = OpPayload::CreateCustomCol(CreateCustomColOp {
             id: "c1".into(), title: "Stars".into(), table_id: String::new(),
             ..Default::default()

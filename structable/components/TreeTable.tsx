@@ -43,7 +43,7 @@ import { parseTimestampInput } from '../utils/formatting';
 import { useAllRowSearch } from '../hooks/useAllRowSearch';
 import { useRowAnimations } from '../hooks/useRowAnimations';
 import { cachedTablePage, fetchTablePage, peekTablePage } from '../services/pagedRows';
-import { CLASSES_TABLE_ID, HARDCODED_CLASSES, HARDCODED_CLASS_IDS } from '../services/hardcodedClasses';
+import { CLASSES_TABLE_ID, HARDCODED_CLASSES, HARDCODED_CLASS_IDS, isSetInCode } from '../services/hardcodedClasses';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import GlobalSearchDialog from './tree-table/GlobalSearchDialog';
 import { cellMaxHeightStyle, DEFAULT_MAX_CELL_LINES } from './tree-table/cellLines';
@@ -51,12 +51,13 @@ import { changeRowsAnimated } from './tree-table/rowMotion';
 import TableFooter from './tree-table/TableFooter';
 import RowClassEditor from './RowClassEditor';
 import ItemPicker, { type PickerItem } from './ItemPicker';
+import type { ClassChoice } from './CreateFromSearch';
 import NodeLabel from './NodeLabel';
 import { remarkQuoteOn, useRemarkQuoteHighlights } from './tree-table/remarkQuotes';
 import { singleUrl, urlLink, urlShortName } from '../utils/embeddedCells';
 import { urlPreview } from '../services/urlPreview';
 import { useReferenceRows } from '../hooks/useReferenceRows';
-import { classInheritanceChildrenByParent, classesInHierarchies, classesWithSuperclasses, instancesFor } from './tree-table/classInstances';
+import { classInheritanceChildrenByParent, classesInHierarchies, classesWithSubclasses, classesWithSuperclasses, instancesFor } from './tree-table/classInstances';
 import { expandMatrixColumns, isMatrixTypes, matrixValueOf, withMatrixValue, type MatrixCell } from './tree-table/matrix';
 import { isTriangularTypes, parseTriangular, triangularEditText } from './tree-table/triangular';
 import TriangularCell from './TriangularCell';
@@ -215,6 +216,7 @@ import {
 import { LoadingLabel } from './Spinner';
 import { problemOf, type Problem } from '../utils/problems';
 import { clearLoadProblem, showLoadProblem, showProblem, showRefusedChange, showStoreProblem } from './problemToast';
+import { coloredStyle } from '../services/themeColors';
 
 // ── Component ──────────────────────────────────────────────────────────────────
 
@@ -1112,7 +1114,7 @@ export default function TreeTable({
   useEffect(() => { setHeaderMenuMode('menu'); }, [openMenuColumn]);
 
   // ── Reference & matrix columns: rows of the tables they choose nodes from ──
-  const referenceRows = useReferenceRows(
+  const { rowsByTable: referenceRows, addRow: addReferenceRow } = useReferenceRows(
     api,
     useMemo(() => customColumns
       .filter((cc) => cc.ref_table_id && (cc.types?.includes(REFERENCE_TYPE) || isMatrixTypes(cc.types)))
@@ -1592,20 +1594,36 @@ export default function TreeTable({
   // Lookup maps for column metadata
   const customColByColumnId = useMemo(() => new Map(customColumns.map((cc) => [cc.id, cc])), [customColumns]);
 
-  /** Hardcoded classes (services/hardcodedClasses.ts) are edited in code; their rows in the Classes table are read-only. */
+  /** Hardcoded classes (services/hardcodedClasses.ts) stay in the Classes table: their rows can't be deleted or turned into text. */
   const isLockedRow = useCallback(
     (rowId: string) => tableId === CLASSES_TABLE_ID && HARDCODED_CLASS_IDS.has(rowId),
     [tableId],
   );
 
-  const isCellEditable = useCallback((colId: string, rowId?: string): boolean => {
-    if (isColumnsSetup) return rowId !== undefined && isColumnSetupCellEditable(rowId, colId, targetCustomColIdsRef.current);
-    if (colId === CLASSES_COL_ID) return false;
-    if (rowId !== undefined && isLockedRow(rowId)) return false;
-    if (compiledExprs.has(colId)) return false; // computed — not user-editable
+  /** Why a cell can't be edited, in words for the user; null: it can. */
+  const whyNotEditable = useCallback((colId: string, rowId?: string): string | null => {
+    if (isColumnsSetup) {
+      const editable = rowId !== undefined && isColumnSetupCellEditable(rowId, colId, targetCustomColIdsRef.current);
+      return editable ? null : 'This property of the column can’t be changed here.';
+    }
+    if (colId === CLASSES_COL_ID) return 'Classes are picked in the class menu.';
+    if (tableId === CLASSES_TABLE_ID && rowId !== undefined && isSetInCode(rowId, colId)) {
+      return 'This is a built-in class: its name, icon, colour and superclasses are set by the app. Its other cells are yours to edit.';
+    }
+    if (compiledExprs.has(colId)) return 'This column is computed by a formula. To change the formula: right-click the column’s header.';
     const cc = customColByColumnId.get(colId);
-    return cc ? !isColumnReadOnly(cc) : true; // no metadata yet → fallback columns are editable
-  }, [compiledExprs, customColByColumnId, isLockedRow]);
+    // No metadata yet → fallback columns are editable.
+    return cc && isColumnReadOnly(cc) ? 'This column is read-only.' : null;
+  }, [compiledExprs, customColByColumnId, isColumnsSetup, tableId]);
+
+  const isCellEditable = useCallback((colId: string, rowId?: string): boolean => whyNotEditable(colId, rowId) === null, [whyNotEditable]);
+
+  /** An attempt to edit a locked cell gets a reason, not silence. Returns whether it is locked. */
+  const explainLocked = (colId: string, rowId: string): boolean => {
+    const reason = whyNotEditable(colId, rowId);
+    if (reason) toast.info(reason, { id: 'cell-locked' });
+    return reason !== null;
+  };
 
   // Results (local scan + server query) follow the debounced term; the input itself stays instant.
   const globalSearchTerm = useDebouncedValue(globalSearchQuery.trim(), GLOBAL_SEARCH_DEBOUNCE_MS);
@@ -1628,6 +1646,17 @@ export default function TreeTable({
 
   /** Rows a reference cell can point to: the target table's rows, limited to the column's classes (subclasses included). */
   const referenceChoices = (col: Column & { refTableId: string }): DataRow[] => instancesFor(col, referenceRows, classDataRows);
+
+  /** Classes an item made in a reference cell's picker can have: the column's (then their subclasses), else the target table's. */
+  const newReferenceClasses = (col: Column & { refTableId: string }): ClassChoice[] => {
+    if (col.refTableId === TABLES_TABLE_ID) return []; // a table is made with its own dialog
+    const wanted = col.refClassIds?.length ? col.refClassIds : [col.refTableId];
+    const ids = new Set([...wanted, ...(col.refClassIds?.length ? classesWithSubclasses(wanted, classDataRows) : [])]);
+    return [...ids].map((id) => {
+      const classRow = classDataRows.find((row) => String(row['id'] ?? '') === id);
+      return { id, label: rowClasses.find((cls) => cls.id === id)?.name ?? (classRow ? rowTitle(classRow) : id) };
+    });
+  };
 
   const openReferenceEditor = useCallback((rowIndex: number, rowId: string, colId: string, anchor: { top: number; left: number }) => {
     setReferenceEditor({ rowIndex, rowId, colId, anchor });
@@ -2328,6 +2357,8 @@ export default function TreeTable({
           e.preventDefault();
           const rowId = String(row['id'] ?? '');
           setEditingCell({ rowIndex: cursorPos.row, rowId, colId: col.id, value: cellEditText(col, rowVal(row, col.id, col.sourcePath)) });
+        } else if (col && row) {
+          explainLocked(col.id, String(row['id'] ?? ''));
         }
       }
       return;
@@ -4569,6 +4600,16 @@ export default function TreeTable({
     }
   }, [api, recordChange, rows, tableId, isColumnsSetup, openAddColumnDialog, placeTopLevelRow, newNodeClassIds, pushCreatedUndo]);
 
+  /** Makes an item picked in a reference cell before it existed: shown here at once if this table lists its class. */
+  const createReferencedRow = (refTableId: string, { id, label, newClassId }: PickerItem) => {
+    if (!newClassId) return;
+    const now = new Date().toISOString();
+    const values = { [FULL_NAME_COL_ID]: label, when_created: now, when_last_modified: now, [CLASSES_COL_ID]: [newClassId] };
+    addReferenceRow(refTableId, { id, ...values, [PARENT_CHILD_FIELD_ID]: [] });
+    if (refTableId === tableId) insertRow({ id, title: label, classIds: [newClassId] }, ROOT_RELATION);
+    else api?.createRow(refTableId, id, values);
+  };
+
   /** Adds the row from the Add-row dialog; returns where it went (for focusing it). */
   const handleAddRowConfirm = useCallback((payload: AddRowPayload): RowRelation | null => {
     const chosenParent = payload.parentId === undefined ? undefined : payload.parentId;
@@ -4851,8 +4892,8 @@ export default function TreeTable({
         setClassEditorState({ rowId, anchor: { top: e.clientY, left: e.clientX } });
         return;
       }
+      if (explainLocked(col.id, rowId)) return;
       if (isRatingColumn(col) || isFileColumn(col) || isBooleanColumn(col)) return;
-      if (!isCellEditable(col.id, rowId)) return;
       e.stopPropagation();
       if (isReferenceColumn(col)) {
         openReferenceEditor(rowIndex, rowId, col.id, { top: e.clientY, left: e.clientX });
@@ -5011,7 +5052,7 @@ export default function TreeTable({
                     {rowClassIds(row).map((classId) => {
                       const cls = rowClasses.find((candidate) => candidate.id === classId);
                       if (!cls) return null;
-                      const chipStyle = { background: cls.color ?? DEFAULT_CLASS_COLOR };
+                      const chipStyle = coloredStyle(cls.color ?? DEFAULT_CLASS_COLOR);
                       return onOpenClass ? (
                         <button
                           key={classId}
@@ -5078,7 +5119,7 @@ export default function TreeTable({
                       value={rowVal(row, col.id, col.sourcePath)}
                       triState={isTriStateColumn(col)}
                       label={col.label}
-                      disabled={!isCellEditable(col.id, rowId)}
+                      lockedReason={whyNotEditable(col.id, rowId)}
                       onChange={() => rowEvents.current.saveCellValue(rowIndex, rowId, col.id, nextBooleanValue(col, rowVal(row, col.id, col.sourcePath)))}
                     />
                   </span>
@@ -6204,7 +6245,13 @@ export default function TreeTable({
             items={referenceChoices(col).map((target) => ({ id: String(target['id'] ?? ''), label: rowTitle(target), node: nodePickerLook(target) }))}
             selectedIds={row ? referenceIds(rowVal(row, col.id, col.sourcePath)) : []}
             anchor={referenceEditor.anchor}
-            onConfirm={(pickedIds) => {
+            createFromSearch={{
+              classChoices: newReferenceClasses(col),
+              createItem: (name, classId) => ({ id: nanoid(), label: name, newClassId: classId, node: nodePickerLook({ [FULL_NAME_COL_ID]: name, [CLASSES_COL_ID]: [classId] }) }),
+            }}
+            onConfirm={(pickedIds, newItems) => {
+              // Made before the cell refers to them; those made and then unticked are not.
+              newItems.filter((item) => pickedIds.includes(item.id)).forEach((item) => createReferencedRow(col.refTableId, item));
               const value = multiple ? pickedIds : pickedIds[0];
               saveCellValue(referenceEditor.rowIndex, referenceEditor.rowId, col.id, pickedIds.length > 0 ? value : null);
               close();

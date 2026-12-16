@@ -1,9 +1,10 @@
 import type { Metadata, Viewport } from 'next';
-import { Toaster } from 'sonner';
 import CopilotProvider from '../components/CopilotProvider';
 import ServiceWorkerRegistrar from '../components/ServiceWorkerRegistrar';
 import AuthGate from '../components/AuthGate';
 import VisibleViewportVars from '../components/VisibleViewportVars';
+import ThemedToaster from '../components/ThemedToaster';
+import { THEME_BOOT_SCRIPT } from '../services/themeBoot';
 import 'yet-another-react-lightbox/styles.css';
 import './globals.css';
 
@@ -21,14 +22,18 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en">
+    // The script below and services/theme.ts write the theme's colours on <html>: not a mismatch to repair.
+    <html lang="en" suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_BOOT_SCRIPT }} />
+      </head>
       <body>
         <AuthGate>
           <CopilotProvider>
             {children}
           </CopilotProvider>
         </AuthGate>
-        <Toaster position="bottom-right" theme="dark" richColors />
+        <ThemedToaster />
         <ServiceWorkerRegistrar />
         <VisibleViewportVars />
       </body>

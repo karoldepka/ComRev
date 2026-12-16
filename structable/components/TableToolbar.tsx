@@ -7,6 +7,7 @@ import { Search } from 'lucide-react';
 import type { ApiTable } from '../types/table';
 import NukeDbDialog from './NukeDbDialog';
 import SettingsDialog from './SettingsDialog';
+import ThemeDialog from './ThemeDialog';
 import AboutDialog from './AboutDialog';
 import ToolbarPins from './ToolbarPins';
 import { useMenuFilter } from './MenuFilter';
@@ -52,6 +53,7 @@ export default function TableToolbar({
   const [nukeUserDataOpen, setNukeUserDataOpen] = useState(false);
   const [nukeOpen, setNukeOpen]         = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [themesOpen, setThemesOpen]     = useState(false);
   const [aboutOpen, setAboutOpen]       = useState(false);
   useEffect(() => installTapSound(), []);
   const [editing, setEditing]       = useState(false);
@@ -154,6 +156,9 @@ export default function TableToolbar({
           )}
           <button type="button" onClick={() => { setMenuOpen(false); setSettingsOpen(true); }}>
             Settings…
+          </button>
+          <button type="button" data-keywords="colors colours dark light mode appearance" onClick={() => { setMenuOpen(false); setThemesOpen(true); }}>
+            Themes…
           </button>
           <button
             type="button"
@@ -341,6 +346,7 @@ export default function TableToolbar({
       />
     )}
     {settingsOpen && <SettingsDialog onClose={() => setSettingsOpen(false)} />}
+    {themesOpen && <ThemeDialog onClose={() => setThemesOpen(false)} />}
     <AboutDialog open={aboutOpen} onOpenChange={setAboutOpen} />
   </>
   );

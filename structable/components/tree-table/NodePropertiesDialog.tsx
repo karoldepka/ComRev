@@ -9,6 +9,7 @@ import type { ClassBadge } from './classBadges';
 import ClassBadgeIcon from './ClassBadgeIcon';
 import { rowTitle } from './search';
 import logger from '../../utils/logger';
+import { coloredStyle } from '../../services/themeColors';
 
 export type NodeProperties = {
   row: DataRow;
@@ -63,14 +64,14 @@ function ClassChips({ badges, onOpenClass }: { badges: ClassBadge[]; onOpenClass
           key={badge.id}
           type="button"
           className="row-class-chip row-class-chip-link"
-          style={{ background: badge.color }}
+          style={coloredStyle(badge.color)}
           title={`Open the table of ${badge.name} nodes`}
           onClick={() => onOpenClass(badge)}
         >
           <ClassBadgeIcon badge={badge} />{badge.name}
         </button>
       ) : (
-        <span key={badge.id} className="row-class-chip" style={{ background: badge.color }}>
+        <span key={badge.id} className="row-class-chip" style={coloredStyle(badge.color)}>
           <ClassBadgeIcon badge={badge} />{badge.name}
         </span>
       )))}

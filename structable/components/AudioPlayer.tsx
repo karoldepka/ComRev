@@ -4,14 +4,19 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Pause, Play } from 'lucide-react';
 import type WaveSurfer from 'wavesurfer.js';
 import logger from '../utils/logger';
+import { activeTheme$, varsOf } from '../services/theme';
+import type { Theme } from '../services/themes';
 
 const formatTime = (seconds: number) => {
   const whole = Math.max(0, Math.floor(seconds));
   return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`;
 };
 
-const cssVar = (name: string, fallback: string) =>
-  getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
+/** The waveform is drawn on a canvas, which needs the theme's colours as values. */
+function waveColors(theme: Theme) {
+  const vars = varsOf(theme);
+  return { waveColor: vars['--border-strong'], progressColor: vars['--color-primary'], cursorColor: vars['--color-secondary'] };
+}
 
 type Props = { src: string; name: string };
 
@@ -29,6 +34,10 @@ export default function AudioPlayer({ src, name }: Props) {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => () => waveRef.current?.destroy(), []);
+  useEffect(() => {
+    const subscription = activeTheme$.subscribe((theme) => waveRef.current?.setOptions(waveColors(theme)));
+    return () => subscription.unsubscribe();
+  }, []);
 
   const ensurePlayer = async (): Promise<WaveSurfer> => {
     if (waveRef.current) return waveRef.current;
@@ -42,9 +51,7 @@ export default function AudioPlayer({ src, name }: Props) {
       barRadius: 2,
       cursorWidth: 1,
       normalize: true,
-      waveColor: cssVar('--border-strong', '#94a3b8'),
-      progressColor: cssVar('--color-primary', '#f97316'),
-      cursorColor: cssVar('--color-secondary', '#2563eb'),
+      ...waveColors(activeTheme$.value),
     });
     player.on('ready', (seconds) => setDuration(seconds));
     player.on('timeupdate', (seconds) => setTime(seconds));

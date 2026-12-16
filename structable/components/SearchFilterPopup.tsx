@@ -19,6 +19,8 @@ type Props<Item, Context = undefined> = {
   ItemComponent: ComponentType<SearchFilterItemProps<Item, Context>>;
   context: Context;
   onSelect?: (item: Item) => void;
+  /** Enter when nothing matches. */
+  onSubmitEmpty?: () => void;
   selectable?: boolean;
   activateOnClick?: boolean;
   groupLabel?: (item: Item) => string | null;
@@ -65,6 +67,7 @@ export default function SearchFilterPopup<Item, Context = undefined>({
   ItemComponent,
   context,
   onSelect,
+  onSubmitEmpty,
   groupLabel,
   header,
   icon,
@@ -123,7 +126,7 @@ export default function SearchFilterPopup<Item, Context = undefined>({
           onChange={onQueryChange}
           placeholder={placeholder}
           label={label}
-          onSubmit={() => { if (activeItem) onSelect?.(activeItem); }}
+          onSubmit={() => { if (activeItem) onSelect?.(activeItem); else onSubmitEmpty?.(); }}
           onArrowDown={() => moveActive(1)}
           onArrowUp={() => moveActive(-1)}
           onEscape={onEscape}

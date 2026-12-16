@@ -4,6 +4,7 @@ import { useId, useState } from 'react';
 import { actionMatches } from '../MenuFilter';
 import SearchFilterPopup, { type SearchFilterItemProps } from '../SearchFilterPopup';
 import type { RowClass } from '../../types/table';
+import { coloredStyle } from '../../services/themeColors';
 
 /** Lists this short show every class at once; longer ones get a search box. */
 const SHORT_LIST = 5;
@@ -84,7 +85,7 @@ function ChildClassOption({ cls, choice }: { cls: RowClass; choice: Choice }) {
     <div className="view-settings-class-option">
       <label className="view-settings-class">
         <input type="checkbox" checked={allowed} onChange={() => choice.toggle(cls.id)} />
-        <span className="row-class-chip" style={{ background: cls.color ?? undefined }}>{cls.name}</span>
+        <span className="row-class-chip" style={coloredStyle(cls.color)}>{cls.name}</span>
       </label>
       {allowed && (
         <label className="view-settings-class-default" title={choice.newLabel(cls.name)}>

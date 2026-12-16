@@ -37,7 +37,7 @@ const CommandDialog = ({
   return (
     <DialogPrimitive.Root {...props}>
       <DialogPrimitive.Portal>
-        <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-slate-950/25" />
+        <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/25" />
         <DialogPrimitive.Content
           onCloseAutoFocus={onCloseAutoFocus}
           onOpenAutoFocus={onOpenAutoFocus}

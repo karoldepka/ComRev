@@ -2,6 +2,7 @@
 
 import type { RefObject } from 'react';
 import type { PickerItem } from './ItemPicker';
+import { coloredStyle } from '../services/themeColors';
 
 type Props = {
   classIds: string[];
@@ -21,7 +22,7 @@ export default function ClassChips({ classIds, classChoices, onRemove, onChoose,
         const choice = choiceById.get(classId);
         const label = choice?.label ?? classId;
         return (
-          <span key={classId} className="row-class-chip" style={{ background: choice?.color ?? 'var(--color-primary)' }}>
+          <span key={classId} className="row-class-chip" style={coloredStyle(choice?.color)}>
             {label}
             <button type="button" className="dialog-class-chip-remove" aria-label={`Remove ${label}`} onClick={() => onRemove(classId)}>
               ×

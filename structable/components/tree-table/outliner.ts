@@ -35,6 +35,7 @@ export type OutlinerCommand =
 type KeyLike = Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey'>;
 
 export const SHORTCUT_HINTS = {
+  newItem: 'Ctrl+Alt+N',
   addChild: 'Ctrl+Alt+Enter (with Shift: dialog)',
   addSibling: 'Ctrl+Enter (with Shift: dialog)',
   indent: 'Tab, Ctrl+] or Alt+Shift+→',

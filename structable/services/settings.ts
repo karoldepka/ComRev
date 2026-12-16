@@ -1,6 +1,7 @@
 import { BehaviorSubject } from 'rxjs';
 import logger from '../utils/logger';
 import { STAT_KINDS, type StatKind } from '../components/tree-table/selectionStats';
+import { SYSTEM_THEME_ID, type Theme } from './themes';
 
 /**
  * Preferences for behaviour that helps some people and distracts others. Kept on this device (each device
@@ -37,6 +38,10 @@ export type Settings = {
   shareNotifyByEmail: boolean;
   /** What the bottom bar shows about the selected cells / nodes: sum, average, min, max, count, words, characters. */
   selectionStats: StatKind[];
+  /** The colours of the app: a theme's id, or 'system' (the app's light or dark look, as the system's). */
+  themeId: string;
+  /** Themes the user made, newest first. */
+  customThemes: Theme[];
 };
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -52,6 +57,8 @@ export const DEFAULT_SETTINGS: Settings = {
   wholeOutline: true,
   shareNotifyByEmail: true,
   selectionStats: [...STAT_KINDS],
+  themeId: SYSTEM_THEME_ID,
+  customThemes: [],
 };
 
 const STORAGE_KEY = 'structable.settings';

@@ -1,0 +1,162 @@
+import { colord, extend } from 'colord';
+import a11yPlugin from 'colord/plugins/a11y';
+
+extend([a11yPlugin]);
+
+/**
+ * A theme as a person describes it: a few colours. Everything else (borders, muted text, hover, text on coloured
+ * buttons…) is worked out from them by `themeVars`, so any choice of colours stays readable.
+ */
+export type ThemeColors = {
+  /** Behind everything. */
+  background: string;
+  /** Cells, dialogs and menus; by default close to the background. */
+  surface?: string;
+  text: string;
+  /** Buttons, links, the cursor. */
+  primary: string;
+  /** Selection and syncing; by default the opposite of `primary` on the colour wheel. */
+  secondary?: string;
+};
+
+export type ThemeVars = Record<`--${string}`, string>;
+
+const WHITE = '#ffffff';
+const INK = '#111827';
+/** WCAG: body text, and large text / parts of controls. */
+const TEXT_CONTRAST = 4.5;
+const PART_CONTRAST = 3;
+/** Small signs (status dots, errors) glow a little on a dark background. */
+const BRIGHT_CONTRAST = 6;
+const MIX_STEP = 0.06;
+
+export const isDarkColor = (color: string): boolean => colord(color).contrast(WHITE) > colord(color).contrast('#000000');
+
+/** Text to put on `background`: white while that reads well, else dark ink. */
+export function contrastOf(background: string): string {
+  const known = contrasts.get(background);
+  if (known) return known;
+  const contrast = colord(background).contrast(WHITE) >= PART_CONTRAST ? WHITE : INK;
+  contrasts.set(background, contrast);
+  return contrast;
+}
+
+/** Asked again for every class chip drawn. */
+const contrasts = new Map<string, string>();
+
+/** The style of a chip or badge in `color` (none: the primary colour), with text that reads well on it. */
+export function coloredStyle(color: string | null | undefined): { background: string; color: string } {
+  if (!color) return { background: 'var(--color-primary)', color: 'var(--color-primary-contrast)' };
+  return { background: color, color: contrastOf(color) };
+}
+
+/** `color`, moved towards white or black only as far as needed to stand out from `background`. */
+export function readableOn(color: string, background: string, ratio: number): string {
+  const towards = isDarkColor(background) ? WHITE : '#000000';
+  for (let amount = 0; amount < 1; amount += MIX_STEP) {
+    const candidate = mix(color, towards, amount);
+    if (colord(candidate).contrast(background) >= ratio) return candidate;
+  }
+  return towards;
+}
+
+/** `amount` (0–1) of the way from `from` to `to`, as CSS `color-mix(in srgb, …)` (keeps blue blue, not purple). */
+function mix(from: string, to: string, amount: number): string {
+  const [start, end] = [colord(from).toRgb(), colord(to).toRgb()];
+  const between = (channel: 'r' | 'g' | 'b') => start[channel] + (end[channel] - start[channel]) * amount;
+  return colord({ r: between('r'), g: between('g'), b: between('b') }).toHex();
+}
+
+const fade = (color: string, opacity: number): string => colord(color).alpha(opacity).toRgbString();
+
+const oppositeOf = (color: string): string => colord(color).rotate(180).toHex();
+
+/** What keeps its meaning in every theme: only its lightness follows the background. */
+const STATUS_COLORS = { danger: '#dc2626', success: '#16a34a', cyan: '#0891b2', warning: '#f59e0b' } as const;
+
+function surfaceVars(surface: string, text: string, dark: boolean): ThemeVars {
+  const soft = mix(surface, text, dark ? 0.08 : 0.025);
+  const raised = dark ? mix(surface, text, 0.06) : surface;
+  return {
+    '--surface': surface,
+    '--surface-raised': fade(raised, 0.96),
+    '--surface-soft': soft,
+    '--surface-chrome': fade(soft, 0.78),
+    '--surface-sticky': fade(surface, 0.74),
+    '--surface-header': mix(surface, text, dark ? 0.08 : 0.05),
+    '--text-muted': readableOn(mix(text, surface, 0.3), surface, TEXT_CONTRAST),
+    '--text-subtle': readableOn(mix(text, surface, 0.5), surface, PART_CONTRAST),
+    '--border': mix(surface, text, dark ? 0.17 : 0.11),
+    '--border-strong': mix(surface, text, dark ? 0.27 : 0.2),
+  };
+}
+
+function accentVars(primary: string, secondary: string, surface: string, dark: boolean): ThemeVars {
+  return {
+    '--color-primary': primary,
+    '--color-primary-hover': mix(primary, dark ? WHITE : '#000000', 0.14),
+    '--color-secondary': secondary,
+    '--highlight': fade(secondary, dark ? 0.11 : 0.07),
+    '--highlight-strong': fade(secondary, dark ? 0.18 : 0.12),
+    '--selection-bg': mix(surface, secondary, dark ? 0.26 : 0.13),
+    '--header-selection-bg': mix(surface, secondary, dark ? 0.38 : 0.2),
+  };
+}
+
+function statusVars(surface: string, dark: boolean): ThemeVars {
+  const danger = readableOn(STATUS_COLORS.danger, surface, dark ? BRIGHT_CONTRAST : TEXT_CONTRAST);
+  const partContrast = dark ? BRIGHT_CONTRAST : PART_CONTRAST;
+  return {
+    '--danger': danger,
+    '--danger-hover': mix(danger, dark ? WHITE : '#000000', 0.14),
+    '--success': readableOn(STATUS_COLORS.success, surface, partContrast),
+    '--cyan': readableOn(STATUS_COLORS.cyan, surface, partContrast),
+    '--warning': readableOn(STATUS_COLORS.warning, surface, dark ? PART_CONTRAST : 2),
+  };
+}
+
+function shadowVars(dark: boolean): ThemeVars {
+  const shade = (opacity: number) => (dark ? `rgba(0, 0, 0, ${opacity})` : `rgba(15, 23, 42, ${opacity / 3})`);
+  return {
+    '--shadow-panel': `0 8px 32px ${shade(0.45)}`,
+    '--shadow-popover': `0 18px 56px ${shade(0.48)}`,
+    '--shadow-sticky': `2px 0 6px -2px ${shade(0.24)}`,
+  };
+}
+
+/** Whether the picked text or accent colours had to be made lighter or darker to stay readable. */
+export function isAdjusted(colors: ThemeColors): boolean {
+  const vars = themeVars(colors);
+  const shown: [string | undefined, string][] = [
+    [colors.text, vars['--app-fg']], [colors.primary, vars['--color-primary']], [colors.secondary, vars['--color-secondary']],
+  ];
+  return shown.some(([picked, used]) => picked !== undefined && colord(picked).toHex() !== used);
+}
+
+/** Colours that carry text or icons: each gets `<name>-contrast`, the colour to write on it. */
+const CARRY_TEXT = [
+  '--app-bg', '--surface', '--color-primary', '--color-primary-hover', '--color-secondary', '--danger', '--danger-hover',
+  '--success', '--cyan', '--warning', '--selection-bg', '--header-selection-bg',
+] as const;
+
+/** Every CSS variable of a theme (app/globals.css holds the same names for the moment before this runs). */
+export function themeVars(colors: ThemeColors): ThemeVars {
+  const dark = isDarkColor(colors.background);
+  const surface = colors.surface ?? (dark ? colors.background : mix(colors.background, WHITE, 0.7));
+  const primary = readableOn(colors.primary, surface, PART_CONTRAST);
+  const secondary = readableOn(colors.secondary ?? oppositeOf(colors.primary), surface, PART_CONTRAST);
+  const accents = accentVars(primary, secondary, surface, dark);
+  const text = [surface, colors.background, accents['--selection-bg'], accents['--header-selection-bg']]
+    .reduce((color, behind) => readableOn(color, behind, TEXT_CONTRAST), colors.text);
+  const vars: ThemeVars = {
+    '--app-bg': colord(colors.background).toHex(),
+    '--app-fg': text,
+    ...surfaceVars(surface, text, dark),
+    ...accents,
+    ...statusVars(surface, dark),
+    ...shadowVars(dark),
+    '--text-highlight': dark ? 'rgba(234, 179, 8, 0.38)' : 'rgba(251, 191, 36, 0.45)',
+  };
+  for (const name of CARRY_TEXT) vars[`${name}-contrast`] = contrastOf(vars[name]);
+  return vars;
+}

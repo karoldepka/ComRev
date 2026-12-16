@@ -2,7 +2,7 @@
 //! into a cell. The browser cannot read other sites (CORS), so the server fetches the page and reads its
 //! Open Graph / Twitter / HTML tags. Only public addresses are fetched (never this machine or its network).
 
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::time::{Duration, Instant};
 
 use axum::{extract::Query, http::StatusCode, Json};
@@ -63,16 +63,10 @@ async fn fetch_preview(address: &str) -> Result<UrlPreview, ApiError> {
 /// The site's own refusal (4xx) is UNPROCESSABLE_ENTITY (asking again will not help); a failure on the way is
 /// BAD_GATEWAY (it may work later).
 pub async fn fetch_public(address: &str, accept: &str) -> Result<(Url, reqwest::Response), ApiError> {
-    let client = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(FETCH_TIMEOUT)
-        .user_agent("Mozilla/5.0 (compatible; StructableLinkPreview/1.0)")
-        .build()
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("http client: {e}")))?;
     let mut url = parse_public_url(address)?;
     for _ in 0..=MAX_REDIRECTS {
-        ensure_public_host(&url).await?;
-        let response = client
+        let response = client_for_public_host(&url)
+            .await?
             .get(url.clone())
             .header(reqwest::header::ACCEPT, accept)
             .send()
@@ -124,19 +118,33 @@ fn parse_public_url(address: &str) -> Result<Url, ApiError> {
     Ok(url)
 }
 
-/// Refuses addresses on this machine or a private network (so the preview cannot reach internal services).
-async fn ensure_public_host(url: &Url) -> Result<(), ApiError> {
+/// A client for `url`'s host that connects only to the addresses checked here: looked up again on connecting, the
+/// host could by then name an internal one (DNS rebinding).
+async fn client_for_public_host(url: &Url) -> Result<reqwest::Client, ApiError> {
+    let addresses = public_addresses(url).await?;
+    reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .no_proxy()
+        .resolve_to_addrs(url.host_str().unwrap_or_default(), &addresses)
+        .timeout(FETCH_TIMEOUT)
+        .user_agent("Mozilla/5.0 (compatible; StructableLinkPreview/1.0)")
+        .build()
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("http client: {e}")))
+}
+
+/// The host's addresses. Refuses ones on this machine or a private network (so the preview cannot reach internal
+/// services).
+async fn public_addresses(url: &Url) -> Result<Vec<SocketAddr>, ApiError> {
     let host = url.host_str().ok_or_else(|| (StatusCode::BAD_REQUEST, "address without a host".to_string()))?;
     let port = url.port_or_known_default().unwrap_or(80);
-    let addresses = tokio::net::lookup_host((host.trim_matches(['[', ']']), port))
+    let addresses: Vec<SocketAddr> = tokio::net::lookup_host((host.trim_matches(['[', ']']), port))
         .await
-        .map_err(|e| (StatusCode::BAD_GATEWAY, format!("unknown host {host}: {e}")))?;
-    for address in addresses {
-        if !is_public(address.ip()) {
-            return Err((StatusCode::FORBIDDEN, format!("{host} is not a public address")));
-        }
+        .map_err(|e| (StatusCode::BAD_GATEWAY, format!("unknown host {host}: {e}")))?
+        .collect();
+    if addresses.iter().any(|address| !is_public(address.ip())) {
+        return Err((StatusCode::FORBIDDEN, format!("{host} is not a public address")));
     }
-    Ok(())
+    Ok(addresses)
 }
 
 fn is_public(ip: IpAddr) -> bool {

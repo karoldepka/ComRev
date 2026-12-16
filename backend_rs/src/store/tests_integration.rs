@@ -193,20 +193,33 @@ impl TestStore {
 /// Returns `None` (causing the test to return early) when no DB URL is
 /// configured or when the initial connection / schema setup fails.
 async fn make_test_store() -> Option<TestStore> {
-    global_test_init().await;
     let pg_url = pg_url()?;
     let schema = unique_test_schema();
+    let opened = open_pg_isolated("test", &pg_url, &schema).await;
+    ready_test_store(pg_url, schema, opened).await
+}
 
-    let store = match open_pg_isolated("test", &pg_url, &schema).await {
+/// The store without the multi-store around it, which lets everyone do everything while
+/// `EVERYONE_EDITS_EVERYTHING` is on: the sharing rules stay tested.
+async fn make_access_checked_store() -> Option<TestStore> {
+    let pg_url = pg_url()?;
+    let schema = unique_test_schema();
+    let opened = super::pg::PgStore::connect_with_schema("test", &pg_url, &schema, 1).await;
+    ready_test_store(pg_url, schema, opened.map(|store| Arc::new(store) as Arc<dyn DataStore>)).await
+}
+
+async fn ready_test_store(pg_url: String, schema: String, opened: anyhow::Result<Arc<dyn DataStore>>) -> Option<TestStore> {
+    global_test_init().await;
+    let store = match opened {
         Ok(s) => s,
         Err(e) => {
             eprintln!("Failed to open test store (schema={schema}): {e}");
             return None;
         }
     };
+    // A schema that cannot be set up is a failure, not a skip (a skipped test looks like a passing one).
     if let Err(e) = store.ensure_schema().await {
-        eprintln!("ensure_schema failed (schema={schema}): {e}");
-        return None;
+        panic!("ensure_schema failed (schema={schema}): {e}");
     }
     Some(TestStore {
         inner: store,
@@ -1591,116 +1604,46 @@ async fn integration_table_create_idempotent() {
 
 // ── Row class tests ───────────────────────────────────────────────────────────
 
+/// The nodes have one store and the classes are nodes: a node is read through the view of any of its classes.
 #[tokio::test]
-async fn integration_row_classes_are_table_scoped_and_sync_jsonb() {
+async fn integration_classes_of_a_node_are_replaced_whole_and_unknown_ones_refused() {
     let store = setup!();
-    let (table_a, table_b, row_id) = ("classes_a", "classes_b", "shared_row");
-
-    for (id, title) in [(table_a, "Classes A"), (table_b, "Classes B")] {
-        store
-            .create_table(id, title, None, None, None)
-            .await
-            .unwrap();
-        store.create_row(id, row_id, None, None).await.unwrap();
+    let (table_id, row_id) = ("classes_of_node", "classed_row");
+    store.create_table(table_id, "Classes of a node", None, None, None).await.unwrap();
+    store.create_row(table_id, row_id, None, None).await.unwrap();
+    for (id, name) in [("class_a", "A"), ("class_b", "B")] {
+        store.create_row_class("classes", id, name, Some("#f97316")).await.unwrap();
     }
+    let set = |classes: Vec<&'static str>| {
+        let store = store.clone();
+        async move {
+            let ids: Vec<String> = classes.iter().map(|id| id.to_string()).collect();
+            store.set_many_to_many_assignments(table_id, row_id, "classes", &ids).await
+        }
+    };
 
-    store
-        .create_row_class(table_a, "class_a", "A", Some("#f97316"))
-        .await
-        .unwrap();
-    store
-        .create_row_class(table_b, "class_b", "B", Some("#2563eb"))
-        .await
-        .unwrap();
+    set(vec!["class_a", "class_a"]).await.unwrap();
+    assert!(fetch_row(store.as_ref(), table_id, row_id).await.is_none(), "not an item of its first view any more");
+    assert_eq!(fetch_row(store.as_ref(), "class_a", row_id).await.unwrap()["classes"], serde_json::json!(["class_a"]), "listed once");
 
-    store
-        .set_many_to_many_assignments(
-            table_a,
-            row_id,
-            "classes",
-            &["class_a".to_owned(), "class_a".to_owned()],
-        )
-        .await
-        .unwrap();
-    store
-        .set_many_to_many_assignments(table_b, row_id, "classes", &["class_b".to_owned()])
-        .await
-        .unwrap();
-
+    assert!(set(vec!["no_such_class"]).await.is_err(), "an unknown class is refused");
     assert_eq!(
-        fetch_row(store.as_ref(), table_a, row_id).await.unwrap()["classes"],
-        serde_json::json!(["class_a"])
-    );
-    assert_eq!(
-        fetch_row(store.as_ref(), table_b, row_id).await.unwrap()["classes"],
-        serde_json::json!(["class_b"])
-    );
-    assert_eq!(
-        store
-            .get_row_class_assignments(table_a, row_id)
-            .await
-            .unwrap()
-            .into_iter()
-            .map(|class| class.id)
-            .collect::<Vec<_>>(),
-        vec!["class_a"]
-    );
-
-    let invalid = store
-        .set_many_to_many_assignments(table_a, row_id, "classes", &["class_b".to_owned()])
-        .await;
-    assert!(
-        invalid.is_err(),
-        "a class from another table must not be assignable"
-    );
-    assert_eq!(
-        fetch_row(store.as_ref(), table_a, row_id).await.unwrap()["classes"],
+        fetch_row(store.as_ref(), "class_a", row_id).await.unwrap()["classes"],
         serde_json::json!(["class_a"]),
-        "failed replacement must preserve existing assignments"
+        "a refused replacement keeps what was there"
     );
 
-    store
-        .set_many_to_many_assignments(table_a, row_id, "classes", &[])
-        .await
-        .unwrap();
-    assert_eq!(
-        fetch_row(store.as_ref(), table_a, row_id).await.unwrap()["classes"],
-        serde_json::json!([])
-    );
-    assert_eq!(
-        fetch_row(store.as_ref(), table_b, row_id).await.unwrap()["classes"],
-        serde_json::json!(["class_b"])
-    );
-
-    store
-        .set_many_to_many_assignments(table_a, row_id, "classes", &["class_a".to_owned()])
-        .await
-        .unwrap();
-    store.delete_row_class(table_a, "class_a").await.unwrap();
-
-    assert_eq!(
-        fetch_row(store.as_ref(), table_a, row_id).await.unwrap()["classes"],
-        serde_json::json!([])
-    );
-    assert_eq!(
-        fetch_row(store.as_ref(), table_b, row_id).await.unwrap()["classes"],
-        serde_json::json!(["class_b"])
-    );
-    assert!(
-        store.list_row_classes(table_a).await.unwrap().is_empty(),
-        "deleted class remains in its table catalog"
-    );
+    set(vec!["class_b", table_id]).await.unwrap();
+    assert!(fetch_row(store.as_ref(), "class_a", row_id).await.is_none());
+    for view in ["class_b", table_id] {
+        assert_eq!(fetch_row(store.as_ref(), view, row_id).await.unwrap()["classes"], serde_json::json!(["class_b", table_id]), "in {view}");
+    }
 }
 
 #[tokio::test]
 async fn integration_row_class_superclasses_support_many_to_many_inheritance() {
     let store = setup!();
-    let table_id = "classes_super";
-
-    store
-        .create_table(table_id, "Superclass table", None, None, None)
-        .await
-        .unwrap();
+    let table_id = "classes";
 
     store
         .create_row_class(table_id, "base", "Base", None)
@@ -1727,22 +1670,12 @@ async fn integration_row_class_superclasses_support_many_to_many_inheritance() {
         vec!["base"]
     );
 
-    let other_table = "classes_super_other";
-    store
-        .create_table(other_table, "Other table", None, None, None)
-        .await
-        .unwrap();
-    store
-        .create_row_class(other_table, "other_base", "OtherBase", None)
-        .await
-        .unwrap();
-
     let invalid = store
-        .set_row_class_superclasses(table_id, "derived", &["other_base".to_owned()])
+        .set_row_class_superclasses(table_id, "derived", &["no_such_class".to_owned()])
         .await;
     assert!(
         invalid.is_err(),
-        "a superclass from another table must not be assignable"
+        "an unknown superclass must not be assignable"
     );
 
     store.delete_row_class(table_id, "base").await.unwrap();
@@ -1799,12 +1732,12 @@ async fn integration_global_class_can_be_assigned_to_any_table() {
         .expect("same global class must be assignable to a second independent table");
 
     assert_eq!(
-        fetch_row(store.as_ref(), table_a, row_a).await.unwrap()["classes"],
+        fetch_row(store.as_ref(), "global_cls_1", row_a).await.unwrap()["classes"],
         serde_json::json!(["global_cls_1"]),
         "JSONB classes column must reflect assignment in table_a"
     );
     assert_eq!(
-        fetch_row(store.as_ref(), table_b, row_b).await.unwrap()["classes"],
+        fetch_row(store.as_ref(), "global_cls_1", row_b).await.unwrap()["classes"],
         serde_json::json!(["global_cls_1"]),
         "JSONB classes column must reflect assignment in table_b"
     );
@@ -1843,7 +1776,7 @@ async fn integration_global_class_works_with_add_and_remove() {
 
     assert_eq!(
         fetch_row(store.as_ref(), table_id, row_id).await.unwrap()["classes"],
-        serde_json::json!(["global_add_cls"])
+        serde_json::json!([table_id, "global_add_cls"])
     );
 
     store
@@ -1858,7 +1791,7 @@ async fn integration_global_class_works_with_add_and_remove() {
 
     assert_eq!(
         fetch_row(store.as_ref(), table_id, row_id).await.unwrap()["classes"],
-        serde_json::json!([])
+        serde_json::json!([table_id])
     );
 }
 
@@ -2532,7 +2465,7 @@ fn principals(list: &[&str]) -> Vec<String> {
 
 #[tokio::test]
 async fn integration_sharing_a_node_shares_everything_under_it() {
-    let store = setup!();
+    let Some(store) = make_access_checked_store().await else { return };
     let table_id = "shared_plan";
     store.create_table(table_id, "Plan", None, None, None).await.unwrap();
     for (id, name) in [("root", "Root"), ("child", "Child"), ("grandchild", "Grandchild"), ("sibling", "Sibling")] {
@@ -2589,16 +2522,17 @@ async fn integration_sharing_a_node_shares_everything_under_it() {
 
 #[tokio::test]
 async fn integration_sharing_cycles_and_multi_parent_nodes_terminate() {
-    let store = setup!();
+    let Some(store) = make_access_checked_store().await else { return };
     let table_id = "shared_cycle";
     store.create_table(table_id, "Cycle", None, None, None).await.unwrap();
-    for id in ["a", "b", "c"] {
-        store.create_row(table_id, id, Some(id), None).await.unwrap();
-    }
-    // a → b → a (a cycle), and c → b (b has two parents).
-    store.place_many_to_many_item(table_id, "a", "parent_child", "b", "", "").await.unwrap();
-    store.place_many_to_many_item(table_id, "b", "parent_child", "a", "", "").await.unwrap();
-    store.place_many_to_many_item(table_id, "c", "parent_child", "b", "", "").await.unwrap();
+    // a → b → a (a cycle), and c → b (b has two parents). Edits cannot make a cycle (they are refused), but two
+    // databases repaired from each other might.
+    let now = chrono::Utc::now().to_rfc3339();
+    let rows: Vec<serde_json::Value> = [("a", "b"), ("b", "a"), ("c", "b")]
+        .iter()
+        .map(|(id, child)| serde_json::json!({"id": id, "full_name": id, "classes": [table_id], "parent_child": [child], "when_created": now, "when_last_modified": now}))
+        .collect();
+    store.reconcile_rows_batch(table_id, &rows).await.unwrap();
     store.set_node_grant(table_id, "c", "user:ana", Some("comment")).await.unwrap();
     let ana = ["public", "user:ana"];
     assert_eq!(readable_ids(&**store, table_id, &ana).await, vec!["a", "b", "c"]);
@@ -2607,7 +2541,7 @@ async fn integration_sharing_cycles_and_multi_parent_nodes_terminate() {
 
 #[tokio::test]
 async fn integration_sharing_one_node_of_a_large_table_reads_fast() {
-    let store = setup!();
+    let Some(store) = make_access_checked_store().await else { return };
     let table_id = "shared_large";
     store.create_table(table_id, "Large", None, None, None).await.unwrap();
     let started = std::time::Instant::now();
@@ -2617,7 +2551,7 @@ async fn integration_sharing_one_node_of_a_large_table_reads_fast() {
     let rows: Vec<serde_json::Value> = (0..row_count)
         .map(|i| {
             let children = if i < 99 { serde_json::json!([format!("n{}", i + 1)]) } else { serde_json::json!([]) };
-            serde_json::json!({"id": format!("n{i}"), "full_name": format!("Node {i}"), "parent_child": children, "when_created": now, "when_last_modified": now})
+            serde_json::json!({"id": format!("n{i}"), "full_name": format!("Node {i}"), "classes": [table_id], "parent_child": children, "when_created": now, "when_last_modified": now})
         })
         .collect();
     store.reconcile_rows_batch(table_id, &rows).await.unwrap();

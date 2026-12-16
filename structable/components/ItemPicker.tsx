@@ -7,6 +7,8 @@ import SearchFilterPopup, { type SearchFilterItemProps } from './SearchFilterPop
 import NodeLabel from './NodeLabel';
 import type { ClassBadge } from './tree-table/classBadges';
 import { LoadingLabel } from './Spinner';
+import { coloredStyle } from '../services/themeColors';
+import CreateFromSearch, { type ClassChoice } from './CreateFromSearch';
 
 export type PickerItem = {
   id: string;
@@ -21,6 +23,8 @@ export type PickerItem = {
   /** Shown (it may have pickable items under it) but not pickable; the reason is its tooltip. */
   disabled?: boolean;
   disabledReason?: string;
+  /** Made in this picker and not saved yet: the class it gets. */
+  newClassId?: string;
 };
 
 type Props = {
@@ -39,6 +43,8 @@ type Props = {
   /** Create a locally usable item before it is persisted. */
   createItem?: (label: string, color?: string) => PickerItem;
   colorChoices?: string[];
+  /** Offers to make what was searched for, as an item of one of these classes (made only when the pick is confirmed). */
+  createFromSearch?: { classChoices: ClassChoice[]; createItem: (name: string, classId: string) => PickerItem };
   /** Single choice: clicking an item confirms it immediately; footer offers Clear instead of Apply. */
   single?: boolean;
   /** Items are still on their way (shows "Loading…" instead of "nothing here"). */
@@ -89,7 +95,7 @@ function PickerResult({ item: row, context }: SearchFilterItemProps<PickerRow, P
       />
       <label htmlFor={`pick-${row.key}`} className="item-picker-label-wrap">
         {item.color != null ? (
-          <span className="row-class-chip" style={{ background: item.color }}>{item.label}</span>
+          <span className="row-class-chip" style={coloredStyle(item.color)}>{item.label}</span>
         ) : item.node ? (
           <span className="item-picker-label item-picker-node">
             <NodeLabel title={item.label} richTitle={item.node.richLabel} badges={item.node.badges} needle={row.isMatch ? context.needle : undefined} />
@@ -136,6 +142,7 @@ export default function ItemPicker({
   allowCreate = false,
   createItem,
   colorChoices = DEFAULT_COLORS,
+  createFromSearch,
   single = false,
   loading = false,
   options,
@@ -150,6 +157,8 @@ export default function ItemPicker({
   const [collapsedIds, setCollapsedIds] = useState<Set<string>>(new Set());
   /** While searching: the result rows opened to show what is under them (by row key; all start closed). */
   const [openSearchRows, setOpenSearchRows] = useState<Set<string>>(new Set());
+  const [newItemClassId, setNewItemClassId] = useState<string | null>(null);
+  const newItemClass = createFromSearch?.classChoices.find((choice) => choice.id === newItemClassId) ?? createFromSearch?.classChoices[0];
   const panelRef = useRef<HTMLDivElement>(null);
 
   const viewport = useVisibleViewport();
@@ -259,16 +268,29 @@ export default function ItemPicker({
     else setCollapsedIds((prev) => flip(prev, row.item.id));
   }
 
-  function addNew() {
-    const trimmed = newLabel.trim();
-    if (!trimmed || !createItem) return;
-    const item = createItem(trimmed, colorChoices.length > 0 ? newColor : undefined);
+  /** A new item is picked at once. */
+  function pickNew(item: PickerItem) {
+    if (single) {
+      onConfirm([item.id], [...pendingNew, item]);
+      return;
+    }
     setLocalItems((prev) => [...prev, item]);
     setPendingNew((prev) => [...prev, item]);
     setSelected((prev) => new Set([...prev, item.id]));
+    setSearch('');
+  }
+
+  function createSearched() {
+    const name = search.trim();
+    if (name && createFromSearch && newItemClass) pickNew(createFromSearch.createItem(name, newItemClass.id));
+  }
+
+  function addNew() {
+    const trimmed = newLabel.trim();
+    if (!trimmed || !createItem) return;
+    pickNew(createItem(trimmed, colorChoices.length > 0 ? newColor : undefined));
     setNewLabel('');
     setNewColor(colorChoices[0] ?? '#6366f1');
-    setSearch('');
   }
 
   return (
@@ -300,8 +322,19 @@ export default function ItemPicker({
           searchClassName="item-picker-search-wrap"
           afterSearch={options && <div className="item-picker-options">{options}</div>}
           listClassName="item-picker-list"
+          onSubmitEmpty={createSearched}
           emptyContent={<div className="item-picker-empty">{loading ? <LoadingLabel /> : emptyText(search, allowCreate)}</div>}
         />
+
+        {createFromSearch && newItemClass && (
+          <CreateFromSearch
+            name={search}
+            classChoices={createFromSearch.classChoices}
+            chosen={newItemClass}
+            onChoose={setNewItemClassId}
+            onCreate={createSearched}
+          />
+        )}
 
         {allowCreate && createItem && (
           <div className="item-picker-add">

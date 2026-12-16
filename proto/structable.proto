@@ -42,11 +42,13 @@ message OpResult {
 // ── Client operations ──────────────────────────────────────────────────────────
 
 message ClientOp {
-  string op_id = 1; // nanoid — dedup key; echoed back in OpResult/OpAck
+  string op_id = 1; // what it changes (e.g. one cell): a later change of the same thing replaces a waiting one; echoed back in OpResult/OpAck
   uint64 seq   = 2; // monotonic client sequence (crash-safe ordering)
   // When the user did it: hybrid logical clock "<ms, 13 digits>-<counter, 5 digits>-<device>", compared as a
   // string. The later edit of a cell (or move of a node) wins, whatever order the ops arrive in.
   string hlc   = 3;
+  // This one operation: a random id, the same when it is sent again (see sync_core/src/operations.rs).
+  string operation_id = 4;
 
   oneof payload {
     UpsertFlagOp         upsert_flag         = 10;
@@ -137,6 +139,10 @@ message ServerEvent {
     MatrixCellEvent  matrix_cell = 21;
     NodeGrantEvent   node_grant  = 22;
   }
+  // The operation that caused it and which of its events this is (0, 1…): a page recognises its own changes and
+  // those it already showed. Empty when no operation caused it (e.g. a store error).
+  string operation_id   = 30;
+  uint32 operation_part = 31;
 }
 
 message OpAck   { string op_id = 1; bytes response = 2; }

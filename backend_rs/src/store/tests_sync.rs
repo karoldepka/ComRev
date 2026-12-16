@@ -165,6 +165,11 @@ impl Scenario {
         parents
     }
 
+    /// The operation (and which of its events) of each event broadcast since the last look.
+    fn announced_operations(&mut self) -> Vec<(String, u32)> {
+        std::iter::from_fn(|| self.events.try_recv().ok()).map(|event| (event.operation_id, event.operation_part)).collect()
+    }
+
     /// The last cell value broadcast for `node`'s `column`.
     fn last_cell_event(&mut self, node: &str, column: &str) -> Option<String> {
         let mut last = None;
@@ -200,7 +205,13 @@ impl Device {
 
     /// An op made `ago_ms` ago (an offline device's ops reach the server long after they were made).
     fn op(&mut self, ago_ms: u64, payload: Payload) -> ClientOp {
-        ClientOp { op_id: nanoid::nanoid!(), seq: 0, hlc: self.clock.tick(now_ms() - ago_ms), payload: Some(payload) }
+        ClientOp {
+            op_id: nanoid::nanoid!(),
+            seq: 0,
+            hlc: self.clock.tick(now_ms() - ago_ms),
+            operation_id: sync_core::operations::new_operation_id(),
+            payload: Some(payload),
+        }
     }
 }
 
@@ -301,17 +312,25 @@ async fn edits_of_different_cells_never_conflict(store: Arc<dyn DataStore>) {
 }
 
 async fn an_op_delivered_twice_changes_nothing_more(store: Arc<dyn DataStore>) {
-    let h = Scenario::new(store.clone(), "an_op_delivered_twice_changes_nothing_more", &["plan", "parent"]).await;
+    let mut h = Scenario::new(store.clone(), "an_op_delivered_twice_changes_nothing_more", &["plan", "parent"]).await;
     let mut laptop = Device::new("laptop");
     let edit = laptop.op(1_000, h.rename("plan", "Once"));
     assert!(h.applied(edit.clone()).await);
-    h.applied(edit).await; // a resend (its answer was lost)
+    h.applied(edit.clone()).await; // a resend (its answer was lost)
     assert_eq!(h.row("plan").await["full_name"], "Once");
+    assert_eq!(h.announced_operations(), vec![(edit.operation_id, 0)], "announced once, under the operation's id");
 
     let placing = laptop.op(500, h.move_into("plan", "", "parent"));
     assert!(h.applied(placing.clone()).await);
     h.applied(placing).await;
     assert_eq!(h.children("parent").await, vec!["plan"], "not listed twice");
+
+    // Resent after someone brought the node back: the deletion is not done a second time.
+    let deletion = laptop.op(0, h.delete("plan"));
+    assert!(h.applied(deletion.clone()).await);
+    h.store.restore_row(&h.table, &h.id("plan")).await.unwrap();
+    h.applied(deletion).await;
+    h.row("plan").await;
 }
 
 async fn a_clock_running_far_ahead_does_not_win_forever(store: Arc<dyn DataStore>) {

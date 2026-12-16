@@ -6,6 +6,8 @@ import { createPortal } from 'react-dom';
 import { useBehaviorSubject } from '../hooks/useBehaviorSubject';
 import { DEFAULT_SETTINGS, settings$, updateSetting, type Settings } from '../services/settings';
 import { previewTapSound } from '../services/tapSound';
+import { allThemes, selectTheme } from '../services/theme';
+import { SYSTEM_THEME_ID } from '../services/themes';
 import { actionMatches } from './MenuFilter';
 import SearchFilterPopup, { type SearchFilterItemProps } from './SearchFilterPopup';
 
@@ -39,6 +41,16 @@ function Toggle({ name, label }: { name: ToggleName; label: string }) {
   );
 }
 
+function ThemeChoice() {
+  const settings = useBehaviorSubject(settings$, DEFAULT_SETTINGS);
+  return (
+    <select aria-label="Theme" value={settings.themeId} onChange={(event) => selectTheme(event.target.value)}>
+      <option value={SYSTEM_THEME_ID}>Like the system</option>
+      {allThemes(settings).map((theme) => <option key={theme.id} value={theme.id}>{theme.name}</option>)}
+    </select>
+  );
+}
+
 const NAME_EDITING_CHOICES: { value: Settings['nameEditing']; label: string }[] = [
   { value: 'sheet', label: 'Like a sheet' },
   { value: 'outliner', label: 'Like an outliner' },
@@ -68,6 +80,12 @@ function SettingItem({ item }: SearchFilterItemProps<SettingEntry>) {
 
 /** Every setting, in the order shown; the search matches words of the label and the description. */
 const SETTINGS: SettingEntry[] = [
+  {
+    label: 'Theme',
+    description:
+      'The colours of the app: light, dark or your own. “Like the system” is light or dark as your device is. Pictures of all themes, and your own colours: ☰ → Themes…',
+    control: <ThemeChoice />,
+  },
   {
     label: "Typing a node's name",
     description:

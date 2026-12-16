@@ -553,13 +553,45 @@ pub(super) async fn reconcile_relation_assignments(
     changed.extend(adopted);
     changed.sort();
     changed.dedup();
-    for (row_id, field_id) in &changed {
-        sync_many_to_many_jsonb(&mut transaction, scope, row_id, field_id).await?;
-    }
+    rebuild_relation_lists(&mut transaction, scope, &tname, &changed).await?;
     transaction.commit().await?;
     if !changed.is_empty() {
         tracing::warn!(table_id, repaired = ?changed, "reconcile: relation assignments were missing for listed items; added");
     }
+    Ok(())
+}
+
+/// Rebuilds the cached lists (classes, children) of the rows in `changed` from their assignments, all in one
+/// statement: one at a time, thousands of repaired rows took half an hour of round trips.
+async fn rebuild_relation_lists(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    scope: &str,
+    tname: &str,
+    changed: &[(String, String)],
+) -> Result<()> {
+    let mut row_ids: Vec<&str> = changed.iter().map(|(row_id, _)| row_id.as_str()).collect();
+    row_ids.dedup();
+    if row_ids.is_empty() {
+        return Ok(());
+    }
+    sqlx::query(&format!(
+        "UPDATE {tname} AS t
+            SET classes = lists.classes, parent_child = lists.parent_child,
+                when_last_modified = NOW(), modify_count = t.modify_count + 1
+           FROM (
+             SELECT row_id,
+                    COALESCE(jsonb_agg(item_id ORDER BY position NULLS LAST, when_created) FILTER (WHERE field_id = 'classes'), '[]'::jsonb) AS classes,
+                    COALESCE(jsonb_agg(item_id ORDER BY position NULLS LAST, when_created) FILTER (WHERE field_id = 'parent_child'), '[]'::jsonb) AS parent_child
+               FROM many_to_many_assignments
+              WHERE table_id = $1 AND row_id = ANY($2)
+              GROUP BY row_id
+           ) AS lists
+          WHERE t.id = lists.row_id"
+    ))
+    .bind(scope)
+    .bind(&row_ids)
+    .execute(&mut **transaction)
+    .await?;
     Ok(())
 }
 

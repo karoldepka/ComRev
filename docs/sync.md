@@ -98,6 +98,33 @@ so a reload while offline still shows the user's unsynced work.
 server's change-feed cursor; the client ignores echoes of its own ops, and after any disconnect asks
 for *changes since cursor* so nothing broadcast while away is missed.
 
+## 3b. Snapshot, then operations (decided 2026-12-16)
+
+The device holds as much of the data as it can, and every operation it has ever seen. In order:
+
+1. **Snapshot of what the user asked for.** Opening a table reads the wanted page (or all its rows) and shows it.
+   The answer says up to when it is complete (`as_of`, the server's time just before it read).
+2. **Operations from then on.** The live stream brings each operation as it is applied. Those applied after `as_of`
+   go on top of the snapshot; one the device already has (same `operation_id` and part) changes nothing.
+3. **Kept forever.** Each operation is written to the IndexedDB store `operations` and stays there: who, when (`hlc`),
+   table / node / column, payload, `origin` (made here / received), `when_received`, `when_applied` (empty: stored, not
+   yet applied to the device's copy; after a crash those are applied first). The device's own operations are in it from
+   the moment they are made, so History also shows edits that are not synced yet, and works offline.
+4. **Catching up.** After a disconnect or a reload the device asks for the operations applied since the last one it
+   received, instead of reading tables again. The position is the server's `applied_at` time, asked a few minutes back:
+   sequence numbers differ between the two databases, and the overlap costs nothing because known ids are skipped. An
+   operation made offline long ago counts from when it was applied, so it is not missed. Too far behind (more operations
+   than rows): a new snapshot is cheaper.
+5. **The rest in the background**, one request at a time, only while nothing the user asked for is loading, and paused as
+   soon as something is: the rest of the open table → the tables it refers to → pinned and recently opened tables → all
+   other readable tables → older operations, newest first. Each finished part is remembered, so a reload goes on from
+   there.
+
+Limits to handle openly: ask the browser for persistent storage (`navigator.storage.persist()`; without it a browser may
+clear everything, Safari after 7 days without a visit); storage full: stop the background part and say so in the sync
+panel, never drop stored operations silently; data saver / metered connection: steps 1–4 only. The store is per signed-in
+user; operations on private notes reach only their readers.
+
 ## 4. Server internals (backend_rs + sync_core service)
 
 1. **Receive** a batch; for each op: if `op_id` is already in the ops log, return the stored result
@@ -179,14 +206,15 @@ per-cell later-edit-wins rule (`cell_hlc`), which is already what a CRDT registe
 | Integration tests of the corner cases on Supabase + Neon (`backend_rs/src/store/tests_sync.rs`) | done |
 | Divergence between databases, rows: values compared cell by cell; each differing cell goes to the database with the later `cell_hlc`, written there with that clock (`backend_rs/src/store/row_repair.rs`); each clocked cell's value is taken from the same read as its clock (`row_sync_states`), not from the page read just before: a write landing in between once made a stale value look like the later edit and undo it; cells without clocks follow the row edited last; a row deleted in one database and live in the other: the later of the delete and the live copy's last change (a restore counts) wins. Built-in fields (`position`, `when_deleted`, …) are never stored as, nor read from, custom values (stale copies there made 180 rows look different on every read) | done (on every read that both databases answer) |
 | Divergence between databases: relation lists (a removal or move that reached one database only; `moved_hlc` based), periodic replay of pending ops-log entries, a background sweep that does not wait for reads | **todo** |
-| Edit history: every logged op records who (signed-in user), when, the table, node, column and every node it touched (`operations_log`, `ops_log::edit_targets`); `GET /tables/:id/history` (table, `row_id`: node, `+column_id`: cell, `who`: person) and `GET /history` (all tables the reader sees whole); private notes' text only for their readers; History dialog from the cell / node menus and the table footer; an edit sent again (a retry, another tab) is logged once: its log ids come from the device's clock of the edit (`with_edit_clock`, `next_edit_log_id`) | done (queued, not yet synced edits are not listed yet) |
+| Edit history: every logged op records who (signed-in user), when, the table, node, column and every node it touched (`operations_log`, `ops_log::edit_targets`); `GET /tables/:id/history` (table, `row_id`: node, `+column_id`: cell, `who`: person) and `GET /history` (all tables the reader sees whole); private notes' text only for their readers; History dialog from the cell / node menus and the table footer; an edit sent again (a retry, another tab) is logged once: its log id is its `operation_id` (`with_edit`) | done (queued, not yet synced edits are not listed yet) |
 | Undo / redo (Ctrl+Z, Ctrl+Y / Ctrl+Shift+Z, touch toolbar): cell edits, renames, moves, indents, reorders, adding, pasting, deleting, completing; each undo is a new edit (queued, synced, in the history), so others' edits made meanwhile stay; a move is undone as an explicit move (`placeAsIn`), not from this device's possibly lagging copy of the lists (`services/undoHistory.ts`) | done (per table and tab; column changes not yet) |
 | Batched apply (`ApplyOps`) | **todo** (one request per op today) |
 | Read path = cache + pending ops replayed | done (`services/queuedOverlay.ts`: every read — rows, columns, hidden rows/columns, remarks, flags — shows the queued changes on top; position-only moves (`place_row`) and restores show after sync) |
 | App opens with no network | done (`public/sw.js` service worker, production builds: pages network-first with a 4 s fallback, hashed assets cache-first) |
 | Children as per-child positioned ops (not whole-list `set_many_to_many`) | done (`place_relation_item` / `remove_relation_item`; integration test with two concurrent adds) |
 | Older values coming back: a cell event carries the device clock of its edit (`hlc`); a value older than this device's queued edit of that cell (e.g. its own previous edit echoed while the next waits) is not shown (`olderThanQueued`, `services/queuedOverlay.ts`) | done (cells and matrix cells) |
-| Change feed with cursor; catch-up after reconnect; echo suppression | **todo** (after a reconnect the client is told `resync` and re-reads quietly) |
+| Operation ids: each operation has a random `operation_id`, the same in the device's queue, the server's log and the events it causes; a page skips events it already showed and the deletions it made itself; the server answers an operation sent again from memory, without applying or announcing it twice (`sync_core/src/operations.rs`) | done |
+| Operations kept on the device forever, catch-up since the last received one, background fetching of everything else (section 3b) | **todo**, in this order: server `ListOperations(since)` and `as_of` on reads → device store + catch-up (replaces `resync`) → History from the device → background fetching |
 | One server event stream per browser (Web Lock holder relays on a BroadcastChannel; `services/sharedEventStream.ts`) | done |
 | One flusher per browser (Web Locks + BroadcastChannel) | **todo** (each tab sends the shared queue it loaded; ops are idempotent) |
 | Device storage failures (IndexedDB write / unavailable) logged and reported, never silent; ops queued before IndexedDB opened are stored then, after the older ones | done |

@@ -14,8 +14,14 @@ pub mod service;
 /// Sharing levels and principals (server enforcement and browser controls).
 pub mod access;
 
+/// The browser's database on this device: the queue survives closing the tab.
+mod device_store;
+
 /// Hybrid logical clock: which of two edits of the same thing came later.
 pub mod hlc;
+
+/// Ids of operations: recognising a change that comes back or is sent twice.
+pub mod operations;
 
 /// Concurrent edits of one text cell merged word by word (both kept unless they change the same words).
 pub mod text_merge;
@@ -28,7 +34,6 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use gloo_timers::future::TimeoutFuture;
-use rexie::{Index, ObjectStore, Rexie, TransactionMode};
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::future_to_promise;
@@ -40,6 +45,7 @@ pub mod proto {
     tonic::include_proto!("structable");
 }
 
+use device_store::DeviceStore;
 use proto::{client_op::Payload as OpPayload, sync_client::SyncClient as GrpcSyncClient, *};
 use structable_logger as logger;
 use tonic_web_wasm_client::Client as WasmTransport;
@@ -64,6 +70,9 @@ struct QueuedOp {
     /// When the user did it (hybrid logical clock, see hlc.rs): the later edit of a cell wins on the server.
     #[serde(default)]
     hlc: String,
+    /// This one operation (op_id names what it changes, so a later edit of the same cell has the same op_id).
+    #[serde(default)]
+    operation_id: String,
 }
 
 /// A queued op the server refused (validation, permission): kept on the device, never dropped, until the user
@@ -347,6 +356,7 @@ impl QueuedOp {
             op_id: self.op_id,
             seq: self.seq,
             hlc: self.hlc,
+            operation_id: self.operation_id,
             payload: Some(payload),
         })
     }
@@ -360,7 +370,7 @@ struct Inner {
     /// Refused by the server, waiting for the user's Retry or Discard (also in IDB).
     rejected: Vec<RejectedOp>,
     flushing: bool,
-    db: Option<Rc<Rexie>>,
+    db: Option<Rc<DeviceStore>>,
     on_queue_change: Option<js_sys::Function>,
     on_error: Option<js_sys::Function>,
     on_event: Option<js_sys::Function>,
@@ -370,13 +380,15 @@ struct Inner {
     /// Ops taken over from the device store that this tab did not queue (another tab, an earlier session):
     /// when one disappears from the store, whoever queued it has sent it.
     adopted: std::collections::HashSet<String>,
+    /// The operations made in this tab and the server events it has processed.
+    operations: operations::PageOperations,
 }
 
 /// Event (not from the server) telling the page to reload what it shows: the stream was down for a while.
 const RESYNC_EVENT_JSON: &str = r#"{"resync":{}}"#;
 
-/// Device names in timestamps: no '-' (it separates a timestamp's parts).
-const DEVICE_ALPHABET: [char; 62] = [
+/// Ids without special characters (a device's name in a timestamp must not hold its separator '-').
+pub(crate) const ALPHANUMERIC: [char; 62] = [
     '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l',
     'm', 'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z', 'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H',
     'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z',
@@ -394,8 +406,9 @@ impl Inner {
             on_error: None,
             on_event: None,
             next_seq: 0,
-            clock: hlc::Clock::new(nanoid::nanoid!(8, &DEVICE_ALPHABET)),
+            clock: hlc::Clock::new(nanoid::nanoid!(8, &ALPHANUMERIC)),
             adopted: std::collections::HashSet::new(),
+            operations: operations::PageOperations::default(),
         }
     }
 }
@@ -432,101 +445,66 @@ fn emit_event(inner: &Rc<RefCell<Inner>>, event_json: &str) {
 
 // ── IDB helpers ────────────────────────────────────────────────────────────────
 
-const IDB_NAME: &str = "structable_sync";
-const IDB_STORE: &str = "ops";
-const IDB_REJECTED_STORE: &str = "rejected";
-
-async fn idb_open() -> Result<Rexie, rexie::Error> {
-    Rexie::builder(IDB_NAME)
-        .version(2)
-        .add_object_store(
-            ObjectStore::new(IDB_STORE)
-                .key_path("op_id")
-                .add_index(Index::new("seq", "seq")),
-        )
-        .add_object_store(ObjectStore::new(IDB_REJECTED_STORE).key_path("op_id"))
-        .build()
-        .await
-}
-
-/// Writes `value` to `store`; the error says why it could not be stored.
-async fn idb_put_in<T: Serialize>(db: &Rexie, store_name: &str, value: &T) -> Result<(), String> {
-    let tx = db.transaction(&[store_name], TransactionMode::ReadWrite).map_err(|e| format!("{e:?}"))?;
-    let store = tx.store(store_name).map_err(|e| format!("{e:?}"))?;
-    // Plain JS objects (maps too): the store's key path (op_id) must be a property. The default serializer
-    // turns maps (e.g. a flattened struct) into JS Map objects, which have none.
-    let value = value
-        .serialize(&serde_wasm_bindgen::Serializer::json_compatible())
-        .map_err(|e| format!("{e:?}"))?;
-    store.put(&value, None).await.map_err(|e| format!("{e:?}"))?;
-    tx.done().await.map_err(|e| format!("{e:?}"))?;
-    Ok(())
-}
-
-async fn idb_delete_in(db: &Rexie, store_name: &str, key: &str) -> Result<(), String> {
-    let tx = db.transaction(&[store_name], TransactionMode::ReadWrite).map_err(|e| format!("{e:?}"))?;
-    let store = tx.store(store_name).map_err(|e| format!("{e:?}"))?;
-    store.delete(JsValue::from_str(key)).await.map_err(|e| format!("{e:?}"))?;
-    tx.done().await.map_err(|e| format!("{e:?}"))?;
-    Ok(())
-}
-
 /// Stores a queued op on the device. A failure is logged and reported: the op then lives only in memory, so the
 /// user must know (closing the tab would lose it).
-async fn idb_put(inner: &Rc<RefCell<Inner>>, db: &Rexie, op: &QueuedOp) {
-    if let Err(e) = idb_put_in(db, IDB_STORE, op).await {
+async fn idb_put(inner: &Rc<RefCell<Inner>>, db: &DeviceStore, op: &QueuedOp) {
+    if let Err(e) = db.put(device_store::QUEUE, op).await {
         logger::error("sync_core", &format!("could not store op on this device: op_id={} error={e}", op.op_id));
         emit_error(inner, &format!(
-            "This device could not store a change ({}): {e}. It is kept until it reaches the server; keep this tab open.",
+            "This device could not store a change ({}). It is kept in this tab until it reaches the server: keep the tab open. Reason: {e}",
             describe_op(&op.kind, &op.data)
         ));
     }
+    store_again_after_reconnect(inner, db).await;
+}
+
+/// After the browser closed the device store and it was opened again, it may be empty: everything this tab still
+/// holds (waiting and refused changes) is written again. Returns whether that was needed.
+async fn store_again_after_reconnect(inner: &Rc<RefCell<Inner>>, db: &DeviceStore) -> bool {
+    if !db.take_reconnected() {
+        return false;
+    }
+    let (queue, rejected) = {
+        let g = inner.borrow();
+        (g.queue.clone(), g.rejected.clone())
+    };
+    logger::info("sync_core", &format!("device store opened again: storing waiting={} refused={}", queue.len(), rejected.len()));
+    for op in &queue {
+        // Sent (and removed) while the ones before it were written: stays removed.
+        if !inner.borrow().queue.iter().any(|queued| is_same_op(queued, op)) {
+            continue;
+        }
+        if let Err(e) = db.put(device_store::QUEUE, op).await {
+            logger::error("sync_core", &format!("could not store op again on this device: op_id={} error={e}", op.op_id));
+        }
+    }
+    for refused in &rejected {
+        if let Err(e) = db.put(device_store::REJECTED, refused).await {
+            logger::error("sync_core", &format!("could not store refused op again on this device: op_id={} error={e}", refused.op.op_id));
+        }
+    }
+    true
 }
 
 /// Removes a sent op from the device; a failure only means it may be sent again (ops are idempotent), so it is logged.
-async fn idb_delete(db: &Rexie, op_id: &str) {
-    if let Err(e) = idb_delete_in(db, IDB_STORE, op_id).await {
+async fn idb_delete(db: &DeviceStore, op_id: &str) {
+    if let Err(e) = db.delete(device_store::QUEUE, op_id).await {
         logger::warn("sync_core", &format!("could not remove sent op from this device: op_id={op_id} error={e}"));
     }
 }
 
-/// Everything in `store`; entries that can't be read are logged (and left in place), never silently skipped.
-async fn idb_load_all_in<T: serde::de::DeserializeOwned>(db: &Rexie, store_name: &str) -> Vec<T> {
-    let loaded = async {
-        let tx = db.transaction(&[store_name], TransactionMode::ReadOnly).map_err(|e| format!("{e:?}"))?;
-        let store = tx.store(store_name).map_err(|e| format!("{e:?}"))?;
-        store.get_all(None, None).await.map_err(|e| format!("{e:?}"))
-    }
-    .await;
-    match loaded {
-        Ok(values) => values
-            .into_iter()
-            .filter_map(|value| match serde_wasm_bindgen::from_value(value) {
-                Ok(item) => Some(item),
-                Err(e) => {
-                    logger::error("sync_core", &format!("unreadable entry in idb store '{store_name}' (left there): {e:?}"));
-                    None
-                }
-            })
-            .collect(),
-        Err(e) => {
-            logger::error("sync_core", &format!("could not read idb store '{store_name}': {e}"));
-            vec![]
-        }
-    }
-}
-
-async fn idb_load_all(db: &Rexie) -> Vec<QueuedOp> {
-    let mut ops: Vec<QueuedOp> = idb_load_all_in(db, IDB_STORE).await;
+/// The changes waiting on the device, oldest first. An error means they are not known, never that there are none.
+async fn idb_load_all(db: &DeviceStore) -> Result<Vec<QueuedOp>, String> {
+    let mut ops: Vec<QueuedOp> = db.load_all(device_store::QUEUE).await?;
     ops.sort_by_key(|o| o.seq);
-    ops
+    Ok(ops)
 }
 
 /// Moves a refused op to the rejected store (on the device and in memory): kept and shown, never dropped.
-async fn keep_rejected(inner: &Rc<RefCell<Inner>>, db: Option<&Rexie>, op: &QueuedOp, reason: &str) {
+async fn keep_rejected(inner: &Rc<RefCell<Inner>>, db: Option<&DeviceStore>, op: &QueuedOp, reason: &str) {
     let rejected = RejectedOp { op: op.clone(), reason: reason.to_string(), rejected_at: js_sys::Date::now() as u64 };
     if let Some(db) = db {
-        if let Err(e) = idb_put_in(db, IDB_REJECTED_STORE, &rejected).await {
+        if let Err(e) = db.put(device_store::REJECTED, &rejected).await {
             logger::error("sync_core", &format!("could not store refused op on this device: op_id={} error={e}", op.op_id));
         }
     }
@@ -540,7 +518,7 @@ async fn keep_rejected(inner: &Rc<RefCell<Inner>>, db: Option<&Rexie>, op: &Queu
 const SERVER_FAILURE_LIMIT: u32 = 8;
 
 /// The op won't go out as it is: kept as refused (on the device and shown), out of the queue, reported.
-async fn refuse_op(inner: &Rc<RefCell<Inner>>, db: Option<&Rexie>, op: &QueuedOp, reason: &str) {
+async fn refuse_op(inner: &Rc<RefCell<Inner>>, db: Option<&DeviceStore>, op: &QueuedOp, reason: &str) {
     keep_rejected(inner, db, op, reason).await;
     // A newer op under the same id still goes out.
     if !is_superseded(inner, op) {
@@ -561,7 +539,7 @@ async fn take_rejected(inner: &Rc<RefCell<Inner>>, op_id: &str) -> Option<Reject
         (g.rejected.remove(index), g.db.clone())
     };
     if let Some(db) = &db {
-        if let Err(e) = idb_delete_in(db, IDB_REJECTED_STORE, op_id).await {
+        if let Err(e) = db.delete(device_store::REJECTED, op_id).await {
             logger::warn("sync_core", &format!("could not remove refused op from this device: op_id={op_id} error={e}"));
         }
     }
@@ -705,8 +683,22 @@ const RESCAN_INTERVAL_MS: u32 = 15_000;
 /// newer versions of a change replace this tab's copy; taken-over changes gone from the store were sent by
 /// whoever queued them. Sending a change twice is harmless (applying it again gives the same result).
 async fn rescan_device_queue(inner: &Rc<RefCell<Inner>>) {
-    let Some(db) = inner.borrow().db.clone() else { return };
-    let stored = idb_load_all(&db).await;
+    let db = inner.borrow().db.clone();
+    let Some(db) = db else {
+        // The store did not open when the page loaded: it may by now.
+        if let Err(e) = open_device_queue(inner).await {
+            logger::debug("sync_core", &format!("device store still unavailable: {e}"));
+        }
+        return;
+    };
+    let stored = match idb_load_all(&db).await {
+        Ok(stored) => stored,
+        // Not known what is there: nothing may be taken for sent elsewhere.
+        Err(e) => return logger::error("sync_core", &format!("device queue rescan skipped: {e}")),
+    };
+    if store_again_after_reconnect(inner, &db).await {
+        return;
+    }
     let (taken_over, finished_elsewhere, updated) = {
         let mut g = inner.borrow_mut();
         let stored_by_id: std::collections::HashMap<&str, &QueuedOp> =
@@ -976,11 +968,12 @@ fn dedup_val(data: &serde_json::Value, fallback: &str) -> String {
 }
 
 async fn enqueue(inner: Rc<RefCell<Inner>>, kind: &str, data: serde_json::Value) -> String {
-    let op_id = nanoid::nanoid!();
+    let operation_id = operations::new_operation_id();
     let op = {
         let mut g = inner.borrow_mut();
+        g.operations.made_here(&operation_id);
         // Replace any existing op with same logical id (idempotent re-enqueue)
-        let logical_id = format!("{kind}:{}", dedup_val(&data, &op_id));
+        let logical_id = format!("{kind}:{}", dedup_val(&data, &operation_id));
         let mut data = data;
         keep_edit_base(&g, &logical_id, &mut data);
         g.queue.retain(|q| q.op_id != logical_id);
@@ -997,13 +990,15 @@ async fn enqueue(inner: Rc<RefCell<Inner>>, kind: &str, data: serde_json::Value)
             enqueued_at: now,
             last_error: None,
             hlc: g.clock.tick(now),
+            operation_id,
         };
         g.queue.push(op.clone());
         logger::info(
             "sync_core",
             &format!(
-                "queued op: op_id={} kind={} queue_len={}",
+                "queued op: op_id={} operation_id={} kind={} queue_len={}",
                 op.op_id,
+                op.operation_id,
                 op.kind,
                 g.queue.len()
             ),
@@ -1050,6 +1045,94 @@ fn keep_edit_base(inner: &Inner, logical_id: &str, data: &mut serde_json::Value)
     }
 }
 
+/// Changes held in memory and on the device, each kept once: of two versions of one change (the same cell edited
+/// again), the one made later.
+fn newest_of_each(mut in_memory: Vec<QueuedOp>, mut on_device: Vec<QueuedOp>) -> (Vec<QueuedOp>, Vec<QueuedOp>) {
+    let made_at: std::collections::HashMap<String, u64> = on_device.iter().map(|op| (op.op_id.clone(), op.enqueued_at)).collect();
+    in_memory.retain(|op| made_at.get(&op.op_id).is_none_or(|stored| op.enqueued_at > *stored));
+    on_device.retain(|op| !in_memory.iter().any(|newer| newer.op_id == op.op_id));
+    (in_memory, on_device)
+}
+
+/// Opens the device store and takes over the changes waiting there; those queued in this tab meanwhile follow them.
+async fn open_device_queue(inner: &Rc<RefCell<Inner>>) -> Result<(), String> {
+    let db = Rc::new(DeviceStore::open().await?);
+    let stored = idb_load_all(&db).await?;
+    let stored_count = stored.len();
+
+    // Deduplicate: for each (kind, dedup_key) keep only the
+    // latest op by seq. Old builds used random op_ids so the
+    // same logical op could appear multiple times in IDB.
+    let mut seen: std::collections::HashMap<String, usize> =
+        std::collections::HashMap::new();
+    for (i, op) in stored.iter().enumerate() {
+        let key = format!("{}:{}", op.kind, dedup_val(&op.data, &op.op_id));
+        seen.insert(key, i); // last write wins (highest seq)
+    }
+    let mut keep_indices: Vec<usize> = seen.values().copied().collect();
+    keep_indices.sort_unstable();
+    let kept: std::collections::HashSet<&str> = keep_indices
+        .iter()
+        .map(|&i| stored[i].op_id.as_str())
+        .collect();
+
+    // Delete stale duplicates from IDB asynchronously
+    for op in &stored {
+        if !kept.contains(op.op_id.as_str()) {
+            idb_delete(&db, &op.op_id).await;
+            logger::debug(
+                "sync_core",
+                &format!("deleted stale duplicate op from idb: op_id={}", op.op_id),
+            );
+        }
+    }
+    let deduped: Vec<QueuedOp> = keep_indices
+        .into_iter()
+        .map(|i| stored[i].clone())
+        .collect();
+
+    let rejected: Vec<RejectedOp> = db.load_all(device_store::REJECTED).await?;
+    // Ops queued before the device store opened come after the stored (older) ones, in their
+    // order, and are stored now: until this point they lived only in memory.
+    let memory_only = {
+        let mut g = inner.borrow_mut();
+        g.db = Some(Rc::clone(&db));
+        let (mut memory_only, deduped) = newest_of_each(g.queue.drain(..).collect(), deduped);
+        let mut next_seq = deduped.iter().map(|o| o.seq + 1).max().unwrap_or(0);
+        for op in &mut memory_only {
+            op.seq = next_seq;
+            next_seq += 1;
+        }
+        for op in deduped.iter().chain(memory_only.iter()) {
+            g.clock.observe_hlc(&op.hlc);
+        }
+        g.queue = deduped;
+        g.queue.extend(memory_only.iter().cloned());
+        g.next_seq = next_seq;
+        let refused_here = std::mem::replace(&mut g.rejected, rejected);
+        for refused in refused_here {
+            if !g.rejected.iter().any(|known| known.op.op_id == refused.op.op_id) {
+                g.rejected.push(refused);
+            }
+        }
+        logger::info(
+            "sync_core",
+            &format!(
+                "sync queue restored: stored={} active_queue={} refused={}",
+                stored_count,
+                g.queue.len(),
+                g.rejected.len()
+            ),
+        );
+        memory_only
+    };
+    emit_queue_change(inner);
+    for op in &memory_only {
+        idb_put(inner, &db, op).await;
+    }
+    Ok(())
+}
+
 // ── Public SyncClient ──────────────────────────────────────────────────────────
 
 #[wasm_bindgen]
@@ -1076,92 +1159,12 @@ impl SyncClient {
         let inner = Rc::clone(&self.inner);
         future_to_promise(async move {
             logger::info("sync_core", "initializing sync client");
-            match idb_open().await {
-                Ok(db) => {
-                    let db = Rc::new(db);
-                    let mut stored = idb_load_all(&db).await;
-                    stored.sort_by_key(|o| o.seq);
-                    let stored_count = stored.len();
-
-                    // Deduplicate: for each (kind, dedup_key) keep only the
-                    // latest op by seq. Old builds used random op_ids so the
-                    // same logical op could appear multiple times in IDB.
-                    let mut seen: std::collections::HashMap<String, usize> =
-                        std::collections::HashMap::new();
-                    for (i, op) in stored.iter().enumerate() {
-                        let key = format!("{}:{}", op.kind, dedup_val(&op.data, &op.op_id));
-                        seen.insert(key, i); // last write wins (highest seq)
-                    }
-                    let mut keep_indices: Vec<usize> = seen.values().copied().collect();
-                    keep_indices.sort_unstable();
-                    let kept: std::collections::HashSet<&str> = keep_indices
-                        .iter()
-                        .map(|&i| stored[i].op_id.as_str())
-                        .collect();
-
-                    // Delete stale duplicates from IDB asynchronously
-                    for op in &stored {
-                        if !kept.contains(op.op_id.as_str()) {
-                            idb_delete(&db, &op.op_id).await;
-                            logger::debug(
-                                "sync_core",
-                                &format!("deleted stale duplicate op from idb: op_id={}", op.op_id),
-                            );
-                        }
-                    }
-                    let deduped: Vec<QueuedOp> = keep_indices
-                        .into_iter()
-                        .map(|i| stored[i].clone())
-                        .collect();
-
-                    let rejected: Vec<RejectedOp> = idb_load_all_in(&db, IDB_REJECTED_STORE).await;
-                    // Ops queued before the device store opened come after the stored (older) ones, in their
-                    // order, and are stored now: until this point they lived only in memory.
-                    let memory_only = {
-                        let mut g = inner.borrow_mut();
-                        g.db = Some(Rc::clone(&db));
-                        let stored_ids: std::collections::HashSet<_> =
-                            deduped.iter().map(|o| o.op_id.clone()).collect();
-                        let mut memory_only: Vec<QueuedOp> =
-                            g.queue.drain(..).filter(|op| !stored_ids.contains(&op.op_id)).collect();
-                        let mut next_seq = deduped.iter().map(|o| o.seq + 1).max().unwrap_or(0);
-                        for op in &mut memory_only {
-                            op.seq = next_seq;
-                            next_seq += 1;
-                        }
-                        for op in deduped.iter().chain(memory_only.iter()) {
-                            g.clock.observe_hlc(&op.hlc);
-                        }
-                        g.queue = deduped;
-                        g.queue.extend(memory_only.iter().cloned());
-                        g.next_seq = next_seq;
-                        g.rejected = rejected;
-                        logger::info(
-                            "sync_core",
-                            &format!(
-                                "sync queue restored: stored={} active_queue={} refused={}",
-                                stored_count,
-                                g.queue.len(),
-                                g.rejected.len()
-                            ),
-                        );
-                        memory_only
-                    };
-                    emit_queue_change(&inner);
-                    for op in &memory_only {
-                        idb_put(&inner, &db, op).await;
-                    }
-                }
-                Err(e) => {
-                    // IDB unavailable (private browsing etc.): the queue is memory-only, and the user must know.
-                    logger::error(
-                        "sync_core",
-                        &format!("IDB unavailable, queue is memory-only: {e:?}"),
-                    );
-                    emit_error(&inner, 
-                        "This device cannot store changes (browser storage unavailable): changes are kept only until they reach the server; keep this tab open.",
-                    );
-                }
+            if let Err(e) = open_device_queue(&inner).await {
+                // Unavailable (private browsing etc.): the queue is memory-only, and the user must know.
+                logger::error("sync_core", &format!("device store unavailable, queue is memory-only: {e}"));
+                emit_error(&inner,
+                    "This device cannot store changes (browser storage unavailable): changes are kept only until they reach the server; keep this tab open.",
+                );
             }
             // Send anything already queued in the background: the client is ready as soon as the queue is
             // restored, so the views can read (and show this device's copies) without waiting for the network.
@@ -1261,6 +1264,12 @@ impl SyncClient {
 
         // Return a no-op unsubscribe closure (subscriber clears on_event itself if needed)
         js_sys::Function::new_no_args("return undefined")
+    }
+
+    /// Whether this tab knows the operation behind a server event: "own" (made here), "seen" (this event came
+    /// before) or "new". Asking takes note of the event, so ask once per event.
+    pub fn meet_operation(&self, operation_id: &str, part: u32) -> String {
+        self.inner.borrow_mut().operations.meet(operation_id, part).as_str().to_string()
     }
 
     pub fn queue_length(&self) -> u32 {
@@ -2028,7 +2037,7 @@ impl serde::Serialize for CustomCol {
 impl serde::Serialize for ServerEvent {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeMap;
-        let mut map = s.serialize_map(Some(1))?;
+        let mut map = s.serialize_map(None)?;
         match &self.payload {
             Some(server_event::Payload::Ack(v)) => {
                 map.serialize_entry(
@@ -2199,6 +2208,11 @@ impl serde::Serialize for ServerEvent {
                 map.serialize_entry("unknown", &serde_json::Value::Null)?;
             }
         }
+        // After the payload: the page tells acks and errors by what the JSON starts with.
+        if !self.operation_id.is_empty() {
+            map.serialize_entry("operation_id", &self.operation_id)?;
+            map.serialize_entry("operation_part", &self.operation_part)?;
+        }
         map.end()
     }
 }
@@ -2241,6 +2255,7 @@ mod tests {
             enqueued_at: 0,
             last_error: None,
             hlc: String::new(),
+            operation_id: String::new(),
         }
     }
 
@@ -2440,5 +2455,17 @@ mod tests {
         let json = serde_json::to_value(&col).unwrap();
         assert_eq!(json["title"], serde_json::Value::Null);
         assert_ne!(json["title"], serde_json::Value::String(String::new()));
+    }
+
+    #[test]
+    fn of_two_versions_of_a_change_the_later_is_kept() {
+        let version = |id: &str, enqueued_at: u64| QueuedOp { op_id: id.to_string(), enqueued_at, ..op("patch_cell", serde_json::json!({})) };
+        let ids = |ops: &[QueuedOp]| ops.iter().map(|op| (op.op_id.clone(), op.enqueued_at)).collect::<Vec<_>>();
+        let (in_memory, on_device) = newest_of_each(
+            vec![version("edited_again", 20), version("other_tab_later", 5), version("only_here", 7)],
+            vec![version("edited_again", 10), version("other_tab_later", 9), version("only_stored", 1)],
+        );
+        assert_eq!(ids(&in_memory), vec![("edited_again".to_string(), 20), ("only_here".to_string(), 7)]);
+        assert_eq!(ids(&on_device), vec![("other_tab_later".to_string(), 9), ("only_stored".to_string(), 1)]);
     }
 }

@@ -52,7 +52,7 @@ export default function FlagSubmenu({
         );
       })}
       {items.length === 0 && (
-        <div style={{ padding: '8px 12px', color: '#94a3b8', fontSize: '0.8rem' }}>
+        <div style={{ padding: '8px 12px', color: 'var(--text-subtle)', fontSize: '0.8rem' }}>
           No classes defined yet.
         </div>
       )}

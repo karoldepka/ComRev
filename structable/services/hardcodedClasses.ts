@@ -6,7 +6,7 @@
  * attributes it uses and inherits those of any number of superclasses.
  *
  * `npm run classes:sync` (and the CV import) upserts the classes into the `classes` table with
- * their superclasses; the UI keeps those rows read-only.
+ * their superclasses; the UI keeps what comes from here read-only (see isSetInCode).
  *
  * Kept free of imports so Node scripts can load this file via type stripping.
  */
@@ -100,6 +100,13 @@ for (const { id, superclassIds, attributeIds } of HARDCODED_CLASSES) {
 }
 
 export const HARDCODED_CLASS_IDS: ReadonlySet<string> = new Set(CLASSES_BY_ID.keys());
+
+/** What `classes:sync` writes into a hardcoded class's row; its other cells (a user's own columns) are the user's. */
+const FIELDS_SET_IN_CODE: ReadonlySet<string> = new Set(['full_name', 'color', 'superclasses', CLASS_ICON_COLUMN_ID]);
+
+/** Whether a cell of the classes table is written by `classes:sync`, which would overwrite an edit made in the UI. */
+export const isSetInCode = (classId: string, columnId: string): boolean =>
+  HARDCODED_CLASS_IDS.has(classId) && FIELDS_SET_IN_CODE.has(columnId);
 
 export function hardcodedAttribute(attributeId: string): Attribute | undefined {
   return ATTRIBUTES_BY_ID.get(attributeId);

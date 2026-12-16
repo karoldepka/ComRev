@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { fetchTablePage } from '../services/pagedRows';
 import { MANUAL_ORDER_SORT } from '../services/rowOrder';
 import type { SyncClient } from '../services/syncClient';
@@ -11,9 +11,9 @@ const RETRY_MS = 5000;
 
 /**
  * Rows of every table referenced by a reference column, in manual order (the picker order).
- * Retries failed loads; keeps the last good rows meanwhile.
+ * Retries failed loads; keeps the last good rows meanwhile. `addRow` shows a row just made here at once.
  */
-export function useReferenceRows(api: SyncClient | null, refTableIds: string[]): Map<string, DataRow[]> {
+export function useReferenceRows(api: SyncClient | null, refTableIds: string[]): { rowsByTable: Map<string, DataRow[]>; addRow: (tableId: string, row: DataRow) => void } {
   const [rowsByTable, setRowsByTable] = useState<Map<string, DataRow[]>>(new Map());
   const key = useMemo(() => [...new Set(refTableIds)].sort().join('|'), [refTableIds]);
 
@@ -39,5 +39,9 @@ export function useReferenceRows(api: SyncClient | null, refTableIds: string[]):
     };
   }, [api, key]);
 
-  return rowsByTable;
+  const addRow = useCallback((tableId: string, row: DataRow) => {
+    setRowsByTable((prev) => new Map(prev).set(tableId, [...(prev.get(tableId) ?? []), row]));
+  }, []);
+
+  return { rowsByTable, addRow };
 }
