@@ -13,11 +13,12 @@ export function useColumnPrefs(tableId: string) {
     if (Object.keys(columnWidths).length > 0) localStore.setColumnWidths(tableId, columnWidths);
   }, [tableId, columnWidths]);
 
-  const reorderColumns = useCallback((fromId: string, toId: string, allLeafIds: string[]) => {
-    const next = allLeafIds.filter((id) => id !== fromId);
+  /** Puts columns `movedIds` (a group: all in it) before column `toId`. */
+  const reorderColumns = useCallback((movedIds: string[], toId: string, allLeafIds: string[]) => {
+    const next = allLeafIds.filter((id) => !movedIds.includes(id));
     const toIdx = next.indexOf(toId);
     if (toIdx === -1) return;
-    next.splice(toIdx, 0, fromId);
+    next.splice(toIdx, 0, ...movedIds);
     setColumnOrder(next);
     localStore.setColumnOrder(tableId, next);
   }, [tableId]);

@@ -59,6 +59,8 @@ export type HeaderMenuProps = BaseProps & {
   column: Column;
   mode: 'menu' | 'flag' | 'note' | 'comment';
   isLeaf: boolean;
+  /** A group column: a new column goes into it. */
+  isGroup: boolean;
   allColsToHide: string[];
   sort: { col: string; dir: 'asc' | 'desc' };
   filters: Record<string, string>;
@@ -175,7 +177,7 @@ export default function ContextMenu(props: ContextMenuProps) {
 
   if (props.kind === 'header') {
     const {
-      column, mode, isLeaf, allColsToHide,
+      column, mode, isLeaf, isGroup, allColsToHide,
       sort, filters, filterDraft, setFilterDraft,
       draftText, setDraftText,
       onSetMode, onSort, onApplyFilter, onClearFilter,
@@ -326,7 +328,7 @@ export default function ContextMenu(props: ContextMenuProps) {
             type="button"
             onClick={(e) => { e.stopPropagation(); onAddColClick(column.id); }}
           >
-            <MenuIcon icon={Plus} />New column
+            <MenuIcon icon={Plus} />{isGroup ? 'New Sub-Column' : 'New column'}
           </button>
           {isLeaf && onToggleFrozen && (
             <button

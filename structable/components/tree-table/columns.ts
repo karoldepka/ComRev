@@ -421,6 +421,22 @@ export function isGroupColumn(column: ApiCustomColumn, all: readonly ApiCustomCo
   return Boolean(column.is_group) || all.some((other) => other.parent_ids?.at(-1) === column.id);
 }
 
+/** Column `columnId` and every group above it, nearest first (cycle-safe). */
+export function columnLineage(columns: readonly ApiCustomColumn[], columnId: string): string[] {
+  const lineage: string[] = [];
+  let current: string | undefined = columnId;
+  while (current && !lineage.includes(current)) {
+    lineage.push(current);
+    current = columns.find((column) => column.id === current)?.parent_ids?.at(-1);
+  }
+  return lineage;
+}
+
+/** Why column `columnId` can't go under group `groupId`; null: it can (groups hold groups, to any depth). */
+export function intoGroupRefusal(columns: readonly ApiCustomColumn[], columnId: string, groupId: string): string | null {
+  return columnLineage(columns, groupId).includes(columnId) ? 'A group cannot go into itself or into a group inside it.' : null;
+}
+
 /** A group a new column can go under, named as on screen. */
 export type GroupChoice = { id: string; label: string };
 
@@ -432,11 +448,16 @@ export function groupChoicesOf(tree: readonly Column[]): GroupChoice[] {
   });
 }
 
-/** Columns in this device's order (ids listed first, in that order; the rest after, as they were), inside groups too. */
+/**
+ * Columns in this device's order (ids listed first, in that order; the rest after, as they were), inside groups too.
+ * A group stands where the first of its columns is listed.
+ */
 export function orderColumns(columns: Column[], order: string[]): Column[] {
   if (order.length === 0) return columns;
   const rank = new Map(order.map((id, index) => [id, index]));
-  const rankOf = (column: Column) => rank.get(column.id) ?? Number.MAX_SAFE_INTEGER;
+  const rankOf = (column: Column): number => (column.subColumns?.length
+    ? Math.min(...column.subColumns.map(rankOf))
+    : rank.get(column.id) ?? Number.MAX_SAFE_INTEGER);
   return columns
     .map((column, index) => ({ column, index }))
     .sort((a, b) => rankOf(a.column) - rankOf(b.column) || a.index - b.index)

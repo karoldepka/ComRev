@@ -22,6 +22,7 @@ import { CLASSES_TABLE_ID } from './hardcodedClasses';
 import { formulaError } from './formula';
 import { localStore } from './localStore';
 import { POSITION_FIELD, sortByPosition } from './rowOrder';
+import { fetchAllRows } from './rowTree';
 import type { SyncClient } from './syncClient';
 import type { ApiCustomColumn, ApiHiddenColumn, ColumnSetting, DataRow, PagedResponse } from '../types/table';
 import { withColumnSetting } from '../types/table';
@@ -283,15 +284,14 @@ export async function fetchColumnsSetupData(api: SyncClient, targetTableId: stri
   const referenceRows = new Map<string, DataRow[]>();
   let classDataRows: DataRow[] = [];
   if (refTableIds.length > 0) {
-    const refParams = new URLSearchParams({ page: '1', per_page: '500' });
     const [classesResult, ...refResults] = await Promise.allSettled([
-      api.fetchDataRows(CLASSES_TABLE_ID, new URLSearchParams({ page: '1', per_page: '500' })),
-      ...refTableIds.map((refId) => api.fetchDataRows(refId, refParams)),
+      fetchAllRows(api, CLASSES_TABLE_ID),
+      ...refTableIds.map((refId) => fetchAllRows(api, refId)),
     ]);
-    if (classesResult.status === 'fulfilled') classDataRows = classesResult.value.data;
+    if (classesResult.status === 'fulfilled') classDataRows = classesResult.value;
     refTableIds.forEach((refId, idx) => {
       const res = refResults[idx];
-      if (res?.status === 'fulfilled') referenceRows.set(refId, res.value.data);
+      if (res?.status === 'fulfilled') referenceRows.set(refId, res.value);
     });
   }
 

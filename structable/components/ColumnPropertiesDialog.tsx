@@ -9,8 +9,16 @@ import type { ApiCustomColumn } from '../types/table';
 import FormulaField, { type FormulaFieldChoice } from './FormulaField';
 import { formulaError } from '../services/formula';
 import { columnTypesForDataType } from './tree-table/columns';
-import type { ColumnDataType } from './AddColumnDialog';
+import { DATA_TYPE_CHOICES, type ColumnDataType } from './AddColumnDialog';
+import SearchableSelect from './ui/SearchableSelect';
+import { isEscapeForPicker } from './ItemPicker';
 import { MATRIX_VALUE_TYPES, type MatrixValueType } from './tree-table/matrix';
+
+/** Types of columns that hold values, named as when adding one. */
+const VALUE_TYPE_CHOICES: { value: ColumnDataType; label: string }[] = [
+  ...DATA_TYPE_CHOICES.filter(({ value }) => value !== 'formula' && value !== 'group'),
+  { value: 'freeform', label: 'Other (a label of your own)' },
+];
 
 export type ColumnPropertiesPayload = {
   source_path: string[] | null;
@@ -74,7 +82,7 @@ export default function ColumnPropertiesDialog({ column, formulaFields, onSave, 
   const [matrixValueType, setMatrixValueType] = useState<MatrixValueType>(() => (column.types ?? []).find((t) => ['text','numeric','boolean','rating'].includes(t) && t !== 'matrix') as MatrixValueType ?? 'text');
 
   useEffect(() => {
-    const handler = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    const handler = (e: KeyboardEvent) => { if (e.key === 'Escape' && !isEscapeForPicker(e)) onClose(); };
     document.addEventListener('keydown', handler);
     return () => document.removeEventListener('keydown', handler);
   }, [onClose]);
@@ -134,12 +142,10 @@ export default function ColumnPropertiesDialog({ column, formulaFields, onSave, 
         )}
 
         {!isFormula && (
-          <label className="dialog-field">
-            <span className="dialog-label">Column type</span>
-            <select value={columnType} onChange={(e) => setColumnType(e.target.value as ColumnDataType)}>
-              {(['text', 'number', 'boolean', 'tristate', 'timestamp', 'rating', 'triangular', 'reference', 'reference_multi', 'matrix', 'file', 'freeform'] as ColumnDataType[]).map((type) => <option key={type} value={type}>{type.replace('_', ' ')}</option>)}
-            </select>
-          </label>
+          <div className="dialog-field">
+            <span className="dialog-label">Data type</span>
+            <SearchableSelect label="Data type" value={columnType} options={VALUE_TYPE_CHOICES} onChange={setColumnType} />
+          </div>
         )}
 
         {columnType === 'freeform' && <label className="dialog-field"><span className="dialog-label">Type label</span><input value={freeformType} onChange={(e) => setFreeformType(e.target.value)} placeholder="e.g. email, ISBN, status code" /></label>}

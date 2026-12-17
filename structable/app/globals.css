@@ -1486,6 +1486,8 @@
   .dialog-field input:focus,
   .dialog-field select:focus,
   .dialog-field textarea:focus,
+  .searchable-select:focus-visible,
+  .searchable-select[aria-expanded='true'],
   .share-add input:focus,
   .share-level:focus,
   .ai-fill-textarea:focus,
@@ -1752,6 +1754,7 @@
   .dialog-field input,
   .dialog-field select,
   .dialog-field textarea,
+  .searchable-select,
   .ai-fill-textarea,
   .ai-fill-select,
   .dialog-confirm-input,
@@ -1760,6 +1763,19 @@
   .share-add input,
   .share-level {
     @apply rounded-app border border-app-border-strong bg-app-surface px-2.5 py-1.5 text-sm text-app-fg outline-none;
+  }
+
+  /* A one-of-many field that opens the searchable picker: looks like the other fields of a dialog. */
+  .searchable-select {
+    @apply flex w-full cursor-pointer items-center justify-between gap-2 text-left;
+  }
+
+  .searchable-select > span {
+    @apply min-w-0 truncate;
+  }
+
+  .searchable-select > svg {
+    @apply shrink-0;
   }
 
   .dialog-field textarea,

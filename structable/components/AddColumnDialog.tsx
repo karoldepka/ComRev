@@ -7,13 +7,14 @@ import { DEFAULT_RATING_MAX, MAX_RATING_MAX } from './RatingStars';
 import { idCharsOf, idFromName } from '../utils/ids';
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import ItemPicker, { type PickerItem } from './ItemPicker';
+import ItemPicker, { isEscapeForPicker, type PickerItem } from './ItemPicker';
 import ClassChips from './ClassChips';
 import SegmentedControl from './ui/SegmentedControl';
+import SearchableSelect from './ui/SearchableSelect';
 import { MATRIX_VALUE_TYPES, type MatrixValueType } from './tree-table/matrix';
 import FormulaField, { type FormulaFieldChoice } from './FormulaField';
 import { formulaError } from '../services/formula';
-import { isGroupColumn, type GroupChoice } from './tree-table/columns';
+import { columnLineage, type GroupChoice } from './tree-table/columns';
 import type { ApiCustomColumn } from '../types/table';
 
 // Column ids that are reserved by the built-in table schema.
@@ -56,7 +57,7 @@ type ColumnPlace = 'class' | 'view';
 /** 'tristate': yes / no / not set; 'timestamp': a date and time. */
 export type ColumnDataType = 'text' | 'number' | 'boolean' | 'tristate' | 'timestamp' | 'triangular' | 'rating' | 'reference' | 'reference_multi' | 'matrix' | 'file' | 'formula' | 'freeform' | 'group';
 
-const DATA_TYPE_CHOICES: { value: ColumnDataType; label: string }[] = [
+export const DATA_TYPE_CHOICES: { value: ColumnDataType; label: string }[] = [
   { value: 'text', label: 'Text' },
   { value: 'number', label: 'Number' },
   { value: 'boolean', label: 'Yes / no (checkbox)' },
@@ -151,11 +152,16 @@ export default function AddColumnDialog({ afterColId, existingNames, existingCol
   const isReference = columnType === 'reference' || columnType === 'reference_multi' || isMatrix;
   const isFormula = columnType === 'formula';
   const formulaOk = !isFormula || (expression.trim().length > 0 && !formulaError(expression));
+  const parentGroupLineage = parentGroupId ? columnLineage(existingColumns, parentGroupId) : [];
   const groupableColumns = existingColumns.filter((column) => (
-    !isGroupColumn(column, existingColumns)
+    !parentGroupLineage.includes(column.id)
     && !BUILTIN_IDS.has(column.id)
     && `${column.title ?? ''} ${column.id}`.toLowerCase().includes(groupSearch.trim().toLowerCase())
   ));
+  const tableChoices = [
+    ...(tables.some((table) => table.id === currentTableId) ? [] : [{ value: currentTableId, label: 'This table' }]),
+    ...tables.map((table) => ({ value: table.id, label: `${table.title || table.id}${table.id === currentTableId ? ' (this table)' : ''}` })),
+  ];
   const canSubmit = label.trim().length > 0 && !idError && (!isReference || !!refTableId) && formulaOk && (columnType !== 'rating' || ratingMaxOk);
 
   const handleSubmit = () => {
@@ -169,19 +175,18 @@ export default function AddColumnDialog({ afterColId, existingNames, existingCol
       refTableId: isReference ? refTableId : null,
       refClassIds: isReference ? refClassIds : [],
       matrixValueType,
-      groupColumnIds: isGroup ? groupColumnIds : [],
-      parentGroupId: !isGroup && parentGroupId ? parentGroupId : null,
+      groupColumnIds: isGroup ? groupColumnIds.filter((id) => !parentGroupLineage.includes(id)) : [],
+      parentGroupId: parentGroupId || null,
       ratingMax: ratingMaxOk ? ratingMaxValue : DEFAULT_RATING_MAX,
       ownerId,
     });
   };
 
   useEffect(() => {
-    // Escape with the class picker open closes only the picker.
-    const handler = (e: KeyboardEvent) => { if (e.key === 'Escape' && !classPickerAnchor) onClose(); };
+    const handler = (e: KeyboardEvent) => { if (e.key === 'Escape' && !isEscapeForPicker(e)) onClose(); };
     document.addEventListener('keydown', handler);
     return () => document.removeEventListener('keydown', handler);
-  }, [onClose, classPickerAnchor]);
+  }, [onClose]);
 
   if (typeof document === 'undefined') return null;
 
@@ -220,15 +225,10 @@ export default function AddColumnDialog({ afterColId, existingNames, existingCol
           />
         </label>
 
-        <label className="dialog-field">
+        <div className="dialog-field">
           <span className="dialog-label">Data type</span>
-          <select
-            value={columnType}
-            onChange={(e) => setColumnType(e.target.value as ColumnDataType)}
-          >
-            {typeChoices.map((choice) => <option key={choice.value} value={choice.value}>{choice.label}</option>)}
-          </select>
-        </label>
+          <SearchableSelect label="Data type" value={columnType} options={typeChoices} onChange={setColumnType} />
+        </div>
 
         {columnType === 'rating' && (
           <label className="dialog-field">
@@ -246,25 +246,25 @@ export default function AddColumnDialog({ afterColId, existingNames, existingCol
           </label>
         )}
 
-        {!isGroup && groupChoices.length > 0 && (
-          <label className="dialog-field">
+        {groupChoices.length > 0 && (
+          <div className="dialog-field">
             <span className="dialog-label">
               Group under
               <span className="dialog-hint"> — optional</span>
             </span>
-            <select value={parentGroupId} onChange={(event) => setParentGroupId(event.target.value)}>
-              <option value="">No group</option>
-              {groupChoices.map((choice) => (
-                <option key={choice.id} value={choice.id}>{choice.label}</option>
-              ))}
-            </select>
-          </label>
+            <SearchableSelect
+              label="Group under"
+              value={parentGroupId}
+              options={[{ value: '', label: 'No group' }, ...groupChoices.map((choice) => ({ value: choice.id, label: choice.label }))]}
+              onChange={setParentGroupId}
+            />
+          </div>
         )}
 
         {isGroup && (
           <div className="dialog-field">
             <span className="dialog-label">Columns in this group</span>
-            <span className="dialog-hint"> — optional. Groups cannot contain other groups.</span>
+            <span className="dialog-hint"> — optional. A group may hold other groups.</span>
             <input
               type="search"
               aria-label="Search columns to group"
@@ -317,16 +317,16 @@ export default function AddColumnDialog({ afterColId, existingNames, existingCol
         )}
 
         {isReference && (
-          <label className="dialog-field">
+          <div className="dialog-field">
             <span className="dialog-label">{isMatrix ? 'Sub-columns from table' : 'Choices from table'}</span>
-            <select value={refTableId} onChange={(e) => setRefTableId(e.target.value)}>
-              <option value="" disabled>Pick a table…</option>
-              {!tables.some((table) => table.id === currentTableId) && <option value={currentTableId}>This table</option>}
-              {tables.map((table) => (
-                <option key={table.id} value={table.id}>{table.id === currentTableId ? `${table.title || table.id} (this table)` : table.title || table.id}</option>
-              ))}
-            </select>
-          </label>
+            <SearchableSelect
+              label={isMatrix ? 'Sub-columns from table' : 'Choices from table'}
+              value={refTableId}
+              options={tableChoices}
+              onChange={setRefTableId}
+              placeholder="Pick a table…"
+            />
+          </div>
         )}
 
         {isReference && (

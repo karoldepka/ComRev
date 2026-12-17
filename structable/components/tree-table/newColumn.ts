@@ -4,7 +4,7 @@ import { columnTypesForDataType } from './columns';
 
 /** The column the Add column dialog describes, placed after `positionAfter` (null: first). */
 export function newColumnFromPayload(id: string, positionAfter: string | null, payload: AddColumnPayload): ApiCustomColumn {
-  const groupId = payload.columnType === 'group' ? null : payload.parentGroupId;
+  const groupId = payload.parentGroupId;
   const typeMetadata = columnTypesForDataType(payload.columnType, payload.matrixValueType, payload.ratingMax);
   const isGroup = payload.columnType === 'group';
   return {
@@ -45,8 +45,8 @@ export function columnCreateBody(col: ApiCustomColumn) {
 }
 
 /**
- * The classes a column added to view `tableId` can become an attribute of, named like their default views
- * (a class's default view has the class's id). The tables registry is no class view: none.
+ * The classes a column added to view `tableId` can become an attribute of, named like their default views (a class's
+ * default view has the class's id) until the classes themselves are loaded. The tables registry is no class view: none.
  */
 export function columnOwnerClasses(tables: ApiTable[], tableId: string): { id: string; label: string }[] {
   if (tableId === 'tables') return [];

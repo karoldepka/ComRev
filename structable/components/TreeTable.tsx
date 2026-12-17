@@ -100,6 +100,8 @@ import {
   rowClassIds,
   relationshipIds,
   orderColumns,
+  columnLineage,
+  intoGroupRefusal,
   isGroupColumn,
   groupChoicesOf,
   columnTreeMove,
@@ -1020,13 +1022,12 @@ export default function TreeTable({
   }, [page, perPage, sort, filters, api, tableId, retryKey, zoomRowId, wholeOutline]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Fetch row classes ──────────────────────────────────────────────────────
-  const classRowsQuery = () => new URLSearchParams({ page: '1', per_page: '500' });
   useLayoutEffect(() => {
     if (!api || tableId === 'tables') return;
     const classes = api.peekRowClasses('classes');
     if (classes) setRowClasses(classes);
-    const classRows = api.peekDataRows('classes', classRowsQuery());
-    if (classRows) setClassDataRows(classRows.data);
+    const classRows = peekAllRows(api, CLASSES_TABLE_ID);
+    if (classRows) setClassDataRows(classRows);
   }, [api, tableId]);
 
   useEffect(() => {
@@ -1043,9 +1044,10 @@ export default function TreeTable({
         }, 1_000);
       });
     // Fetch full data rows for tree structure (parent-child) used by the class picker.
-    api.fetchDataRows('classes', classRowsQuery())
-      .then((resp) => { if (active) setClassDataRows(resp.data); })
-      .catch(() => { /* non-critical — picker falls back to flat list */ });
+    fetchAllRows(api, CLASSES_TABLE_ID)
+      .then((classRows) => { if (active) setClassDataRows(classRows); })
+      // Not shown: the copy on this device, or the flat list of classes, stays in use.
+      .catch((err: unknown) => logger.warn({ err }, 'could not load the classes tree'));
     return () => {
       active = false;
       if (rowClassesRetryTimerRef.current !== null) {
@@ -3089,8 +3091,11 @@ export default function TreeTable({
     });
     setOpenMenuColumn(null);
   }, [allLeafColumns, undoHistory, showColumns, setRowNumbersShown, setAddColumnShown]);
-  /** A column reorder as an undo step: undo puts back the order before, redo runs the reorder again. */
-  /** The column is a group saved with the table (made as one, or holding columns): a drop puts columns into it. */
+  /** The columns a header stands for: itself, or all in the group. */
+  const leafIdsOf = (columnId: string): string[] => {
+    const inGroup = allLeafColumns.filter((column) => column.id !== columnId && columnLineage(customColumns, column.id).includes(columnId));
+    return inGroup.length > 0 ? inGroup.map((column) => column.id) : [columnId];
+  };
   /** A drop on a group header, or on the middle of a column header, puts the dragged column into a group; the edges reorder. */
   const dropsIntoGroup = (e: React.DragEvent, isLeaf: boolean) => {
     if (!isLeaf) return true;
@@ -3099,9 +3104,9 @@ export default function TreeTable({
     return relX > 0.3 && relX < 0.7;
   };
 
-  /** A column's name as shown (groups too), else its stored title. */
   /** A column's name as on screen (its id only when it has no other). */
   const columnTitleOf = (columnId: string): string => shownColumnLabel(columnId) ?? allLeafColumns.find((column) => column.id === columnId)?.label ?? columnId;
+  /** A column's name as shown (groups too), else its stored title. */
   const shownColumnLabel = (columnId: string): string | undefined => allColumnsForSelection.find((candidate) => candidate.id === columnId)?.label
     ?? customColumns.find((candidate) => candidate.id === columnId)?.title ?? undefined;
   const { isSavedGroup, placeColumnInTree, moveColumnsIntoNewGroup, moveColumnIntoGroup, saveColumnPlaceBefore, renameGroupColumn } = useColumnTreeEdits({
@@ -3109,6 +3114,7 @@ export default function TreeTable({
     columnLabel: (columnId) => shownColumnLabel(columnId) ?? columnId,
   });
 
+  /** A column reorder as an undo step: undo puts back the order before, redo runs the reorder again. */
   const reorderUndoably = (label: string, reorder: () => void) => {
     const before = allLeafColumns.map((col) => col.id);
     reorder();
@@ -4364,13 +4370,15 @@ export default function TreeTable({
     const viewId = columnsSetupForTableId ?? tableId;
     const seedIds = [...new Set([...columnOwnerClasses.map((owner) => owner.id), ...viewClassIds, ...childClassIds])];
     const hierarchyIds = classesInHierarchies(seedIds, classDataRows);
-    const labelById = new Map(columnOwnerClasses.map((owner) => [owner.id, owner.label]));
-    treePickerItems.forEach((item) => {
-      if (!labelById.has(item.id)) labelById.set(item.id, item.label);
-    });
+    const labelById = new Map([
+      ...columnOwnerClasses.map((owner) => [owner.id, owner.label] as const),
+      ...rowClasses.map((cls) => [cls.id, cls.name] as const),
+      ...classDataRows.map((row) => [String(row['id'] ?? ''), String(row[FULL_NAME_COL_ID] || row['id'] || '')] as const),
+    ]);
+    // Named as classes ("Product"), not as their views ("Product Items").
     const classChoices = treePickerItems
       .filter((item) => hierarchyIds.has(item.id))
-      .map((item) => ({ id: item.id, label: labelById.get(item.id) ?? item.label, isClass: true }));
+      .map((item) => ({ id: item.id, label: item.label, isClass: true }));
     const included = new Set(classChoices.map((choice) => choice.id));
     for (const id of seedIds) {
       if (included.has(id)) continue;
@@ -4379,21 +4387,21 @@ export default function TreeTable({
     }
     const viewOnly = classChoices.some((owner) => owner.id === viewId) ? [] : [{ id: viewId, label: 'Only this view', isClass: false }];
     return [...classChoices, ...viewOnly];
-  }, [childClassIds, classDataRows, columnOwnerClasses, columnsSetupForTableId, tableId, treePickerItems, viewClassIds]);
+  }, [childClassIds, classDataRows, columnOwnerClasses, columnsSetupForTableId, rowClasses, tableId, treePickerItems, viewClassIds]);
 
   /** A column header dropped on the middle of another: both go into a new group column (saved for everyone), as Add column → Group would. */
   const groupTwoColumns = (fromId: string, toId: string) => {
     const stored = (id: string) => customColumns.find((candidate) => candidate.id === id);
-    const notGroupable = [fromId, toId].find((id) => !stored(id) || isGroupColumn(stored(id)!, customColumns));
-    if (notGroupable) {
-      toast.info(stored(notGroupable)
-        ? 'A group cannot go into another group.'
-        : `${columnNames([notGroupable])} is built in, so it cannot go into a group.`, { id: 'column-into-group' });
+    const builtIn = [fromId, toId].find((id) => !stored(id));
+    const refusal = builtIn
+      ? `${columnNames([builtIn])} is built in, so it cannot go into a group.`
+      : intoGroupRefusal(customColumns, fromId, toId);
+    if (refusal) {
+      toast.info(refusal, { id: 'column-into-group' });
       return;
     }
-    const labelOf = (id: string) => allLeafColumns.find((candidate) => candidate.id === id)?.label ?? id;
     handleDialogConfirm(toId, {
-      title: `${labelOf(fromId)} / ${labelOf(toId)}`,
+      title: `${columnTitleOf(fromId)} / ${columnTitleOf(toId)}`,
       columnType: 'group',
       customId: null,
       description: null,
@@ -4402,7 +4410,8 @@ export default function TreeTable({
       refClassIds: [],
       matrixValueType: 'text',
       groupColumnIds: [toId, fromId],
-      parentGroupId: null,
+      // The new group takes the place of the column dropped on, inside the same group.
+      parentGroupId: stored(toId)?.parent_ids?.at(-1) ?? null,
       ratingMax: DEFAULT_RATING_MAX,
       ownerId: columnOwnerChoices[0]?.id ?? tableId,
     });
@@ -4566,9 +4575,7 @@ export default function TreeTable({
         ? `"${labelOf(edit.rowId)}" is built in, so it cannot go into a group.`
         : newParentId && !(parent && isGroupColumn(parent, setup.customColumns))
           ? `Columns go only under a group column, and "${labelOf(newParentId)}" is not one (Add column → Group makes one).`
-          : newParentId && isGroupColumn(column, setup.customColumns)
-            ? 'A group cannot go into another group.'
-            : null;
+          : newParentId && column ? intoGroupRefusal(setup.customColumns, column.id, newParentId) : null;
       if (refusal) {
         toast.info(refusal, { id: 'setup-tree-edit' });
         return;
@@ -5438,7 +5445,7 @@ export default function TreeTable({
                         rowSpan={rowSpan}
                         data-key={headerKey}
                         aria-sort={canSort && sort.col === column.id ? (sort.dir === 'asc' ? 'ascending' : 'descending') : undefined}
-                        draggable={isLeaf && (!column.isFrozen || column.leftOfTree)}
+                        draggable={isLeaf ? !column.isFrozen || column.leftOfTree : isSavedGroup(column.id)}
                         onDragStart={(e) => {
                           dragColRef.current = column.id;
                           e.dataTransfer.effectAllowed = 'move';
@@ -5468,7 +5475,8 @@ export default function TreeTable({
                           setDragGroupTarget(null);
                           if (!from || from === column.id || (column.isFrozen && !column.leftOfTree && column.id !== FULL_NAME_COL_ID)) return;
                           if (!dropsIntoGroup(e, isLeaf)) {
-                            reorderUndoably(`Move ${columnNames([from])}`, () => reorderColumns(from, column.id, allLeafColumns.map((c) => c.id)));
+                            if (leafIdsOf(from).includes(column.id)) return; // a group before a column inside it
+                            reorderUndoably(`Move ${columnNames([from])}`, () => reorderColumns(leafIdsOf(from), column.id, allLeafColumns.map((c) => c.id)));
                             saveColumnPlaceBefore(from, column.id);
                           } else if (isSavedGroup(column.id)) {
                             moveColumnIntoGroup(from, column.id);
@@ -5586,6 +5594,7 @@ export default function TreeTable({
                                   anchor={menuAnchor}
                                   mode={headerMenuMode}
                                   isLeaf={isLeaf}
+                                  isGroup={isSavedGroup(column.id)}
                                   allColsToHide={allColsToHide}
                                   sort={sort}
                                   filters={filters}

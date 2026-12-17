@@ -27,6 +27,9 @@ export type PickerItem = {
   newClassId?: string;
 };
 
+/** Escape belongs to an open picker, not to the dialog under it. */
+export const isEscapeForPicker = (event: KeyboardEvent): boolean => event.defaultPrevented || document.querySelector('.item-picker') !== null;
+
 type Props = {
   /** All available items to pick from. */
   items: PickerItem[];
@@ -47,6 +50,8 @@ type Props = {
   createFromSearch?: { classChoices: ClassChoice[]; createItem: (name: string, classId: string) => PickerItem };
   /** Single choice: clicking an item confirms it immediately; footer offers Clear instead of Apply. */
   single?: boolean;
+  /** Single choice: something must be chosen (no Clear). */
+  required?: boolean;
   /** Items are still on their way (shows "Loading…" instead of "nothing here"). */
   loading?: boolean;
   /** Choices about what happens after picking (e.g. "Go to its new place"), shown under the search. */
@@ -144,6 +149,7 @@ export default function ItemPicker({
   colorChoices = DEFAULT_COLORS,
   createFromSearch,
   single = false,
+  required = false,
   loading = false,
   options,
   subject,
@@ -184,7 +190,11 @@ export default function ItemPicker({
   }, [items, pendingNew]);
 
   useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault(); // used up here: a dialog under the picker stays open
+      onClose();
+    };
     const onPointerDown = (e: PointerEvent) => {
       if (panelRef.current && !panelRef.current.contains(e.target as Node)) onClose();
     };
@@ -373,11 +383,12 @@ export default function ItemPicker({
 
         <div className="item-picker-footer">
           <button type="button" className="row-class-editor-cancel" onClick={onClose}>Cancel</button>
-          {single ? (
+          {single && !required && (
             <button type="button" className="row-class-editor-cancel" onClick={() => onConfirm([], pendingNew)}>
               Clear
             </button>
-          ) : (
+          )}
+          {!single && (
             <button
               type="button"
               className="row-class-editor-confirm"

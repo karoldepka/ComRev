@@ -5,7 +5,7 @@ import { toast } from 'sonner';
 import type { SyncClient } from '../../services/syncClient';
 import type { ApiCustomColumn } from '../../types/table';
 import logger from '../../utils/logger';
-import { columnTreeMove, isGroupColumn, withColumnMoved } from './columns';
+import { columnTreeMove, intoGroupRefusal, isGroupColumn, withColumnMoved } from './columns';
 import { showProblem } from '../problemToast';
 
 type Deps = {
@@ -51,12 +51,12 @@ export function useColumnTreeEdits({ api, tableId, customColumns, setCustomColum
       Promise.resolve(),
     );
 
-  /** Header dropped on a saved group: the column joins that group (last in it), shown at once. */
+  /** Header dropped on a saved group: the column (or group) joins that group (last in it), shown at once. */
   const moveColumnIntoGroup = (columnId: string, groupId: string) => {
     const column = customColumns.find((candidate) => candidate.id === columnId);
     const refusal = !column
       ? `${columnNames([columnId])} is built in, so it cannot go into a group.`
-      : isGroupColumn(column, customColumns) ? 'A group cannot go into another group.' : null;
+      : intoGroupRefusal(customColumns, columnId, groupId);
     if (!column || refusal) {
       toast.info(refusal ?? '', { id: 'column-into-group' });
       return;
