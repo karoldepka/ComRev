@@ -3,6 +3,7 @@ import CopilotProvider from '../components/CopilotProvider';
 import ServiceWorkerRegistrar from '../components/ServiceWorkerRegistrar';
 import AuthGate from '../components/AuthGate';
 import VisibleViewportVars from '../components/VisibleViewportVars';
+import TextStyleMotion from '../components/TextStyleMotion';
 import ThemedToaster from '../components/ThemedToaster';
 import { THEME_BOOT_SCRIPT } from '../services/themeBoot';
 import 'yet-another-react-lightbox/styles.css';
@@ -36,6 +37,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <ThemedToaster />
         <ServiceWorkerRegistrar />
         <VisibleViewportVars />
+        <TextStyleMotion />
       </body>
     </html>
   );

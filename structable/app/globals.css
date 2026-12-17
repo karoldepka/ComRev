@@ -2253,7 +2253,9 @@
   .cell-editor font[color='#dc2627'] {
     -webkit-text-fill-color: var(--style-color);
     text-decoration-color: var(--style-color);
-    background-image: linear-gradient(100deg, var(--style-background), color-mix(in srgb, var(--style-background) 55%, var(--surface)));
+    --style-background-light: color-mix(in srgb, var(--style-background) 55%, var(--surface));
+    background-image: linear-gradient(100deg, var(--style-background), var(--style-background-light), var(--style-background));
+    background-size: 200% 100%;
     border-radius: 5px;
     padding: 0.05em 0.35em;
     font-weight: 600;
@@ -2282,13 +2284,39 @@
     background-clip: text, border-box;
     font-weight: 700;
     letter-spacing: 0.01em;
-    transition: background-position 1.4s ease;
   }
 
-  /* The colours flow once when pointed at, never on their own (movement at the edge of sight distracts). */
-  .text-fancy:hover,
-  td:hover .text-fancy {
-    background-position: 100% 0, 0 0;
+  /*
+   * Slightly alive where text is shown: the colours drift, slowly and little (movement at the edge of sight
+   * distracts), and in the row pointed at the glow breathes too. Only colours the text is readable on take part.
+   * Still while editing, with the Animations setting off (html.no-animations) and for who asked their system for
+   * less motion.
+   * Each step repaints every styled text, so: one rhythm for all, in small steps (about 6 a second, too soft to
+   * see), and with very many on the page only the row pointed at moves (services/textStyleMotion.ts).
+   */
+  @keyframes text-style-drift {
+    to { background-position: 100% 0; }
+  }
+
+  @keyframes text-style-glow {
+    to {
+      box-shadow:
+        inset 0 0 0 1px color-mix(in srgb, var(--style-color) 45%, transparent),
+        0 1px 11px -1px color-mix(in srgb, var(--style-color) 65%, transparent);
+    }
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    html:not(.many-text-styles) :is(.text-positive, .text-warning, .text-negative, .text-fancy, .text-fancy mark),
+    tr:hover :is(.text-fancy, .text-fancy mark) {
+      animation: text-style-drift 8s steps(48) infinite alternate;
+    }
+
+    html tr:hover :is(.text-positive, .text-warning, .text-negative) {
+      animation:
+        text-style-drift 8s steps(48) infinite alternate,
+        text-style-glow 1.6s ease-in-out infinite alternate;
+    }
   }
 
   .text-fancy ::selection,
@@ -2307,12 +2335,6 @@
 
   :where(.cell-editor :is([style^='color:'], [style*=' color:'], font)) {
     -webkit-text-fill-color: currentcolor;
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .text-fancy {
-      transition: none;
-    }
   }
 
   /* The system's own high-contrast colours: plain words, told apart by weight and underline. */
@@ -3804,9 +3826,25 @@ html.no-animations *::after {
   overflow-wrap: anywhere;
 }
 
-button.history-who:hover {
+.history-who button:hover {
   color: var(--color-primary-text);
   text-decoration: underline;
+}
+
+/* An edit only on this device yet: the same hint as a pending change, quiet. */
+.history-waiting {
+  margin-right: 6px;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--color-secondary) 12%, transparent);
+  white-space: nowrap;
+}
+
+/* Where the shown history comes from, when not from the server just now. */
+.history-copy {
+  margin: 0 0 4px;
+  color: var(--text-muted);
+  font-size: 0.8rem;
 }
 
 .history-older {
