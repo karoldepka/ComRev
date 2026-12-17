@@ -2721,10 +2721,10 @@ export default function TreeTable({
   }, [restoreEditCursor, persistCellValue, warnIfRuleBroken]);
 
   /**
-   * The edit Escape cancelled: moving focus back to the table blurs the editor before it is gone, and that
-   * blur must not save what Escape threw away.
+   * The edit just saved or cancelled: moving focus back to the table blurs the editor before it is gone, and that
+   * blur must not save it a second time, nor save what Escape threw away.
    */
-  const cancelledEditRef = useRef<EditingCell | null>(null);
+  const closedEditRef = useRef<EditingCell | null>(null);
   /** What is typed in the open editor, so an editor re-created mid-edit (its row moved) gets it back. */
   const editDraftRef = useRef<{ edit: EditingCell; text: string } | null>(null);
 
@@ -2766,7 +2766,7 @@ export default function TreeTable({
 
   /** Saves the open editor's text; false when a typed value is invalid. */
   const commitEdit = useCallback((): boolean => {
-    if (!editingCell || cancelledEditRef.current === editingCell) return true;
+    if (!editingCell || closedEditRef.current === editingCell) return true;
     const { rowIndex, rowId, colId, value, stored } = editingCell;
     const committed = cellEditorRef.current ? editorValue(cellEditorRef.current) : value;
     // Nothing typed: leave the cell as it was (no local change, nothing queued or sent).
@@ -2777,13 +2777,14 @@ export default function TreeTable({
     }
     const parsed = parseEditorValue(colId, committed, value);
     if (!parsed.ok) return false;
+    closedEditRef.current = editingCell;
     setEditingCell(null);
     saveCellValue(rowIndex, rowId, colId, parsed.value, stored === undefined ? parsed.base : stored, parsed.formula);
     return true;
   }, [editingCell, parseEditorValue, saveCellValue, restoreEditCursor]);
 
   const saveEditInPlace = useCallback((): boolean => {
-    if (!editingCell || cancelledEditRef.current === editingCell) return true;
+    if (!editingCell || closedEditRef.current === editingCell) return true;
     const { rowIndex, rowId, colId, value, stored } = editingCell;
     const committed = cellEditorRef.current ? editorValue(cellEditorRef.current) : value;
     if (committed === (hasFormatting(value) ? sanitizeFormatting(value) : value)) {
@@ -2803,7 +2804,7 @@ export default function TreeTable({
 
   const cancelEdit = useCallback(() => {
     if (!editingCell) return;
-    cancelledEditRef.current = editingCell;
+    closedEditRef.current = editingCell;
     const { rowIndex, colId } = editingCell;
     setEditingCell(null);
     restoreEditCursor(rowIndex, colId);
