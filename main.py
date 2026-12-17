@@ -2,6 +2,8 @@
 
 import asyncio
 import os
+import time
+from collections.abc import Callable
 from dataclasses import asdict
 
 from dotenv import load_dotenv
@@ -75,40 +77,51 @@ def ensure_git_repo() -> Repo:
 # =========================
 # COMMIT + PUSH
 # =========================
-def git_commit_and_push(repo: Repo, file_path: str, count: int):
-    try:
-        rel_path = os.path.relpath(file_path, DATA_REPO_DIR)
+PUSH_ATTEMPTS = 5
 
-        repo.index.add([rel_path])
 
-        if not repo.is_dirty(untracked_files=True):
+def commit_file(repo: Repo, rel_path: str, message: str) -> bool:
+    """Commits only `rel_path`; False when it did not change."""
+    repo.git.add("--", rel_path)
+    if not repo.git.diff("--cached", "--name-only", "--", rel_path):
+        return False
+    repo.git.commit("-m", message, "--", rel_path)
+    print("📝 Git commit created")
+    return True
+
+
+def undo_commit(repo: Repo, rel_path: str) -> None:
+    """Takes back the last commit of `rel_path` (other files are left as they are)."""
+    repo.git.reset("--soft", "HEAD~1")
+    repo.git.restore("--staged", "--worktree", "--", rel_path)
+
+
+def publish_file(repo: Repo, rel_path: str, write_file: Callable[[], None], message: str) -> None:
+    """
+    Writes the file on top of the newest remote state, commits and pushes it.
+
+    Every run makes the whole file anew, so when another run pushed meanwhile
+    there is nothing to merge: take that state and write ours over it.
+    """
+    for attempt in range(1, PUSH_ATTEMPTS + 1):
+        print("🔄 Pulling latest changes...")
+        repo.git.pull("--rebase", "--autostash")
+        write_file()
+        if not commit_file(repo, rel_path, message):
             print("ℹ️ No changes to commit")
             return
-
-        commit_message = f"chore: update repos ({count} items)"
-        repo.index.commit(commit_message)
-        print("📝 Git commit created")
-
-        # avoid CI conflicts
         try:
-            print("🔄 Pulling latest changes (rebase)...")
-            repo.git.pull("--rebase")
+            print("🚀 Pushing changes...")
+            # Not `remotes.origin.push()`: that one does not raise when the push is rejected.
+            repo.git.push("origin", "HEAD")
+            print("✅ Git push complete")
+            return
         except GitCommandError as e:
-            print("⚠️ Pull failed (continuing)")
-            print("STDERR:", e.stderr)
-
-        print("🚀 Pushing changes...")
-        repo.remotes.origin.push()
-        print("✅ Git push complete")
-
-    except GitCommandError as e:
-        print("❌ Git command failed during commit/push")
-        print("STDOUT:", e.stdout)
-        print("STDERR:", e.stderr)
-        raise
-
-    except Exception:
-        raise
+            print(f"⚠️ Push {attempt}/{PUSH_ATTEMPTS} failed: {e.stderr}")
+            if attempt == PUSH_ATTEMPTS:
+                raise
+            undo_commit(repo, rel_path)
+            time.sleep(attempt)
 
 
 # =========================
@@ -128,11 +141,12 @@ async def main():
 
     data = [asdict(r) for r in repos]
 
-    save_yaml(data, YAML_PATH)
-    print(f"💾 YAML saved → {YAML_PATH}")
-
     await asyncio.to_thread(
-        git_commit_and_push, repo, YAML_PATH, len(data)
+        publish_file,
+        repo,
+        os.path.relpath(YAML_PATH, DATA_REPO_DIR),
+        lambda: save_yaml(data, YAML_PATH),
+        f"chore: update repos ({len(data)} items)",
     )
 
     print("✅ Pipeline complete")

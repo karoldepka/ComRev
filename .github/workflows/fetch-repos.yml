@@ -6,6 +6,11 @@ on:
     - cron: "0 */6 * * *"
   workflow_dispatch:
 
+# One at a time: two runs share GitHub's rate limit and push the same file. Of several waiting, only the newest runs.
+concurrency:
+  group: fetch-repos
+  cancel-in-progress: false
+
 jobs:
   run-pipeline:
     runs-on: ubuntu-latest
