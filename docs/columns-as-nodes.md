@@ -31,6 +31,12 @@ Tree edges: `many_to_many_assignments (table_id 'columns', field_id 'parent_chil
 column id, item_id = column id)`. A view's columns: its classes (and their superclasses, nearest first) and the
 view itself as roots, then down `parent_child`, in `position` order.
 
+Inheritance (SQL functions `class_links`, `classes_with_subclasses`, `column_owners`; in the app `classInstances.ts`,
+`itemAttributes.ts`): a class inherits from its `superclasses`, what it is `part_of`, and the class it is nested under
+in the classes tree. Attributes go down (a subclass has its superclasses' columns), items go up (a class's table also
+lists the items of its subclasses). A column may be under several classes (`owner_ids`). A cell whose column belongs to
+none of its item's classes is greyed out; editing it asks which class should get the attribute.
+
 Per-view, not per column: frozen columns (`tables.view_options.frozen_column_ids`), widths and hidden columns
 (per device, sent to the server).
 

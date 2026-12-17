@@ -31,6 +31,11 @@ pub struct CustomColumn {
     #[sqlx(default)]
     #[serde(default)]
     pub tree_parent_id: Option<String>,
+    /// Every class / view it belongs to (the tops of the column tree above it): an item has the attribute when its
+    /// class is, or inherits from, one of them. Empty for columns made up on the fly (every item has them).
+    #[sqlx(default)]
+    #[serde(default)]
+    pub owner_ids: Vec<String>,
 }
 
 /// Full mutable spec for a custom column. Used both in the store trait and as the HTTP wire type.

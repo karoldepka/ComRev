@@ -2122,7 +2122,7 @@ impl serde::Serialize for HiddenCol {
 impl serde::Serialize for CustomCol {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
-        let mut st = s.serialize_struct("CustomCol", 17)?;
+        let mut st = s.serialize_struct("CustomCol", 18)?;
         st.serialize_field("id", &self.id)?;
         st.serialize_field("title", &self.title)?;
         st.serialize_field("expression", &self.expression)?;
@@ -2147,6 +2147,7 @@ impl serde::Serialize for CustomCol {
         st.serialize_field("ref_class_ids", &self.ref_class_ids)?;
         let tree_parent_id = (!self.tree_parent_id.is_empty()).then_some(&self.tree_parent_id);
         st.serialize_field("tree_parent_id", &tree_parent_id)?;
+        st.serialize_field("owner_ids", &self.owner_ids)?;
         st.end()
     }
 }
@@ -2568,6 +2569,7 @@ mod tests {
             ref_table_id: String::new(),
             ref_class_ids: vec![],
             tree_parent_id: String::new(),
+            owner_ids: vec![],
         };
         let json = serde_json::to_value(&col).unwrap();
         assert_eq!(json["title"], serde_json::Value::Null);

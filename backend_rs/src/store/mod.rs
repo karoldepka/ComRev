@@ -50,6 +50,7 @@ fn builtin_column(id: &str, title: &str, ty: &str) -> CustomColumn {
         ref_table_id: None,
         ref_class_ids: vec![],
         tree_parent_id: None,
+        owner_ids: vec![],
     }
 }
 

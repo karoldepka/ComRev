@@ -172,11 +172,12 @@ fn column_projection(c: &str, parent: &str, frozen: &str) -> String {
          ({frozen}) AS is_frozen,
          NULLIF({c}.custom_vals->>'ref_table_id', '') AS ref_table_id,
          jsonb_text_array({c}.custom_vals->'ref_class_ids') AS ref_class_ids,
-         ({parent}) AS tree_parent_id"
+         ({parent}) AS tree_parent_id,
+         column_owners({c}.id) AS owner_ids"
     )
 }
 
-/// SQL: the parent of column `c` in the column tree (one parent: it is a tree).
+/// SQL: the parent of column `c` in the column tree (one of them, when it was given to several classes).
 fn column_parent_sql(c: &str) -> String {
     format!("(SELECT m.row_id FROM many_to_many_assignments m WHERE m.table_id = 'columns' AND m.field_id = 'parent_child' AND m.item_id = {c}.id LIMIT 1)")
 }
@@ -188,9 +189,8 @@ fn column_frozen_sql(c: &str, view: &str) -> String {
 
 /// The column tree of view `$1`: the view's own columns, then its classes' and their superclasses' (`class_depth`
 /// up the lineage), each with its sub-columns down `parent_child`, in position order (`sort_path`). A column
-/// reached twice (inherited along two paths) counts once, nearest first. A class inherits from its superclasses and
-/// from the class it is nested under in the classes tree (like `classesWithSuperclasses` in the frontend).
-/// Ends with CTE `view_columns`.
+/// reached twice (inherited along two paths, or given to two classes) counts once: nearest first, inside its group
+/// rather than beside it. A class inherits as `class_links()` says. Ends with CTE `view_columns`.
 const VIEW_COLUMNS_CTE: &str = "WITH RECURSIVE class_lineage(class_id, depth, path) AS (
    SELECT roots.class_id, 0, ARRAY[roots.class_id]
    FROM (
@@ -209,16 +209,10 @@ const VIEW_COLUMNS_CTE: &str = "WITH RECURSIVE class_lineage(class_id, depth, pa
      ) view_classes
    ) roots
    UNION ALL
-   SELECT parent.class_id, lineage.depth + 1, lineage.path || parent.class_id
+   SELECT link.superclass_id, lineage.depth + 1, lineage.path || link.superclass_id
    FROM class_lineage lineage
-   CROSS JOIN LATERAL (
-     SELECT m.item_id FROM many_to_many_assignments m
-     WHERE m.table_id = 'nodes' AND m.field_id = 'superclasses' AND m.row_id = lineage.class_id
-     UNION
-     SELECT m.row_id FROM many_to_many_assignments m
-     WHERE m.table_id = 'nodes' AND m.field_id = 'parent_child' AND m.item_id = lineage.class_id
-   ) AS parent(class_id)
-   WHERE NOT parent.class_id = ANY(lineage.path)
+   JOIN class_links() link ON link.subclass_id = lineage.class_id
+   WHERE NOT link.superclass_id = ANY(lineage.path)
  ),
  column_roots(root_id, scope_priority, class_depth) AS (
    SELECT $1::text, 0, 0
@@ -238,7 +232,7 @@ const VIEW_COLUMNS_CTE: &str = "WITH RECURSIVE class_lineage(class_id, depth, pa
  view_columns AS (
    SELECT DISTINCT ON (column_id) column_id, parent_id, scope_priority, class_depth, sort_path
    FROM column_tree
-   ORDER BY column_id, scope_priority, class_depth
+   ORDER BY column_id, scope_priority, class_depth, cardinality(sort_path) DESC, parent_id
  )";
 
 /// Column types a column may list (`rating_max_N`: a rating of N stars, 1..20).
@@ -810,9 +804,16 @@ impl PgStore {
         Ok(())
     }
 
-    /// The node table exists and every table from before it has been moved into it.
+    /// The node table exists (with the functions that follow class inheritance) and every table from before
+    /// it has been moved into it.
     async fn ensure_node_store(&self) -> Result<()> {
         self.ensure_user_table(NODES_SCOPE).await?;
+        for sql in super::pg_schema::CLASS_INHERITANCE_SQL {
+            sqlx::query(sql)
+                .execute(&self.pool)
+                .await
+                .map_err(|e| anyhow::anyhow!("ensure_node_store: class inheritance functions: {e}"))?;
+        }
         self.migrate_legacy_tables().await
     }
 
@@ -2596,20 +2597,27 @@ impl DataStore for PgStore {
 
     async fn readable_table_ids(&self, principals: &[String]) -> Result<Vec<String>> {
         self.ensure_user_table(NODES_SCOPE).await?;
-        // A table is readable through a grant on it or a table above it, or on any node inside it.
+        // A table is readable through a grant on it or a table above it, or on any node inside it (of its classes
+        // or of their subclasses).
         Ok(sqlx::query_scalar(
             "WITH RECURSIVE up(table_id, ancestor_id) AS (
                SELECT id, id FROM tables
                UNION
                SELECT up.table_id, t.id FROM up JOIN tables t ON t.parent_child @> jsonb_build_array(up.ancestor_id)
+             ),
+             granted_classes(class_id) AS (
+               SELECT class.id FROM node_grants g
+               JOIN nodes n ON n.id = g.row_id
+               CROSS JOIN LATERAL jsonb_array_elements_text(n.classes) AS class(id)
+               WHERE g.table_id = 'nodes' AND g.principal = ANY($1) AND access_rank(g.level) >= 1
+               UNION
+               SELECT link.superclass_id FROM granted_classes JOIN class_links() link ON link.subclass_id = granted_classes.class_id
              )
              SELECT up.table_id FROM up JOIN node_grants g ON g.table_id = 'tables' AND g.row_id = up.ancestor_id
              WHERE g.principal = ANY($1) AND access_rank(g.level) >= 1
              UNION
-             SELECT t.id FROM node_grants g
-             JOIN nodes n ON n.id = g.row_id
-             JOIN tables t ON n.classes ?| COALESCE(t.class_ids, ARRAY[t.id])
-             WHERE g.table_id = 'nodes' AND g.principal = ANY($1) AND access_rank(g.level) >= 1",
+             SELECT t.id FROM tables t
+             WHERE COALESCE(t.class_ids, ARRAY[t.id]) && ARRAY(SELECT class_id FROM granted_classes)",
         )
         .bind(principals)
         .fetch_all(&self.pool)
@@ -3444,16 +3452,17 @@ fn push_shared_rows_filter(qb: &mut QueryBuilder<'_, Postgres>, table_id: &str, 
         ));
 }
 
-/// Restricts a listing to the nodes a view shows: instances of its classes, and below them (down the tree)
-/// children of the classes it allows as children (by default its own classes) or of no class at all.
+/// Restricts a listing to the nodes a view shows: instances of its classes (and of their subclasses), and below
+/// them (down the tree) children of the classes it allows as children (by default its own classes; subclasses
+/// count too) or of no class at all.
 /// Read from the registry in the same query (no extra round trip); a view with no registry entry shows
 /// the class with its id.
 fn push_view_filter(qb: &mut QueryBuilder<'_, Postgres>, view_id: &str) {
-    qb.push(" AND id IN (WITH RECURSIVE view_classes AS (SELECT COALESCE((SELECT class_ids FROM tables WHERE id = ")
+    qb.push(" AND id IN (WITH RECURSIVE view_classes AS (SELECT classes_with_subclasses(COALESCE((SELECT class_ids FROM tables WHERE id = ")
         .push_bind(view_id.to_string())
         .push(" AND cardinality(class_ids) > 0), ARRAY[")
         .push_bind(view_id.to_string())
-        .push("::text]) AS class_ids), view_children AS (SELECT COALESCE((SELECT ARRAY(SELECT jsonb_array_elements_text(view_options->'child_class_ids')) FROM tables WHERE id = ")
+        .push("::text])) AS class_ids), view_children AS (SELECT COALESCE((SELECT classes_with_subclasses(ARRAY(SELECT jsonb_array_elements_text(view_options->'child_class_ids'))) FROM tables WHERE id = ")
         .push_bind(view_id.to_string())
         .push(
             " AND jsonb_typeof(view_options->'child_class_ids') = 'array'), (SELECT class_ids FROM view_classes)) AS class_ids), \

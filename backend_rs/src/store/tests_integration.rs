@@ -2009,6 +2009,71 @@ async fn integration_class_custom_columns_are_inherited_by_subclass_views() {
     );
 }
 
+/// Product > Software > Assistant, nested in the classes tree (no `superclasses`): attributes go down, items go up.
+#[tokio::test]
+async fn integration_class_tree_shares_attributes_down_and_items_up() {
+    let store = setup!();
+    let classes = ["tree_product", "tree_software", "tree_assistant", "tree_other"];
+    for class_id in classes {
+        store.create_row_class("classes", class_id, class_id, None).await.unwrap();
+        store.create_table(class_id, class_id, None, None, None).await.unwrap();
+        let item = vec![serde_json::json!({ "id": format!("{class_id}_item"), "full_name": class_id })];
+        store.upsert_rows_batch(class_id, &item).await.unwrap();
+    }
+    store.upsert_custom_column("tree_product", "tree_licences", &text_col("Licences")).await.unwrap();
+    for (parent, child) in [("tree_product", "tree_software"), ("tree_software", "tree_assistant")] {
+        store.set_many_to_many_assignments("classes", parent, "parent_child", &[child.to_owned()]).await.unwrap();
+    }
+    let shown = |view: &'static str| {
+        let store = &store;
+        async move {
+            let page = store.list_data_rows(view, &RowQuery { page: 1, per_page: 50, ..Default::default() }).await.unwrap();
+            let mut ids: Vec<String> = page.data.iter().map(|row| row["id"].as_str().unwrap().to_owned()).collect();
+            ids.sort();
+            (ids, page.total)
+        }
+    };
+    let items = |ids: &[&str]| (ids.iter().map(|id| format!("{id}_item")).collect::<Vec<_>>(), ids.len() as i64);
+    assert_eq!(shown("tree_product").await, items(&["tree_assistant", "tree_product", "tree_software"]), "items of all subclasses");
+    assert_eq!(shown("tree_software").await, items(&["tree_assistant", "tree_software"]), "a subclass does not show its superclass's items");
+    assert_eq!(shown("tree_other").await, items(&["tree_other"]));
+
+    let has_licences = |view: &'static str| {
+        let store = &store;
+        async move { store.list_custom_columns(view).await.unwrap().iter().any(|column| column.id == "tree_licences") }
+    };
+    assert!(has_licences("tree_assistant").await, "attributes are inherited down the whole tree");
+    assert!(!has_licences("tree_other").await);
+
+    // An attribute in a group, given to a second class as well: both own it, and it stays in its group where both show.
+    let group = crate::custom_column::CustomColumnInput { is_group: true, ..text_col("Terms") };
+    store.upsert_custom_column("tree_product", "tree_terms", &group).await.unwrap();
+    let into_group = super::RelationMove {
+        table_id: "columns".into(),
+        field_id: "parent_child".into(),
+        item_id: "tree_licences".into(),
+        from_row_id: "tree_product".into(),
+        to_row_id: "tree_terms".into(),
+        after_id: String::new(),
+        before_id: String::new(),
+        hlc: "1780000000000-0-test".into(),
+    };
+    store.move_relation_item(&into_group).await.unwrap();
+    store.place_many_to_many_item("columns", "tree_other", "parent_child", "tree_licences", "", "").await.unwrap();
+    let licences = |view: &'static str| {
+        let store = &store;
+        async move { store.list_custom_columns(view).await.unwrap().into_iter().find(|column| column.id == "tree_licences").unwrap() }
+    };
+    assert_eq!(licences("tree_other").await.owner_ids, ["tree_other", "tree_product"]);
+    assert!(licences("tree_other").await.parent_ids.is_empty(), "directly under the second class");
+    assert_eq!(licences("tree_assistant").await.parent_ids, ["tree_terms"]);
+
+    // A class that names a superclass too, making a circle, ends the walk instead of going round.
+    store.set_row_class_superclasses("classes", "tree_product", &["tree_assistant".to_owned()]).await.unwrap();
+    assert_eq!(shown("tree_software").await, items(&["tree_assistant", "tree_product", "tree_software"]));
+    assert!(has_licences("tree_assistant").await);
+}
+
 #[tokio::test]
 async fn integration_class_custom_columns_are_inherited_through_nesting() {
     let store = setup!();

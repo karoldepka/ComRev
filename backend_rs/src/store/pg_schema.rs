@@ -708,4 +708,45 @@ pub const POSTGRES_SCHEMA: &[&str] = &[
     END $$;
     "#,
 ];
+/// Class inheritance as SQL functions. Which class inherits from which is the same for the rows and the columns of a view (and as in the app's
+/// `classInstances.ts`): a class names its superclasses (`superclasses`, `part_of`), or is nested under one in the
+/// classes tree. Deleted classes count for nothing. Made once the `nodes` table exists.
+pub(super) const CLASS_INHERITANCE_SQL: &[&str] = &[
+    r#"
+    CREATE OR REPLACE FUNCTION class_links() RETURNS TABLE(subclass_id TEXT, superclass_id TEXT) LANGUAGE sql STABLE AS $$
+      SELECT link.subclass_id, link.superclass_id
+      FROM (
+        SELECT row_id AS subclass_id, item_id AS superclass_id FROM many_to_many_assignments
+        WHERE table_id = 'nodes' AND field_id IN ('superclasses', 'part_of')
+        UNION ALL
+        SELECT item_id, row_id FROM many_to_many_assignments WHERE table_id = 'nodes' AND field_id = 'parent_child'
+      ) link
+      JOIN nodes subclass ON subclass.id = link.subclass_id AND subclass.classes ? 'classes' AND subclass.when_deleted IS NULL
+      JOIN nodes superclass ON superclass.id = link.superclass_id AND superclass.classes ? 'classes' AND superclass.when_deleted IS NULL
+    $$;
+    "#,
+    r#"
+    CREATE OR REPLACE FUNCTION classes_with_subclasses(class_ids TEXT[]) RETURNS TEXT[] LANGUAGE sql STABLE AS $$
+      WITH RECURSIVE found(class_id) AS (
+        SELECT unnest(class_ids)
+        UNION
+        SELECT link.subclass_id FROM found JOIN class_links() link ON link.superclass_id = found.class_id
+      )
+      SELECT COALESCE(array_agg(class_id), ARRAY[]::TEXT[]) FROM found
+    $$;
+    "#,
+    // The classes / views a column belongs to: the tops of the column tree above it.
+    r#"
+    CREATE OR REPLACE FUNCTION column_owners(column_id TEXT) RETURNS TEXT[] LANGUAGE sql STABLE AS $$
+      WITH RECURSIVE above(id) AS (
+        SELECT column_id
+        UNION
+        SELECT m.row_id FROM above
+        JOIN many_to_many_assignments m ON m.table_id = 'columns' AND m.field_id = 'parent_child' AND m.item_id = above.id
+      )
+      SELECT COALESCE(array_agg(above.id ORDER BY above.id), ARRAY[]::TEXT[]) FROM above
+      WHERE NOT EXISTS (SELECT 1 FROM columns c WHERE c.id = above.id)
+    $$;
+    "#,
+];
 // Builtin column seeding has moved to seed::upload_to_structable, which uses the DataStore trait.

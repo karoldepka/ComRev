@@ -1726,6 +1726,7 @@ mod tests {
                 ref_table_id: None,
                 ref_class_ids: vec![],
                 tree_parent_id: None,
+                owner_ids: vec![],
             })
         }
 
@@ -1975,6 +1976,7 @@ mod tests {
                 ref_table_id: None,
                 ref_class_ids: vec![],
                 tree_parent_id: None,
+                owner_ids: vec![],
             })
         }
         async fn delete_custom_column(&self, _id: &str) -> Result<()> {
@@ -2006,6 +2008,7 @@ mod tests {
                 ref_table_id: None,
                 ref_class_ids: vec![],
                 tree_parent_id: None,
+                owner_ids: vec![],
             })
         }
 

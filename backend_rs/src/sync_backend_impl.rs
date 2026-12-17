@@ -389,6 +389,7 @@ fn custom_col_to_proto(c: &crate::custom_column::CustomColumn) -> CustomCol {
         ref_table_id: c.ref_table_id.clone().unwrap_or_default(),
         ref_class_ids: c.ref_class_ids.clone(),
         tree_parent_id: c.tree_parent_id.clone().unwrap_or_default(),
+        owner_ids: c.owner_ids.clone(),
     }
 }
 
