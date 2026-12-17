@@ -7,6 +7,7 @@ import { DEFAULT_SETTINGS, settings$ } from '../services/settings';
 import { canFormat } from '../utils/richText';
 import { renderMarkdown } from '../utils/markdown';
 import { useInlineImageViewer } from './InlineImageViewer';
+import { imageNameAndWidth } from '../utils/imageSize';
 import MediaPreview from './MediaPreview';
 import { useUrlPreviews } from '../hooks/useUrlPreviews';
 
@@ -15,10 +16,11 @@ function plainTextWithImages(text: string, interactive: boolean): React.ReactNod
   let end = 0;
   for (const match of text.matchAll(imageLinkPattern())) {
     const index = match.index ?? 0;
-    const [source, alt, id] = match;
+    const [source, written, id] = match;
+    const { name, width } = imageNameAndWidth(written);
     if (index > end) parts.push(text.slice(end, index));
     parts.push(
-      <MediaPreview key={`image-${index}`} file={{ id, name: alt, mime_type: 'image/*' }} interactive={interactive} />,
+      <MediaPreview key={`image-${index}`} file={{ id, name, mime_type: 'image/*' }} width={width} resizable interactive={interactive} />,
     );
     end = index + source.length;
   }

@@ -15,9 +15,13 @@ type Props = {
   file: MediaReference;
   compact?: boolean;
   interactive?: boolean;
+  /** An image's width in pixels (unset: the usual thumbnail). */
+  width?: number;
+  /** An image in cell text: its corner can be dragged to resize it (see imageResizing). */
+  resizable?: boolean;
 };
 
-export default function MediaPreview({ file, compact = false, interactive = true }: Props) {
+export default function MediaPreview({ file, compact = false, interactive = true, width, resizable = false }: Props) {
   const url = fileUrl(file);
   const mimeType = (file.mime_type ?? 'application/octet-stream').toLowerCase();
 
@@ -28,6 +32,8 @@ export default function MediaPreview({ file, compact = false, interactive = true
         className={`media-preview-image${compact ? ' media-preview-image-compact' : ''}`}
         src={url}
         alt={file.name}
+        width={width}
+        data-file-id={file.id}
         loading="lazy"
         decoding="async"
       />
@@ -36,6 +42,7 @@ export default function MediaPreview({ file, compact = false, interactive = true
     return (
       <a className="markdown-image-link" href={url} target="_blank" rel="noopener noreferrer" title={file.name} aria-label={`View ${file.name}`}>
         {image}
+        {resizable && <span className="image-resize-handle" title="Drag to resize (double-click: the usual size)" />}
       </a>
     );
   }

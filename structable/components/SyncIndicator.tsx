@@ -1,17 +1,27 @@
 'use client';
 import { Check, ChevronRight, CloudOff } from 'lucide-react';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { HAS_BACKEND } from '../services/apiBase';
 import { useOnline } from '../hooks/useOnline';
-import type { ChangeDetail, ShownChange, TextEdit } from '../services/pendingChanges';
+import { shownChangeText, type ChangeDetail, type ShownChange, type TextEdit } from '../services/pendingChanges';
 import { changeBetween } from '../utils/textChange';
+import DescribedChange from './DescribedChange';
 import { Spinner } from './Spinner';
+import type { ClassBadge } from './tree-table/classBadges';
 
 /** A change the server refused, kept on this device: the user retries or discards it. */
 type RefusedChange = ShownChange & { reason: string };
 
+/** How the nodes in the panel's changes are shown, and what following one does. */
+type NodeLinks = { tableId: string; badgesFor: (classIds: string[]) => ClassBadge[]; onNavigate?: () => void };
+const NodeLinksContext = createContext<NodeLinks>({ tableId: '', badgesFor: () => [] });
+
 type Props = {
   isDownloading: boolean;
+  /** The table on screen: where nodes of changes that name no table are. */
+  tableId: string;
+  /** Class icons of a node with these classes. */
+  badgesFor: NodeLinks['badgesFor'];
   /** Everything not on the server yet: what the status counts is what the panel lists. */
   pendingChanges?: ShownChange[];
   /** Changes that reached the server lately, the latest first. */
@@ -86,11 +96,12 @@ function refusalReason(change: RefusedChange): string {
 }
 
 export default function SyncIndicator({
-  isDownloading, pendingChanges = [], syncedChanges = [], refusedChanges = [], onRetryRefused, onDiscardRefused,
+  isDownloading, tableId, badgesFor, pendingChanges = [], syncedChanges = [], refusedChanges = [], onRetryRefused, onDiscardRefused,
 }: Props) {
   const pendingUploads = pendingChanges.length;
   const isOffline = !useOnline();
   const [isOpen, setIsOpen] = useState(false);
+  const nodeLinks: NodeLinks = { tableId, badgesFor, onNavigate: () => setIsOpen(false) };
   const [, forceRender] = useState(0);
   const wrapperRef = useRef<HTMLDivElement>(null);
 
@@ -157,6 +168,7 @@ export default function SyncIndicator({
       </button>
 
       {isOpen && (
+        <NodeLinksContext value={nodeLinks}>
         <div className="sync-panel" role="dialog" aria-label="Pending changes">
           {refusedChanges.length > 0 && (
             <RefusedList changes={refusedChanges} onRetry={onRetryRefused} onDiscard={onDiscardRefused} />
@@ -186,6 +198,7 @@ export default function SyncIndicator({
             </section>
           )}
         </div>
+        </NodeLinksContext>
       )}
     </div>
   );
@@ -203,7 +216,7 @@ function RefusedList({ changes, onRetry, onDiscard }: {
   const copyChange = async (change: RefusedChange) => {
     const detailText = change.details?.map((detail) => `${detail.label}: ${detail.value}`).join('\n');
     const text = [
-      change.description,
+      shownChangeText(change),
       `Refused: ${refusalReason(change)}`,
       detailText,
     ].filter(Boolean).join('\n');
@@ -261,9 +274,17 @@ function EditedText({ edit }: { edit: TextEdit }) {
 
 /** What a change did: in words, an edited text before and after, and why it could not be sent yet. */
 function ChangeText({ change }: { change: ShownChange }) {
+  const { tableId, badgesFor, onNavigate } = useContext(NodeLinksContext);
   return (
     <span className="sync-panel-desc">
-      <span className="sync-panel-what">{change.description}</span>
+      <DescribedChange
+        className="sync-panel-what"
+        description={change.description}
+        findNode={(id) => change.nodes[id]}
+        tableId={change.tableId ?? tableId}
+        badgesFor={badgesFor}
+        onNavigate={onNavigate}
+      />
       {change.edit && <EditedText edit={change.edit} />}
       {change.problem && <span className="sync-panel-reason">Not sent yet, trying again: {change.problem}</span>}
     </span>
@@ -280,21 +301,25 @@ function ChangeLine({ change, mark }: { change: ShownChange; mark: ReactNode }) 
   );
 }
 
+/** A click on a link in the line follows it only. */
+const isOnLink = (event: ReactMouseEvent) => event.target instanceof Element && event.target.closest('a') !== null;
+
 /** A change's line; clicking it (when there are details) shows or hides everything about the change. */
 function ExpandableChange({ details, children }: { details?: ChangeDetail[]; children: ReactNode }) {
   const [expanded, setExpanded] = useState(false);
   if (!details?.length) return <div className="sync-panel-item">{children}</div>;
   return (
     <div className="sync-panel-change">
-      <button
-        type="button"
+      <div
         className="sync-panel-item sync-panel-item--expandable"
-        aria-expanded={expanded}
-        onClick={() => setExpanded((open) => !open)}
+        onClick={(event) => { if (!isOnLink(event)) setExpanded((open) => !open); }}
       >
         {children}
-        <ChevronRight size={12} className="sync-panel-chevron" aria-hidden />
-      </button>
+        {/* For the keyboard; its click reaches the line. */}
+        <button type="button" className="sync-panel-expand" aria-expanded={expanded} aria-label="Everything about this change">
+          <ChevronRight size={12} className="sync-panel-chevron" aria-hidden />
+        </button>
+      </div>
       {expanded && (
         <dl className="sync-panel-details">
           {details.map((detail) => (

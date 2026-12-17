@@ -2,6 +2,8 @@ import DOMPurify from 'dompurify';
 import { Marked, type Tokens } from 'marked';
 import { FILE_LINK_PREFIX, fileUrl } from '../services/fileStore';
 import { urlPreviewElement } from './embeddedCells';
+import { imageResizeHandle } from './imageResizing';
+import { imageNameAndWidth, showImageWidth } from './imageSize';
 
 /**
  * Markdown in cell text (names, values): shown formatted, kept and edited as typed (the cell holds the Markdown
@@ -24,12 +26,15 @@ export function looksLikeMarkdown(text: string): boolean {
 }
 
 /** A safe inline image for a locally stored file reference. */
-export function fileImageLink(name: string, id: string, interactive = true): HTMLElement {
+export function fileImageLink(written: string, id: string, interactive = true): HTMLElement {
+  const { name, width } = imageNameAndWidth(written);
   const src = fileUrl({ id });
   const image = document.createElement('img');
   image.className = 'media-preview-image markdown-image';
   image.src = src;
   image.alt = name;
+  image.dataset.fileId = id;
+  showImageWidth(image, width);
   image.loading = 'lazy';
   image.decoding = 'async';
   if (!interactive) return image;
@@ -38,7 +43,7 @@ export function fileImageLink(name: string, id: string, interactive = true): HTM
   link.href = src;
   link.target = '_blank';
   link.rel = 'noopener noreferrer';
-  link.append(image);
+  link.append(image, imageResizeHandle());
   return link;
 }
 
@@ -72,9 +77,12 @@ function sanitize(html: string, interactive: boolean): string {
   // An image pasted into a cell: its file (the copy on this device until uploaded, then the server's).
   clean.querySelectorAll('img:not(.url-preview-image)').forEach((image) => {
     const source = image.getAttribute('src') ?? '';
-    const resolvedSource = source.startsWith(FILE_LINK_PREFIX)
-      ? fileUrl({ id: source.slice(FILE_LINK_PREFIX.length) })
-      : source;
+    const fileId = source.startsWith(FILE_LINK_PREFIX) ? source.slice(FILE_LINK_PREFIX.length) : undefined;
+    const resolvedSource = fileId ? fileUrl({ id: fileId }) : source;
+    const { name, width } = imageNameAndWidth(image.getAttribute('alt') ?? '');
+    image.setAttribute('alt', name);
+    showImageWidth(image as HTMLImageElement, width);
+    if (fileId) image.setAttribute('data-file-id', fileId);
     image.setAttribute('src', resolvedSource);
     image.setAttribute('class', 'media-preview-image markdown-image');
     image.setAttribute('loading', 'lazy');
@@ -87,6 +95,7 @@ function sanitize(html: string, interactive: boolean): string {
       link.rel = 'noopener noreferrer';
       image.replaceWith(link);
       link.append(image);
+      if (fileId) link.append(imageResizeHandle());
     }
   });
   clean.querySelectorAll('input').forEach((box) => {

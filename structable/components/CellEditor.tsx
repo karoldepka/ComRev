@@ -8,6 +8,7 @@ import { copiedCellsFromHtml } from '../services/cellClipboard';
 import { clipboardImageSources, clipboardImages } from '../services/fileStore';
 import { settings$ } from '../services/settings';
 import { insertEditorImages, insertUrlPreview, singleUrl } from '../utils/embeddedCells';
+import { handleEmbeddedCellClick, handleEmbeddedCellKey, isOnRemoveButton } from '../utils/embeddedCellEditing';
 import { editorValue, fillEditor, insertCellText, insertHtmlWithImages, toggleFormat, type ExtraFormat } from '../utils/richText';
 import { TEXT_STYLES, selectedTextStyle, textStyleShortcut, toggleTextStyle, type TextStyle } from '../utils/textStyles';
 import { handleAutoClosePair } from './tree-table/autoClosePairs';
@@ -225,6 +226,10 @@ export default function CellEditor({
         return;
       }
     }
+    if (handleEmbeddedCellKey(event.currentTarget, event)) {
+      event.preventDefault();
+      return;
+    }
     const format = formatShortcut(event);
     if (format) {
       event.preventDefault();
@@ -270,7 +275,11 @@ export default function CellEditor({
       data-placeholder={placeholder}
       className={className ? `cell-editor ${className}` : 'cell-editor'}
       // A click in the editor places the caret; it is not a click on what is behind it (a cell would end the edit).
-      onClick={(event) => event.stopPropagation()}
+      onClick={(event) => {
+        event.stopPropagation();
+        handleEmbeddedCellClick(event.currentTarget, event.target);
+      }}
+      onMouseDown={(event) => { if (isOnRemoveButton(event.target)) event.preventDefault(); }}
       onDoubleClick={(event) => event.stopPropagation()}
       onInput={(event) => onInput?.(editorValue(event.currentTarget))}
       onPaste={(event) => {
@@ -304,7 +313,8 @@ export default function CellEditor({
         event.preventDefault();
         insertUrlPreview(event.currentTarget, url);
       }}
-      onBlur={onBlur}
+      // Into the name of a picture in it is not out of the editor.
+      onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) onBlur?.(); }}
       onKeyDown={handleKeyDown}
     />
     </>

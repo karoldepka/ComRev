@@ -1,5 +1,6 @@
 import { backendFetch, REST_BASE } from './apiBase';
 import { columnOfConflictField, companionFieldName } from './cellConflict';
+import { nodeMention, type FindNode, type NamedNode } from './nodeMentions';
 import { readThrough } from './offlineReads';
 import { principalLabel } from './sharing';
 import { plainText } from '../utils/richText';
@@ -30,14 +31,11 @@ export type HistoryEntry = {
   waiting?: boolean;
 };
 
-/** A node as the history names it, as it is now. */
-export type HistoryNode = { full_name: string; classes: string[] };
-
 export type HistoryPage = {
   /** Newest first. */
   entries: HistoryEntry[];
   /** The nodes the entries touch, by id. */
-  nodes: Record<string, HistoryNode>;
+  nodes: Record<string, NamedNode>;
   /** Pass as `before` for the next (older) page; null: no older edits. */
   next_before: string | null;
 };
@@ -70,7 +68,7 @@ export async function fetchHistory(scope: HistoryScope, before?: string): Promis
 /** The pages of a history read so far, as one. */
 export type LoadedHistory = {
   entries: HistoryEntry[];
-  nodes: Record<string, HistoryNode>;
+  nodes: Record<string, NamedNode>;
   nextBefore: string | null;
   copyFrom: number | null;
 };
@@ -110,9 +108,9 @@ export function withWaiting(entries: HistoryEntry[], waiting: HistoryEntry[]): H
 /** The nodes the edits touch, by id: as the server named them, else as this device does (made here, not sent yet). */
 export function nodesOf(
   entries: HistoryEntry[],
-  known: Record<string, HistoryNode>,
-  localNode: (id: string) => HistoryNode | undefined,
-): Record<string, HistoryNode> {
+  known: Record<string, NamedNode>,
+  localNode: FindNode,
+): Record<string, NamedNode> {
   const nodes = { ...known };
   for (const id of entries.flatMap((entry) => (entry.waiting ? entry.node_ids : []))) {
     const local = nodes[id] ? undefined : localNode(id);
@@ -123,21 +121,8 @@ export function nodesOf(
 
 const VALUE_CHARS = 80;
 
-/** Marks a node mention in a description (`describeEdit`): rendered as a link to it (`descriptionParts`). */
-const NODE_MARK = '\u0000';
-const nodeMention = (id: string) => `${NODE_MARK}${id}${NODE_MARK}`;
-
-/** A description as text and node mentions, in order. */
-export type DescriptionPart = { text: string } | { nodeId: string };
-
-export function descriptionParts(description: string): DescriptionPart[] {
-  return description.split(NODE_MARK)
-    .map((piece, index) => (index % 2 === 1 ? { nodeId: piece } : { text: piece }))
-    .filter((part) => !('text' in part) || part.text !== '');
-}
-
 /** A cell value in words, short (lists of nodes as mentions of them). */
-export function valueText(value: unknown, nodes: Record<string, HistoryNode>): string {
+export function valueText(value: unknown, nodes: Record<string, NamedNode>): string {
   if (value === null || value === undefined || value === '') return 'empty';
   if (typeof value === 'boolean') return value ? 'yes' : 'no';
   if (Array.isArray(value)) {
@@ -178,10 +163,10 @@ function describeRelation(op: string, p: Record<string, unknown>, words: Words):
 }
 
 /**
- * One edit in plain words; nodes are mentions (see `descriptionParts`), shown as links with their names.
+ * One edit in plain words; nodes are mentions (see nodeMentions.ts), shown as links with their names.
  * `columnTitle` names a column by id.
  */
-export function describeEdit(entry: HistoryEntry, nodes: Record<string, HistoryNode>, columnTitle: (columnId: string) => string): string {
+export function describeEdit(entry: HistoryEntry, nodes: Record<string, NamedNode>, columnTitle: (columnId: string) => string): string {
   const p = entry.payload ?? {};
   const words: Words = {
     node: (id) => (id ? nodeMention(String(id)) : 'the top level'),

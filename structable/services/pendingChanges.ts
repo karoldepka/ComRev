@@ -1,3 +1,4 @@
+import { descriptionParts, descriptionText, nodeMention, type FindNode, type NamedNode } from './nodeMentions';
 import { principalLabel, TABLES_REGISTRY } from './sharing';
 import type { PendingUpload } from './fileStore';
 import type { QueuedChange, RejectedChange, SentChange } from './syncClient';
@@ -9,8 +10,8 @@ import { plainText } from '../utils/richText';
 
 /** Names the UI knows, for describing queued changes in words instead of ids. */
 export type ChangeNames = {
-  /** Title of a row of the current table, if loaded. */
-  rowTitle: (rowId: string) => string | undefined;
+  /** A node of the current table, if loaded. */
+  node: FindNode;
   /** Label of a column of the current table, if known. */
   columnLabel: (columnId: string) => string | undefined;
 };
@@ -30,10 +31,25 @@ function preview(value: unknown): string {
   return quote(JSON.stringify(value));
 }
 
-const nodeName = (names: ChangeNames, rowId: string) => {
-  const title = names.rowTitle(rowId);
+/** The node's name as text; undefined when it has none or is not known here. */
+const nodeTitle = (names: ChangeNames, rowId: string): string | undefined =>
+  plainText(names.node(rowId)?.full_name ?? '').trim() || undefined;
+
+/** The node in a sentence that can only be text. */
+const quotedNode = (node: NamedNode | undefined): string => {
+  const title = plainText(node?.full_name ?? '').trim();
   return title ? quote(title) : 'a node';
 };
+
+/** Names including the node the change itself names (added or renamed in a table that is not open). */
+function namesWith(change: QueuedChange, names: ChangeNames): ChangeNames {
+  const data = change.data ?? {};
+  const values = change.kind === 'create_row' ? (data['values'] ?? {}) as Record<string, unknown>
+    : data['col_id'] === 'full_name' ? { full_name: data['value'] } : {};
+  const ownId = text(data[change.kind === 'create_row' ? 'id' : 'row_id']);
+  const own: NamedNode = { full_name: text(values['full_name']), classes: Array.isArray(values['classes']) ? values['classes'].map(String) : [] };
+  return { ...names, node: (id) => names.node(id) ?? (id === ownId && own.full_name ? own : undefined) };
+}
 
 const columnName = (names: ChangeNames, columnId: string): string =>
   companionFieldName(columnId, (id) => columnName(names, id)) ?? names.columnLabel(columnId) ?? columnId;
@@ -59,30 +75,32 @@ function describeColumnSetting(names: ChangeNames, columnId: string, setting: st
 function describeRuleChange(names: ChangeNames, scope: RuleScope, targetId: string, value: unknown): string {
   const target = scope === 'column'
     ? `column ${columnName(names, targetId)}`
-    : `${nodeName(names, targetId)}${scope === 'subtree' ? ' and everything under it' : ''}`;
+    : `${nodeMention(targetId)}${scope === 'subtree' ? ' and everything under it' : ''}`;
   return typeof value === 'string' && value.trim() ? `Set the rule of ${target} to ${preview(value)}` : `Remove the rule of ${target}`;
 }
 
-/** A queued (not yet synced) change, in words: 'Mark "Buy milk" complete', 'Edit Notes of "Plan"'. */
-export function describeQueuedChange(change: QueuedChange, names: ChangeNames): string {
+/** A queued (not yet synced) change, in words and text only: 'Mark "Buy milk" complete', 'Set Notes of "Plan" to "…"'. */
+export const queuedChangeText = (change: QueuedChange, names: ChangeNames): string =>
+  descriptionText(describeQueuedChange(change, names), (id) => quotedNode(namesWith(change, names).node(id)));
+
+/** The same, its nodes as mentions (see nodeMentions.ts). */
+function describeQueuedChange(change: QueuedChange, names: ChangeNames): string {
   const data = change.data ?? {};
   const rowId = text(data['row_id']);
   switch (change.kind) {
     case 'create_row': {
-      const values = (data['values'] ?? {}) as Record<string, unknown>;
-      // A node made empty and named afterwards: its name now.
-      const title = text(values['full_name']) || names.rowTitle(text(data['id'])) || '';
-      return title ? `Add ${quote(title)}` : 'Add a new node (no name yet)';
+      const id = text(data['id']);
+      return nodeTitle(namesWith(change, names), id) ? `Add ${nodeMention(id)}` : 'Add a new node (no name yet)';
     }
     case 'restore_row':
-      return `Restore ${nodeName(names, rowId)}`;
+      return `Restore ${nodeMention(rowId)}`;
     case 'place_row':
-      return `Reorder ${nodeName(names, rowId)}`;
+      return `Reorder ${nodeMention(rowId)}`;
     case 'place_relation_item': {
       const field = text(data['field_id']);
-      const item = nodeName(names, text(data['item_id']));
-      if (field === 'parent_child') return `Put ${item} under ${nodeName(names, rowId)}`;
-      return `Add ${item} to ${columnName(names, field)} of ${nodeName(names, rowId)}`;
+      const item = nodeMention(text(data['item_id']));
+      if (field === 'parent_child') return `Put ${item} under ${nodeMention(rowId)}`;
+      return `Add ${item} to ${columnName(names, field)} of ${nodeMention(rowId)}`;
     }
     case 'move_relation_item': {
       if (text(data['table_id']) === 'columns') {
@@ -91,18 +109,18 @@ export function describeQueuedChange(change: QueuedChange, names: ChangeNames): 
         return `Move column ${columnName(names, text(data['item_id']))} ${group ? `into ${group}` : 'among the top-level columns'}`;
       }
       const field = text(data['field_id']);
-      const item = nodeName(names, text(data['item_id']));
-      if (field === 'parent_child') return `Move ${item} under ${nodeName(names, rowId)}`;
-      return `Move ${item} to ${columnName(names, field)} of ${nodeName(names, rowId)}`;
+      const item = nodeMention(text(data['item_id']));
+      if (field === 'parent_child') return `Move ${item} under ${nodeMention(rowId)}`;
+      return `Move ${item} to ${columnName(names, field)} of ${nodeMention(rowId)}`;
     }
     case 'remove_relation_item': {
       const field = text(data['field_id']);
-      const item = nodeName(names, text(data['item_id']));
-      if (field === 'parent_child') return `Take ${item} out of ${nodeName(names, rowId)}`;
-      return `Remove ${item} from ${columnName(names, field)} of ${nodeName(names, rowId)}`;
+      const item = nodeMention(text(data['item_id']));
+      if (field === 'parent_child') return `Take ${item} out of ${nodeMention(rowId)}`;
+      return `Remove ${item} from ${columnName(names, field)} of ${nodeMention(rowId)}`;
     }
     case 'set_matrix_cell':
-      return `Set ${columnName(names, text(data['col_id']))} of ${nodeName(names, rowId)} to ${preview(data['value'])}`;
+      return `Set ${columnName(names, text(data['col_id']))} of ${nodeMention(rowId)} to ${preview(data['value'])}`;
     case 'upsert_remark': {
       const kind = text(data['kind']) === 'comment' ? 'comment' : 'note';
       const body = text(data['body']);
@@ -125,11 +143,11 @@ export function describeQueuedChange(change: QueuedChange, names: ChangeNames): 
     case 'delete_row_class':
       return 'Delete a class';
     case 'delete_row':
-      return `Delete ${nodeName(names, rowId)}`;
+      return `Delete ${nodeMention(rowId)}`;
     case 'patch_cell': {
       const columnId = text(data['col_id']);
       const value = data['value'];
-      const node = nodeName(names, rowId);
+      const node = text(data['table_id']) === TABLES_REGISTRY ? 'the table' : nodeMention(rowId);
       if (text(data['table_id']) === COLUMNS_SCOPE) return describeColumnSetting(names, rowId, columnId, value);
       const rule = text(data['table_id']) === TABLES_REGISTRY ? parseViewRuleField(columnId) : undefined;
       if (rule) return describeRuleChange(names, rule.scope, rule.targetId, value);
@@ -141,15 +159,15 @@ export function describeQueuedChange(change: QueuedChange, names: ChangeNames): 
     }
     case 'set_many_to_many': {
       const field = text(data['field_id']);
-      const node = nodeName(names, rowId);
+      const node = nodeMention(rowId);
       if (field === 'parent_child') return `Change the children of ${node}`;
       if (field === 'classes') return `Change the classes of ${node}`;
       return `Change ${columnName(names, field)} of ${node}`;
     }
     case 'add_hidden_row':
-      return `Hide ${nodeName(names, rowId)}`;
+      return `Hide ${nodeMention(rowId)}`;
     case 'remove_hidden_row':
-      return `Show ${nodeName(names, rowId)} again`;
+      return `Show ${nodeMention(rowId)} again`;
     case 'add_hidden_col':
       return `Hide column ${columnName(names, text(data['column_id']))}`;
     case 'remove_hidden_col':
@@ -157,7 +175,7 @@ export function describeQueuedChange(change: QueuedChange, names: ChangeNames): 
     case 'set_node_grant': {
       const who = principalLabel(text(data['principal']));
       const level = text(data['level']);
-      const node = text(data['table_id']) === TABLES_REGISTRY ? 'the table' : nodeName(names, rowId);
+      const node = text(data['table_id']) === TABLES_REGISTRY ? 'the table' : nodeMention(rowId);
       return level ? `Share ${node} with ${who} (${level})` : `Stop sharing ${node} with ${who}`;
     }
     default:
@@ -194,11 +212,11 @@ export function queuedChangeDetails(change: QueuedChange, names: ChangeNames, st
   const rowId = text(data['row_id']) || (change.kind === 'create_row' ? text(data['id']) : '');
   const columnId = text(data['col_id']) || text(data['field_id']) || text(data['column_id']);
   const details: (ChangeDetail | null)[] = [
-    { label: 'Change', value: describeQueuedChange(change, names) },
-    rowId ? { label: 'Node', value: named(names.rowTitle(rowId), rowId) } : null,
+    { label: 'Change', value: queuedChangeText(change, names) },
+    rowId ? { label: 'Node', value: named(nodeTitle(namesWith(change, names), rowId), rowId) } : null,
     text(data['table_id']) ? { label: 'Table', value: text(data['table_id']) } : null,
     columnId ? { label: 'Column', value: named(names.columnLabel(columnId), columnId) } : null,
-    text(data['item_id']) ? { label: 'Item', value: named(names.rowTitle(text(data['item_id'])), text(data['item_id'])) } : null,
+    text(data['item_id']) ? { label: 'Item', value: named(nodeTitle(names, text(data['item_id'])), text(data['item_id'])) } : null,
     'base' in data ? { label: 'Before', value: fullValue(data['base']) } : null,
     'value' in data ? { label: 'base' in data ? 'After' : 'New value', value: fullValue(data['value']) } : null,
     'item_ids' in data ? { label: 'Items', value: fullValue(data['item_ids']) } : null,
@@ -218,7 +236,11 @@ export type TextEdit = { before: string; after: string };
 /** A change as the sync panel lists it. */
 export type ShownChange = {
   id: string;
+  /** In words, its nodes as mentions (see nodeMentions.ts); `nodes` has those known here, by id. */
   description: string;
+  nodes: Record<string, NamedNode>;
+  /** The table it was made in (unset: none). */
+  tableId?: string;
   timestamp: number;
   /** An edit of a cell: its text before and after, shown instead of only saying that it was edited. */
   edit?: TextEdit;
@@ -250,20 +272,36 @@ export function textEdit(change: QueuedChange): TextEdit | undefined {
   return before === undefined || after === undefined ? undefined : { before, after };
 }
 
-/** What was edited, when its texts are shown below it: 'Rename', 'Edit Notes of "Plan"'. */
+/** What was edited, when its texts are shown below it: 'Rename …', 'Edit Notes of …'. */
 function describeTextEdit(change: QueuedChange, edit: TextEdit, names: ChangeNames): string {
   const columnId = text(change.data['col_id']);
-  const node = nodeName(names, text(change.data['row_id']));
+  const node = nodeMention(text(change.data['row_id']));
   if (edit.before === edit.after) return `Change the formatting of ${columnId === 'full_name' ? node : `${columnName(names, columnId)} of ${node}`}`;
-  if (columnId === 'full_name') return edit.before ? 'Rename' : 'Name a new node';
+  if (columnId === 'full_name') return edit.before ? `Rename ${node}` : `Name ${node}`;
   return `Edit ${columnName(names, columnId)} of ${node}`;
 }
 
+/** The nodes a description mentions that are known here. */
+function mentionedNodes(description: string, findNode: FindNode): Record<string, NamedNode> {
+  return Object.fromEntries(descriptionParts(description).flatMap((part) => {
+    const node = 'nodeId' in part ? findNode(part.nodeId) : undefined;
+    return node && 'nodeId' in part ? [[part.nodeId, node]] : [];
+  }));
+}
+
+/** What a listed change says, as text only (e.g. to copy it). */
+export const shownChangeText = ({ description, nodes }: ShownChange): string =>
+  descriptionText(description, (id) => quotedNode(nodes[id]));
+
 function shown(change: QueuedChange, names: ChangeNames, status?: string): ShownChange {
   const edit = textEdit(change);
+  const description = edit ? describeTextEdit(change, edit, names) : describeQueuedChange(change, names);
+  const tableId = text(change.data?.['table_id']);
   return {
     id: change.id,
-    description: edit ? describeTextEdit(change, edit, names) : describeQueuedChange(change, names),
+    description,
+    nodes: mentionedNodes(description, namesWith(change, names).node),
+    tableId: tableId === TABLES_REGISTRY ? undefined : tableId || undefined,
     timestamp: change.enqueued_at,
     edit: edit && edit.before !== edit.after ? edit : undefined,
     details: queuedChangeDetails(change, names, status),
@@ -285,6 +323,7 @@ export function shownUpload({ ref, sourceUrl, since, attempts, problem }: Pendin
   return {
     id: `file:${ref.id}`,
     description: `Upload ${quote(ref.name)}`,
+    nodes: {},
     timestamp: since,
     problem,
     details: [

@@ -4,6 +4,7 @@ import { settings$ } from '../services/settings';
 import { looksLikeMarkdown, markdownWords } from './markdown';
 import { COLORED, keepOnlyTextStyles, selectedTexts, storedStyleElement, STYLE_TAG, styleClassesToMarkers } from './textStyles';
 import { showEmbeddedCells, showUrlPreviews, urlLink, urlLinkPattern, withEmbeddedLinks } from './embeddedCells';
+import { imageNameAndWidth } from './imageSize';
 import { addImageFromSource, imageLink, imageLinkPattern } from '../services/fileStore';
 
 /**
@@ -261,7 +262,7 @@ export function textFromHtml(text: string): string {
 }
 
 /** Text whose pictures (kept only here) are their names: what other apps can show of them. */
-const withImageNames = (text: string): string => text.replace(imageLinkPattern(), (_link, name: string) => name || 'image');
+const withImageNames = (text: string): string => text.replace(imageLinkPattern(), (_link, written: string) => imageNameAndWidth(written).name || 'image');
 
 const escapeText = (text: string): string => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
@@ -316,5 +317,5 @@ function withoutImageLinks(text: string): string {
   if (!imageLinkPattern().test(text)) return text;
   const rest = text.replace(imageLinkPattern(), ' ').replace(/[ \t]+/g, ' ').trim();
   if (rest.replace(/<br\s*\/?>/gi, '').trim()) return rest;
-  return [...text.matchAll(imageLinkPattern())].map((match) => match[1] || 'image').join(', ');
+  return [...text.matchAll(imageLinkPattern())].map((match) => imageNameAndWidth(match[1]).name || 'image').join(', ');
 }

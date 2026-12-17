@@ -214,10 +214,11 @@ export function clipboardImages(data: DataTransfer | null): File[] {
 /** Where cell text points at an uploaded file: `![name](files/<id>)` (portable: no host in the text). */
 export const FILE_LINK_PREFIX = 'files/';
 
-/** The link that shows uploaded image `id` inline in cell text: `![name](files/<id>)`. */
-export const imageLink = (name: string, id: string): string => `![${name.replace(/[[\]\n]/g, ' ')}](${FILE_LINK_PREFIX}${id})`;
+/** The link that shows uploaded image `id` inline in cell text: `![name](files/<id>)`, with a width `![name|240](files/<id>)`. */
+export const imageLink = (name: string, id: string, width?: number): string =>
+  `![${name.replace(/[[\]\n|]/g, ' ')}${width ? `|${width}` : ''}](${FILE_LINK_PREFIX}${id})`;
 
-/** Image links in cell text; group 1: the name, group 2: the file id (a nanoid). */
+/** Image links in cell text; group 1: the name (and width, see imageNameAndWidth), group 2: the file id (a nanoid). */
 export const imageLinkPattern = (): RegExp => new RegExp(`!\\[([^\\]\\n]*)\\]\\(${FILE_LINK_PREFIX}([A-Za-z0-9_-]+)\\)`, 'g');
 
 /** Resume uploads left over from a previous session (crash, closed tab, offline). */

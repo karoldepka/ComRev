@@ -1,15 +1,18 @@
 import { addFileNow, fileUrl, imageLink, imageLinkPattern } from '../services/fileStore';
+import { imageResizeHandle } from './imageResizing';
+import { imageNameAndWidth, showImageWidth, shownImageWidth } from './imageSize';
 import { knownUrlPreview, urlPreview, type UrlPreview } from '../services/urlPreview';
 
 /**
- * Cells inside a cell's text: an image (ImageCell, stored as `![name](files/<id>)`) and a web page's preview
+ * Cells inside a cell's text: an image (ImageCell, stored as `![name](files/<id>)`, resizable) and a web page's preview
  * (UrlPreviewCell, stored as `[title](https://…)`). In the editor each is one piece of the text (the caret goes
- * around it, Backspace removes it whole) whose name is itself editable; the cell stores it back as its link.
+ * around it, Backspace or its ✕ removes it whole: embeddedCellEditing.ts) whose name is itself editable; the cell stores it back as its link.
  * Shown (not edited), a page link gets the page's picture from its preview (kept on the device).
  */
 
-const EMBEDDED_SELECTOR = '[data-embedded-cell]';
-const TITLE_CLASS = 'embedded-cell-title';
+export const EMBEDDED_SELECTOR = '[data-embedded-cell]';
+export const TITLE_CLASS = 'embedded-cell-title';
+export const REMOVE_CLASS = 'embedded-cell-remove';
 
 /** A page's link in cell text; group 1: its title, group 2: its address. Not an image link (`![…](…)`). */
 export const urlLinkPattern = (): RegExp => /(?<!!)\[([^\]\n]*)\]\((https?:\/\/[^)\s]+)\)/g;
@@ -51,23 +54,40 @@ function titleElement(title: string): HTMLElement {
   return element;
 }
 
+/** The ✕ of an embedded cell (drawn by CSS: no text of its own). */
+function removeButton(label: string): HTMLElement {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = REMOVE_CLASS;
+  button.tabIndex = -1;
+  button.title = `${label} (Backspace)`;
+  button.setAttribute('aria-label', label);
+  return button;
+}
+
 function embeddedCell(kind: 'image' | 'url', className: string): HTMLElement {
   const cell = document.createElement('span');
   cell.className = `embedded-cell ${className}`;
   cell.dataset.embeddedCell = kind;
   cell.contentEditable = 'false';
+  cell.append(removeButton(kind === 'image' ? 'Remove the picture' : 'Remove the link'));
   return cell;
 }
 
 /** ImageCell in the editor: the thumbnail of uploaded image `id` (its local copy while pending) and its name. */
-function imageCell(name: string, id: string): HTMLElement {
+function imageCell(written: string, id: string): HTMLElement {
+  const { name, width } = imageNameAndWidth(written);
   const cell = embeddedCell('image', 'image-cell');
   cell.dataset.fileId = id;
   const image = document.createElement('img');
   image.className = 'cell-editor-image';
   image.src = fileUrl({ id });
   image.alt = name;
-  cell.append(image, titleElement(name));
+  showImageWidth(image, width);
+  const picture = document.createElement('span');
+  picture.className = 'resizable-image';
+  picture.append(image, imageResizeHandle());
+  cell.append(picture, titleElement(name));
   return cell;
 }
 
@@ -150,7 +170,7 @@ export function withEmbeddedLinks(editor: HTMLElement): HTMLElement {
   const copy = editor.cloneNode(true) as HTMLElement;
   copy.querySelectorAll<HTMLElement>(EMBEDDED_SELECTOR).forEach((cell) => {
     const link = cell.dataset.embeddedCell === 'image'
-      ? imageLink(cellTitle(cell) || 'image', cell.dataset.fileId ?? '')
+      ? imageLink(cellTitle(cell) || 'image', cell.dataset.fileId ?? '', shownImageWidth(cell.querySelector<HTMLImageElement>('img.cell-editor-image')))
       : urlLink(cellTitle(cell), cell.dataset.url ?? '');
     cell.replaceWith(link);
   });

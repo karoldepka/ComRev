@@ -8,8 +8,11 @@ import { toast } from 'sonner';
 import { newId } from '../utils/ids';
 import { nodeScope } from '../services/nodeScope';
 import { getSyncClient, isRowDeletedError, peekSyncClient, SyncClient, type TableExtras } from '../services/syncClient';
-import { describeQueuedChange, shownQueuedChange, shownRefusedChange, shownSyncedChange, shownUpload, type ChangeNames } from '../services/pendingChanges';
+import { queuedChangeText, shownQueuedChange, shownRefusedChange, shownSyncedChange, shownUpload, type ChangeNames } from '../services/pendingChanges';
 import { useSyncChanges } from '../hooks/useSyncChanges';
+import { useImageResized } from '../hooks/useImageResized';
+import { withImageWidth } from '../utils/imageSize';
+import type { FindNode } from '../services/nodeMentions';
 import { MANUAL_ORDER_SORT, moveRowInList, planChildPlace, POSITION_FIELD, sortByPosition, type MoveDelta } from '../services/rowOrder';
 import { useColumnPrefs } from '../hooks/useColumnPrefs';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
@@ -425,12 +428,12 @@ export default function TreeTable({
   }, []);
 
   /** Names for describing changes to the user, as of the last render (set where they are worked out, below). */
-  const changeNamesRef = useRef<ChangeNames>({ rowTitle: () => undefined, columnLabel: () => undefined });
+  const changeNamesRef = useRef<ChangeNames>({ node: () => undefined, columnLabel: () => undefined });
   useEffect(() => {
     if (!api) return;
     // A change the server refused is not sent again by itself: say which and why, never fail silently.
     const rejectionsSub = api.refusals$.subscribe((change) => {
-      showRefusedChange(describeQueuedChange(change, changeNamesRef.current), change.reason);
+      showRefusedChange(queuedChangeText(change, changeNamesRef.current), change.reason);
     });
     /**
      * The value is already on screen: our own change coming back from the server (or no change at all).
@@ -2596,6 +2599,15 @@ export default function TreeTable({
     }
   }, [api, tableId, columnsSetupForTableId, flashCell, handleCellWriteError, allLeafColumns, persistMatrixValue, pushCellUndo]);
   persistCellValueRef.current = persistCellValue;
+
+  // A picture shown in a cell was resized by its corner: its new width goes into the cell's text.
+  useImageResized((rowId, columnId, { fileId, index, width }) => {
+    const value = rowsRef.current.find((row) => String(row['id'] ?? '') === rowId)?.[columnId];
+    if (typeof value !== 'string') return false;
+    if (!isCellEditable(columnId, rowId)) { explainLocked(columnId, rowId); return false; }
+    persistCellValue(rowId, columnId, withImageWidth(value, fileId, index, width));
+    return true;
+  });
 
   /** Cells changed in two ways at once, waiting for someone to choose. */
   const conflicts = useMemo(() => conflictsIn(rows), [rows]);
@@ -4786,13 +4798,12 @@ export default function TreeTable({
     : treeRows[editingCell.rowIndex]?.rowId === editingCell.rowId ? editingCell.rowIndex
       : treeRows.findIndex((treeRow) => treeRow.rowId === editingCell.rowId);
 
-  const changeNames: ChangeNames = {
-    rowTitle: (rowId) => {
-      const row = rows.find((candidate) => String(candidate['id'] ?? '') === rowId);
-      return row ? rowTitle(row) : undefined;
-    },
-    columnLabel: shownColumnLabel,
+  /** A node of this table as changes are told with (History, the sync panel). */
+  const findNode: FindNode = (id) => {
+    const row = rows.find((candidate) => String(candidate['id'] ?? '') === id);
+    return row && { full_name: rowRichTitle(row) ?? rowTitle(row), classes: rowClassIds(row) };
   };
+  const changeNames: ChangeNames = { node: findNode, columnLabel: shownColumnLabel };
   changeNamesRef.current = changeNames;
   const waitingChanges = [
     ...syncChanges.queued.map((change) => shownQueuedChange(change, changeNames)),
@@ -5173,6 +5184,8 @@ export default function TreeTable({
     <>
       <SyncIndicator
         isDownloading={isDownloading}
+        tableId={tableId}
+        badgesFor={classIdsBadges}
         pendingChanges={waitingChanges}
         syncedChanges={syncChanges.synced.slice(0, SHOWN_SYNCED_CHANGES).map((change) => shownSyncedChange(change, changeNames))}
         refusedChanges={syncChanges.refused.map((change) => shownRefusedChange(change, changeNames))}
@@ -6007,10 +6020,7 @@ export default function TreeTable({
           subject={historyView.subject}
           columnTitle={columnTitle}
           badgesFor={classIdsBadges}
-          localNode={(id) => {
-            const row = rows.find((candidate) => String(candidate['id'] ?? '') === id);
-            return row && { full_name: rowTitle(row), classes: rowClassIds(row) };
-          }}
+          localNode={findNode}
           conflictChooser={(entries) => (
             <ConflictChooser
               conflicts={isColumnsSetup ? [] : conflictsIn(rows, historyView.scope)}

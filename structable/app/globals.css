@@ -401,7 +401,11 @@
     transition: transform 150ms ease;
   }
 
-  .sync-panel-item--expandable[aria-expanded='true'] .sync-panel-chevron {
+  .sync-panel-expand {
+    @apply flex-none cursor-pointer rounded-app border-none bg-transparent p-0.5;
+  }
+
+  .sync-panel-expand[aria-expanded='true'] .sync-panel-chevron {
     transform: rotate(90deg);
   }
 
@@ -811,6 +815,11 @@
     vertical-align: middle;
   }
 
+  /* A picture made larger by hand shows whole. */
+  .cell-clamp:has(img.media-preview-image[width]) {
+    max-height: none;
+  }
+
   .row-object-menu {
     @apply z-[210] min-w-36 max-w-[calc(100vw-16px)] rounded-md border border-app-border bg-app-raised py-1 text-sm text-app-fg shadow-popover backdrop-blur-md;
   }
@@ -1079,6 +1088,68 @@
   .media-preview-image {
     @apply inline-block max-h-40 max-w-full rounded-app object-contain align-middle;
     cursor: zoom-in;
+  }
+
+  /* Given a width of its own (see imageSize): as wide as that, where the column allows. */
+  .media-preview-image[width],
+  .cell-editor-image[width] {
+    max-width: 100%;
+    max-height: none;
+    height: auto;
+  }
+
+  .resizable-image,
+  .markdown-image-link:has(> .image-resize-handle) {
+    position: relative;
+    display: inline-block;
+    max-width: 100%;
+    line-height: 0;
+  }
+
+  /* The corner that resizes a picture: there when its cell is pointed at or selected, and in the editor. */
+  .image-resize-handle {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    display: none;
+    width: 0.875rem;
+    height: 0.875rem;
+    border-radius: 5px 0 5px 0;
+    background: linear-gradient(135deg, transparent 50%, var(--color-primary) 50%);
+    cursor: nwse-resize;
+    opacity: 0.35;
+    touch-action: none;
+    transition: opacity 150ms ease;
+  }
+
+  .tree-table td[data-col] .image-resize-handle,
+  .cell-editor .image-resize-handle {
+    display: block;
+  }
+
+  .tree-table td[data-col]:not(:hover, .cell-selected) .image-resize-handle:not(.cell-editor *) {
+    opacity: 0;
+  }
+
+  .resizable-image:hover .image-resize-handle,
+  .markdown-image-link:hover .image-resize-handle,
+  .embedded-cell--selected .image-resize-handle,
+  .resizing-image .image-resize-handle {
+    opacity: 1;
+  }
+
+  /* A finger needs a larger corner. */
+  @media (pointer: coarse) {
+    .image-resize-handle {
+      width: 1.375rem;
+      height: 1.375rem;
+    }
+  }
+
+  .resizing-image,
+  .resizing-image * {
+    cursor: nwse-resize !important;
+    user-select: none;
   }
 
   .media-preview-image-compact {
@@ -1982,6 +2053,7 @@
 
   /* A cell inside a cell's text (ImageCell, UrlPreviewCell): one piece of the text whose name is editable. */
   .embedded-cell {
+    position: relative;
     display: inline-flex;
     align-items: center;
     gap: 0.25rem;
@@ -1993,6 +2065,56 @@
     border-radius: 5px;
     background: color-mix(in srgb, var(--color-secondary) 8%, transparent);
     user-select: none;
+  }
+
+  /* The embedded cell the next key is for (Backspace removes it). */
+  .embedded-cell--selected {
+    outline: 2px solid var(--color-secondary);
+  }
+
+  .embedded-cell-remove {
+    position: absolute;
+    top: 2px;
+    right: 2px;
+    z-index: 1;
+    width: 1.125rem;
+    height: 1.125rem;
+    padding: 0;
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    background: var(--surface-raised);
+    color: var(--app-fg);
+    font-size: 0.7rem;
+    line-height: 1;
+    cursor: pointer;
+    opacity: 0;
+    transition: opacity 150ms ease;
+  }
+
+  /* Beside the title, not over it. */
+  .embedded-cell[data-embedded-cell='url'] {
+    padding-right: 1.5rem;
+  }
+
+  .embedded-cell-remove::before {
+    content: '✕';
+  }
+
+  .embedded-cell:hover > .embedded-cell-remove,
+  .embedded-cell--selected > .embedded-cell-remove {
+    opacity: 1;
+  }
+
+  .embedded-cell-remove:hover {
+    color: var(--color-primary-text);
+    border-color: var(--color-primary);
+  }
+
+  /* No pointing with a finger: always there. */
+  @media (hover: none) {
+    .embedded-cell-remove {
+      opacity: 1;
+    }
   }
 
   .embedded-cell-title {

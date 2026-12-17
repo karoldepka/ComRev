@@ -4,10 +4,10 @@ import DialogCloseButton from '../ui/DialogCloseButton';
 import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useHistory } from '../../hooks/useHistory';
-import {
-  describeEdit, descriptionParts, editorLabel, nodesOf, type HistoryEntry, type HistoryNode, type HistoryScope,
-} from '../../services/history';
-import ItemLink from '../ItemLink';
+import { describeEdit, editorLabel, nodesOf, type HistoryEntry, type HistoryScope } from '../../services/history';
+import type { FindNode } from '../../services/nodeMentions';
+import { TABLES_REGISTRY } from '../../services/sharing';
+import DescribedChange from '../DescribedChange';
 import type { ClassBadge } from './classBadges';
 import { LoadingLabel } from '../Spinner';
 
@@ -20,41 +20,11 @@ type Props = {
   /** Class icons of a node with these classes. */
   badgesFor: (classIds: string[]) => ClassBadge[];
   /** A node as this device knows it: names those made here that the server does not have yet. */
-  localNode: (id: string) => HistoryNode | undefined;
+  localNode: FindNode;
   /** The choice between values in conflict, given the history read so far (who made which). */
   conflictChooser?: (entries: HistoryEntry[]) => React.ReactNode;
   onClose: () => void;
 };
-
-/** An edit in words, each node it names a link to that node (with its class icons). */
-function EditDescription({ entry, nodes, tableId, columnTitle, badgesFor, onNavigate }: {
-  entry: HistoryEntry;
-  nodes: Record<string, HistoryNode>;
-  tableId: string;
-  columnTitle: (columnId: string) => string;
-  badgesFor: (classIds: string[]) => ClassBadge[];
-  onNavigate: () => void;
-}) {
-  const parts = descriptionParts(describeEdit(entry, nodes, columnTitle));
-  return (
-    <span className="history-what">
-      {parts.map((part, index) => {
-        if ('text' in part) return <span key={index}>{part.text}</span>;
-        const node = nodes[part.nodeId];
-        return (
-          <ItemLink
-            key={index}
-            tableId={entry.table_id && entry.table_id !== 'tables' ? entry.table_id : tableId}
-            rowId={part.nodeId}
-            title={node?.full_name || 'a node'}
-            badges={badgesFor(node?.classes ?? [])}
-            onNavigate={onNavigate}
-          />
-        );
-      })}
-    </span>
-  );
-}
 
 const timeFormat = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' });
 const dayFormat = new Intl.DateTimeFormat(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
@@ -158,11 +128,11 @@ export default function HistoryDialog({ scope, subject, columnTitle, badgesFor, 
                       <time className="history-time" dateTime={entry.when} title={new Date(entry.when).toLocaleString()}>
                         {timeFormat.format(new Date(entry.when))}
                       </time>
-                      <EditDescription
-                        entry={entry}
-                        nodes={nodes}
-                        tableId={scope.tableId ?? ''}
-                        columnTitle={columnTitle}
+                      <DescribedChange
+                        className="history-what"
+                        description={describeEdit(entry, nodes, columnTitle)}
+                        findNode={(id) => nodes[id]}
+                        tableId={entry.table_id && entry.table_id !== TABLES_REGISTRY ? entry.table_id : scope.tableId ?? ''}
                         badgesFor={badgesFor}
                         onNavigate={onClose}
                       />

@@ -1,10 +1,10 @@
 /** Checks what the sync panel says about each change: npx tsx scripts/check-sync-panel.ts */
 import assert from 'node:assert/strict';
-import { shownQueuedChange, shownRefusedChange, shownSyncedChange, shownUpload, type ChangeNames } from '../services/pendingChanges';
+import { shownChangeText, shownQueuedChange, shownRefusedChange, shownSyncedChange, shownUpload, type ChangeNames } from '../services/pendingChanges';
 import type { QueuedChange } from '../services/syncClient';
 import { changeBetween } from '../utils/textChange';
 
-const names: ChangeNames = { rowTitle: (id) => (id === 'n1' ? 'Plan' : undefined), columnLabel: (id) => (id === 'notes' ? 'Notes' : undefined) };
+const names: ChangeNames = { node: (id) => (id === 'n1' ? { full_name: 'Plan', classes: ['task'] } : undefined), columnLabel: (id) => (id === 'notes' ? 'Notes' : undefined) };
 const edit = (col_id: string, value: unknown, base?: unknown, extra: Partial<QueuedChange> = {}): QueuedChange => ({
   id: `patch_cell:${col_id}`, description: '', kind: 'patch_cell', enqueued_at: 5,
   data: { table_id: 't', row_id: 'n1', col_id, value, ...(base === undefined ? {} : { base }) }, ...extra,
@@ -12,15 +12,21 @@ const edit = (col_id: string, value: unknown, base?: unknown, extra: Partial<Que
 
 // An edit shows its text before and after.
 const renamed = shownQueuedChange(edit('full_name', 'Ask "Is this an excuse?"', 'Ask'), names);
-assert.deepEqual([renamed.description, renamed.edit], ['Rename', { before: 'Ask', after: 'Ask "Is this an excuse?"' }]);
-assert.equal(shownQueuedChange(edit('full_name', 'Milk', ''), names).description, 'Name a new node');
+assert.deepEqual([shownChangeText(renamed), renamed.edit], ['Rename "Plan"', { before: 'Ask', after: 'Ask "Is this an excuse?"' }]);
+assert.equal(shownChangeText(shownQueuedChange(edit('full_name', 'Milk', ''), names)), 'Name "Plan"');
 const noted = shownQueuedChange(edit('notes', 'b', 'a'), names);
-assert.deepEqual([noted.description, noted.edit], ['Edit Notes of "Plan"', { before: 'a', after: 'b' }]);
+assert.deepEqual([shownChangeText(noted), noted.edit], ['Edit Notes of "Plan"', { before: 'a', after: 'b' }]);
 assert.deepEqual(noted.details?.filter((line) => ['Before', 'After'].includes(line.label)).map((line) => line.value), ['a', 'b']);
 // What was there is not known, or the change is not of a text: told in words.
-assert.equal(shownQueuedChange(edit('notes', 'b'), names).description, 'Set Notes of "Plan" to "b"');
-assert.equal(shownQueuedChange(edit('when_done', '2026-12-17', null), names).description, 'Mark "Plan" complete');
+assert.equal(shownChangeText(shownQueuedChange(edit('notes', 'b'), names)), 'Set Notes of "Plan" to "b"');
+assert.equal(shownChangeText(shownQueuedChange(edit('when_done', '2026-12-17', null), names)), 'Mark "Plan" complete');
 assert.equal(shownQueuedChange(edit('notes', ['a'], []), names).edit, undefined);
+
+// A node is mentioned (shown as a link with its class icons); one added in another table is named by the change itself.
+assert.deepEqual([noted.nodes, noted.tableId], [{ n1: { full_name: 'Plan', classes: ['task'] } }, 't']);
+const added: QueuedChange = { id: 'a', description: '', kind: 'create_row', enqueued_at: 1, data: { table_id: 'u', id: 'n2', values: { full_name: 'Buy <b>milk</b>', classes: ['food'] } } };
+assert.deepEqual(shownQueuedChange(added, names).nodes, { n2: { full_name: 'Buy <b>milk</b>', classes: ['food'] } });
+assert.equal(shownChangeText(shownQueuedChange({ ...added, data: { id: 'n2', values: {} } }, names)), 'Add a new node (no name yet)');
 
 // Why it waits; where it stands.
 assert.equal(shownQueuedChange(edit('notes', 'b', 'a', { last_error: 'no answer' }), names).problem, 'no answer');
