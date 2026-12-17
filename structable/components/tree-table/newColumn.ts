@@ -20,6 +20,7 @@ export function newColumnFromPayload(id: string, positionAfter: string | null, p
     is_group: isGroup,
     parent_ids: groupId ? [groupId] : [],
     tree_parent_id: groupId ?? payload.ownerId,
+    owner_ids: [payload.ownerId],
     types: typeMetadata.types,
     data_types: typeMetadata.data_types,
     ref_table_id: payload.refTableId,

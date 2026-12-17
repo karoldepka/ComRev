@@ -194,6 +194,9 @@ import { actionsForClass, type ObjectAction } from '../services/objectActions';
 import { compileFormula } from '../services/formula';
 import type { FormulaFieldChoice } from './FormulaField';
 import MemoRow from './tree-table/MemoRow';
+import AddAttributeToClassDialog from './tree-table/AddAttributeToClassDialog';
+import { useItemAttributes } from './tree-table/useItemAttributes';
+import { columnPropertyChanges } from './tree-table/columnProperties';
 import SummaryBar from './tree-table/SummaryBar';
 import type { SummaryPart, ViewSummary } from '../services/viewSummaries';
 import { useSummaryResults } from './tree-table/useSummaryResults';
@@ -433,6 +436,8 @@ export default function TreeTable({
     }, 330);
   }, []);
 
+  /** Whether a node made in another table is an item of this one (set below, where the classes are known). */
+  const isItemHereRef = useRef<(madeInTableId: string, row: DataRow) => boolean>(() => false);
   /** Names for describing changes to the user, as of the last render (set where they are worked out, below). */
   const changeNamesRef = useRef<ChangeNames>({ node: () => undefined, columnLabel: () => undefined });
   useEffect(() => {
@@ -453,8 +458,10 @@ export default function TreeTable({
     const isAboutRowHere = (changedTableId: string, rowId: string) => changedTableId === tableId
       || (nodeScope(changedTableId) === nodeScope(tableId) && rowsRef.current.some((row) => String(row['id'] ?? '') === rowId));
     const sub = api.events$.subscribe((ev) => {
-      // A row created on another device (or tab) of this table: show it unless it is already here.
-      if ('row_created' in ev && ev.row_created.table_id === tableId && ev.row_created.row) {
+      // A row created on another device (or tab) of this table, or an item of its classes (or their subclasses) made
+      // in another one: show it unless it is already here.
+      if ('row_created' in ev && ev.row_created.row
+        && (ev.row_created.table_id === tableId || isItemHereRef.current(ev.row_created.table_id, ev.row_created.row as DataRow))) {
         const created = ev.row_created.row as DataRow;
         setRows((prev) => (prev.some((row) => String(row['id'] ?? '') === ev.row_created.row_id) ? prev : [...prev, created]));
       }
@@ -1583,11 +1590,21 @@ export default function TreeTable({
     [tableId],
   );
 
+  const itemClassIds = useMemo(() => classesWithSubclasses(viewClassIds, classDataRows), [viewClassIds, classDataRows]);
+  isItemHereRef.current = (madeInTableId, row) => !isColumnsSetup && nodeScope(madeInTableId) === nodeScope(tableId)
+    && rowClassIds(row).some((classId) => itemClassIds.has(classId));
+  const itemAttributes = useItemAttributes({
+    api: isColumnsSetup ? null : api, viewId: tableId, viewClassIds, classRows: classDataRows, customColumns, setCustomColumns, rowsRef, undoHistory,
+  });
+  const { hasAttribute, lacksAttribute } = itemAttributes;
+
   /** Why a cell can't be edited, in words for the user; null: it can. */
   const whyNotEditable = useCallback((colId: string, rowId?: string): string | null => {
     if (isColumnsSetup) {
       const editable = rowId !== undefined && isColumnSetupCellEditable(rowId, colId, targetCustomColIdsRef.current);
-      return editable ? null : 'This property of the column can’t be changed here.';
+      if (editable) return null;
+      if (!targetCustomColIdsRef.current.has(rowId ?? '')) return 'This is a built-in column: only its visibility and width can be changed.';
+      return 'This property follows from the others, so it can’t be changed here.';
     }
     if (colId === CLASSES_COL_ID) return 'Classes are picked in the class menu.';
     if (tableId === CLASSES_TABLE_ID && rowId !== undefined && isSetInCode(rowId, colId)) {
@@ -1596,15 +1613,28 @@ export default function TreeTable({
     if (compiledExprs.has(colId)) return 'This column is computed by a formula. To change the formula: right-click the column’s header.';
     const cc = customColByColumnId.get(colId);
     // No metadata yet → fallback columns are editable.
-    return cc && isColumnReadOnly(cc) ? 'This column is read-only.' : null;
-  }, [compiledExprs, customColByColumnId, isColumnsSetup, tableId]);
+    if (cc && isColumnReadOnly(cc)) return 'This column is read-only.';
+    return cc && rowId !== undefined && lacksAttribute(rowId, colId) ? `“${cc.title || cc.id}” is not an attribute of this item’s classes.` : null;
+  }, [compiledExprs, customColByColumnId, isColumnsSetup, tableId, lacksAttribute]);
 
   const isCellEditable = useCallback((colId: string, rowId?: string): boolean => whyNotEditable(colId, rowId) === null, [whyNotEditable]);
 
-  /** An attempt to edit a locked cell gets a reason, not silence. Returns whether it is locked. */
+  const openCellEditor = (rowIndex: number, rowId: string, row: DataRow, col: Column) =>
+    setEditingCell({ rowIndex, rowId, colId: col.id, value: formulaOfCell(row, col.id) ?? cellEditText(col, rowVal(row, col.id, col.sourcePath)), stored: row[col.id] ?? null });
+
+  /**
+   * An attempt to edit a locked cell gets a reason, not silence: or, where there is a way on, that way (which class
+   * gets the missing attribute; in the columns setup, the dialog that changes a type). Returns whether it is locked.
+   */
   const explainLocked = (colId: string, rowId: string): boolean => {
+    const setupColumn = isColumnsSetup && colId === TYPE_COL_ID ? targetCustomColsRef.current.find((column) => column.id === rowId) : undefined;
+    if (setupColumn) {
+      setPropertiesCol(setupColumn);
+      return true;
+    }
     const reason = whyNotEditable(colId, rowId);
-    if (reason) toast.info(reason, { id: 'cell-locked' });
+    if (reason && !isColumnsSetup && lacksAttribute(rowId, colId)) itemAttributes.ask(rowId, colId);
+    else if (reason) toast.info(reason, { id: 'cell-locked' });
     return reason !== null;
   };
 
@@ -2429,9 +2459,9 @@ export default function TreeTable({
           saveCellValue(cursorPos.row, String(row['id'] ?? ''), col.id, nextBooleanValue(col, rowVal(row, col.id, col.sourcePath)));
         } else if (col && row && isCellEditable(col.id, String(row['id'] ?? '')) && !isRatingColumn(col) && !isFileColumn(col)) {
           e.preventDefault();
-          const rowId = String(row['id'] ?? '');
-          setEditingCell({ rowIndex: cursorPos.row, rowId, colId: col.id, value: formulaOfCell(row, col.id) ?? cellEditText(col, rowVal(row, col.id, col.sourcePath)), stored: row[col.id] ?? null });
+          openCellEditor(cursorPos.row, String(row['id'] ?? ''), row, col);
         } else if (col && row) {
+          e.preventDefault(); // else the same Enter presses the first button of the dialog it opens
           explainLocked(col.id, String(row['id'] ?? ''));
         }
       }
@@ -4465,29 +4495,38 @@ export default function TreeTable({
 
   const saveColumnProperties = useCallback((columnId: string, payload: ColumnPropertiesPayload) => {
     if (!api) return;
-    if (payload.expression !== undefined) setColumnFormula(columnId, payload.expression);
-    const current = customColumns.find((cc) => cc.id === columnId);
-    const pathChanged = (payload.source_path ?? []).join('.') !== (current?.source_path ?? []).join('.');
-    const typeMetadata = payload.columnType === 'freeform' && payload.freeformType?.trim()
-      ? { types: [payload.freeformType.trim()], data_types: ['text'] }
-      : payload.columnType ? columnTypesForDataType(payload.columnType, payload.matrixValueType) : null;
-    const typeChanged = Boolean(typeMetadata && (JSON.stringify(typeMetadata.types) !== JSON.stringify(current?.types ?? ['text']) || JSON.stringify(typeMetadata.data_types) !== JSON.stringify(current?.data_types ?? ['text'])));
-    const renamed = payload.title !== undefined && columnSettingValue('full_name', payload.title) !== (current?.title ?? null);
+    const setup = columnsSetupForTableId ? setupDataRef.current : null;
+    const current = (setup?.customColumns ?? customColumns).find((cc) => cc.id === columnId);
     // Each changed setting is one cell of the column node, queued (works offline; the column stays in its group).
-    const changes: [ColumnSetting, unknown][] = [];
-    if (renamed) changes.push(['full_name', payload.title]);
-    if (payload.description !== undefined) changes.push(['description', payload.description]);
-    if (pathChanged) changes.push(['source_path', payload.source_path]);
-    if (typeChanged && typeMetadata) changes.push(['types', typeMetadata.types], ['data_types', typeMetadata.data_types]);
+    const changes = columnPropertyChanges(current, payload);
+    if (payload.expression !== undefined) {
+      if (setup) changes.push(['expression', payload.expression]);
+      else setColumnFormula(columnId, payload.expression);
+    }
     if (changes.length === 0) return;
-    setCustomColumns((prev) => prev.map((cc) => (cc.id === columnId ? changes.reduce((column, [setting, value]) => withColumnSetting(column, setting, value), cc) : cc)));
+    const withChanges = (columns: ApiCustomColumn[]) => columns.map((cc) => (cc.id === columnId ? changes.reduce((column, [setting, value]) => withColumnSetting(column, setting, value), cc) : cc));
+    if (setup && columnsSetupForTableId) showViewRows(setupView(setupDataWithColumns(columnsSetupForTableId, setup, withChanges(setup.customColumns))));
+    else setCustomColumns(withChanges);
     for (const [setting, value] of changes) {
       api.setColumnSetting(columnId, setting, value).catch((err: unknown) => {
         logger.error({ err, columnId, setting }, 'queueing a column setting failed');
         showProblem('Could not update the column', err);
       });
     }
-  }, [api, customColumns, setColumnFormula]);
+  }, [api, customColumns, columnsSetupForTableId, setColumnFormula]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /** The class chosen for the missing attribute gets it, and the cell the user wanted to edit opens. */
+  const addAskedAttribute = (badge: ClassBadge) => {
+    const { question } = itemAttributes;
+    itemAttributes.closeQuestion();
+    if (!question) return;
+    itemAttributes.giveToClass(question.columnId, badge.id, { column: columnTitleOf(question.columnId), className: badge.name });
+    const rowIndex = treeRows.findIndex((treeRow) => treeRow.rowId === question.rowId);
+    const column = allLeafColumns.find((candidate) => candidate.id === question.columnId);
+    const opensEditor = column && !isReferenceColumn(column) && !isBooleanColumn(column) && !isRatingColumn(column) && !isFileColumn(column);
+    if (rowIndex >= 0 && opensEditor) openCellEditor(rowIndex, question.rowId, treeRows[rowIndex].row, column);
+    else wrapperRef.current?.focus({ preventScroll: true });
+  };
 
   const deleteCustomColumn = useCallback((colId: string) => {
     const colMeta = customColByColumnId.get(colId);
@@ -4947,7 +4986,7 @@ export default function TreeTable({
     visibleLeafColumns, treeColumnId, cellFlags, cellRemarks, rowClasses, classBadgeById,
     cellRules.hasRules ? cellRules.failureTitle : null,
     frozenLeftByColumn, flashedCells, deletingCols, anyRowHasChildren, showRowNumbers, showAddColumn,
-    isCellEditable, compiledExprs, referenceLabel, Boolean(onOpenClass), Boolean(onRowClick),
+    isCellEditable, hasAttribute, compiledExprs, referenceLabel, Boolean(onOpenClass), Boolean(onRowClick),
   ];
   const bodyRowDeps = (treeRow: TreeRow, rowIndex: number): unknown[] => [
     ...sharedRowDeps,
@@ -4968,6 +5007,7 @@ export default function TreeTable({
 
   /** Event handlers of body rows, as of this render: a row that skipped renders still acts on the current state. */
   const rowEventsNow = {
+    explainLocked,
     openHistory,
     selectKey,
     rowNumberMenu: (e: React.MouseEvent, treeRow: TreeRow, rowIndex: number) => {
@@ -4995,7 +5035,7 @@ export default function TreeTable({
         openReferenceEditor(rowIndex, rowId, col.id, { top: e.clientY, left: e.clientX });
         return;
       }
-      setEditingCell({ rowIndex, rowId, colId: col.id, value: formulaOfCell(row, col.id) ?? cellEditText(col, rowVal(row, col.id, col.sourcePath)), stored: row[col.id] ?? null });
+      openCellEditor(rowIndex, rowId, row, col);
     },
     cellMenu: (e: React.MouseEvent, rowIndex: number, rowId: string, col: Column, bodyKey: string) => {
       if (rowIndex === editingRowIndex && editingCell?.colId === col.id) return;
@@ -5078,10 +5118,11 @@ export default function TreeTable({
               data-row={rowId}
               data-col={col.id}
               tabIndex={-1}
-              title={ruleTitle}
+              title={ruleTitle ?? (hasAttribute(row, col.id) ? undefined : `“${col.label}” is not an attribute of this item’s classes (edit it to add it to a class)`)}
               aria-invalid={ruleTitle ? true : undefined}
               className={[
                 ruleTitle ? 'cell-invalid' : '',
+                hasAttribute(row, col.id) ? '' : 'cell-no-attribute',
                 conflict ? 'cell-conflict' : '',
                 selectedSet.has(bodyKey)
                   ? 'cell-selected'
@@ -5220,8 +5261,8 @@ export default function TreeTable({
                       value={rowVal(row, col.id, col.sourcePath)}
                       triState={isTriStateColumn(col)}
                       label={col.label}
-                      lockedReason={whyNotEditable(col.id, rowId)}
-                      onChange={() => rowEvents.current.saveCellValue(rowIndex, rowId, col.id, nextBooleanValue(col, rowVal(row, col.id, col.sourcePath)))}
+                      lockedReason={hasAttribute(row, col.id) ? whyNotEditable(col.id, rowId) : null}
+                      onChange={() => rowEvents.current.explainLocked(col.id, rowId) || rowEvents.current.saveCellValue(rowIndex, rowId, col.id, nextBooleanValue(col, rowVal(row, col.id, col.sourcePath)))}
                     />
                   </span>
                 ) : isTriangularTypes(col.types) ? (
@@ -6221,10 +6262,19 @@ export default function TreeTable({
           onClose={() => { setRuleEditor(null); focusTableCell(); }}
         />
       )}
+      {itemAttributes.question && (
+        <AddAttributeToClassDialog
+          itemName={rowTitle(rows.find((row) => String(row['id'] ?? '') === itemAttributes.question?.rowId) ?? {})}
+          columnName={columnTitleOf(itemAttributes.question.columnId)}
+          classes={classIdsBadges(itemAttributes.question.classIds)}
+          onChoose={addAskedAttribute}
+          onClose={itemAttributes.closeQuestion}
+        />
+      )}
       {propertiesCol && (
         <ColumnPropertiesDialog
           column={propertiesCol}
-          formulaFields={formulaFields}
+          formulaFields={isColumnsSetup ? targetColumnChoices : formulaFields}
           onSave={saveColumnProperties}
           onClose={() => setPropertiesCol(null)}
         />

@@ -1,5 +1,5 @@
 import type { ApiCustomColumn, ApiFlag, ApiHiddenColumn, ApiHiddenRow, ApiRemark, ApiTable, ColumnSetting, DataRow, PagedResponse, ViewOptions } from '../types/table';
-import { COLUMN_SETTING_FIELDS, COLUMNS_SCOPE, withColumnSetting } from '../types/table';
+import { COLUMN_SETTING_FIELDS, COLUMNS_SCOPE, withColumnOwner, withColumnSetting } from '../types/table';
 import { parseViewRuleField, withViewRule } from './viewRules';
 import { parseViewSummaryField, withViewSummary } from './viewSummaries';
 import { withDirectGrant, type AccessLevel, type NodeSharing } from './sharing';
@@ -162,7 +162,15 @@ export function overlayRows(page: PagedResponse, tableId: string, params: URLSea
   return { ...page, data: rows, total: Math.max(total, rows.length) };
 }
 
-/** A table's columns with queued column creations / deletions / moves / setting edits applied. */
+/** A column created on this device and not yet in a read, as the read would return it: with its place in the column tree. */
+function createdColumn(data: Record<string, unknown>): ApiCustomColumn {
+  const column = data as unknown as ApiCustomColumn;
+  const ownerId = text(data['table_id']);
+  return {
+    ...column, id: text(data['id']), title: text(data['title']) || null, tree_parent_id: column.parent_ids?.at(-1) ?? ownerId, owner_ids: [ownerId],
+  };
+}
+
 /** Each column once (the first copy): a list saved by an older server may hold one twice (a moved built-in column). */
 function distinctColumns(columns: ApiCustomColumn[], tableId: string): ApiCustomColumn[] {
   const seen = new Set<string>();
@@ -172,13 +180,14 @@ function distinctColumns(columns: ApiCustomColumn[], tableId: string): ApiCustom
   return distinct;
 }
 
+/** A table's columns with queued column creations / deletions / moves / setting edits applied. */
 export function overlayColumns(columns: ApiCustomColumn[], tableId: string, queue: QueuedChange[]): ApiCustomColumn[] {
   let result = distinctColumns(columns, tableId);
   for (const change of queue) {
     const data = change.data ?? {};
     const forThisTable = text(data['table_id']) === tableId || text(data['view_id']) === tableId;
     if (change.kind === 'create_custom_col' && forThisTable && !result.some((column) => column.id === data['id'])) {
-      result = [...result, { ...(data as unknown as ApiCustomColumn), id: text(data['id']), title: text(data['title']) || null }];
+      result = [...result, createdColumn(data)];
     } else if (change.kind === 'delete_custom_col') {
       result = result.filter((column) => column.id !== data['id']);
     } else if (change.kind === 'move_relation_item' && text(data['table_id']) === COLUMNS_SCOPE && text(data['field_id']) === 'parent_child') {
@@ -187,6 +196,9 @@ export function overlayColumns(columns: ApiCustomColumn[], tableId: string, queu
       const to = text(data['row_id']);
       const intoGroup = result.some((column) => column.id === to);
       result = result.map((column) => (column.id === columnId ? { ...column, parent_ids: intoGroup ? [to] : [], tree_parent_id: to } : column));
+    } else if ((change.kind === 'place_relation_item' || change.kind === 'remove_relation_item') && text(data['table_id']) === COLUMNS_SCOPE && text(data['field_id']) === 'parent_child') {
+      // An attribute given to one more class, or taken from it again.
+      result = withColumnOwner(result, text(data['item_id']), text(data['row_id']), change.kind === 'place_relation_item');
     } else if (change.kind === 'patch_cell' && text(data['table_id']) === COLUMNS_SCOPE && text(data['col_id']) in COLUMN_SETTING_FIELDS) {
       // A column's setting, written as its cell.
       const setting = text(data['col_id']) as ColumnSetting;

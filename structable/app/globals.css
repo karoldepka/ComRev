@@ -676,6 +676,20 @@
     background: linear-gradient(var(--highlight-strong), var(--highlight-strong)), var(--surface-sticky) !important;
   }
 
+  /* No attribute of this item's classes: greyed out (over any tint of its own, under the selection's). */
+  .tree-table td.cell-no-attribute {
+    color: color-mix(in srgb, var(--app-fg) 40%, transparent);
+    box-shadow: inset 0 0 0 100vmax color-mix(in srgb, var(--app-fg) 7%, transparent);
+  }
+
+  .attribute-class-choices {
+    @apply flex max-h-60 flex-col gap-1.5 overflow-y-auto;
+  }
+
+  .attribute-class-choices > button {
+    @apply flex items-center gap-2 text-left;
+  }
+
   .cell-selected {
     background: var(--selection-bg) !important;
     box-shadow: inset 0 0 0 2px var(--color-secondary) !important;

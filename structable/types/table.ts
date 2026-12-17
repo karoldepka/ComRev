@@ -83,6 +83,8 @@ export type ApiCustomColumn = {
   parent_ids?: string[];
   /** What it sits under in the column tree: its group column, or the class / view it belongs to. */
   tree_parent_id?: string | null;
+  /** Every class / view it belongs to: an item has the attribute when its class is, or inherits from, one of them. */
+  owner_ids?: string[];
   /** Reference columns (`types: ['reference']`): table whose row ids the cells hold. */
   ref_table_id?: string | null;
   /** Reference columns: only rows of these classes (or their subclasses) can be picked; empty = any row. */
@@ -147,3 +149,12 @@ export type PagedResponse = {
   /** Non-empty when stores have conflicting data or a fan-out write partially failed. */
   errors?: string[];
 };
+
+/** The columns with `columnId` given to class `classId` (or, with `given` false, taken from it again). */
+export function withColumnOwner(columns: ApiCustomColumn[], columnId: string, classId: string, given = true): ApiCustomColumn[] {
+  return columns.map((column) => {
+    if (column.id !== columnId) return column;
+    const others = (column.owner_ids ?? []).filter((id) => id !== classId);
+    return { ...column, owner_ids: given ? [...others, classId] : others };
+  });
+}
