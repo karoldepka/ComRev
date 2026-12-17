@@ -21,7 +21,6 @@ type Deps = {
   removeLocalRow: (rowId: string) => void;
   /** Let a restored row be removed again later. */
   forgetRemoved: (rowId: string) => void;
-  recordChange: (description: string) => void;
   undoHistory: UndoHistory;
 };
 
@@ -111,7 +110,6 @@ export function useNodeDeletion(deps: Deps) {
       return [...prev, ...entry.rows.filter((row) => !present.has(String(row['id'] ?? '')))];
     });
     deps.setTotal((total) => total + entry.ids.length);
-    deps.recordChange(`Undo delete of ${entry.label}`);
     if (announce) toast.success(`Restored ${entry.label}`);
   };
 
@@ -123,7 +121,6 @@ export function useNodeDeletion(deps: Deps) {
       deps.removeLocalRow(rowId);
       api.deleteRow(tableId, rowId).catch((err: unknown) => logger.error({ err, rowId }, 'delete row failed to queue'));
     }
-    deps.recordChange(`Delete ${label}`);
   };
 
   const confirm = () => {

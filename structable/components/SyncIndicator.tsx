@@ -1,20 +1,21 @@
 'use client';
-import { ChevronRight, CloudOff } from 'lucide-react';
+import { Check, ChevronRight, CloudOff } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { HAS_BACKEND } from '../services/apiBase';
 import { useOnline } from '../hooks/useOnline';
-import type { ChangeDetail } from '../services/pendingChanges';
+import type { ChangeDetail, ShownChange, TextEdit } from '../services/pendingChanges';
+import { changeBetween } from '../utils/textChange';
 import { Spinner } from './Spinner';
 
-/** `details`: everything about the change, shown when its line is clicked. */
-type PendingChange = { id: string; description: string; timestamp: number; details?: ChangeDetail[] };
 /** A change the server refused, kept on this device: the user retries or discards it. */
-export type RefusedChange = { id: string; description: string; reason: string; timestamp: number; details?: ChangeDetail[] };
+type RefusedChange = ShownChange & { reason: string };
 
 type Props = {
-  pendingUploads: number;
   isDownloading: boolean;
-  pendingChanges?: PendingChange[];
+  /** Everything not on the server yet: what the status counts is what the panel lists. */
+  pendingChanges?: ShownChange[];
+  /** Changes that reached the server lately, the latest first. */
+  syncedChanges?: ShownChange[];
   refusedChanges?: RefusedChange[];
   onRetryRefused?: (id: string) => void;
   onDiscardRefused?: (id: string) => void;
@@ -69,7 +70,8 @@ function formatAge(timestamp: number): string {
   const secs = Math.floor((Date.now() - timestamp) / 1000);
   if (secs < 5)  return 'just now';
   if (secs < 60) return `${secs}s ago`;
-  return `${Math.floor(secs / 60)}m ago`;
+  if (secs < 3600) return `${Math.floor(secs / 60)}m ago`;
+  return `${Math.floor(secs / 3600)}h ago`;
 }
 
 function canRetry(change: RefusedChange): boolean {
@@ -84,8 +86,9 @@ function refusalReason(change: RefusedChange): string {
 }
 
 export default function SyncIndicator({
-  pendingUploads, isDownloading, pendingChanges = [], refusedChanges = [], onRetryRefused, onDiscardRefused,
+  isDownloading, pendingChanges = [], syncedChanges = [], refusedChanges = [], onRetryRefused, onDiscardRefused,
 }: Props) {
+  const pendingUploads = pendingChanges.length;
   const isOffline = !useOnline();
   const [isOpen, setIsOpen] = useState(false);
   const [, forceRender] = useState(0);
@@ -169,19 +172,19 @@ export default function SyncIndicator({
               ✕
             </button>
           </div>
-          <div className="sync-panel-list">
-            {pendingChanges.length === 0 && state !== 'synced' ? (
-              <div className="sync-panel-empty">Nothing to show</div>
-            ) : pendingChanges.length > 0 ? (
-              pendingChanges.map((c) => (
-                <ExpandableChange key={c.id} details={c.details}>
-                  <span className="sync-panel-dot" />
-                  <span className="sync-panel-desc">{c.description}</span>
-                  <span className="sync-panel-age">{formatAge(c.timestamp)}</span>
-                </ExpandableChange>
-              ))
-            ) : null}
-          </div>
+          {pendingChanges.length > 0 && (
+            <div className="sync-panel-list">
+              {pendingChanges.map((change) => <ChangeLine key={change.id} change={change} mark={<span className="sync-panel-dot" />} />)}
+            </div>
+          )}
+          {syncedChanges.length > 0 && (
+            <section aria-label="Synced lately">
+              <div className="sync-panel-header"><span>Already synced, the latest first:</span></div>
+              <div className="sync-panel-list sync-panel-list--synced">
+                {syncedChanges.map((change) => <ChangeLine key={change.id} change={change} mark={<Check size={12} className="sync-panel-check" aria-label="Synced" />} />)}
+              </div>
+            </section>
+          )}
         </div>
       )}
     </div>
@@ -223,7 +226,7 @@ function RefusedList({ changes, onRetry, onDiscard }: {
       {changes.map((change) => (
         <div key={change.id} className="sync-panel-refused-item">
           <ExpandableChange details={change.details}>
-            <span className="sync-panel-desc">{change.description}</span>
+            <ChangeText change={change} />
           </ExpandableChange>
           <div className="sync-panel-reason">{refusalReason(change)}</div>
           {!canRetry(change) && <div className="sync-panel-reason">This change cannot be retried. Copy it before discarding.</div>}
@@ -236,6 +239,44 @@ function RefusedList({ changes, onRetry, onDiscard }: {
         </div>
       ))}
     </div>
+  );
+}
+
+/** The words of a text that an edit changed: as they were (struck through) and as they are now, one above the other. */
+function EditedText({ edit }: { edit: TextEdit }) {
+  const { lead, removed, added, trail } = changeBetween(edit.before, edit.after);
+  return (
+    <>
+      <span className="sync-panel-edit">
+        <span className="sync-panel-edit-label">Before</span>
+        {edit.before ? <span>{lead}{removed && <del>{removed}</del>}{trail}</span> : <em>empty</em>}
+      </span>
+      <span className="sync-panel-edit sync-panel-edit--after">
+        <span className="sync-panel-edit-label">After</span>
+        {edit.after ? <span>{lead}{added && <ins>{added}</ins>}{trail}</span> : <em>empty</em>}
+      </span>
+    </>
+  );
+}
+
+/** What a change did: in words, an edited text before and after, and why it could not be sent yet. */
+function ChangeText({ change }: { change: ShownChange }) {
+  return (
+    <span className="sync-panel-desc">
+      <span className="sync-panel-what">{change.description}</span>
+      {change.edit && <EditedText edit={change.edit} />}
+      {change.problem && <span className="sync-panel-reason">Not sent yet, trying again: {change.problem}</span>}
+    </span>
+  );
+}
+
+function ChangeLine({ change, mark }: { change: ShownChange; mark: ReactNode }) {
+  return (
+    <ExpandableChange details={change.details}>
+      {mark}
+      <ChangeText change={change} />
+      <span className="sync-panel-age">{formatAge(change.timestamp)}</span>
+    </ExpandableChange>
   );
 }
 

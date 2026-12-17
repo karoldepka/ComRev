@@ -203,7 +203,8 @@ const SENT_MEMORY_LIMIT = 2_000;
 /** Sent changes kept on the device across reloads (the newest; values can be long, so fewer than in RAM). */
 const SENT_MEMORY_STORED_LIMIT = 300;
 
-type SentChange = { change: QueuedChange; sentAt: number };
+/** A change the server has, and when it got there (ms). */
+export type SentChange = { change: QueuedChange; sentAt: number };
 /** How long after sending a change the server's echo of it may still arrive (the event stream lags the reply). */
 const OWN_ECHO_WINDOW_MS = 3_000;
 
@@ -405,6 +406,11 @@ export class SyncClient {
   private changesSince(readAt: number): QueuedChange[] {
     const sentSince = this.sent.filter((entry) => entry.sentAt >= readAt).map((entry) => entry.change);
     return [...sentSince, ...this.creatingTables.values(), ...this.getQueueSummary()];
+  }
+
+  /** This device's changes sent lately (half an hour at most), the latest first; of one cell only its last edit. */
+  recentlySynced(): SentChange[] {
+    return recentSent(this.sent, Date.now(), SENT_MEMORY_LIMIT).reverse();
   }
 
   getQueueSummary(): QueuedChange[] {

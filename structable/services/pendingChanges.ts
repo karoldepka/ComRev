@@ -1,9 +1,11 @@
 import { principalLabel, TABLES_REGISTRY } from './sharing';
-import type { QueuedChange } from './syncClient';
+import type { PendingUpload } from './fileStore';
+import type { QueuedChange, RejectedChange, SentChange } from './syncClient';
 import type { RuleScope } from './validation';
 import { parseViewRuleField } from './viewRules';
 import { columnOfConflictField, companionFieldName } from './cellConflict';
 import { COLUMNS_SCOPE } from '../types/table';
+import { plainText } from '../utils/richText';
 
 /** Names the UI knows, for describing queued changes in words instead of ids. */
 export type ChangeNames = {
@@ -187,7 +189,7 @@ const named = (name: string | undefined, id: string) => (name ? `${name} (${id})
  * Everything known about a queued or refused change, for the sync panel: what it touches (names and ids),
  * its new value in full, when it was made, how sending it went, and the raw data as sent.
  */
-export function queuedChangeDetails(change: QueuedChange, names: ChangeNames): ChangeDetail[] {
+export function queuedChangeDetails(change: QueuedChange, names: ChangeNames, status = sendStatus(change)): ChangeDetail[] {
   const data = change.data ?? {};
   const rowId = text(data['row_id']) || (change.kind === 'create_row' ? text(data['id']) : '');
   const columnId = text(data['col_id']) || text(data['field_id']) || text(data['column_id']);
@@ -197,14 +199,102 @@ export function queuedChangeDetails(change: QueuedChange, names: ChangeNames): C
     text(data['table_id']) ? { label: 'Table', value: text(data['table_id']) } : null,
     columnId ? { label: 'Column', value: named(names.columnLabel(columnId), columnId) } : null,
     text(data['item_id']) ? { label: 'Item', value: named(names.rowTitle(text(data['item_id'])), text(data['item_id'])) } : null,
-    'value' in data ? { label: 'New value', value: fullValue(data['value']) } : null,
+    'base' in data ? { label: 'Before', value: fullValue(data['base']) } : null,
+    'value' in data ? { label: 'base' in data ? 'After' : 'New value', value: fullValue(data['value']) } : null,
     'item_ids' in data ? { label: 'Items', value: fullValue(data['item_ids']) } : null,
     change.enqueued_at ? { label: 'Made', value: new Date(change.enqueued_at).toLocaleString() } : null,
-    { label: 'Status', value: sendStatus(change) },
+    { label: 'Status', value: status },
     change.last_error ? { label: 'Last error', value: change.last_error } : null,
     { label: 'Kind', value: change.kind },
     { label: 'Change id', value: change.id },
     { label: 'Data', value: JSON.stringify(data, null, 2) },
   ];
   return details.filter((detail): detail is ChangeDetail => detail !== null);
+}
+
+/** A cell's text before and after an edit (as read, without formatting). */
+export type TextEdit = { before: string; after: string };
+
+/** A change as the sync panel lists it. */
+export type ShownChange = {
+  id: string;
+  description: string;
+  timestamp: number;
+  /** An edit of a cell: its text before and after, shown instead of only saying that it was edited. */
+  edit?: TextEdit;
+  /** Why it is not on the server yet, when the last try failed. */
+  problem?: string;
+  details?: ChangeDetail[];
+};
+
+/** What a cell reads as; undefined for values that are not a text, number or yes / no (lists, files…). */
+function cellText(value: unknown): string | undefined {
+  if (value === null || value === undefined) return '';
+  if (typeof value === 'string') return plainText(value).trim();
+  if (typeof value === 'number') return String(value);
+  if (typeof value === 'boolean') return value ? 'yes' : 'no';
+  return undefined;
+}
+
+/** Fields an edit of which is better told in words ("Mark … complete", "Reorder …"). */
+const TOLD_IN_WORDS = new Set(['when_done', 'position']);
+
+/** The texts of a cell's edit; undefined when the change is no such edit, or what was there before is not known. */
+export function textEdit(change: QueuedChange): TextEdit | undefined {
+  const data = change.data ?? {};
+  const columnId = text(data['col_id']);
+  const ofNode = ![COLUMNS_SCOPE, TABLES_REGISTRY].includes(text(data['table_id']));
+  if (change.kind !== 'patch_cell' || !ofNode || !('base' in data) || TOLD_IN_WORDS.has(columnId) || columnOfConflictField(columnId)) return undefined;
+  const before = cellText(data['base']);
+  const after = cellText(data['value']);
+  return before === undefined || after === undefined ? undefined : { before, after };
+}
+
+/** What was edited, when its texts are shown below it: 'Rename', 'Edit Notes of "Plan"'. */
+function describeTextEdit(change: QueuedChange, edit: TextEdit, names: ChangeNames): string {
+  const columnId = text(change.data['col_id']);
+  const node = nodeName(names, text(change.data['row_id']));
+  if (edit.before === edit.after) return `Change the formatting of ${columnId === 'full_name' ? node : `${columnName(names, columnId)} of ${node}`}`;
+  if (columnId === 'full_name') return edit.before ? 'Rename' : 'Name a new node';
+  return `Edit ${columnName(names, columnId)} of ${node}`;
+}
+
+function shown(change: QueuedChange, names: ChangeNames, status?: string): ShownChange {
+  const edit = textEdit(change);
+  return {
+    id: change.id,
+    description: edit ? describeTextEdit(change, edit, names) : describeQueuedChange(change, names),
+    timestamp: change.enqueued_at,
+    edit: edit && edit.before !== edit.after ? edit : undefined,
+    details: queuedChangeDetails(change, names, status),
+  };
+}
+
+export const shownQueuedChange = (change: QueuedChange, names: ChangeNames): ShownChange =>
+  ({ ...shown(change, names), problem: change.last_error ?? undefined });
+
+export const shownSyncedChange = ({ change, sentAt }: SentChange, names: ChangeNames): ShownChange =>
+  ({ ...shown(change, names, `On the server since ${new Date(sentAt).toLocaleString()}`), timestamp: sentAt });
+
+export const shownRefusedChange = (change: RejectedChange, names: ChangeNames): ShownChange & { reason: string } =>
+  ({ ...shown(change, names, 'Refused by the server'), timestamp: change.rejected_at, reason: change.reason });
+
+/** A file on its way to the server. */
+export function shownUpload({ ref, sourceUrl, since, attempts, problem }: PendingUpload): ShownChange {
+  const tries = attempts === 0 ? 'Uploading' : `Trying again (${attempts} failed attempt${attempts === 1 ? '' : 's'} so far)`;
+  return {
+    id: `file:${ref.id}`,
+    description: `Upload ${quote(ref.name)}`,
+    timestamp: since,
+    problem,
+    details: [
+      { label: 'File', value: ref.name },
+      { label: 'Kind', value: ref.mime_type },
+      ...(ref.size_bytes ? [{ label: 'Size', value: `${ref.size_bytes.toLocaleString()} bytes` }] : []),
+      ...(sourceUrl ? [{ label: 'Copied from', value: sourceUrl }] : []),
+      { label: 'Status', value: tries },
+      ...(problem ? [{ label: 'Last error', value: problem }] : []),
+      { label: 'File id', value: ref.id },
+    ],
+  };
 }

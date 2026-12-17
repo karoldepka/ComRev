@@ -439,7 +439,49 @@
   }
 
   .sync-panel-desc {
-    @apply flex-1 overflow-hidden text-ellipsis whitespace-nowrap text-app-fg;
+    @apply flex min-w-0 flex-1 flex-col gap-0.5 text-app-fg;
+  }
+
+  .sync-panel-what {
+    overflow-wrap: anywhere;
+  }
+
+  /* An edited text as it was and as it is now; the words that differ stand out. */
+  .sync-panel-edit {
+    @apply grid gap-2 text-app-muted;
+    grid-template-columns: 2.6rem minmax(0, 1fr);
+    overflow-wrap: anywhere;
+  }
+
+  .sync-panel-edit--after {
+    @apply text-app-fg;
+  }
+
+  .sync-panel-edit-label {
+    @apply text-[0.72rem] text-app-muted;
+    line-height: 1.6;
+  }
+
+  .sync-panel-edit del {
+    color: var(--text-negative);
+    background: var(--text-negative-bg);
+    border-radius: 3px;
+  }
+
+  .sync-panel-edit ins {
+    color: var(--text-positive);
+    background: var(--text-positive-bg);
+    border-radius: 3px;
+    text-decoration: none;
+  }
+
+  .sync-panel-check {
+    @apply flex-none;
+    color: var(--success);
+  }
+
+  .sync-panel-list--synced .sync-panel-what {
+    @apply text-app-muted;
   }
 
   .sync-panel-age {

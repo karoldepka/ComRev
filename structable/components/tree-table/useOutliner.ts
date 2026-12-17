@@ -38,7 +38,6 @@ type Deps = {
   treeRows: TreeRow[];
   rows: DataRow[];
   setRows: Dispatch<SetStateAction<DataRow[]>>;
-  recordChange: (description: string) => void;
   /** Undo step for a move of `itemId`: back as in `before` (its parents' children lists then), again as in `after`. */
   pushMoveUndo: (label: string, itemId: string, before: Map<string, string[]>, after: Map<string, string[]>) => void;
   undoOrRedo: (direction: 'undo' | 'redo') => void;
@@ -154,7 +153,6 @@ export function useOutliner(deps: Deps) {
       updateRows();
       if (edit.newParentId) deps.expandRows([edit.newParentId]);
     });
-    deps.recordChange(description);
     const movedRow = deps.rows.find((row) => String(row['id'] ?? '') === edit.rowId);
     const title = movedRow ? rowTitle(movedRow) : NO_NAME;
     const before = new Map([...edit.childLists.keys()].map((parentId) => [parentId, childIdsOf(parentId)]));

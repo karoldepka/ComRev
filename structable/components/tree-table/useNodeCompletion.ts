@@ -61,13 +61,12 @@ type Deps = {
   setRows: Dispatch<SetStateAction<DataRow[]>>;
   customColumns: ApiCustomColumn[];
   setCustomColumns: Dispatch<SetStateAction<ApiCustomColumn[]>>;
-  recordChange: (description: string) => void;
   onWriteError: (rowId: string, err: unknown) => void;
   undoHistory: UndoHistory;
 };
 
 /** Mark nodes complete / not complete; the time they were completed is stored in `when_done`. */
-export function useNodeCompletion({ api, tableId, rows, setRows, customColumns, setCustomColumns, recordChange, onWriteError, undoHistory }: Deps) {
+export function useNodeCompletion({ api, tableId, rows, setRows, customColumns, setCustomColumns, onWriteError, undoHistory }: Deps) {
   const rowById = (rowId: string) => rows.find((row) => String(row['id'] ?? '') === rowId);
 
   /** The "Done" column (a timestamp), created on the table the first time a node there is completed. */
@@ -121,7 +120,6 @@ export function useNodeCompletion({ api, tableId, rows, setRows, customColumns, 
       const rowId = String(row['id'] ?? '');
       return values.has(rowId) ? { ...row, [WHEN_DONE_FIELD]: values.get(rowId) } : row;
     }));
-    recordChange(description);
     for (const [rowId, value] of values) {
       api.upsertCellValue(rowId, WHEN_DONE_FIELD, value, tableId).catch((err: unknown) => onWriteError(rowId, err));
     }

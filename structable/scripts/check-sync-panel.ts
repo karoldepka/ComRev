@@ -1,0 +1,42 @@
+/** Checks what the sync panel says about each change: npx tsx scripts/check-sync-panel.ts */
+import assert from 'node:assert/strict';
+import { shownQueuedChange, shownRefusedChange, shownSyncedChange, shownUpload, type ChangeNames } from '../services/pendingChanges';
+import type { QueuedChange } from '../services/syncClient';
+import { changeBetween } from '../utils/textChange';
+
+const names: ChangeNames = { rowTitle: (id) => (id === 'n1' ? 'Plan' : undefined), columnLabel: (id) => (id === 'notes' ? 'Notes' : undefined) };
+const edit = (col_id: string, value: unknown, base?: unknown, extra: Partial<QueuedChange> = {}): QueuedChange => ({
+  id: `patch_cell:${col_id}`, description: '', kind: 'patch_cell', enqueued_at: 5,
+  data: { table_id: 't', row_id: 'n1', col_id, value, ...(base === undefined ? {} : { base }) }, ...extra,
+});
+
+// An edit shows its text before and after.
+const renamed = shownQueuedChange(edit('full_name', 'Ask "Is this an excuse?"', 'Ask'), names);
+assert.deepEqual([renamed.description, renamed.edit], ['Rename', { before: 'Ask', after: 'Ask "Is this an excuse?"' }]);
+assert.equal(shownQueuedChange(edit('full_name', 'Milk', ''), names).description, 'Name a new node');
+const noted = shownQueuedChange(edit('notes', 'b', 'a'), names);
+assert.deepEqual([noted.description, noted.edit], ['Edit Notes of "Plan"', { before: 'a', after: 'b' }]);
+assert.deepEqual(noted.details?.filter((line) => ['Before', 'After'].includes(line.label)).map((line) => line.value), ['a', 'b']);
+// What was there is not known, or the change is not of a text: told in words.
+assert.equal(shownQueuedChange(edit('notes', 'b'), names).description, 'Set Notes of "Plan" to "b"');
+assert.equal(shownQueuedChange(edit('when_done', '2026-12-17', null), names).description, 'Mark "Plan" complete');
+assert.equal(shownQueuedChange(edit('notes', ['a'], []), names).edit, undefined);
+
+// Why it waits; where it stands.
+assert.equal(shownQueuedChange(edit('notes', 'b', 'a', { last_error: 'no answer' }), names).problem, 'no answer');
+const status = (details: { label: string; value: string }[] | undefined) => details?.find((line) => line.label === 'Status')?.value ?? '';
+const synced = shownSyncedChange({ change: edit('notes', 'b', 'a'), sentAt: 9 }, names);
+assert.ok(status(synced.details).startsWith('On the server since'));
+assert.equal(synced.timestamp, 9);
+assert.equal(shownRefusedChange({ ...edit('notes', 'b', 'a'), reason: 'no', rejected_at: 7 }, names).reason, 'no');
+const upload = shownUpload({ ref: { id: 'f', name: 'cat.png', mime_type: 'image/png', size_bytes: 0 }, since: 1, attempts: 2, problem: 'HTTP 500' });
+assert.deepEqual([upload.description, upload.problem, status(upload.details)], ['Upload "cat.png"', 'HTTP 500', 'Trying again (2 failed attempts so far)']);
+
+// Only the words that differ, with some text around; an edit at the end of a long text is seen.
+assert.deepEqual(changeBetween('one two three', 'one 2 three'), { lead: 'one ', removed: 'two', added: '2', trail: ' three' });
+assert.deepEqual(changeBetween('a a', 'a a a'), { lead: 'a a', removed: '', added: ' a', trail: '' });
+const long = 'word '.repeat(60);
+const atEnd = changeBetween(`${long}old`, `${long}new`);
+assert.deepEqual([atEnd.removed, atEnd.added, atEnd.lead.startsWith('…'), atEnd.lead.length <= 41], ['old', 'new', true, true]);
+
+console.log('sync panel checks passed');

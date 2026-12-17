@@ -25,7 +25,10 @@ says what exists today and what is still to build.
    It never shows "synced" while anything is pending, and transitions are smoothed (no flicker for
    sub-second round trips: peripheral vision is sensitive to movement).
 4. **Click the status to see exactly what is pending**, in words, not ids: *Add "Buy milk"*, *Mark
-   "Plan" complete*, *Set Examples of "Smile" to "…"*, with how long ago.
+   "Plan" complete*, *Set Examples of "Smile" to "…"*, with how long ago. An edit of a text shows it
+   before and after, with the changed words marked. Files still uploading are listed too, with the reason
+   when an upload keeps failing. The number shown is the length of that list; what was synced lately is
+   listed apart, below it.
 5. **Offline is a normal mode, not an error.** No error toasts for being offline; the app keeps
    working, including after a reload (cached data plus the pending changes laid over it).
 6. **Nothing disappears silently.** If the server refuses a change it is not thrown away: it stays in

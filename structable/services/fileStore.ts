@@ -9,19 +9,22 @@ export type FileRef = { id: string; name: string; mime_type: string; size_bytes:
 /** A file waiting for the server: its bytes, or (an image copied from a web page) its public address. */
 type PendingFile = { ref: FileRef; blob?: Blob; sourceUrl?: string };
 
+/** A file not on the server yet, as the sync panel shows it: how often it was tried, and why the last try failed. */
+export type PendingUpload = { ref: FileRef; sourceUrl?: string; since: number; attempts: number; problem?: string };
+
 const DB_NAME = 'structable-files';
 const STORE = 'pending';
 const MAX_RETRY_MS = 30_000;
 
 // Offline-first: a file is kept in IndexedDB until the server confirms it, and plays from there meanwhile.
 const objectUrls = new Map<string, string>();
-const uploading = new Set<string>();
-const listeners = new Set<(pendingCount: number) => void>();
+const uploading = new Map<string, PendingUpload>();
+const listeners = new Set<(uploads: PendingUpload[]) => void>();
 const failureListeners = new Set<(failure: FileFailure) => void>();
 let dbPromise: Promise<IDBPDatabase> | null = null;
 
 const db = () => (dbPromise ??= openDB(DB_NAME, 1, { upgrade: (d) => d.createObjectStore(STORE) }));
-const notify = () => listeners.forEach((listener) => listener(uploading.size));
+const notify = () => listeners.forEach((listener) => listener([...uploading.values()]));
 
 export const isFileRef = (value: unknown): value is FileRef =>
   !!value && typeof value === 'object' && typeof (value as FileRef).id === 'string' && typeof (value as FileRef).name === 'string';
@@ -37,11 +40,11 @@ export function fileUrl(ref: Pick<FileRef, 'id'>): string {
   return objectUrls.get(ref.id) ?? `${REST_BASE}/files/${encodeURIComponent(ref.id)}`;
 }
 
-/** Number of files still uploading; the sync indicator includes it. */
-export function subscribePendingFiles(listener: (pendingCount: number) => void): () => void {
+/** The files still uploading (each change of them); the sync indicator counts and lists them. */
+export function subscribePendingFiles(listener: (uploads: PendingUpload[]) => void): () => void {
   listeners.add(listener);
-  listener(uploading.size);
-  return () => listeners.delete(listener);
+  listener([...uploading.values()]);
+  return () => { listeners.delete(listener); };
 }
 
 /** A file the server can never keep (its address refused or is not an image): told once, then dropped. */
@@ -77,9 +80,11 @@ const RETRIED_CLIENT_ERRORS = new Set([404, 405, 408, 429]);
 const refusedForGood = (pending: PendingFile, status: number): boolean =>
   !pending.blob && status >= 400 && status < 500 && !RETRIED_CLIENT_ERRORS.has(status);
 
-async function upload(id: string): Promise<void> {
+async function upload(ref: FileRef, sourceUrl?: string): Promise<void> {
+  const { id } = ref;
   if (uploading.has(id)) return;
-  uploading.add(id);
+  const shown: PendingUpload = { ref, sourceUrl, since: Date.now(), attempts: 0 };
+  uploading.set(id, shown);
   notify();
   let delay = 1000;
   try {
@@ -100,6 +105,9 @@ async function upload(id: string): Promise<void> {
         return;
       } catch (err) {
         logger.warn({ err, fileId: id, retryInMs: delay }, 'file upload failed; retrying');
+        const attempts = (uploading.get(id)?.attempts ?? 0) + 1;
+        uploading.set(id, { ...shown, attempts, problem: String(err instanceof Error ? err.message : err) });
+        notify();
         await new Promise((resolve) => setTimeout(resolve, delay));
         delay = Math.min(delay * 2, MAX_RETRY_MS);
       }
@@ -115,7 +123,7 @@ export async function addFile(file: File): Promise<FileRef> {
   const ref: FileRef = { id: newId(), name: file.name, mime_type: file.type || 'application/octet-stream', size_bytes: file.size };
   await (await db()).put(STORE, { ref, blob: file } satisfies PendingFile, ref.id);
   objectUrls.set(ref.id, URL.createObjectURL(file));
-  void upload(ref.id);
+  void upload(ref);
   return ref;
 }
 
@@ -134,7 +142,7 @@ export function addFileNow(file: File): FileRef {
 function keepPending(pending: PendingFile): void {
   void db()
     .then((database) => database.put(STORE, pending, pending.ref.id))
-    .then(() => upload(pending.ref.id))
+    .then(() => upload(pending.ref, pending.sourceUrl))
     .catch((err: unknown) => logger.error({ err, fileId: pending.ref.id }, 'could not keep a pasted file on this device'));
 }
 
@@ -219,7 +227,7 @@ export async function resumePendingUploads(): Promise<void> {
     for (const id of (await store.getAllKeys()) as string[]) {
       const pending = (await (await db()).get(STORE, id)) as PendingFile | undefined;
       if (pending && !objectUrls.has(id)) objectUrls.set(id, pending.blob ? URL.createObjectURL(pending.blob) : pending.sourceUrl ?? '');
-      void upload(id);
+      if (pending) void upload(pending.ref, pending.sourceUrl);
     }
   } catch (err) {
     logger.error({ err }, 'resume pending file uploads failed');

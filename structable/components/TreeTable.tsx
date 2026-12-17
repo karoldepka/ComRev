@@ -7,8 +7,9 @@ import { useFrozenColumnAxisLock } from './tree-table/useFrozenColumnAxisLock';
 import { toast } from 'sonner';
 import { newId } from '../utils/ids';
 import { nodeScope } from '../services/nodeScope';
-import { getSyncClient, isRowDeletedError, peekSyncClient, SyncClient, type QueuedChange, type RejectedChange, type TableExtras } from '../services/syncClient';
-import { describeQueuedChange, queuedChangeDetails, type ChangeDetail, type ChangeNames } from '../services/pendingChanges';
+import { getSyncClient, isRowDeletedError, peekSyncClient, SyncClient, type TableExtras } from '../services/syncClient';
+import { describeQueuedChange, shownQueuedChange, shownRefusedChange, shownSyncedChange, shownUpload, type ChangeNames } from '../services/pendingChanges';
+import { useSyncChanges } from '../hooks/useSyncChanges';
 import { MANUAL_ORDER_SORT, moveRowInList, planChildPlace, POSITION_FIELD, sortByPosition, type MoveDelta } from '../services/rowOrder';
 import { useColumnPrefs } from '../hooks/useColumnPrefs';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
@@ -37,7 +38,7 @@ import CellContent from './CellContent';
 import NodeRemarkDot from './tree-table/NodeRemarkDot';
 import RatingStars, { DEFAULT_RATING_MAX, ratingMaxOf } from './RatingStars';
 import BooleanCheckbox from './BooleanCheckbox';
-import SyncIndicator, { type RefusedChange } from './SyncIndicator';
+import SyncIndicator from './SyncIndicator';
 import { hasValue, rowVal } from '../utils/rowVal';
 import { parseTimestampInput } from '../utils/formatting';
 import { useAllRowSearch } from '../hooks/useAllRowSearch';
@@ -196,7 +197,7 @@ import {
 } from 'lucide-react';
 import { columnCreateBody, newColumnFromPayload } from './tree-table/newColumn';
 import { formatPx, parseCssLength } from '../utils/cssLength';
-import { addFileNow, addImageFromSource, clipboardImageSources, clipboardImages, fileRefsOf, imageLink, resumePendingUploads, subscribeFileFailures, subscribePendingFiles, type FileRef } from '../services/fileStore';
+import { addFileNow, addImageFromSource, clipboardImageSources, clipboardImages, fileRefsOf, imageLink, resumePendingUploads, subscribeFileFailures, type FileRef } from '../services/fileStore';
 import { type GlobalSearchResult, type GlobalSearchTarget, type SearchScope, NO_NAME, rowRichTitle, rowTitle, buildGlobalSearchResults, truncateText } from './tree-table/search';
 import {
   COLUMNS_SETUP_COLUMNS,
@@ -226,6 +227,8 @@ import { coloredStyle } from '../services/themeColors';
 // ── Component ──────────────────────────────────────────────────────────────────
 
 const GLOBAL_SEARCH_DEBOUNCE_MS = 250;
+/** Changes the sync panel lists as synced lately (below those still waiting). */
+const SHOWN_SYNCED_CHANGES = 30;
 /**
  * Tint of the selected columns' body cells, as a style rule on their data-col: a horizontal cursor move changes
  * only this rule, not every row (which would re-render the whole table). Same looks as .row-highlight/.col-highlight.
@@ -307,28 +310,14 @@ export default function TreeTable({
   const targetCustomColIdsRef = useRef<Set<string>>(new Set());
   // Ready at once when this tab has shown a table before (browser Back): the view paints from RAM copies.
   const [api, setApi] = useState<SyncClient | null>(() => peekSyncClient());
-  const [syncPending, setSyncPending] = useState(0);
-  const [rejectedChanges, setRejectedChanges] = useState<RejectedChange[]>([]);
-  const [cellPending, setCellPending] = useState(0);
-  const [filePending, setFilePending] = useState(0);
-  const pendingUploads = syncPending + cellPending + filePending;
+  const syncChanges = useSyncChanges(api);
 
-  // File uploads count toward the sync indicator; resume any left from a previous session.
+  // Resume file uploads left from a previous session (the sync indicator counts them).
   useEffect(() => {
     void resumePendingUploads();
     const stopFailures = subscribeFileFailures(({ ref, sourceUrl, reason }) =>
       toast.error(`The picture "${ref.name}" could not be kept: ${sourceUrl} — ${reason}`, { duration: 15_000 }));
-    const stopPending = subscribePendingFiles(setFilePending);
-    return () => { stopFailures(); stopPending(); };
-  }, []);
-
-  type PendingChange = { id: string; description: string; timestamp: number; details?: ChangeDetail[] };
-  const [pendingChanges, setPendingChanges] = useState<PendingChange[]>([]);
-  const [cellQueueSummary, setCellQueueSummary] = useState<PendingChange[]>([]);
-  const [syncQueueSummary, setSyncQueueSummary] = useState<QueuedChange[]>([]);
-  const recordChange = useCallback((description: string) => {
-    const id = newId();
-    setPendingChanges((prev) => [{ id, description, timestamp: Date.now() }, ...prev].slice(0, 50));
+    return stopFailures;
   }, []);
 
   /** Ctrl+Z / Ctrl+Y: the user's own edits in this table, taken back and made again (as new, synced edits). */
@@ -404,13 +393,6 @@ export default function TreeTable({
     setPage(1);
     setFetchProblem(null);
   }, [tableId]);
-
-  useEffect(() => {
-    if (!api) return;
-    const sub = api.queueLength$.subscribe(setSyncPending);
-    const rejectedSub = api.rejected$.subscribe(setRejectedChanges);
-    return () => { sub.unsubscribe(); rejectedSub.unsubscribe(); };
-  }, [api]);
 
   const [flashedCells, setFlashedCells] = useState<Set<string>>(new Set());
   const flashCell = useCallback((rowId: string, colId: string) => {
@@ -556,22 +538,6 @@ export default function TreeTable({
       rejectionsSub.unsubscribe();
     };
   }, [api, tableId, flashCell, removeLocalRow]);
-
-  // Fetch queue summary outside the WASM callback to avoid RefCell reentrancy:
-  // notify_queue_change() is called while borrow_mut() is held inside do_flush,
-  // so calling getQueueSummary() (which borrows) synchronously in the subscriber
-  // would panic. A separate effect runs after the React render cycle instead.
-  useEffect(() => {
-    if (!api) return;
-    setSyncQueueSummary(api.getQueueSummary());
-  }, [api, syncPending]);
-
-  // Clear pending changes list 3s after everything is synced
-  useEffect(() => {
-    if (pendingUploads > 0) return;
-    const t = setTimeout(() => setPendingChanges([]), 3000);
-    return () => clearTimeout(t);
-  }, [pendingUploads]);
 
   // ── Repo data ──────────────────────────────────────────────────────────────
   const [rows, setRowsAsIs] = useState<DataRow[]>([]);
@@ -767,7 +733,7 @@ export default function TreeTable({
     && ((cellMenu !== null && isRemarkMode(cellMenuMode)) || (openMenuColumn !== null && isRemarkMode(headerMenuMode)));
   // Leaving the page asks first only while something is unsaved: typed text not committed (cell edit, note or
   // comment), or changes not on the server yet (kept on this device, but only sent while a tab is open).
-  useUnloadWarning(pendingUploads > 0 || (editorTyped && editingCell !== null) || remarkDraftOpen);
+  useUnloadWarning(syncChanges.queued.length + syncChanges.uploads.length > 0 || (editorTyped && editingCell !== null) || remarkDraftOpen);
 
   const resizingRef = useRef<{ id: string; startX: number; startWidth: number } | null>(null);
   const pendingFocusColRef = useRef<string | null>(null);
@@ -2557,10 +2523,9 @@ export default function TreeTable({
     if (!api) return;
     setRows((prev) => prev.map((row) => (String(row['id'] ?? '') === rowId ? withMatrixValue(row, cell, value) : row)));
     flashCell(rowId, colId);
-    recordChange(`Edit cell [${colId}]`);
     api.setMatrixCell(tableId, rowId, cell.columnId, cell.instanceId, value)
       .catch((err: unknown) => handleCellWriteError(rowId, err));
-  }, [api, tableId, flashCell, recordChange, handleCellWriteError]);
+  }, [api, tableId, flashCell, handleCellWriteError]);
 
   /** The latest persistCellValue (undo steps outlive the render that recorded them). */
   const persistCellValueRef = useRef<(rowId: string, colId: string, value: unknown, base?: unknown, formula?: string) => void>(() => {});
@@ -2602,7 +2567,6 @@ export default function TreeTable({
       const shown = widthPx !== undefined ? formatPx(widthPx) : value;
       setRows((prev) => prev.map((row) => (updatedIds.has(String(row['id'] ?? '')) ? { ...row, [colId]: shown } : row)));
       flashCell(rowId, colId);
-      recordChange(`Edit column setup [${colId}]`);
       Promise.all(targetRowIds.map((targetId) => applyColumnSetupCellEdit(api, columnsSetupForTableId, targetId, colId, value, targetCustomColsRef.current)))
         .then((results) => {
           const updatedCols = results.filter((r): r is ApiCustomColumn[] => Array.isArray(r)).pop();
@@ -2619,7 +2583,6 @@ export default function TreeTable({
     setRows((prev) => prev.map((row) => String(row['id'] ?? '') === rowId
       ? { ...row, [colId]: value, ...(formulaChanged ? { [formulaField]: formula ?? null } : {}) } : row));
     flashCell(rowId, colId);
-    recordChange(`Edit cell [${colId}]`);
     if (colId === PARENT_CHILD_FIELD_ID) {
       // Per-child edits, never the whole list: children added or moved on another device meanwhile stay.
       const next = Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string') : [];
@@ -2631,7 +2594,7 @@ export default function TreeTable({
     if (formulaChanged) {
       api.upsertCellValue(rowId, formulaField, formula ?? null, tableId).catch((err: unknown) => handleCellWriteError(rowId, err));
     }
-  }, [recordChange, api, tableId, columnsSetupForTableId, flashCell, handleCellWriteError, allLeafColumns, persistMatrixValue, pushCellUndo]);
+  }, [api, tableId, columnsSetupForTableId, flashCell, handleCellWriteError, allLeafColumns, persistMatrixValue, pushCellUndo]);
   persistCellValueRef.current = persistCellValue;
 
   /** Cells changed in two ways at once, waiting for someone to choose. */
@@ -3064,7 +3027,7 @@ export default function TreeTable({
   const shownColumnLabel = (columnId: string): string | undefined => allColumnsForSelection.find((candidate) => candidate.id === columnId)?.label
     ?? customColumns.find((candidate) => candidate.id === columnId)?.title ?? undefined;
   const { isSavedGroup, placeColumnInTree, moveColumnsIntoNewGroup, moveColumnIntoGroup, saveColumnPlaceBefore, renameGroupColumn } = useColumnTreeEdits({
-    api, tableId, customColumns, setCustomColumns, columnNames, recordChange,
+    api, tableId, customColumns, setCustomColumns, columnNames,
     columnLabel: (columnId) => shownColumnLabel(columnId) ?? columnId,
   });
 
@@ -3235,7 +3198,6 @@ export default function TreeTable({
     }));
     const parentId = [...lists].find(([, childIds]) => childIds.includes(itemId))?.[0];
     if (parentId) setCollapsedRowIds((prev) => { const next = new Set(prev); next.delete(parentId); return next; });
-    recordChange(description);
     // Said in full: the item goes where `lists` has it and leaves the other parents involved, whatever this
     // device's copy of their lists shows (it can lag behind edits still on their way).
     const edits = childEditsForItem(itemId, lists, (listParentId) => (lists.get(listParentId)?.includes(itemId) ? [] : [itemId]));
@@ -3264,7 +3226,6 @@ export default function TreeTable({
     const place = (description: string, [afterId, beforeId]: [string, string]) => {
       placeTopLevelRow(rowId, afterId, beforeId);
       setRows((prev) => moveRowInList(prev, rowId, afterId, beforeId));
-      recordChange(description);
       putCursorOnRowRef.current(rowId);
     };
     undoHistory.push({ label, undo: () => place(`Undo: ${label}`, before), redo: () => place(label, after) });
@@ -3282,7 +3243,6 @@ export default function TreeTable({
           removeLocalRow(rowId);
           api?.deleteRow(tableId, rowId).catch((err: unknown) => logger.error({ err, rowId }, 'undo add: could not queue the delete'));
         }
-        recordChange(`Undo: ${label}`);
       },
       redo: () => {
         for (const rowId of rowIds) {
@@ -3294,10 +3254,9 @@ export default function TreeTable({
           return [...prev, ...rowIds.filter((rowId) => !present.has(rowId)).map((rowId) => snapshots.get(rowId)).filter((row): row is DataRow => !!row)];
         });
         setTotal((count) => count + rowIds.length);
-        recordChange(label);
       },
     });
-  }, [api, tableId, undoHistory, removeLocalRow, recordChange]);
+  }, [api, tableId, undoHistory, removeLocalRow]);
 
   /** Remove a node with no name and nothing under it (Backspace in its empty name, outliner style): undoable. */
   const removeEmptyNode = (rowId: string) => {
@@ -3307,7 +3266,6 @@ export default function TreeTable({
     const remove = () => {
       removeLocalRow(rowId);
       api.deleteRow(tableId, rowId).catch((err: unknown) => logger.error({ err, rowId }, 'remove empty node: could not queue the delete'));
-      recordChange(label);
     };
     remove();
     undoHistory.push({
@@ -3317,7 +3275,6 @@ export default function TreeTable({
         api.restoreRow(tableId, rowId).catch((err: unknown) => logger.error({ err, rowId }, 'undo remove: could not queue the restore'));
         setRows((prev) => (prev.some((candidate) => String(candidate['id'] ?? '') === rowId) ? prev : [...prev, row]));
         setTotal((count) => count + 1);
-        recordChange(`Undo: ${label}`);
       },
       redo: remove,
     });
@@ -3351,7 +3308,6 @@ export default function TreeTable({
       changeRowsAnimated(wrapperRef.current, () => setRows((prev) => prev.map((row) => String(row['id'] ?? '') === parentId ? { ...row, [PARENT_CHILD_FIELD_ID]: childIds } : row)));
       pushMoveUndo(`Reorder "${rowTitle(treeRow.row)}"`, rowId,
         new Map([[parentId, relationshipIds(parentRow, PARENT_CHILD_FIELD_ID)]]), new Map([[parentId, childIds]]));
-      recordChange('Reorder row');
       applyChildEdits(api, tableId, childEditsForItem(rowId, new Map([[parentId, childIds]]), () => relationshipIds(parentRow, PARENT_CHILD_FIELD_ID)))
         .catch((err: unknown) => showProblem('Could not reorder row', err));
       keepCursorOn(rowId);
@@ -3371,7 +3327,6 @@ export default function TreeTable({
     const was = siblings.indexOf(treeRow);
     pushTopLevelPlaceUndo(`Reorder "${rowTitle(treeRow.row)}"`, rowId,
       [siblings[was - 1]?.rowId ?? '', siblings[was + 1]?.rowId ?? ''], [afterId, beforeId]);
-    recordChange('Reorder row');
     placeTopLevelRow(rowId, afterId, beforeId);
     if (isManualOrder) {
       changeRowsAnimated(wrapperRef.current, () => setRows((prev) => moveRowInList(prev, rowId, afterId, beforeId)));
@@ -3384,14 +3339,14 @@ export default function TreeTable({
       toast.info('Sorted by manual order');
     }
     keepCursorOn(rowId);
-  }, [api, rows, treeRows, isManualOrder, isColumnsSetup, tableId, recordChange, putCursorOnRow, placeTopLevelRow]);
+  }, [api, rows, treeRows, isManualOrder, isColumnsSetup, tableId, putCursorOnRow, placeTopLevelRow]);
 
   /** "Move into" for drag-into (the hook is set up before moveRowsInto is defined below). */
   const moveRowsIntoRef = useRef<(rowIds: string[], newParentId: string | null, allRows: DataRow[]) => boolean>(() => false);
   const rowDrag = useRowReorderDrag(treeRows, moveRowTo, (rowId, parentId) => moveRowsIntoRef.current([rowId], parentId, rowsRef.current));
 
   const completion = useNodeCompletion({
-    api: isColumnsSetup ? null : api, tableId, rows, setRows, customColumns, setCustomColumns, recordChange, onWriteError: handleCellWriteError, undoHistory,
+    api: isColumnsSetup ? null : api, tableId, rows, setRows, customColumns, setCustomColumns, onWriteError: handleCellWriteError, undoHistory,
   });
 
   /** The row and, when it is part of the selection, every selected row (menus act on the whole selection). */
@@ -3501,7 +3456,6 @@ export default function TreeTable({
     undoHistory.group(label, () => {
       for (const move of moves) pushMoveUndo(label, move.rowId, childListsIn(move.before, move.changes.keys()), move.changes);
     });
-    recordChange(label);
     // Moved in from outside this view (cut elsewhere, pasted in a zoomed node): the nodes and everything under them.
     const arriving = new Set(moves.flatMap((move) => [move.rowId, ...descendantIds(working, move.rowId)]));
     setRows((prev) => {
@@ -3518,7 +3472,7 @@ export default function TreeTable({
     ).catch((err: unknown) => showProblem('Could not move', err));
     putCursorOnRow(moves[0].rowId, newParentId ?? undefined);
     return true;
-  }, [api, recordChange, tableId, putCursorOnRow, undoHistory, pushMoveUndo]);
+  }, [api, tableId, putCursorOnRow, undoHistory, pushMoveUndo]);
   moveRowsIntoRef.current = moveRowsInto;
 
   /** Put the existing node `childId` under `parentId` as its last child too (one queued item; it stays where it was). */
@@ -3537,10 +3491,9 @@ export default function TreeTable({
     api.placeRelationItem(tableId, parentId, PARENT_CHILD_FIELD_ID, childId, children[children.length - 1] ?? '', '')
       .catch((error: unknown) => logger.error({ error: String(error), parentId, childId }, 'add existing child: could not queue it'));
     setCollapsedRowIds((prev) => { const next = new Set(prev); next.delete(parentId); return next; });
-    recordChange(`Add "${rowTitle(child)}" under "${rowTitle(parent)}"`);
     pushMoveUndo(`Add "${rowTitle(child)}" under "${rowTitle(parent)}"`, childId, new Map([[parentId, children]]), new Map([[parentId, [...children, childId]]]));
     putCursorOnRow(childId, parentId);
-  }, [api, tableId, recordChange, putCursorOnRow, pushMoveUndo]);
+  }, [api, tableId, putCursorOnRow, pushMoveUndo]);
 
   // ── App clipboard: copy or cut nodes, paste them inside another node ──────
   const appClipboard = useAppClipboard();
@@ -3662,10 +3615,9 @@ export default function TreeTable({
     }
     setCollapsedRowIds((prev) => { const next = new Set(prev); next.delete(targetId); return next; });
     const pasted = `Paste ${copy.ids.length === 1 ? 'a node' : `${copy.ids.length} nodes`} inside "${rowTitle(target)}"`;
-    recordChange(pasted);
     pushCreatedUndo(pasted, copy.ids);
     putCursorOnRow(copy.rootIds[0], targetId);
-  }, [api, tableId, moveRowsInto, wholeTableRows, addCopies, recordChange, putCursorOnRow, pushCreatedUndo]);
+  }, [api, tableId, moveRowsInto, wholeTableRows, addCopies, putCursorOnRow, pushCreatedUndo]);
 
   /**
    * Duplicate nodes (with everything under them), Workflowy style: each copy lands right below its original,
@@ -3685,14 +3637,13 @@ export default function TreeTable({
         firstCopy ??= { rowId: copy.rootIds[0], parentId: parentId ?? undefined };
       }
       const what = rowIds.length === 1 ? `"${rowTitle(nodes[0] ?? {})}"` : `${rowIds.length} nodes`;
-      recordChange(`Duplicate ${what}`);
       pushCreatedUndo(`Duplicate ${what}`, created);
       if (firstCopy) putCursorOnRow(firstCopy.rowId, firstCopy.parentId);
     };
     const now = wholeTableRowsNow(api, tableId, rowsRef.current);
     if (now) duplicate(now);
     else void wholeTableRows('duplicate nodes').then(duplicate);
-  }, [api, tableId, addCopies, wholeTableRows, recordChange, pushCreatedUndo, putCursorOnRow]);
+  }, [api, tableId, addCopies, wholeTableRows, pushCreatedUndo, putCursorOnRow]);
 
   /**
    * Paste, but first warn when the target already has a pasted node (the same node, or a child of the same
@@ -4163,7 +4114,6 @@ export default function TreeTable({
     const row = rows.find((candidate) => String(candidate['id'] ?? '') === rowId);
     if (!row) return;
     const title = rowTitle(row);
-    recordChange(`${action.label}: "${title}"`);
     toast.promise(
       action.run({ row, rowTitle: title, setCell: (columnId, value) => persistCellValue(rowId, columnId, value) }),
       {
@@ -4172,7 +4122,7 @@ export default function TreeTable({
         error: (err: unknown) => ({ message: `${action.label} failed`, description: problemOf(err).reason }),
       },
     );
-  }, [persistCellValue, recordChange, rows]);
+  }, [persistCellValue, rows]);
 
   const openRowAsTable = useCallback((rowId: string) => {
     if (!onOpenRowAsTable) return;
@@ -4272,7 +4222,6 @@ export default function TreeTable({
     ]);
     insertColumnAfter(id, positionAfter);
     pendingFocusColRef.current = id;
-    recordChange(`Create column "${col.title ?? col.id}"`);
     const columnsBefore = customColumns;
     api.createCustomColumn(payload.ownerId, { ...columnCreateBody(col), view_id: tableId }, id)
       .then(() => moveColumnsIntoNewGroup(tableId, columnsBefore, id, payload.groupColumnIds))
@@ -4285,7 +4234,7 @@ export default function TreeTable({
             ? columnsBefore.find((old) => old.id === candidate.id) ?? candidate
             : candidate)));
       });
-  }, [api, customColumns, recordChange, tableId, insertColumnAfter]);
+  }, [api, customColumns, tableId, insertColumnAfter]);
 
   /** Columns setup: the new column goes into the table being set up (after its last column); the list reloads. */
   /**
@@ -4303,7 +4252,6 @@ export default function TreeTable({
     setAddColAfter(null);
     const id = payload.customId ?? newId();
     const col = newColumnFromPayload(id, afterColId || null, payload);
-    recordChange(`Create column "${col.title ?? id}"`);
     const targetColumns = targetCustomColsRef.current;
     const setup = setupDataRef.current;
     if (setup) {
@@ -4387,11 +4335,10 @@ export default function TreeTable({
       redo: () => toggleColumnFrozenRef.current(colId, isFrozen),
     });
     setCustomColumns((prev) => prev.map((cc) => cc.id === customId ? { ...cc, is_frozen: isFrozen } : cc));
-    recordChange(`${isFrozen ? 'Freeze' : 'Unfreeze'} column "${col?.label ?? colId}"`);
     api.setColumnFrozen(tableId, customId, isFrozen)
       .then((saved) => setCustomColumns((prev) => prev.map((cc) => cc.id === saved.id ? saved : cc)))
       .catch((err: unknown) => showProblem('Could not update column', err));
-  }, [allLeafColumns, customColByColumnId, recordChange, tableId, api, undoHistory]);
+  }, [allLeafColumns, customColByColumnId, tableId, api, undoHistory]);
   toggleColumnFrozenRef.current = toggleColumnFrozen;
 
   const setColumnFormulaRef = useRef<(columnId: string, formula: string) => void>(() => {});
@@ -4407,12 +4354,11 @@ export default function TreeTable({
       redo: () => setColumnFormulaRef.current(columnId, formula),
     });
     setCustomColumns((prev) => prev.map((candidate) => candidate.id === columnId ? { ...candidate, expression: formula } : candidate));
-    recordChange(label);
     api.setColumnSetting(columnId, 'expression', formula).catch((err: unknown) => {
       logger.error({ err, columnId, formula }, 'queueing the column formula failed');
       showProblem('Could not save the formula', err);
     });
-  }, [api, customColumns, recordChange, undoHistory]);
+  }, [api, customColumns, undoHistory]);
   setColumnFormulaRef.current = setColumnFormula;
 
   const saveColumnProperties = useCallback((columnId: string, payload: ColumnPropertiesPayload) => {
@@ -4433,14 +4379,13 @@ export default function TreeTable({
     if (typeChanged && typeMetadata) changes.push(['types', typeMetadata.types], ['data_types', typeMetadata.data_types]);
     if (changes.length === 0) return;
     setCustomColumns((prev) => prev.map((cc) => (cc.id === columnId ? changes.reduce((column, [setting, value]) => withColumnSetting(column, setting, value), cc) : cc)));
-    recordChange(`Change the properties of column "${current ? columnLabel(current) : columnId}"`);
     for (const [setting, value] of changes) {
       api.setColumnSetting(columnId, setting, value).catch((err: unknown) => {
         logger.error({ err, columnId, setting }, 'queueing a column setting failed');
         showProblem('Could not update the column', err);
       });
     }
-  }, [api, customColumns, recordChange, setColumnFormula]);
+  }, [api, customColumns, setColumnFormula]);
 
   const deleteCustomColumn = useCallback((colId: string) => {
     const colMeta = customColByColumnId.get(colId);
@@ -4484,7 +4429,6 @@ export default function TreeTable({
     const { colId } = pendingDeleteCol;
     const colMeta = customColByColumnId.get(colId);
     if (!colMeta || isColumnReadOnly(colMeta)) return;
-    recordChange(`Delete column "${pendingDeleteCol.label}"`);
     api.deleteCustomColumn(colMeta.id);
     setHiddenColumns((prev) => prev.filter((c) => c !== colId));
     setPendingDeleteCol(null);
@@ -4493,7 +4437,7 @@ export default function TreeTable({
       setCustomColumns((prev) => prev.filter((c) => c.id !== colMeta.id));
       setDeletingCols((prev) => { const next = new Set(prev); next.delete(colId); return next; });
     }, 380);
-  }, [api, customColByColumnId, pendingDeleteCol, recordChange]);
+  }, [api, customColByColumnId, pendingDeleteCol]);
 
   const deletion = useNodeDeletion({
     api,
@@ -4504,7 +4448,6 @@ export default function TreeTable({
     isLockedRow: isColumnsSetup ? () => true : isLockedRow,
     removeLocalRow,
     forgetRemoved: (rowId) => { removedRowIdsRef.current.delete(rowId); countedRemovalsRef.current.delete(rowId); },
-    recordChange,
     undoHistory,
   });
 
@@ -4554,7 +4497,6 @@ export default function TreeTable({
       ? setup.customColumns
       : withColumnMoved(setup.customColumns, edit.rowId, newParentId, columnTreeMove(setup.customColumns, edit.rowId, newParentId)?.to ?? null);
     showViewRows(setupView(setupDataWithColumns(targetId, setup, customColumns)));
-    recordChange(`${description.replace(/ row$/, '')} column "${labelOf(edit.rowId)}"`);
     const storedIds = new Set(setup.customColumns.map((cc) => cc.id));
     const at = siblings.indexOf(edit.rowId);
     const positionAfter = siblings.slice(0, Math.max(at, 0)).reverse().find((id) => storedIds.has(id)) ?? '';
@@ -4590,7 +4532,6 @@ export default function TreeTable({
     if (!pendingSetupDelete || !api || !columnsSetupForTableId) return;
     const { ids, labels } = pendingSetupDelete;
     setPendingSetupDelete(null);
-    recordChange(ids.length === 1 ? `Delete column "${labels[0]}"` : `Delete ${ids.length} columns`);
     if (setupDataRef.current) showViewRows(setupView(setupDataWithoutColumns(columnsSetupForTableId, setupDataRef.current, ids)));
     Promise.all(ids.map((id) => api.deleteCustomColumn(id)))
       .catch((err: unknown) => {
@@ -4656,8 +4597,6 @@ export default function TreeTable({
       return insertAfterRow(nextRows);
     });
     setTotal((t) => t + 1);
-    const titleSuffix = payload.title ? ` "${payload.title}"` : '';
-    recordChange(relation?.parentIds.length ? `Add related row${titleSuffix}` : `Add row${titleSuffix}`);
     pushCreatedUndo(payload.title ? `Add "${payload.title}"` : 'Add a node', [payload.id]);
     api.createRow(tableId, payload.id, newRowValues);
     // A top-level sibling lands right below its neighbour in the manual order (queued after the create).
@@ -4678,7 +4617,7 @@ export default function TreeTable({
           .catch((err: unknown) => showProblem('Could not attach child row', err));
       });
     }
-  }, [api, recordChange, rows, tableId, isColumnsSetup, openAddColumnDialog, placeTopLevelRow, newNodeClassIds, pushCreatedUndo]);
+  }, [api, rows, tableId, isColumnsSetup, openAddColumnDialog, placeTopLevelRow, newNodeClassIds, pushCreatedUndo]);
 
   /** Makes an item picked in a reference cell before it existed: shown here at once if this table lists its class. */
   const createReferencedRow = (refTableId: string, { id, label, newClassId }: PickerItem) => {
@@ -4714,7 +4653,6 @@ export default function TreeTable({
     treeRows,
     rows,
     setRows,
-    recordChange,
     pushMoveUndo,
     undoOrRedo,
     expandRows: (rowIds) => setCollapsedRowIds((prev) => {
@@ -4767,12 +4705,10 @@ export default function TreeTable({
       return next;
     });
     Object.entries(toSet).forEach(([key, classId]) => {
-      const cls = rowClasses.find((c) => c.id === classId);
-      recordChange(`Flag: ${cls?.name ?? classId}`);
       api.upsertFlag(key, classId);
     });
-    toDelete.forEach((key) => { recordChange('Remove flag'); api.deleteFlag(key); });
-  }, [api, recordChange, rowClasses, undoHistory]);
+    toDelete.forEach((key) => { api.deleteFlag(key); });
+  }, [api, undoHistory]);
   handleFlagsChangeRef.current = handleFlagsChange;
 
   const cellRemarksRef = useRef(cellRemarks);
@@ -4830,9 +4766,8 @@ export default function TreeTable({
     }
     const rid = existingId ?? newId();
     pushRemarkUndo(rid);
-    recordChange(`Save ${kind}`);
     putRemark(rid, kind, body, targets);
-  }, [api, recordChange, undoHistory, putRemark]);
+  }, [api, undoHistory, putRemark]);
   saveRemarkRef.current = saveRemark;
   useRemarkQuoteHighlights(wrapperRef, cellRemarks);
 
@@ -4851,10 +4786,6 @@ export default function TreeTable({
     : treeRows[editingCell.rowIndex]?.rowId === editingCell.rowId ? editingCell.rowIndex
       : treeRows.findIndex((treeRow) => treeRow.rowId === editingCell.rowId);
 
-  // Always show the real queue contents so the list matches the badge count.
-  // pendingChanges is an in-session activity log; it only fills gaps for items
-  // that somehow have no queue entry (e.g. sent so fast they left the queue
-  // before the summary was fetched).
   const changeNames: ChangeNames = {
     rowTitle: (rowId) => {
       const row = rows.find((candidate) => String(candidate['id'] ?? '') === rowId);
@@ -4863,25 +4794,10 @@ export default function TreeTable({
     columnLabel: shownColumnLabel,
   };
   changeNamesRef.current = changeNames;
-  const queueChanges: PendingChange[] = [
-    ...cellQueueSummary,
-    ...syncQueueSummary.map((change) => ({
-      id: change.id,
-      description: describeQueuedChange(change, changeNames),
-      timestamp: change.enqueued_at || Date.now(),
-      details: queuedChangeDetails(change, changeNames),
-    })),
+  const waitingChanges = [
+    ...syncChanges.queued.map((change) => shownQueuedChange(change, changeNames)),
+    ...syncChanges.uploads.map(shownUpload),
   ];
-  const displayChanges: PendingChange[] = queueChanges.length > 0
-    ? queueChanges
-    : pendingChanges;
-  const refusedChanges: RefusedChange[] = rejectedChanges.map((change) => ({
-    id: change.id,
-    description: describeQueuedChange(change, changeNames),
-    reason: change.reason,
-    timestamp: change.rejected_at,
-    details: queuedChangeDetails(change, changeNames),
-  }));
   const handleRefused = (action: 'retry' | 'discard') => (id: string) => {
     if (!api) return;
     (action === 'retry' ? api.retryRejected(id) : api.discardRejected(id))
@@ -5256,10 +5172,10 @@ export default function TreeTable({
   return (
     <>
       <SyncIndicator
-        pendingUploads={pendingUploads}
         isDownloading={isDownloading}
-        pendingChanges={displayChanges}
-        refusedChanges={refusedChanges}
+        pendingChanges={waitingChanges}
+        syncedChanges={syncChanges.synced.slice(0, SHOWN_SYNCED_CHANGES).map((change) => shownSyncedChange(change, changeNames))}
+        refusedChanges={syncChanges.refused.map((change) => shownRefusedChange(change, changeNames))}
         onRetryRefused={handleRefused('retry')}
         onDiscardRefused={handleRefused('discard')}
       />
@@ -6187,7 +6103,6 @@ export default function TreeTable({
           reaches={ruleReaches}
           samplesFor={(scope) => cellRules.samplesFor(scope, ruleEditor.targetId)}
           onSave={(scope, rule) => {
-            recordChange(`${rule ? 'Set' : 'Remove'} the validation rule of a ${ruleEditor.kind === 'column' ? 'column' : 'row'}`);
             const targetId = ruleEditor.targetId;
             // One place per column or node: saving in one scope takes the rule out of the other.
             const after = ruleReaches.map((reach) => ({ scope: reach.scope, rule: reach.scope === scope ? rule : null }));

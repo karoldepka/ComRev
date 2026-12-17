@@ -18,14 +18,13 @@ type Deps = {
   columnNames: (ids: string[]) => string;
   /** A column's name as shown (groups included). */
   columnLabel: (columnId: string) => string;
-  recordChange: (description: string) => void;
 };
 
 /**
  * Changes to the column tree (docs/columns-as-nodes.md): a column into / out of a group, its place among its
  * siblings, a group's name. Shown at once; saved for everyone through the device queue (works offline).
  */
-export function useColumnTreeEdits({ api, tableId, customColumns, setCustomColumns, columnNames, columnLabel, recordChange }: Deps) {
+export function useColumnTreeEdits({ api, tableId, customColumns, setCustomColumns, columnNames, columnLabel }: Deps) {
   /** The column is a group saved with the table (made as one, or holding columns): a drop puts columns into it. */
   const isSavedGroup = (columnId: string) => {
     const column = customColumns.find((candidate) => candidate.id === columnId);
@@ -67,7 +66,6 @@ export function useColumnTreeEdits({ api, tableId, customColumns, setCustomColum
     const before = customColumns;
     const lastInGroup = before.filter((candidate) => candidate.parent_ids?.at(-1) === groupId && candidate.id !== columnId).at(-1)?.id ?? '';
     setCustomColumns((prev) => withColumnMoved(prev, columnId, groupId, groupId));
-    recordChange(`Move ${columnNames([columnId])} into group "${groupLabel}"`);
     placeColumnInTree(tableId, before, columnId, groupId, lastInGroup, '').catch((err: unknown) => {
       logger.error({ err, columnId, groupId }, 'could not move a column into a group');
       showProblem(`Could not move ${columnNames([columnId])} into "${groupLabel}"`, err);
@@ -96,7 +94,6 @@ export function useColumnTreeEdits({ api, tableId, customColumns, setCustomColum
     const before = customColumns.find((candidate) => candidate.id === columnId)?.title ?? null;
     const setTitle = (value: string | null) => setCustomColumns((prev) => prev.map((candidate) => (candidate.id === columnId ? { ...candidate, title: value } : candidate)));
     setTitle(title);
-    recordChange(`Rename group "${before ?? columnId}" to "${title}"`);
     api.setColumnSetting(columnId, 'full_name', title)
       .catch((err: unknown) => {
         logger.error({ err, columnId, title }, 'could not rename a group column');
