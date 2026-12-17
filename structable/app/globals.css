@@ -4007,6 +4007,11 @@ html.no-animations *::after {
   white-space: nowrap;
 }
 
+/* The picture viewer's buttons stand below the sync indicator, which stays on top and may be wide. */
+.yarl__root {
+  --yarl__toolbar_padding: 40px 8px 8px;
+}
+
 /* Where the shown history comes from, when not from the server just now. */
 .history-copy {
   margin: 0 0 4px;

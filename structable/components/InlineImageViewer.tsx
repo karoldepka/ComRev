@@ -8,6 +8,12 @@ import Zoom from 'yet-another-react-lightbox/plugins/zoom';
 type ImageSlide = { src: string; alt: string };
 type ImageViewerState = { slides: ImageSlide[]; index: number };
 
+/**
+ * How many screen pixels one pixel of a picture may cover. The viewer's own limit is 1: a picture that fits the screen
+ * at its own size could not be zoomed at all.
+ */
+const MAX_ZOOM_PIXEL_RATIO = 8;
+
 export function useInlineImageViewer(hasImages: boolean): {
   onClick: (event: MouseEvent<HTMLElement>) => void;
   lightbox: ReactNode;
@@ -42,7 +48,7 @@ export function useInlineImageViewer(hasImages: boolean): {
         carousel={{ finite: false }}
         render={viewer?.slides.length === 1 ? { buttonPrev: () => null, buttonNext: () => null } : undefined}
         plugins={[Zoom, Fullscreen]}
-        zoom={{ scrollToZoom: true }}
+        zoom={{ scrollToZoom: true, maxZoomPixelRatio: MAX_ZOOM_PIXEL_RATIO }}
       />
     ) : null,
   };
