@@ -2010,6 +2010,33 @@ async fn integration_class_custom_columns_are_inherited_by_subclass_views() {
 }
 
 #[tokio::test]
+async fn integration_class_custom_columns_are_inherited_through_nesting() {
+    let store = setup!();
+    let (product, software, assistant) = ("nested_product", "nested_software", "nested_assistant");
+    for id in [product, software, assistant] {
+        store.create_row_class("classes", id, id, None).await.unwrap();
+        store.create_table(id, id, None, None, None).await.unwrap();
+        store.upsert_custom_column(id, &format!("{id}_column"), &text_col(id)).await.unwrap();
+    }
+    store.place_many_to_many_item("classes", product, "parent_child", software, "", "").await.unwrap();
+    store.place_many_to_many_item("classes", software, "parent_child", assistant, "", "").await.unwrap();
+
+    let nested_columns = |columns: Vec<crate::custom_column::CustomColumn>| -> Vec<String> {
+        columns.into_iter().map(|column| column.id).filter(|id| id.starts_with("nested_")).collect()
+    };
+    assert_eq!(
+        nested_columns(store.list_custom_columns(assistant).await.unwrap()),
+        ["nested_assistant_column", "nested_product_column", "nested_software_column"],
+        "after its own columns, a class has those of every class it is nested under, the farthest first"
+    );
+    assert_eq!(
+        nested_columns(store.list_custom_columns(product).await.unwrap()),
+        ["nested_product_column"],
+        "a class does not get the columns of the classes nested under it"
+    );
+}
+
+#[tokio::test]
 async fn integration_custom_column_delete() {
     let store = setup!();
     let table_id = "table_col_del";

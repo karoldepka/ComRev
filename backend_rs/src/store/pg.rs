@@ -188,7 +188,9 @@ fn column_frozen_sql(c: &str, view: &str) -> String {
 
 /// The column tree of view `$1`: the view's own columns, then its classes' and their superclasses' (`class_depth`
 /// up the lineage), each with its sub-columns down `parent_child`, in position order (`sort_path`). A column
-/// reached twice (inherited along two paths) counts once, nearest first. Ends with CTE `view_columns`.
+/// reached twice (inherited along two paths) counts once, nearest first. A class inherits from its superclasses and
+/// from the class it is nested under in the classes tree (like `classesWithSuperclasses` in the frontend).
+/// Ends with CTE `view_columns`.
 const VIEW_COLUMNS_CTE: &str = "WITH RECURSIVE class_lineage(class_id, depth, path) AS (
    SELECT roots.class_id, 0, ARRAY[roots.class_id]
    FROM (
@@ -207,13 +209,16 @@ const VIEW_COLUMNS_CTE: &str = "WITH RECURSIVE class_lineage(class_id, depth, pa
      ) view_classes
    ) roots
    UNION ALL
-   SELECT mma.item_id, lineage.depth + 1, lineage.path || mma.item_id
+   SELECT parent.class_id, lineage.depth + 1, lineage.path || parent.class_id
    FROM class_lineage lineage
-   JOIN many_to_many_assignments mma
-     ON mma.table_id = 'nodes'
-    AND mma.field_id = 'superclasses'
-    AND mma.row_id = lineage.class_id
-   WHERE NOT mma.item_id = ANY(lineage.path)
+   CROSS JOIN LATERAL (
+     SELECT m.item_id FROM many_to_many_assignments m
+     WHERE m.table_id = 'nodes' AND m.field_id = 'superclasses' AND m.row_id = lineage.class_id
+     UNION
+     SELECT m.row_id FROM many_to_many_assignments m
+     WHERE m.table_id = 'nodes' AND m.field_id = 'parent_child' AND m.item_id = lineage.class_id
+   ) AS parent(class_id)
+   WHERE NOT parent.class_id = ANY(lineage.path)
  ),
  column_roots(root_id, scope_priority, class_depth) AS (
    SELECT $1::text, 0, 0
