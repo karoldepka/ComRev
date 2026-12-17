@@ -10,7 +10,7 @@ import { plainText } from '../utils/richText';
  */
 export type HistoryScope = { tableId?: string; rowId?: string; columnId?: string; who?: string };
 
-/** One stored edit, as the server logged it (operations_log): who did what, when, to which items. */
+/** One edit, as the server logged it (operations_log) or will log it: who did what, when, to which items. */
 export type HistoryEntry = {
   id: string;
   op: string;
@@ -26,6 +26,8 @@ export type HistoryEntry = {
   /** Every node the edit touched (the edited node, a moved node, its old and new parent…). */
   node_ids: string[];
   payload: Record<string, unknown>;
+  /** Made on this device and not on the server yet (from the device's queue, see `SyncClient.waitingHistory`). */
+  waiting?: boolean;
 };
 
 /** A node as the history names it, as it is now. */
@@ -50,15 +52,73 @@ export function historyPath(scope: HistoryScope, before?: string): string {
   return scope.tableId ? `/tables/${encodeURIComponent(scope.tableId)}/history?${params}` : `/history?${params}`;
 }
 
+/** A page as read; `copyFrom`: when this device saved it (ms), if the server could not be reached. */
+export type HistoryRead = { page: HistoryPage; copyFrom: number | null };
+
 /** A page of edits, newest first (offline: the copy last read). */
-export async function fetchHistory(scope: HistoryScope, before?: string): Promise<HistoryPage> {
+export async function fetchHistory(scope: HistoryScope, before?: string): Promise<HistoryRead> {
   const path = historyPath(scope, before);
+  const asked = Date.now();
   const copy = await readThrough(path, async () => {
     const response = await backendFetch(`${REST_BASE}${path}`);
     if (!response.ok) throw new Error(`Could not read the history (${response.status}): ${await response.text()}`);
     return response.json() as Promise<HistoryPage>;
   });
-  return copy.value;
+  return { page: copy.value, copyFrom: copy.readAt < asked ? copy.readAt : null };
+}
+
+/** The pages of a history read so far, as one. */
+export type LoadedHistory = {
+  entries: HistoryEntry[];
+  nodes: Record<string, HistoryNode>;
+  nextBefore: string | null;
+  copyFrom: number | null;
+};
+
+const idsOf = (entries: HistoryEntry[]) => new Set(entries.map((entry) => entry.id));
+
+/**
+ * The newest page read again, over what was loaded: older pages stay, unless so much happened meanwhile that the
+ * new page does not reach them (then only the new page: no gap may look like a complete history).
+ */
+export function withNewestPage(previous: LoadedHistory | null, { page, copyFrom }: HistoryRead): LoadedHistory {
+  const fresh: LoadedHistory = { entries: page.entries, nodes: page.nodes, nextBefore: page.next_before, copyFrom };
+  const ids = idsOf(page.entries);
+  if (!previous?.entries.some((entry) => ids.has(entry.id))) return fresh;
+  const older = previous.entries.filter((entry) => !ids.has(entry.id));
+  if (older.length === 0) return fresh;
+  return { entries: [...page.entries, ...older], nodes: { ...previous.nodes, ...page.nodes }, nextBefore: previous.nextBefore, copyFrom };
+}
+
+export function withOlderPage(previous: LoadedHistory, page: HistoryPage): LoadedHistory {
+  return {
+    ...previous,
+    entries: [...previous.entries, ...page.entries],
+    nodes: { ...previous.nodes, ...page.nodes },
+    nextBefore: page.next_before,
+  };
+}
+
+/** The loaded edits and those waiting on this device, newest first; one that is in both is the server's. */
+export function withWaiting(entries: HistoryEntry[], waiting: HistoryEntry[]): HistoryEntry[] {
+  const ids = idsOf(entries);
+  const missing = waiting.filter((entry) => !ids.has(entry.id));
+  if (missing.length === 0) return entries;
+  return [...missing, ...entries].sort((a, b) => Date.parse(b.when) - Date.parse(a.when));
+}
+
+/** The nodes the edits touch, by id: as the server named them, else as this device does (made here, not sent yet). */
+export function nodesOf(
+  entries: HistoryEntry[],
+  known: Record<string, HistoryNode>,
+  localNode: (id: string) => HistoryNode | undefined,
+): Record<string, HistoryNode> {
+  const nodes = { ...known };
+  for (const id of entries.flatMap((entry) => (entry.waiting ? entry.node_ids : []))) {
+    const local = nodes[id] ? undefined : localNode(id);
+    if (local) nodes[id] = local;
+  }
+  return nodes;
 }
 
 const VALUE_CHARS = 80;

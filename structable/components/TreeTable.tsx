@@ -6091,6 +6091,10 @@ export default function TreeTable({
           subject={historyView.subject}
           columnTitle={columnTitle}
           badgesFor={classIdsBadges}
+          localNode={(id) => {
+            const row = rows.find((candidate) => String(candidate['id'] ?? '') === id);
+            return row && { full_name: rowTitle(row), classes: rowClassIds(row) };
+          }}
           conflictChooser={(entries) => (
             <ConflictChooser
               conflicts={isColumnsSetup ? [] : conflictsIn(rows, historyView.scope)}

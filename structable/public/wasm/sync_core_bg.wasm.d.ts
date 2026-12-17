@@ -53,6 +53,7 @@ export const syncclient_trigger_flush: (a: number) => void;
 export const syncclient_upsert_cell_value: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => any;
 export const syncclient_upsert_flag: (a: number, b: number, c: number, d: number, e: number) => any;
 export const syncclient_upsert_remark: (a: number, b: any, c: number, d: number, e: number, f: number, g: number, h: number) => any;
+export const syncclient_waiting_history: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number, number, number];
 export const __wbg_intounderlyingbytesource_free: (a: number, b: number) => void;
 export const intounderlyingbytesource_autoAllocateChunkSize: (a: number) => number;
 export const intounderlyingbytesource_cancel: (a: number) => void;

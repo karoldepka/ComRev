@@ -165,6 +165,11 @@ export class SyncClient {
      * Returns Promise<string> — the remark id (either the provided existing_id or a new nanoid).
      */
     upsert_remark(existing_id: any, kind: string, body: string, targets_json: string): Promise<any>;
+    /**
+     * The changes still waiting here that belong to a history (a cell's, node's, table's, person's, or without any:
+     * everything), newest first, as JSON log entries (`history::HistoryEntry`). `user_id`: who is signed in.
+     */
+    waiting_history(table_id?: string | null, row_id?: string | null, column_id?: string | null, who?: string | null, user_id?: string | null): string;
 }
 
 export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
@@ -223,6 +228,7 @@ export interface InitOutput {
     readonly syncclient_upsert_cell_value: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => any;
     readonly syncclient_upsert_flag: (a: number, b: number, c: number, d: number, e: number) => any;
     readonly syncclient_upsert_remark: (a: number, b: any, c: number, d: number, e: number, f: number, g: number, h: number) => any;
+    readonly syncclient_waiting_history: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number, number, number];
     readonly __wbg_intounderlyingbytesource_free: (a: number, b: number) => void;
     readonly intounderlyingbytesource_autoAllocateChunkSize: (a: number) => number;
     readonly intounderlyingbytesource_cancel: (a: number) => void;

@@ -16,6 +16,7 @@ import { cachedRead, peekRead, readThrough, type ReadCopy } from './offlineReads
 import { supabase } from './auth';
 import { reloadIfStreamLeaked, startSharedServerEvents } from './sharedEventStream';
 import { CREATE_TABLE_KIND, existenceEditedBy, olderThanQueued, overlayColumns, relationEditedBy, overlayFlags, overlayGrants, overlayHiddenColumns, overlayHiddenRows, overlayRemarks, overlayRows, overlayTables } from './queuedOverlay';
+import type { HistoryEntry, HistoryScope } from './history';
 import { fetchLiveNodeSharing, sharingPath, type NodeSharing } from './sharing';
 import type { RuleScope } from './validation';
 import { viewRuleField } from './viewRules';
@@ -122,6 +123,8 @@ interface WasmSyncClient {
   queue_length(): number;
   get_queue_summary(): string;
   get_rejected_summary(): string;
+  /** JSON log entries of the queued changes in a history (nothing given: all of them), newest first. */
+  waiting_history(tableId?: string, rowId?: string, columnId?: string, who?: string, userId?: string): string;
   retry_rejected(opId: string): Promise<void>;
   discard_rejected(opId: string): Promise<void>;
   set_auth_token(token: string | null | undefined): void;
@@ -406,6 +409,13 @@ export class SyncClient {
 
   getQueueSummary(): QueuedChange[] {
     return parseSummary<QueuedChange>(this.inner.get_queue_summary(), 'pending changes');
+  }
+
+  /** The edits of a history made here that the server does not have yet, as the entries it will log for them. */
+  waitingHistory(scope: HistoryScope, user: { id: string; email?: string } | null): HistoryEntry[] {
+    const json = this.inner.waiting_history(scope.tableId, scope.rowId, scope.columnId, scope.who, user?.id);
+    return parseSummary<HistoryEntry>(json, 'edits waiting to be sent')
+      .map((entry) => ({ ...entry, who_email: user?.email ?? null, waiting: true }));
   }
 
   getRejectedChanges(): RejectedChange[] {

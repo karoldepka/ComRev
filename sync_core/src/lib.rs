@@ -1036,6 +1036,12 @@ async fn enqueue(inner: Rc<RefCell<Inner>>, kind: &str, data: serde_json::Value)
     op.op_id
 }
 
+/// A time (milliseconds since the epoch) as the operations log writes it: UTC, with microseconds.
+fn log_time(ms: u64) -> String {
+    let iso = String::from(js_sys::Date::new(&JsValue::from_f64(ms as f64)).to_iso_string());
+    iso.replace('Z', "000Z")
+}
+
 /// A cell edited again before its earlier edit was sent: the two collapse into one op, which must still say
 /// what the text was when the user started (the earlier edit's base), so the server merges against that. If
 /// the earlier edit is already on its way, the server will have it: the new edit started from its value.
@@ -1385,6 +1391,32 @@ impl SyncClient {
             })
             .collect();
         serde_json::to_string(&items).unwrap_or_else(|_| "[]".to_string())
+    }
+
+    /// The changes still waiting here that belong to a history (a cell's, node's, table's, person's, or without any:
+    /// everything), newest first, as JSON log entries (`history::HistoryEntry`). `user_id`: who is signed in.
+    pub fn waiting_history(
+        &self,
+        table_id: Option<String>,
+        row_id: Option<String>,
+        column_id: Option<String>,
+        who: Option<String>,
+        user_id: Option<String>,
+    ) -> Result<String, JsValue> {
+        let query = history::HistoryQuery { table_ids: table_id.map(|id| vec![id]), row_id, column_id, who, ..Default::default() };
+        let inner = self.inner.borrow();
+        let entries = inner.queue.iter().map(|op| {
+            let made_at = log_time(op.enqueued_at);
+            let change = history::WaitingChange {
+                operation_id: &op.operation_id,
+                kind: &op.kind,
+                data: &op.data,
+                hlc: &op.hlc,
+                made_at: &made_at,
+            };
+            history::waiting_entry(change, user_id.as_deref())
+        });
+        serde_json::to_string(&query.all(entries)).map_err(|e| JsValue::from_str(&format!("could not list waiting edits: {e}")))
     }
 
     // ── Mutation methods ──────────────────────────────────────────────────────

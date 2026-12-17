@@ -93,10 +93,16 @@ impl HistoryQuery {
             && self.before.as_ref().map_or(true, |before| entry.when < *before)
     }
 
+    /// Every one of `entries` (in any order) that belongs to this history, newest first.
+    pub fn all(&self, entries: impl IntoIterator<Item = HistoryEntry>) -> Vec<HistoryEntry> {
+        let mut matching: Vec<HistoryEntry> = entries.into_iter().filter(|entry| self.matches(entry)).collect();
+        matching.sort_by(|a, b| (&b.when, &b.id).cmp(&(&a.when, &a.id)));
+        matching
+    }
+
     /// One page of `entries` (in any order), newest first: what the server's database answers for the same log.
     pub fn page(&self, entries: impl IntoIterator<Item = HistoryEntry>) -> Vec<HistoryEntry> {
-        let mut page: Vec<HistoryEntry> = entries.into_iter().filter(|entry| self.matches(entry)).collect();
-        page.sort_by(|a, b| (&b.when, &b.id).cmp(&(&a.when, &a.id)));
+        let mut page = self.all(entries);
         page.truncate(self.page_size() as usize);
         page
     }
@@ -156,6 +162,85 @@ pub fn edit_targets(op: &str, payload: &Value) -> EditTargets {
     nodes.retain(|id| seen.insert(id.clone()));
     targets.node_ids = nodes;
     targets
+}
+
+/// A change made on this device that the server does not have yet, as it waits in the device's queue.
+#[derive(Debug, Clone, Copy)]
+pub struct WaitingChange<'a> {
+    pub operation_id: &'a str,
+    /// The queue's name of the operation (`patch_cell`), see `logged_as`.
+    pub kind: &'a str,
+    pub data: &'a Value,
+    pub hlc: &'a str,
+    /// When it was made, written as `HistoryEntry::when`.
+    pub made_at: &'a str,
+}
+
+/// `data` with its field `from` named `to`.
+fn with_renamed(data: &Value, from: &str, to: &str) -> Value {
+    let mut renamed = data.clone();
+    if let Some(fields) = renamed.as_object_mut() {
+        if let Some(value) = fields.remove(from) {
+            fields.insert(to.into(), value);
+        }
+    }
+    renamed
+}
+
+/// What the server logs for a queued change: the operation's name and payload. None: an operation unknown here.
+fn logged_as(kind: &str, data: &Value) -> Option<(&'static str, Value)> {
+    let op = match kind {
+        "create_row" => {
+            let title = &data["values"]["full_name"];
+            return Some(("row.create", serde_json::json!({ "table_id": data["table_id"], "row_id": data["id"], "title": title })));
+        }
+        "move_relation_item" => return Some(("many_to_many.move", with_renamed(data, "row_id", "to_row_id"))),
+        "delete_row" => "row.delete",
+        "restore_row" => "row.restore",
+        "place_row" => "row.place",
+        "patch_cell" => "row.patch",
+        "set_matrix_cell" => "matrix_cell.set",
+        "set_node_grant" => "node_grant.set",
+        "place_relation_item" => "many_to_many.place",
+        "remove_relation_item" => "many_to_many.remove_item",
+        "set_many_to_many" => "many_to_many.set",
+        "upsert_remark" => "remark.upsert",
+        "delete_remark" => "remark.delete",
+        "upsert_flag" => "flag.upsert",
+        "delete_flag" => "flag.delete",
+        "add_hidden_row" => "hidden_row.add",
+        "remove_hidden_row" => "hidden_row.remove",
+        "add_hidden_col" => "hidden_column.add",
+        "remove_hidden_col" => "hidden_column.remove",
+        "create_custom_col" => "custom_column.upsert",
+        "delete_custom_col" => "custom_column.delete",
+        "create_row_class" => "row_class.create",
+        "delete_row_class" => "row_class.delete",
+        _ => return None,
+    };
+    Some((op, data.clone()))
+}
+
+/// A waiting change as the log entry the server will write for it (same id, so the two are one edit in a history).
+/// `who`: the signed-in user, as whom it will be sent. An operation unknown here keeps the queue's name.
+pub fn waiting_entry(change: WaitingChange, who: Option<&str>) -> HistoryEntry {
+    let (op, payload) = match logged_as(change.kind, change.data) {
+        Some((op, payload)) => (op.to_string(), payload),
+        None => (change.kind.to_string(), change.data.clone()),
+    };
+    let EditTargets { table_id, row_id, column_id, node_ids } = edit_targets(&op, &payload);
+    HistoryEntry {
+        id: change.operation_id.to_string(),
+        op,
+        when: change.made_at.to_string(),
+        who: who.map(str::to_owned),
+        device_id: crate::hlc::device(change.hlc).map(str::to_owned),
+        table_id,
+        row_id,
+        column_id,
+        node_ids,
+        payload,
+    }
 }
 
 /// A private note or comment shows its text only to who wrote it and who it was shared with.
@@ -271,6 +356,49 @@ mod tests {
         assert_eq!(seconds(&of_table.page(log())), ["04", "03", "01"]);
         assert_eq!(seconds(&of_ana.page(log())), ["04", "01"]);
         assert_eq!(seconds(&query.page(log())), ["04", "03", "02", "01"]);
+    }
+
+    const CLOCK: &str = "1796640074140-00000-I3S5qbFf";
+    const MADE_AT: &str = "2026-12-07T10:41:14.140000Z";
+
+    fn waiting(kind: &str, data: Value) -> HistoryEntry {
+        waiting_entry(WaitingChange { operation_id: "op1", kind, data: &data, hlc: CLOCK, made_at: MADE_AT }, Some("ana"))
+    }
+
+    #[test]
+    fn a_waiting_edit_is_the_entry_the_server_will_log() {
+        let data = json!({"table_id": "t1", "row_id": "n1", "col_id": "note", "value": "x", "base": "w"});
+        let expected = HistoryEntry {
+            id: "op1".into(),
+            op: "row.patch".into(),
+            when: MADE_AT.into(),
+            who: Some("ana".into()),
+            device_id: Some("I3S5qbFf".into()),
+            table_id: Some("t1".into()),
+            row_id: Some("n1".into()),
+            column_id: Some("note".into()),
+            node_ids: vec!["n1".into()],
+            payload: data.clone(),
+        };
+        assert_eq!(waiting("patch_cell", data), expected);
+    }
+
+    #[test]
+    fn a_waiting_creation_and_move_name_their_nodes_as_the_server_does() {
+        let created = waiting("create_row", json!({"id": "n1", "table_id": "t1", "values": {"full_name": "Milk", "note": "x"}}));
+        assert_eq!((created.op.as_str(), created.row_id.as_deref()), ("row.create", Some("n1")));
+        assert_eq!(created.payload, json!({"table_id": "t1", "row_id": "n1", "title": "Milk"}));
+        let moved = waiting("move_relation_item", json!({"table_id": "t1", "field_id": "parent_child", "item_id": "a", "from_row_id": "c", "row_id": "b"}));
+        assert_eq!((moved.op.as_str(), moved.payload["to_row_id"].as_str()), ("many_to_many.move", Some("b")));
+        assert_eq!(moved.node_ids, vec!["a", "c", "b"]);
+    }
+
+    #[test]
+    fn a_history_lists_all_waiting_edits_however_many() {
+        let edits = (0..MAX_PAGE_SIZE + 5).map(|_| waiting("patch_cell", json!({"table_id": "t1", "row_id": "n1", "col_id": "note"})));
+        let of_node = HistoryQuery { row_id: Some("n1".into()), ..Default::default() };
+        assert_eq!(of_node.all(edits).len() as i64, MAX_PAGE_SIZE + 5);
+        assert!(of_node.all([waiting("patch_cell", json!({"table_id": "t1", "row_id": "n2", "col_id": "note"}))]).is_empty());
     }
 
     #[test]
