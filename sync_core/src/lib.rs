@@ -17,6 +17,9 @@ pub mod access;
 /// The browser's database on this device: the queue survives closing the tab.
 mod device_store;
 
+/// The operations kept on this device for good.
+mod kept_operations;
+
 /// Hybrid logical clock: which of two edits of the same thing came later.
 pub mod hlc;
 
@@ -51,7 +54,8 @@ pub mod proto {
     tonic::include_proto!("structable");
 }
 
-use device_store::DeviceStore;
+use device_store::{Database, DeviceStore};
+use kept_operations::{KeptOperation, KeptOperations};
 use proto::{client_op::Payload as OpPayload, sync_client::SyncClient as GrpcSyncClient, *};
 use structable_logger as logger;
 use tonic_web_wasm_client::Client as WasmTransport;
@@ -388,7 +392,16 @@ struct Inner {
     adopted: std::collections::HashSet<String>,
     /// The operations made in this tab and the server events it has processed.
     operations: operations::PageOperations,
+    /// Who is signed in: changes are sent, and histories read, as them.
+    user_id: Option<String>,
+    /// Operations kept on this device (its own that were sent, others' it was shown).
+    kept: KeptOperations,
+    /// The user was told that operations can't be kept here: once is enough.
+    told_not_kept: bool,
 }
+
+/// Edits per page of a history read from this device (the server's pages are as long).
+const HISTORY_PAGE_SIZE: i64 = 100;
 
 /// Event (not from the server) telling the page to reload what it shows: the stream was down for a while.
 const RESYNC_EVENT_JSON: &str = r#"{"resync":{}}"#;
@@ -415,6 +428,9 @@ impl Inner {
             clock: hlc::Clock::new(nanoid::nanoid!(8, &ALPHANUMERIC)),
             adopted: std::collections::HashSet::new(),
             operations: operations::PageOperations::default(),
+            user_id: None,
+            kept: KeptOperations::default(),
+            told_not_kept: false,
         }
     }
 }
@@ -839,6 +855,8 @@ async fn do_flush(inner: Rc<RefCell<Inner>>) {
                         "sync_core",
                         &format!("op acknowledged: op_id={} kind={}", op.op_id, op.kind),
                     );
+                    // Kept first: after a crash before the next step it is sent and kept again, never missing.
+                    keep_sent(&inner, &op).await;
                     // Persist success: remove this op (not a newer edit queued under the same id
                     // while it was in flight) from IDB, then from memory.
                     if !is_superseded(&inner, &op) {
@@ -1036,6 +1054,33 @@ async fn enqueue(inner: Rc<RefCell<Inner>>, kind: &str, data: serde_json::Value)
     op.op_id
 }
 
+/// A queued change as the entry the server logs for it. `user_id`: who is signed in.
+fn log_entry(op: &QueuedOp, user_id: Option<&str>) -> history::HistoryEntry {
+    let made_at = log_time(op.enqueued_at);
+    let change = history::WaitingChange {
+        operation_id: &op.operation_id,
+        kind: &op.kind,
+        data: &op.data,
+        hlc: &op.hlc,
+        made_at: &made_at,
+    };
+    history::waiting_entry(change, user_id)
+}
+
+/// Keeps a change the server accepted on this device for good.
+async fn keep_sent(inner: &Rc<RefCell<Inner>>, op: &QueuedOp) {
+    let (kept, operation) = {
+        let g = inner.borrow();
+        let entry = log_entry(op, g.user_id.as_deref());
+        (g.kept.clone(), KeptOperation::made_here(entry, &op.hlc, js_sys::Date::now() as u64))
+    };
+    let Err(error) = kept_operations::keep_sent(&kept, operation).await else { return };
+    let told = std::mem::replace(&mut inner.borrow_mut().told_not_kept, true);
+    if !told {
+        emit_error(inner, &format!("This device can't keep the history of your changes (they are safe on the server). Reason: {error}"));
+    }
+}
+
 /// A time (milliseconds since the epoch) as the operations log writes it: UTC, with microseconds.
 fn log_time(ms: u64) -> String {
     let iso = String::from(js_sys::Date::new(&JsValue::from_f64(ms as f64)).to_iso_string());
@@ -1068,7 +1113,7 @@ fn newest_of_each(mut in_memory: Vec<QueuedOp>, mut on_device: Vec<QueuedOp>) ->
 
 /// Opens the device store and takes over the changes waiting there; those queued in this tab meanwhile follow them.
 async fn open_device_queue(inner: &Rc<RefCell<Inner>>) -> Result<(), String> {
-    let db = Rc::new(DeviceStore::open().await?);
+    let db = Rc::new(DeviceStore::open(Database::Queue).await?);
     let stored = idb_load_all(&db).await?;
     let stored_count = stored.len();
 
@@ -1294,10 +1339,11 @@ impl SyncClient {
     }
 
     /// Kick off a flush without awaiting it — safe to call from JS event handlers.
-    /// The signed-in user's access token (None when signed out); later requests carry it. Does not flush
+    /// The signed-in user and their access token (None when signed out); later requests carry it. Does not flush
     /// (it may be called before init); the app triggers a flush when the token changes afterwards.
-    pub fn set_auth_token(&self, token: Option<String>) {
+    pub fn set_signed_in(&self, user_id: Option<String>, token: Option<String>) {
         AUTH_TOKEN.with(|current| *current.borrow_mut() = token);
+        self.inner.borrow_mut().user_id = user_id;
     }
 
     /// Check the device store for changes still to send (another tab's, an earlier session's), then send.
@@ -1394,29 +1440,52 @@ impl SyncClient {
     }
 
     /// The changes still waiting here that belong to a history (a cell's, node's, table's, person's, or without any:
-    /// everything), newest first, as JSON log entries (`history::HistoryEntry`). `user_id`: who is signed in.
+    /// everything), newest first, as JSON log entries (`history::HistoryEntry`).
     pub fn waiting_history(
         &self,
         table_id: Option<String>,
         row_id: Option<String>,
         column_id: Option<String>,
         who: Option<String>,
-        user_id: Option<String>,
     ) -> Result<String, JsValue> {
         let query = history::HistoryQuery { table_ids: table_id.map(|id| vec![id]), row_id, column_id, who, ..Default::default() };
         let inner = self.inner.borrow();
-        let entries = inner.queue.iter().map(|op| {
-            let made_at = log_time(op.enqueued_at);
-            let change = history::WaitingChange {
-                operation_id: &op.operation_id,
-                kind: &op.kind,
-                data: &op.data,
-                hlc: &op.hlc,
-                made_at: &made_at,
-            };
-            history::waiting_entry(change, user_id.as_deref())
-        });
+        let entries = inner.queue.iter().map(|op| log_entry(op, inner.user_id.as_deref()));
         serde_json::to_string(&query.all(entries)).map_err(|e| JsValue::from_str(&format!("could not list waiting edits: {e}")))
+    }
+
+    /// A page of a history (chosen as for `waiting_history`) from the operations kept on this device, as JSON like the
+    /// server's (`GET /history`). `before`: `next_before` of the page before it.
+    pub fn kept_history(
+        &self,
+        table_id: Option<String>,
+        row_id: Option<String>,
+        column_id: Option<String>,
+        who: Option<String>,
+        before: Option<String>,
+    ) -> js_sys::Promise {
+        let table_ids = table_id.map(|id| vec![id]);
+        let query = history::HistoryQuery { table_ids, row_id, column_id, who, before, limit: HISTORY_PAGE_SIZE };
+        let (kept, reader) = self.kept_and_reader();
+        future_to_promise(async move {
+            let page = kept.page(&query, reader.as_deref()).await.map_err(js_error)?;
+            serde_json::to_string(&page).map(JsValue::from).map_err(js_error)
+        })
+    }
+
+    /// Keeps what a page of the server's history (JSON) told the signed-in user, for good.
+    pub fn keep_history(&self, page_json: &str) -> js_sys::Promise {
+        let page = serde_json::from_str(page_json).map_err(js_error);
+        let (kept, reader) = self.kept_and_reader();
+        future_to_promise(async move {
+            kept.keep_page(page?, reader.as_deref(), js_sys::Date::now() as u64).await.map_err(js_error)?;
+            Ok(JsValue::UNDEFINED)
+        })
+    }
+
+    fn kept_and_reader(&self) -> (KeptOperations, Option<String>) {
+        let inner = self.inner.borrow();
+        (inner.kept.clone(), inner.user_id.clone())
     }
 
     // ── Mutation methods ──────────────────────────────────────────────────────
@@ -1729,7 +1798,12 @@ impl SyncClient {
 
     pub fn nuke_db(&self) -> js_sys::Promise {
         let base = rest_base(&self.inner.borrow().base_url);
-        future_to_promise(async move { http_delete(&format!("{base}/NUKE__DB")).await })
+        let kept = self.inner.borrow().kept.clone();
+        future_to_promise(async move {
+            let answer = http_delete(&format!("{base}/NUKE__DB")).await?;
+            kept.clear().await.map_err(js_error)?;
+            Ok(answer)
+        })
     }
 
     /// Create a row (node). Queued like every mutation: stored in IndexedDB first, so it survives being

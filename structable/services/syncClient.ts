@@ -9,14 +9,15 @@
 // Once loaded it is a singleton; safe to call from multiple components.
 
 import { BehaviorSubject, NEVER, Observable, Subject } from 'rxjs';
-import { filter, takeUntil } from 'rxjs/operators';
+import { filter, first, takeUntil } from 'rxjs/operators';
 import logger from '../utils/logger';
 import { backendFetch, HAS_BACKEND, REST_BASE } from './apiBase';
 import { cachedRead, peekRead, readThrough, type ReadCopy } from './offlineReads';
 import { supabase } from './auth';
 import { reloadIfStreamLeaked, startSharedServerEvents } from './sharedEventStream';
 import { CREATE_TABLE_KIND, existenceEditedBy, olderThanQueued, overlayColumns, relationEditedBy, overlayFlags, overlayGrants, overlayHiddenColumns, overlayHiddenRows, overlayRemarks, overlayRows, overlayTables } from './queuedOverlay';
-import type { HistoryEntry, HistoryScope } from './history';
+import { withOwnEmail, type HistoryEntry, type HistoryPage, type HistoryReader, type HistoryScope } from './history';
+import { askForPersistentStorage } from './persistentStorage';
 import { fetchLiveNodeSharing, sharingPath, type NodeSharing } from './sharing';
 import type { RuleScope } from './validation';
 import { viewRuleField } from './viewRules';
@@ -124,10 +125,15 @@ interface WasmSyncClient {
   get_queue_summary(): string;
   get_rejected_summary(): string;
   /** JSON log entries of the queued changes in a history (nothing given: all of them), newest first. */
-  waiting_history(tableId?: string, rowId?: string, columnId?: string, who?: string, userId?: string): string;
+  waiting_history(tableId?: string, rowId?: string, columnId?: string, who?: string): string;
+  /** A page of a history (JSON, as the server's) from the operations kept on this device for good. */
+  kept_history(tableId?: string, rowId?: string, columnId?: string, who?: string, before?: string): Promise<string>;
+  /** Keeps what a page of the server's history (JSON) tells. */
+  keep_history(pageJson: string): Promise<void>;
   retry_rejected(opId: string): Promise<void>;
   discard_rejected(opId: string): Promise<void>;
-  set_auth_token(token: string | null | undefined): void;
+  /** Who is signed in (nothing: signed out): changes are sent, and kept histories read, as them. */
+  set_signed_in(userId?: string, token?: string): void;
   trigger_flush(): void;
   /** Check the device store for changes still to send (another tab's, an earlier session's), then send. */
   rescan(): Promise<void>;
@@ -323,14 +329,15 @@ export class SyncClient {
     client = new SyncClient(inner, events$, queueLength$);
     // Queued changes go out as the signed-in user: the token is in place before the first flush (init).
     const { data: { session } } = await supabase.auth.getSession();
-    inner.set_auth_token(session?.access_token ?? null);
+    inner.set_signed_in(session?.user.id, session?.access_token);
     supabase.auth.onAuthStateChange((_event, next) => {
-      inner.set_auth_token(next?.access_token ?? null);
+      inner.set_signed_in(next?.user.id, next?.access_token);
       if (next) client?.triggerFlush();
     });
     client.lastQueue = client.getQueueSummary();
     await inner.init();
     logger.info({ queueLength: inner.queue_length() }, 'sync client initialized');
+    queueLength$.pipe(first((waiting) => waiting > 0)).subscribe(() => { void askForPersistentStorage(); });
 
     client.rejected$.next(client.getRejectedChanges());
 
@@ -418,10 +425,22 @@ export class SyncClient {
   }
 
   /** The edits of a history made here that the server does not have yet, as the entries it will log for them. */
-  waitingHistory(scope: HistoryScope, user: { id: string; email?: string } | null): HistoryEntry[] {
-    const json = this.inner.waiting_history(scope.tableId, scope.rowId, scope.columnId, scope.who, user?.id);
+  waitingHistory(scope: HistoryScope, reader: HistoryReader): HistoryEntry[] {
+    const json = this.inner.waiting_history(scope.tableId, scope.rowId, scope.columnId, scope.who);
     return parseSummary<HistoryEntry>(json, 'edits waiting to be sent')
-      .map((entry) => ({ ...entry, who_email: user?.email ?? null, waiting: true }));
+      .map((entry) => ({ ...withOwnEmail(entry, reader), waiting: true }));
+  }
+
+  /** A page of a history as far as this device knows it: edits sent from here, and those it was shown before. */
+  async keptHistory(scope: HistoryScope, reader: HistoryReader, before?: string): Promise<HistoryPage> {
+    const json = await this.inner.kept_history(scope.tableId, scope.rowId, scope.columnId, scope.who, before);
+    const page = JSON.parse(json) as HistoryPage;
+    return { ...page, entries: page.entries.map((entry) => withOwnEmail(entry, reader)) };
+  }
+
+  /** Keeps a page of the server's history on this device for good. */
+  async keepHistory(page: HistoryPage): Promise<void> {
+    await this.inner.keep_history(JSON.stringify(page));
   }
 
   getRejectedChanges(): RejectedChange[] {

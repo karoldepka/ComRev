@@ -3,8 +3,8 @@
 import DialogCloseButton from '../ui/DialogCloseButton';
 import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { useHistory } from '../../hooks/useHistory';
-import { describeEdit, editorLabel, nodesOf, type HistoryEntry, type HistoryScope } from '../../services/history';
+import { useHistory, type HistoryProblem } from '../../hooks/useHistory';
+import { describeEdit, editorLabel, nodesOf, type HistoryEntry, type HistoryScope, type LoadedHistory } from '../../services/history';
 import type { FindNode } from '../../services/nodeMentions';
 import { TABLES_REGISTRY } from '../../services/sharing';
 import DescribedChange from '../DescribedChange';
@@ -57,6 +57,22 @@ function Editor({ entry, onPick }: { entry: HistoryEntry; onPick: (person: { id:
   );
 }
 
+/** Where the shown changes come from, unless it is all the server's latest answer. */
+function HistorySource({ loaded, problem }: { loaded: LoadedHistory | null; problem: HistoryProblem | null }) {
+  if (problem && !problem.unreachable) {
+    return <p className="dialog-error">Only what this device has is shown; the rest could not be loaded: {problem.message}</p>;
+  }
+  if (problem) {
+    return (
+      <p className="history-copy">
+        The server can't be reached: shown is what this device has. Changes made elsewhere may be missing.
+      </p>
+    );
+  }
+  if (!loaded) return <p className="history-copy"><LoadingLabel /></p>;
+  return loaded.fromDevice ? <p className="history-copy"><LoadingLabel label="Looking for changes made elsewhere…" /></p> : null;
+}
+
 /**
  * Who changed what and when: every edit of a cell, a node, a table, or (Everywhere) of all tables the reader can
  * see, newest first; those made here and not sent yet too (marked). Clicking a person shows only their edits.
@@ -71,7 +87,7 @@ export default function HistoryDialog({ scope, subject, columnTitle, badgesFor, 
     [everywhere, scope, person],
   );
 
-  const { entries, loaded, error, loadingOlder, loadOlder } = useHistory(effective);
+  const { entries, loaded, problem, loadingOlder, loadOlder } = useHistory(effective);
   const nodes = nodesOf(entries ?? [], loaded?.nodes ?? {}, localNode);
 
   useEffect(() => {
@@ -105,18 +121,10 @@ export default function HistoryDialog({ scope, subject, columnTitle, badgesFor, 
           )}
         </div>
         {conflictChooser?.(entries ?? [])}
-        {error && (
-          <p className="dialog-error">
-            {entries ? 'Only what this device has is shown; the rest could not be loaded' : 'Could not load the history'}: {error}
-          </p>
+        <HistorySource loaded={loaded} problem={problem} />
+        {loaded && entries?.length === 0 && (
+          <p className="dialog-body">{loaded.fromDevice ? 'This device has no changes of it.' : 'No changes recorded yet.'}</p>
         )}
-        {!error && loaded?.copyFrom && (
-          <p className="history-copy">
-            The server could not be reached: shown as of {new Date(loaded.copyFrom).toLocaleString()}, with your changes since.
-          </p>
-        )}
-        {!loaded && !error && <p className="history-copy"><LoadingLabel /></p>}
-        {loaded && entries?.length === 0 && <p className="dialog-body">No changes recorded yet.</p>}
         {entries && entries.length > 0 && (
           <div className="history-list">
             {byDay(entries).map(([day, dayEntries]) => (

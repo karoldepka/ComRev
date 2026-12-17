@@ -43,6 +43,10 @@ export const localStore = {
   getSentChanges: <T>(): T[] => parse(`${PREFIX}:sent-changes`, []),
   setSentChanges: (v: unknown[]) => store(`${PREFIX}:sent-changes`, v),
 
+  /** When the browser was last asked to keep this site's storage (ms; 0: never). */
+  getAskedToPersist: (): number => parse(`${PREFIX}:asked-to-persist`, 0),
+  setAskedToPersist: (v: number) => store(`${PREFIX}:asked-to-persist`, v),
+
   /** "Move into…" also goes to the node's new place (this device's choice, any table). */
   getGoToMovedNode: (): boolean => parse(`${PREFIX}:go-to-moved-node`, false),
   setGoToMovedNode: (v: boolean) => store(`${PREFIX}:go-to-moved-node`, v),

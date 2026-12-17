@@ -243,6 +243,14 @@ pub fn waiting_entry(change: WaitingChange, who: Option<&str>) -> HistoryEntry {
     }
 }
 
+/// What stands for the text of a private note to those who may not read it.
+const PRIVATE_TEXT: &str = "(private)";
+
+/// Whether `entry` is a copy without the text of a private note (see `redacted`).
+pub fn is_redacted(entry: &HistoryEntry) -> bool {
+    entry.op.starts_with("remark.") && entry.payload["body"] == PRIVATE_TEXT
+}
+
 /// A private note or comment shows its text only to who wrote it and who it was shared with.
 pub fn redacted(mut entry: HistoryEntry, reader: Option<&str>) -> HistoryEntry {
     let payload = &entry.payload;
@@ -253,7 +261,7 @@ pub fn redacted(mut entry: HistoryEntry, reader: Option<&str>) -> HistoryEntry {
     };
     if private && !reader.is_some_and(may_read) {
         if let Some(payload) = entry.payload.as_object_mut() {
-            payload.insert("body".into(), Value::String("(private)".into()));
+            payload.insert("body".into(), Value::String(PRIVATE_TEXT.into()));
         }
     }
     entry

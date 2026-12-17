@@ -84,6 +84,15 @@ export class SyncClient {
      */
     init(): Promise<any>;
     /**
+     * Keeps what a page of the server's history (JSON) told the signed-in user, for good.
+     */
+    keep_history(page_json: string): Promise<any>;
+    /**
+     * A page of a history (chosen as for `waiting_history`) from the operations kept on this device, as JSON like the
+     * server's (`GET /history`). `before`: `next_before` of the page before it.
+     */
+    kept_history(table_id?: string | null, row_id?: string | null, column_id?: string | null, who?: string | null, before?: string | null): Promise<any>;
+    /**
      * Register the event callback without opening the server stream: this client's own events (acks of its
      * ops) still reach it. For a browser tab whose server events come from the one tab holding the stream.
      */
@@ -129,12 +138,6 @@ export class SyncClient {
      * Sends a refused change again (queued last, as a new change).
      */
     retry_rejected(op_id: string): Promise<any>;
-    /**
-     * Kick off a flush without awaiting it — safe to call from JS event handlers.
-     * The signed-in user's access token (None when signed out); later requests carry it. Does not flush
-     * (it may be called before init); the app triggers a flush when the token changes afterwards.
-     */
-    set_auth_token(token?: string | null): void;
     set_column_frozen(table_id: string, column_id: string, is_frozen: boolean): Promise<any>;
     set_column_source_path(table_id: string, column_id: string, path_json: string): Promise<any>;
     set_many_to_many(table_id: string, row_id: string, field_id: string, item_ids_json: string): Promise<any>;
@@ -149,6 +152,12 @@ export class SyncClient {
     set_node_grant(table_id: string, row_id: string, principal: string, level: string): Promise<any>;
     set_on_error(cb: Function): void;
     set_on_queue_change(cb: Function): void;
+    /**
+     * Kick off a flush without awaiting it — safe to call from JS event handlers.
+     * The signed-in user and their access token (None when signed out); later requests carry it. Does not flush
+     * (it may be called before init); the app triggers a flush when the token changes afterwards.
+     */
+    set_signed_in(user_id?: string | null, token?: string | null): void;
     /**
      * Register an event callback; called with a JSON string for each ServerEvent.
      * Returns a `() => void` unsubscribe function.
@@ -167,9 +176,9 @@ export class SyncClient {
     upsert_remark(existing_id: any, kind: string, body: string, targets_json: string): Promise<any>;
     /**
      * The changes still waiting here that belong to a history (a cell's, node's, table's, person's, or without any:
-     * everything), newest first, as JSON log entries (`history::HistoryEntry`). `user_id`: who is signed in.
+     * everything), newest first, as JSON log entries (`history::HistoryEntry`).
      */
-    waiting_history(table_id?: string | null, row_id?: string | null, column_id?: string | null, who?: string | null, user_id?: string | null): string;
+    waiting_history(table_id?: string | null, row_id?: string | null, column_id?: string | null, who?: string | null): string;
 }
 
 export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
@@ -200,6 +209,8 @@ export interface InitOutput {
     readonly syncclient_get_queue_summary: (a: number) => [number, number];
     readonly syncclient_get_rejected_summary: (a: number) => [number, number];
     readonly syncclient_init: (a: number) => any;
+    readonly syncclient_keep_history: (a: number, b: number, c: number) => any;
+    readonly syncclient_kept_history: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => any;
     readonly syncclient_listen: (a: number, b: any) => void;
     readonly syncclient_meet_operation: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number];
     readonly syncclient_move_relation_item: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number) => any;
@@ -215,7 +226,6 @@ export interface InitOutput {
     readonly syncclient_rescan: (a: number) => any;
     readonly syncclient_restore_row: (a: number, b: number, c: number, d: number, e: number) => any;
     readonly syncclient_retry_rejected: (a: number, b: number, c: number) => any;
-    readonly syncclient_set_auth_token: (a: number, b: number, c: number) => void;
     readonly syncclient_set_column_frozen: (a: number, b: number, c: number, d: number, e: number, f: number) => any;
     readonly syncclient_set_column_source_path: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => any;
     readonly syncclient_set_many_to_many: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => any;
@@ -223,12 +233,13 @@ export interface InitOutput {
     readonly syncclient_set_node_grant: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => any;
     readonly syncclient_set_on_error: (a: number, b: any) => void;
     readonly syncclient_set_on_queue_change: (a: number, b: any) => void;
+    readonly syncclient_set_signed_in: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly syncclient_subscribe: (a: number, b: any) => any;
     readonly syncclient_trigger_flush: (a: number) => void;
     readonly syncclient_upsert_cell_value: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => any;
     readonly syncclient_upsert_flag: (a: number, b: number, c: number, d: number, e: number) => any;
     readonly syncclient_upsert_remark: (a: number, b: any, c: number, d: number, e: number, f: number, g: number, h: number) => any;
-    readonly syncclient_waiting_history: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number, number, number];
+    readonly syncclient_waiting_history: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => [number, number, number, number];
     readonly __wbg_intounderlyingbytesource_free: (a: number, b: number) => void;
     readonly intounderlyingbytesource_autoAllocateChunkSize: (a: number) => number;
     readonly intounderlyingbytesource_cancel: (a: number) => void;
@@ -247,7 +258,7 @@ export interface InitOutput {
     readonly wasm_bindgen__convert__closures_____invoke__hab0dd23d867ed9a1: (a: number, b: number, c: any) => void;
     readonly wasm_bindgen__convert__closures_____invoke__h2e3ef0f039c1fe19: (a: number, b: number, c: any) => void;
     readonly wasm_bindgen__convert__closures_____invoke__hb03734a26f0dbfa7: (a: number, b: number, c: any) => void;
-    readonly wasm_bindgen__convert__closures_____invoke__h8494fa8eb6e96caf: (a: number, b: number, c: any) => void;
+    readonly wasm_bindgen__convert__closures_____invoke__h89afa1ef47677276: (a: number, b: number, c: any) => void;
     readonly wasm_bindgen__convert__closures_____invoke__h1d8ad3d6f57141da: (a: number, b: number) => void;
     readonly __wbindgen_malloc: (a: number, b: number) => number;
     readonly __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;

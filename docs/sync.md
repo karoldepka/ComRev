@@ -114,8 +114,10 @@ The device holds as much of the data as it can, and every operation it has ever 
    go on top of the snapshot; one the device already has (same `operation_id` and part) changes nothing.
 3. **Kept forever.** Each operation is written to the IndexedDB store `operations` and stays there: who, when (`hlc`),
    table / node / column, payload, `origin` (made here / received), `when_received`, `when_applied` (empty: stored, not
-   yet applied to the device's copy; after a crash those are applied first). The device's own operations are in it from
-   the moment they are made, so History also shows edits that are not synced yet, and works offline.
+   yet applied to the device's copy; after a crash those are applied first). The device's own operations are in the
+   queue from the moment they are made and move here when the server accepts them, so History also shows edits that
+   are not synced yet, and works offline. Its own IndexedDB database (`structable_operations`), not a store of the
+   queue's: adding a store needs a version upgrade, which a tab open on the older version blocks.
 4. **Catching up, as peers.** The same question in both directions: *which operations do you have that I lack?*
    Each side describes its log per device (how many operations, and the clock `hlc` of the last one) and sends what
    the other lacks, by the same code in `sync_core`. Nothing depends on the server's own time or sequence numbers, so
@@ -129,8 +131,9 @@ The device holds as much of the data as it can, and every operation it has ever 
 
 Limits to handle openly: ask the browser for persistent storage (`navigator.storage.persist()`; without it a browser may
 clear everything, Safari after 7 days without a visit); storage full: stop the background part and say so in the sync
-panel, never drop stored operations silently; data saver / metered connection: steps 1–4 only. The store is per signed-in
-user; operations on private notes reach only their readers.
+panel, never drop stored operations silently; data saver / metered connection: steps 1–4 only. All users of one
+browser share the one store, as they share nodes (decided 2026-12-17): an operation is in it once, with the users the
+server has shown it to (`seen_by`), and is shown to them only; a private note's text only to its readers.
 
 **One history, one code** (`sync_core`, compiled into the server and into the browser): `history.rs` (the log entry:
 operation, user, device, time, table, node, column, every node it touched; what an operation touches; which entries a
@@ -233,7 +236,8 @@ per-cell later-edit-wins rule (`cell_hlc`), which is already what a CRDT registe
 | Children as per-child positioned ops (not whole-list `set_many_to_many`) | done (`place_relation_item` / `remove_relation_item`; integration test with two concurrent adds) |
 | Older values coming back: a cell event carries the device clock of its edit (`hlc`); a value older than this device's queued edit of that cell (e.g. its own previous edit echoed while the next waits) is not shown (`olderThanQueued`, `services/queuedOverlay.ts`) | done (cells and matrix cells) |
 | Operation ids: each operation has a random `operation_id`, the same in the device's queue, the server's log and the events it causes; a page skips events it already showed and the deletions it made itself; the server answers an operation sent again from memory, without applying or announcing it twice (`sync_core/src/operations.rs`) | done |
-| Operations kept on the device forever, catch-up since the last received one, background fetching of everything else (section 3b) | **todo**, in this order: server `ListOperations(since)` and `as_of` on reads → device store + catch-up (replaces `resync`) → History from the device (today: its waiting edits, and the pages last read) → background fetching |
+| Operations kept on the device forever (section 3b, step 3; `sync_core/src/kept_operations.rs`): its own when the server accepts them, others' from each history page read. History opens at once from them, for any cell, node, table or person, then the server's answer takes their place; offline it says that changes made elsewhere may be missing. The browser is asked not to clear the site's storage (`services/persistentStorage.ts`, at the first change, at most once in 30 days) | done |
+| Operations made elsewhere while the history was not open reach the device too: catch-up since the last received one, background fetching of everything else (section 3b, steps 1, 2, 4, 5) | **todo**, in this order: server `ListOperations(since)` and `as_of` on reads → catch-up into the store (replaces `resync`) → background fetching |
 | One server event stream per browser (Web Lock holder relays on a BroadcastChannel; `services/sharedEventStream.ts`) | done |
 | One flusher per browser (Web Locks + BroadcastChannel) | **todo** (each tab sends the shared queue it loaded; ops are idempotent) |
 | Device storage failures (IndexedDB write / unavailable) logged and reported, never silent; ops queued before IndexedDB opened are stored then, after the older ones | done |
