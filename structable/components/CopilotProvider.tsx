@@ -10,10 +10,12 @@ type Props = {
 
 export default function CopilotProvider({ children }: Props) {
   // enableInspector=false: its launcher pops a promo bubble over the sync indicator (top-right).
+  // shortcut="": its Ctrl+/ is the list of keyboard shortcuts here (the chat is Alt+J).
   return (
     <CopilotKit runtimeUrl="/api/copilotkit" enableInspector={false}>
       <CopilotSidebar
         defaultOpen={false}
+        shortcut=""
         labels={{
           title: "Structable AI",
           initial:

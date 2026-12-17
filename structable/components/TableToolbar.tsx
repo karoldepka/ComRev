@@ -11,6 +11,8 @@ import ThemeDialog from './ThemeDialog';
 import AboutDialog from './AboutDialog';
 import ToolbarPins from './ToolbarPins';
 import { useMenuFilter } from './MenuFilter';
+import { useAppCommands } from '../hooks/useAppCommands';
+import { commandHint } from './tree-table/tableCommands';
 import { installTapSound } from '../services/tapSound';
 import { setSignInSkipped, signOut, useSession } from '../services/auth';
 import { toast } from 'sonner';
@@ -56,6 +58,11 @@ export default function TableToolbar({
   const [themesOpen, setThemesOpen]     = useState(false);
   const [aboutOpen, setAboutOpen]       = useState(false);
   useEffect(() => installTapSound(), []);
+  useAppCommands((command) => {
+    if (command === 'settings') setSettingsOpen(true);
+    else if (command === 'chat') onToggleChat?.();
+    else setMenuOpen((open) => !open);
+  });
   const [editing, setEditing]       = useState(false);
   const [titleDraft, setTitleDraft] = useState(displayTitle);
 
@@ -122,6 +129,7 @@ export default function TableToolbar({
         type="button"
         className="table-hamburger"
         aria-label="Table menu"
+        title={`Table menu (${commandHint('menu')})`}
         onClick={() => setMenuOpen((v) => !v)}
       >
         ☰
@@ -155,7 +163,7 @@ export default function TableToolbar({
             </>
           )}
           <button type="button" onClick={() => { setMenuOpen(false); setSettingsOpen(true); }}>
-            Settings…
+            Settings…<span className="menu-shortcut">{commandHint('settings')}</span>
           </button>
           <button type="button" data-keywords="colors colours dark light mode appearance" onClick={() => { setMenuOpen(false); setThemesOpen(true); }}>
             Themes…
@@ -307,7 +315,7 @@ export default function TableToolbar({
           type="button"
           className={['table-search-button', chatOpen ? 'table-chat-btn--active' : ''].filter(Boolean).join(' ')}
           aria-label={chatOpen ? 'Close chat' : 'Open chat'}
-          title="Chat with AI"
+          title={`Chat with AI (${commandHint('chat')})`}
           onClick={onToggleChat}
         >
           💬

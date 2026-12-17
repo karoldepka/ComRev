@@ -815,9 +815,12 @@
     vertical-align: middle;
   }
 
-  /* A picture made larger by hand shows whole. */
+  .cell-clamp:has(img.media-preview-image) {
+    max-height: var(--cell-max-height-picture, 20rem);
+  }
+
   .cell-clamp:has(img.media-preview-image[width]) {
-    max-height: none;
+    max-height: var(--cell-max-height-resized-picture, none);
   }
 
   .row-object-menu {

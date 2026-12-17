@@ -3,7 +3,6 @@
 import DialogCloseButton from './ui/DialogCloseButton';
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { toast } from 'sonner';
 import { useBehaviorSubject } from '../hooks/useBehaviorSubject';
 import { useNodeSharing } from '../hooks/useNodeSharing';
 import { useOnline } from '../hooks/useOnline';
@@ -25,6 +24,7 @@ import {
 } from '../services/sharing';
 import { DEFAULT_SETTINGS, settings$, updateSetting } from '../services/settings';
 import type { SyncClient } from '../services/syncClient';
+import { copyLink } from '../utils/copyLink';
 import logger from '../utils/logger';
 import { LoadingLabel } from './Spinner';
 
@@ -47,17 +47,6 @@ const prefersTouch = (): boolean => typeof window !== 'undefined' && window.matc
 
 /** Opens the email app with a message (the user reviews and sends it there). */
 const openEmail = (mailto: string) => { window.location.href = mailto; };
-
-/** Puts the link on the clipboard and says so (or says it could not, with the link to copy by hand). */
-async function copyLink(link: string) {
-  try {
-    await navigator.clipboard.writeText(link);
-    toast.success('Link copied', { id: 'share-link-copied' });
-  } catch (error) {
-    logger.warn({ error: String(error) }, 'share: could not copy the link');
-    toast.error(`Could not copy the link; copy it from here: ${link}`, { id: 'share-link-copied', duration: 15_000 });
-  }
-}
 
 /**
  * Share one or several nodes (and everything under them): people by email at a level, and general access

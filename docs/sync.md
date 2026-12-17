@@ -161,7 +161,8 @@ column, subtree reads for zoomed views, connection-pool caps per database.
 bytes in IndexedDB while offline or uploading. `PUT /files/:id` retries idempotently, and the
 server stores the bytes in the database `files` table. Reads use `GET /files/:id` (including byte
 ranges for seeking media). In TreeTable, file cells use the shared media preview for images,
-audio, video and PDFs; inline image references use the same zoomable viewer. Other files remain
+audio, video and PDFs; inline image references use the same zoomable viewer. A picture resized by hand has its width in its
+link: `![name|240](files/<id>)`. Other files remain
 openable/downloadable.
 
 ## 5. Verification

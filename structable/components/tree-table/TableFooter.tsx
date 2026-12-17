@@ -10,6 +10,7 @@ import SearchFilterPopup, { type SearchFilterItemProps } from '../SearchFilterPo
 import type { useJobs } from '../../hooks/useJobs';
 import ChildClassesSection from './ChildClassesSection';
 import { MAX_CELL_LINES_OPTIONS } from './cellLines';
+import { commandHint } from './tableCommands';
 import type { RowClass } from '../../types/table';
 import type { Column } from './columns';
 import { DONE_FILTER_OPTIONS, type DoneFilter } from './useNodeCompletion';
@@ -143,10 +144,10 @@ function TableActionButtons({ props, onClose }: { props: Props; onClose: () => v
     <>
       <AiMenu onAiFill={props.onAiFill} onAiFillClasses={props.onAiFillClasses} onActionSelected={onClose} />
       <ViewSettings {...props} />
-      <FooterAction label="Recycle bin" title="Recycle bin: deleted nodes" Icon={Trash2} onClick={run(props.onOpenRecycleBin)} />
+      <FooterAction label="Recycle bin" title={`Recycle bin: deleted nodes (${commandHint('recycleBin')})`} Icon={Trash2} onClick={run(props.onOpenRecycleBin)} />
       <FooterAction label="History" title="History: who changed what, and when" Icon={History} onClick={run(props.onOpenHistory)} />
       <FooterAction label="Find and replace" title="Find and replace (Ctrl+H)" Icon={Replace} onClick={run(props.onOpenFindReplace)} />
-      <FooterAction label="Export" title="Export: download or copy as CSV, Markdown, OPML or text" Icon={Download} onClick={run(props.onOpenExport)} />
+      <FooterAction label="Export" title={`Export: download or copy as CSV, Markdown, OPML or text (${commandHint('export')})`} Icon={Download} onClick={run(props.onOpenExport)} />
       <HiddenColumnsControls {...props} />
     </>
   );
