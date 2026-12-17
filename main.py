@@ -80,6 +80,12 @@ def ensure_git_repo() -> Repo:
 PUSH_ATTEMPTS = 5
 
 
+def require_author(repo: Repo) -> None:
+    """Raises when git knows no author to commit as: better before the long fetching than after it."""
+    repo.git.var("GIT_AUTHOR_IDENT")
+    repo.git.var("GIT_COMMITTER_IDENT")
+
+
 def commit_file(repo: Repo, rel_path: str, message: str) -> bool:
     """Commits only `rel_path`; False when it did not change."""
     repo.git.add("--", rel_path)
@@ -131,6 +137,7 @@ async def main():
     print("🚀 Starting GitHub fetch pipeline...")
 
     repo = ensure_git_repo()
+    require_author(repo)
 
     repos = await fetch_repos()
     print(f" ========= 📦 Fetched {len(repos)} repos ========")

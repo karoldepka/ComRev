@@ -1,8 +1,10 @@
 """Publishing the fetched data while another run pushes: uv run python -m unittest tests.test_publish"""
 
+import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from git import GitCommandError, Repo
 
@@ -78,6 +80,22 @@ class PublishFile(unittest.TestCase):
         self.repo.git.remote("set-url", "--push", "origin", str(Path(self.repo.working_dir, "missing")))
         with self.assertRaises(GitCommandError):
             self.publish("ours\n")
+
+    def test_no_author_is_noticed_before_fetching(self):
+        with self.repo.config_writer() as config:
+            config.remove_section("user")
+        # As on the runner: no settings of a user or of the machine, and no guessing from the computer's name.
+        runner = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
+                  "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "user.useConfigOnly", "GIT_CONFIG_VALUE_0": "true"}
+        with mock.patch.dict(os.environ, runner):
+            with self.assertRaises(GitCommandError):
+                main.require_author(self.repo)
+            author = {f"GIT_{role}_{part}": value for role in ("AUTHOR", "COMMITTER")
+                      for part, value in (("NAME", "bot"), ("EMAIL", "bot@example.invalid"))}
+            with mock.patch.dict(os.environ, author):
+                main.require_author(self.repo)
+                self.publish("ours\n")
+        self.assertEqual(self.published(), "ours")
 
 
 if __name__ == "__main__":
