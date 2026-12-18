@@ -85,6 +85,16 @@ export function classesInHierarchies(classIds: string[], classRows: DataRow[]): 
   ]);
 }
 
+/**
+ * A node's effective classes: its own (as given), then every class they inherit from (by id), the order the
+ * server keeps them in. Worked out here from this device's classes, so a change shows at once, offline too.
+ */
+export function effectiveClassIds(row: DataRow | undefined, classRows: DataRow[]): string[] {
+  const own = rowClassIds(row);
+  const inherited = [...classesWithSuperclasses(own, classRows)].filter((classId) => !own.includes(classId)).sort();
+  return [...own, ...inherited];
+}
+
 /** Whether the row has one of `classIds` (an empty filter accepts every row). */
 export function isInstanceOfAny(row: DataRow, classIds: Set<string>): boolean {
   return classIds.size === 0 || rowClassIds(row).some((classId) => classIds.has(classId));

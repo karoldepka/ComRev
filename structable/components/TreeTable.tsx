@@ -65,7 +65,7 @@ import { remarkQuoteOn, useRemarkQuoteHighlights } from './tree-table/remarkQuot
 import { singleUrl, urlLink, urlShortName } from '../utils/embeddedCells';
 import { urlPreview } from '../services/urlPreview';
 import { useReferenceRows } from '../hooks/useReferenceRows';
-import { classInheritanceChildrenByParent, classesInHierarchies, classesWithSubclasses, classesWithSuperclasses, instancesFor } from './tree-table/classInstances';
+import { classInheritanceChildrenByParent, classesInHierarchies, classesWithSubclasses, effectiveClassIds, instancesFor } from './tree-table/classInstances';
 import { expandMatrixColumns, isMatrixTypes, matrixValueOf, withMatrixValue, type MatrixCell } from './tree-table/matrix';
 import { isTriangularTypes, parseTriangular, triangularEditText } from './tree-table/triangular';
 import TriangularCell from './TriangularCell';
@@ -87,6 +87,7 @@ import {
   ROW_NUM_COL_MIN_WIDTH,
   NODE_REMARK_COLUMN_ID,
   CLASSES_COL_ID,
+  EFFECTIVE_CLASSES_COL_ID,
   FULL_NAME_COL_ID,
   PARENT_CHILD_FIELD_ID,
   TABLES_TABLE_ID,
@@ -1673,7 +1674,8 @@ export default function TreeTable({
   // ── Reference columns ──────────────────────────────────────────────────────
   /** The nodes a reference cell points to, with their class icons; a node not loaded yet shows its id. */
   const referenceNodes = useCallback((row: DataRow, col: Column & { refTableId: string }): ReferenceNode[] | null => {
-    const ids = referenceIds(rowVal(row, col.id, col.sourcePath));
+    // Effective classes as this device works them out (the same as in Properties; current before the server's copy).
+    const ids = col.id === EFFECTIVE_CLASSES_COL_ID ? effectiveClassIds(row, classDataRows) : referenceIds(rowVal(row, col.id, col.sourcePath));
     if (ids.length === 0) return null;
     const targets = referenceRows.get(col.refTableId) ?? [];
     return ids.map((id) => {
@@ -1683,7 +1685,7 @@ export default function TreeTable({
       const badgeClassIds = col.refTableId === CLASSES_TABLE_ID ? [id] : rowClassIds(target);
       return { id, title: rowTitle(target), richTitle: rowRichTitle(target), badges: badgesOfClasses(classBadgeById, badgeClassIds) };
     });
-  }, [referenceRows, classBadgeById]);
+  }, [referenceRows, classBadgeById, classDataRows]);
   /** A reference cell as text (sorting, grouping, copying): the referenced nodes' names. */
   const referenceLabel = useCallback((row: DataRow, col: Column & { refTableId: string }): string | null => (
     referenceNodes(row, col)?.map((node) => node.title).join(', ') ?? null
@@ -4995,12 +4997,11 @@ export default function TreeTable({
     const tracked = timeTracking.trackedSeconds(propertiesRowId);
     const url = typeof window === 'undefined' ? ''
       : `${window.location.origin}${window.location.pathname}#${encodeURIComponent(propertiesRowId)}--${encodeURIComponent(FULL_NAME_COL_ID)}`;
-    const ownClassIds = rowClassIds(row);
     return {
       row,
       tableId,
       badges: rowClassBadges(row),
-      inheritedBadges: classIdsBadges([...classesWithSuperclasses(ownClassIds, classDataRows)].filter((id) => !ownClassIds.includes(id))),
+      effectiveBadges: classIdsBadges(effectiveClassIds(row, classDataRows)),
       parents: rows.filter((candidate) => relationshipIds(candidate, PARENT_CHILD_FIELD_ID).includes(propertiesRowId)),
       childCount: relationshipIds(row, PARENT_CHILD_FIELD_ID).length,
       descendantCount: descendantIds(rows, propertiesRowId).size,

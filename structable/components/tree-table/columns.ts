@@ -30,6 +30,8 @@ export const ROW_NUM_COL_MIN_WIDTH = 40;
 export const NODE_REMARK_COLUMN_ID = '__node__';
 
 export const CLASSES_COL_ID = 'classes';
+/** Built-in: a node's classes with every class they inherit from (see `effectiveClassIds`). */
+export const EFFECTIVE_CLASSES_COL_ID = 'effective_classes';
 export const FULL_NAME_COL_ID = 'full_name';
 export const ID_COL_ID = 'id';
 export const PARENT_CHILD_FIELD_ID = 'parent_child';
