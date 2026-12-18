@@ -144,6 +144,53 @@ pub(super) const BUILT_IN_FIELDS_SQL: &str = concat!(
     "'user_ids_can_read', 'when_deleted', 'cell_hlc', 'effective_classes']::text[]"
 );
 
+/// A page row's built-in fields as JSON: (field, SQL over a `nodes` row).
+const PAGE_ROW_BUILT_IN_FIELDS: &[(&str, &str)] = &[
+    ("full_name", "full_name"),
+    ("when_created", "when_created"),
+    ("who_created", "who_created"),
+    ("when_last_modified", "when_last_modified"),
+    ("who_last_modified", "who_last_modified"),
+    ("user_ids_can_read", "user_ids_can_read"),
+    ("classes", "COALESCE(classes, '[]'::jsonb)"),
+    ("effective_classes", "effective_classes"),
+    ("position", "position"),
+    ("parent_child", "COALESCE(parent_child, '[]'::jsonb)"),
+    ("when_deleted", "when_deleted"),
+];
+
+/// SQL: a `nodes` row as a page row's JSON: every field, or (`select`) its id and only the columns named.
+/// `select` holds plain column ids only (`RowQuery::select`), so they are safe to write into the SQL.
+fn page_row_json_sql(select: Option<&[String]>) -> String {
+    let built_in = |wanted: &dyn Fn(&str) -> bool| {
+        PAGE_ROW_BUILT_IN_FIELDS.iter().filter(|(field, _)| wanted(field)).map(|(field, sql)| format!(", '{field}', {sql}")).collect::<String>()
+    };
+    let Some(columns) = select else {
+        return format!("(jsonb_build_object('id', id{}) || (custom_vals - {BUILT_IN_FIELDS_SQL}))", built_in(&|_| true));
+    };
+    let custom = selected_custom_columns_sql(columns);
+    format!(
+        "(jsonb_build_object('id', id{}) || COALESCE((SELECT jsonb_object_agg(key, value) FROM jsonb_each(custom_vals) WHERE key IN ({custom})), '{{}}'::jsonb))",
+        built_in(&|field| columns.iter().any(|column| column == field)),
+    )
+}
+
+/// SQL: the matrix cells a page row brings along: all, or (`select`) only those of the columns named.
+fn selected_matrix_filter_sql(select: Option<&[String]>) -> String {
+    select.map(|columns| format!(" AND column_id IN ({})", selected_custom_columns_sql(columns))).unwrap_or_default()
+}
+
+/// SQL: the non-built-in column ids of a `select` as a list of string literals (`NULL` when none: matches nothing).
+fn selected_custom_columns_sql(columns: &[String]) -> String {
+    let custom: Vec<String> = columns
+        .iter()
+        .filter(|column| column.as_str() != "id" && !PAGE_ROW_BUILT_IN_FIELDS.iter().any(|(field, _)| field == column))
+        .filter(|column| column.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
+        .map(|column| format!("'{column}'"))
+        .collect();
+    if custom.is_empty() { "NULL".to_owned() } else { custom.join(", ") }
+}
+
 /// Row fields stored as many-to-many relations; a cell write replaces the whole id list.
 const RELATION_FIELDS: [&str; 2] = ["classes", "parent_child"];
 
@@ -191,10 +238,11 @@ fn column_frozen_sql(c: &str, view: &str) -> String {
     format!("COALESCE((SELECT (t.view_options->'frozen_column_ids') ? {c}.id FROM tables t WHERE t.id = {view}), false)")
 }
 
-/// The column tree of view `$1`: the view's own columns, then its classes' and their superclasses' (`class_depth`
-/// up the lineage), each with its sub-columns down `parent_child`, in position order (`sort_path`). A column
-/// reached twice (inherited along two paths, or given to two classes) counts once: nearest first, inside its group
-/// rather than beside it. A class inherits as `class_links()` says. Ends with CTE `view_columns`.
+/// The column tree of view `$1`: the view's own columns, its classes' and their superclasses' (`class_depth` up the
+/// lineage), and its classes' subclasses' (negative `class_depth` down the tree; their cells show greyed for items
+/// without them), each with its sub-columns down `parent_child`, in position order (`sort_path`). A column reached
+/// twice (inherited along two paths, or given to two classes) counts once: nearest first, inside its group rather
+/// than beside it. A class inherits as `class_links()` says. Ends with CTE `view_columns`.
 const VIEW_COLUMNS_CTE: &str = "WITH RECURSIVE class_lineage(class_id, depth, path) AS (
    SELECT roots.class_id, 0, ARRAY[roots.class_id]
    FROM (
@@ -218,10 +266,20 @@ const VIEW_COLUMNS_CTE: &str = "WITH RECURSIVE class_lineage(class_id, depth, pa
    JOIN class_links() link ON link.subclass_id = lineage.class_id
    WHERE NOT link.superclass_id = ANY(lineage.path)
  ),
+ class_descendants(class_id, depth, path) AS (
+   SELECT class_id, 0, path FROM class_lineage WHERE depth = 0
+   UNION ALL
+   SELECT link.subclass_id, descendant.depth - 1, descendant.path || link.subclass_id
+   FROM class_descendants descendant
+   JOIN class_links() link ON link.superclass_id = descendant.class_id
+   WHERE NOT link.subclass_id = ANY(descendant.path)
+ ),
  column_roots(root_id, scope_priority, class_depth) AS (
    SELECT $1::text, 0, 0
    UNION ALL
    SELECT class_id, 1, depth FROM class_lineage
+   UNION ALL
+   SELECT class_id, 2, depth FROM class_descendants WHERE depth < 0
  ),
  column_tree(column_id, parent_id, scope_priority, class_depth, sort_path, depth) AS (
    SELECT m.item_id, m.row_id, r.scope_priority, r.class_depth, ARRAY[COALESCE(m.position, '') COLLATE \"C\"], 0
@@ -2069,8 +2127,8 @@ impl DataStore for PgStore {
              SELECT {}
              FROM view_columns v
              JOIN columns c ON c.id = v.column_id AND c.when_deleted IS NULL
-             ORDER BY v.scope_priority, v.class_depth DESC, v.sort_path COLLATE \"C\"",
-            column_projection("c", "v.parent_id", &column_frozen_sql("c", "$1")),
+             ORDER BY v.class_depth DESC, v.scope_priority, v.sort_path COLLATE \"C\"",
+            format!("{}, v.class_depth AS class_distance", column_projection("c", "v.parent_id", &column_frozen_sql("c", "$1"))),
         ))
         .bind(table_id)
         .fetch_all(&self.pool)
@@ -3007,23 +3065,12 @@ impl DataStore for PgStore {
                     "SELECT total, row || COALESCE((\
                        SELECT jsonb_object_agg(cells.column_id, cells.values_by_instance) FROM (\
                          SELECT column_id, jsonb_object_agg(instance_id, value) AS values_by_instance \
-                         FROM matrix_cells WHERE row_id = page.id GROUP BY column_id\
+                         FROM matrix_cells WHERE row_id = page.id{matrix_filter} GROUP BY column_id\
                        ) cells\
                      ), '{{}}'::jsonb) AS row FROM (\
-                     SELECT COUNT(*) OVER () AS total, id, (jsonb_build_object(\
-                       'id', id, \
-                       'full_name', full_name, \
-                       'when_created', when_created, \
-                       'who_created', who_created, \
-                       'when_last_modified', when_last_modified, \
-                       'who_last_modified', who_last_modified, \
-                       'user_ids_can_read', user_ids_can_read, \
-                       'classes', COALESCE(classes, '[]'::jsonb),\
-                       'effective_classes', effective_classes,\
-                       'position', position,\
-                       'parent_child', COALESCE(parent_child, '[]'::jsonb),\
-                       'when_deleted', when_deleted\
-                     ) || (custom_vals - {BUILT_IN_FIELDS_SQL})) AS row FROM {tname} WHERE ",
+                     SELECT COUNT(*) OVER () AS total, id, {row_json} AS row FROM {tname} WHERE ",
+                    matrix_filter = selected_matrix_filter_sql(params.select.as_deref()),
+                    row_json = page_row_json_sql(params.select.as_deref()),
                 ));
                 qb.push(visibility);
                 push_view_filter(&mut qb, table_id);

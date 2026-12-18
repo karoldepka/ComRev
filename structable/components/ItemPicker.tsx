@@ -191,13 +191,19 @@ export default function ItemPicker({
   }, [items, pendingNew]);
 
   useEffect(() => {
+    // A picker opened from a picker (e.g. the class of a new item) is on top: only the topmost one answers
+    // Escape and clicks outside it, so the one under it stays open.
+    const isTopmost = () => {
+      const open = document.querySelectorAll('.item-picker');
+      return open[open.length - 1] === panelRef.current;
+    };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
+      if (e.key !== 'Escape' || !isTopmost()) return;
       e.preventDefault(); // used up here: a dialog under the picker stays open
       onClose();
     };
     const onPointerDown = (e: PointerEvent) => {
-      if (panelRef.current && !panelRef.current.contains(e.target as Node)) onClose();
+      if (panelRef.current && isTopmost() && !panelRef.current.contains(e.target as Node)) onClose();
     };
     document.addEventListener('keydown', onKeyDown);
     document.addEventListener('pointerdown', onPointerDown);

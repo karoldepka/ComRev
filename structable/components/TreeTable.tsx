@@ -178,7 +178,7 @@ import { numberSeries, type FillTarget } from './tree-table/fill';
 import type { ExportInput } from '../services/exportOutline';
 import ItemLink from './ItemLink';
 import { isPinned, refreshPins, togglePin, toolbarPins$, type PinLook } from '../services/toolbarPins';
-import { DEFAULT_SETTINGS, settings$ } from '../services/settings';
+import { DEFAULT_SETTINGS, settings$, updateSetting } from '../services/settings';
 import { createUndoHistory } from '../services/undoHistory';
 import { placeAsIn } from '../services/childPlace';
 import { parseTsv } from '../services/tsv';
@@ -1140,12 +1140,18 @@ export default function TreeTable({
   );
 
   // ── Column geometry ────────────────────────────────────────────────────────
+  /** The columns shown: the server sends every column the view may have; subclasses' ones only when the setting says so. */
+  const showSubclassColumns = appSettings.subclassColumns;
+  const shownCustomColumns = useMemo(
+    () => (showSubclassColumns ? customColumns : customColumns.filter((column) => (column.class_distance ?? 0) >= 0)),
+    [customColumns, showSubclassColumns],
+  );
   /** Without column metadata the columns come from the first row; with it, rows do not matter (edits keep columns). */
   const columnsSampleRow = customColumns.length > 0 ? null : rows[0] ?? null;
   const columns = useMemo<Column[]>(() => {
     const dataColumns = expandMatrixColumns(
       customColumns.length > 0
-        ? columnsFromMetadata(customColumns)
+        ? columnsFromMetadata(shownCustomColumns)
         : (columnsSampleRow ? deriveColumns(columnsSampleRow) : []),
       (column) => instancesFor(column, referenceRows, classDataRows),
       rowTitle,
@@ -1169,7 +1175,7 @@ export default function TreeTable({
     if (treeIndex > 0) flat = flat.map((col, index) => (index < treeIndex ? { ...col, isFrozen: true, leftOfTree: true } : col));
     flat = [...flat.filter((col) => col.isFrozen), ...flat.filter((col) => !col.isFrozen)];
     return flat;
-  }, [columnsSampleRow, customColumns, columnOrder, tableId, referenceRows, classDataRows]);
+  }, [columnsSampleRow, customColumns, shownCustomColumns, columnOrder, tableId, referenceRows, classDataRows]);
 
   useEffect(() => {
     if (columns.length === 0) return;
@@ -1717,7 +1723,7 @@ export default function TreeTable({
     const ids = new Set([...wanted, ...(col.refClassIds?.length ? classesWithSubclasses(wanted, classDataRows) : [])]);
     return [...ids].map((id) => {
       const classRow = classDataRows.find((row) => String(row['id'] ?? '') === id);
-      return { id, label: rowClasses.find((cls) => cls.id === id)?.name ?? (classRow ? rowTitle(classRow) : id) };
+      return { id, label: rowClasses.find((cls) => cls.id === id)?.name ?? (classRow ? rowTitle(classRow) : 'Unnamed class'), badges: classIdsBadges([id]) };
     });
   };
 
@@ -5870,6 +5876,8 @@ export default function TreeTable({
         onMaxCellLinesChange={setMaxCellLines}
         hiddenRowCount={hiddenRowIds.size}
         hiddenColumnIds={hiddenColumns}
+        leftOutSubclassColumns={customColumns.length - shownCustomColumns.length}
+        onShowSubclassColumns={() => updateSetting('subclassColumns', true)}
         allLeafColumns={allLeafColumns}
         showRowNumbers={showRowNumbers}
         onShowRowNumbers={() => setRowNumbersShown(true)}

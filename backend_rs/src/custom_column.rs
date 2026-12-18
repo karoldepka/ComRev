@@ -36,6 +36,11 @@ pub struct CustomColumn {
     #[sqlx(default)]
     #[serde(default)]
     pub owner_ids: Vec<String>,
+    /// How far the view's class is from the class it comes from: 0 its own (or the view's), N > 0 inherited from a
+    /// superclass N levels up, -N an attribute of a subclass N levels down. The client decides which it shows.
+    #[sqlx(default)]
+    #[serde(default)]
+    pub class_distance: i32,
 }
 
 /// Full mutable spec for a custom column. Used both in the store trait and as the HTTP wire type.

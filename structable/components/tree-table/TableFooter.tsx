@@ -32,6 +32,9 @@ type Props = {
   onMaxCellLinesChange: (maxLines: number) => void;
   hiddenRowCount: number;
   hiddenColumnIds: string[];
+  /** Subclasses' columns left out by the setting (0: none); shown with the hidden columns, with how to show them. */
+  leftOutSubclassColumns: number;
+  onShowSubclassColumns: () => void;
   allLeafColumns: Column[];
   showRowNumbers: boolean;
   onShowRowNumbers: () => void;
@@ -321,6 +324,7 @@ function HiddenColumnFilterItem({ item }: SearchFilterItemProps<HiddenColumnChip
 /** The columns hidden here, each with how to show it again. */
 function hiddenColumnChips({
   hiddenColumnIds, allLeafColumns, showRowNumbers, onShowRowNumbers, showAddColumn, onShowAddColumn, onShowColumn,
+  leftOutSubclassColumns, onShowSubclassColumns,
 }: Props): HiddenColumnChip[] {
   // Hidden-column prefs are not per table; only offer columns that exist in this one.
   return [
@@ -329,6 +333,9 @@ function hiddenColumnChips({
       .filter((col) => hiddenColumnIds.includes(col.id))
       .map((col) => ({ id: col.id, label: col.label, show: () => onShowColumn(col.id) })),
     ...(showAddColumn ? [] : [{ id: '+', label: '+ (add column)', show: onShowAddColumn }]),
+    ...(leftOutSubclassColumns > 0
+      ? [{ id: 'subclass-columns', label: `${leftOutSubclassColumns} column${leftOutSubclassColumns === 1 ? '' : 's'} of subclasses`, show: onShowSubclassColumns }]
+      : []),
   ];
 }
 

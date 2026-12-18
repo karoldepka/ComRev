@@ -23,6 +23,7 @@ pub struct PagedResponse {
 ///   `{dot-path}_like=pat`   — ILIKE pattern (comma-sep OR; % added automatically)
 ///   `{dot-path}=v1,v2`      — exact / categorical OR (array ?| for array-typed columns)
 ///   `q=text`                — full-text search across indexed text columns
+///   `select=full_name,c1`   — only these columns of each row (and its id); all when absent
 #[derive(Debug, Default, Clone)]
 pub struct RowQuery {
     /// The recycle bin (`deleted=only`): soft-deleted rows instead of live ones, newest deletion first.
@@ -58,6 +59,10 @@ pub struct RowQuery {
 
     /// Sharing: only rows these principals may see (None = no restriction, for internal reads).
     pub readable_by: Option<Vec<String>>,
+
+    /// `?select=full_name,c1`: the columns the client wants of each row (its id always comes); None = all.
+    /// A quick read (e.g. names only for a picker) sends far less. Ids that are not plain column ids are ignored.
+    pub select: Option<Vec<String>>,
 }
 
 impl RowQuery {
@@ -72,7 +77,7 @@ impl RowQuery {
     }
 
     pub fn from_map(map: &HashMap<String, String>) -> Self {
-        const KNOWN: &[&str] = &["sort", "page", "per_page", "q", "deleted", "read_timeout_secs"];
+        const KNOWN: &[&str] = &["sort", "page", "per_page", "q", "deleted", "read_timeout_secs", "select"];
 
         let mut min_map: HashMap<String, f64> = HashMap::new();
         let mut max_map: HashMap<String, f64> = HashMap::new();
@@ -175,6 +180,20 @@ impl RowQuery {
             read_timeout_secs: map.get("read_timeout_secs").and_then(|v| v.parse().ok()),
             // Set by the server from who is asking, never from the URL.
             readable_by: None,
+            select: map.get("select").map(|value| selected_columns(value)),
         }
     }
+}
+
+/// The plain column ids (letters, digits, `_`) of a `select=` list, each once, in the order given.
+fn selected_columns(value: &str) -> Vec<String> {
+    let mut columns: Vec<String> = Vec::new();
+    for id in value.split(',').map(str::trim).filter(|id| !id.is_empty()) {
+        if !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            tracing::warn!(column_id = id, "row query: `select` names a column id that is not plain; ignored");
+        } else if !columns.iter().any(|known| known == id) {
+            columns.push(id.to_owned());
+        }
+    }
+    columns
 }

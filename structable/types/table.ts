@@ -85,6 +85,8 @@ export type ApiCustomColumn = {
   tree_parent_id?: string | null;
   /** Every class / view it belongs to: an item has the attribute when its class is, or inherits from, one of them. */
   owner_ids?: string[];
+  /** How far the view's class is from the column's: 0 its own, N > 0 a superclass N levels up, -N a subclass N levels down. */
+  class_distance?: number;
   /** Reference columns (`types: ['reference']`): table whose row ids the cells hold. */
   ref_table_id?: string | null;
   /** Reference columns: only rows of these classes (or their subclasses) can be picked; empty = any row. */

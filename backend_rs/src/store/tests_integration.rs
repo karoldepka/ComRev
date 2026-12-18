@@ -2061,6 +2061,21 @@ async fn integration_class_tree_shares_attributes_down_and_items_up() {
     assert!(has_licences("tree_assistant").await, "attributes are inherited down the whole tree");
     assert!(!has_licences("tree_other").await);
 
+    // A class's table shows its subclasses' attributes too (greyed for items without them): superclasses' first, then its own, then its subclasses'.
+    store.upsert_custom_column("tree_software", "tree_version", &text_col("Version")).await.unwrap();
+    store.upsert_custom_column("tree_assistant", "tree_prompt", &text_col("Prompt")).await.unwrap();
+    let tree_columns = |view: &'static str| {
+        let store = &store;
+        async move {
+            let columns = store.list_custom_columns(view).await.unwrap();
+            columns.into_iter().map(|column| column.id).filter(|id| id.starts_with("tree_")).collect::<Vec<_>>()
+        }
+    };
+    assert_eq!(tree_columns("tree_software").await, ["tree_licences", "tree_version", "tree_prompt"]);
+    assert_eq!(tree_columns("tree_product").await, ["tree_licences", "tree_version", "tree_prompt"], "subclasses' attributes, nearest first");
+    assert_eq!(tree_columns("tree_assistant").await, ["tree_licences", "tree_version", "tree_prompt"]);
+    assert!(tree_columns("tree_other").await.is_empty());
+
     // An attribute in a group, given to a second class as well: both own it, and it stays in its group where both show.
     let group = crate::custom_column::CustomColumnInput { is_group: true, ..text_col("Terms") };
     store.upsert_custom_column("tree_product", "tree_terms", &group).await.unwrap();
@@ -2107,13 +2122,13 @@ async fn integration_class_custom_columns_are_inherited_through_nesting() {
     };
     assert_eq!(
         nested_columns(store.list_custom_columns(assistant).await.unwrap()),
-        ["nested_assistant_column", "nested_product_column", "nested_software_column"],
-        "after its own columns, a class has those of every class it is nested under, the farthest first"
+        ["nested_product_column", "nested_software_column", "nested_assistant_column"],
+        "a class has the columns of every class it is nested under, the farthest first, then its own"
     );
     assert_eq!(
         nested_columns(store.list_custom_columns(product).await.unwrap()),
-        ["nested_product_column"],
-        "a class does not get the columns of the classes nested under it"
+        ["nested_product_column", "nested_software_column", "nested_assistant_column"],
+        "a class also lists the columns of the classes nested under it (greyed for its other items), nearest first"
     );
 }
 
@@ -3302,4 +3317,29 @@ async fn integration_effective_classes_follow_the_class_tree() {
     // Never written by people.
     let refused = store.patch_cell_at("eff_base", "eff_base_item", super::EFFECTIVE_CLASSES, serde_json::json!(["x"]), None, "1780000000000-0-test").await;
     assert!(refused.is_err(), "effective classes are worked out, not edited");
+}
+
+/// `select`: the client names the columns it wants of each row (and gets its id too), e.g. only names for a quick read.
+#[tokio::test]
+async fn integration_row_query_selects_columns() {
+    let store = setup!();
+    store.create_row_class("classes", "sel_class", "sel_class", None).await.unwrap();
+    store.create_table("sel_class", "sel_class", None, None, None).await.unwrap();
+    let item = vec![serde_json::json!({ "id": "sel_item", "full_name": "Selected", "sel_colour": "red", "sel_size": "big" })];
+    store.upsert_rows_batch("sel_class", &item).await.unwrap();
+    let row = |select: Option<&'static str>| {
+        let store = &store;
+        async move {
+            let map: std::collections::HashMap<String, String> = select.map(|value| ("select".to_owned(), value.to_owned())).into_iter().collect();
+            let page = store.list_data_rows("sel_class", &RowQuery { page: 1, per_page: 50, ..RowQuery::from_map(&map) }).await.unwrap();
+            page.data.into_iter().next().unwrap()
+        }
+    };
+    assert_eq!(row(Some("full_name")).await, serde_json::json!({ "id": "sel_item", "full_name": "Selected" }));
+    assert_eq!(row(Some("sel_size,full_name,classes")).await, serde_json::json!({ "id": "sel_item", "full_name": "Selected", "sel_size": "big", "classes": ["sel_class"] }));
+    assert_eq!(row(Some("id")).await, serde_json::json!({ "id": "sel_item" }), "only the id");
+    assert_eq!(row(Some("full_name,bad'id")).await, serde_json::json!({ "id": "sel_item", "full_name": "Selected" }), "an id that is not plain is ignored");
+    let whole = row(None).await;
+    assert_eq!((whole["sel_colour"].as_str(), whole["full_name"].as_str()), (Some("red"), Some("Selected")), "no select: every column");
+    assert!(whole.get("when_created").is_some());
 }

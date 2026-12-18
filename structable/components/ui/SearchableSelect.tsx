@@ -3,9 +3,11 @@
 import { useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronDown } from 'lucide-react';
-import ItemPicker from '../ItemPicker';
+import ItemPicker, { type PickerItem } from '../ItemPicker';
+import NodeLabel from '../NodeLabel';
 
-type Choice<Value extends string> = { value: Value; label: string };
+/** A choice; one that is a node (a class) also has its look: its icons, then its name. */
+type Choice<Value extends string> = { value: Value; label: string; node?: PickerItem['node'] };
 
 /** One choice out of a list, as a `<select>` looks, opening the app's searchable picker (type to narrow, Enter takes the first). */
 export default function SearchableSelect<Value extends string>({ label, value, options, onChange, placeholder = 'Choose…' }: {
@@ -18,9 +20,10 @@ export default function SearchableSelect<Value extends string>({ label, value, o
 }) {
   const [anchor, setAnchor] = useState<{ top: number; left: number } | null>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
-  const items = useMemo(() => options.map((option) => ({ id: option.value, label: option.label })), [options]);
+  const items = useMemo(() => options.map((option) => ({ id: option.value, label: option.label, node: option.node })), [options]);
 
-  const chosenLabel = options.find((option) => option.value === value)?.label ?? placeholder;
+  const chosen = options.find((option) => option.value === value);
+  const chosenLabel = chosen?.label ?? placeholder;
 
   const open = () => {
     const rect = buttonRef.current?.getBoundingClientRect();
@@ -47,7 +50,9 @@ export default function SearchableSelect<Value extends string>({ label, value, o
           open();
         }}
       >
-        <span>{chosenLabel}</span>
+        {chosen?.node
+          ? <span className="searchable-select-node"><NodeLabel title={chosen.label} richTitle={chosen.node.richLabel} badges={chosen.node.badges} /></span>
+          : <span>{chosenLabel}</span>}
         <ChevronDown size={14} aria-hidden />
       </button>
       {/* Outside the dialog it is in: the dialog scrolls, and styles the inputs in it. */}

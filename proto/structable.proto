@@ -217,6 +217,7 @@ message CustomCol {
   repeated string ref_class_ids = 17; // reference columns: only rows of these classes (or their subclasses); empty = any row
   string tree_parent_id = 18; // what it sits under in the column tree: its group column, or its class / view ("" = none)
   repeated string owner_ids = 19; // every class / view it belongs to, at the top of the column tree: an item has the attribute when its class is, or inherits from, one of them
+  int32 class_distance = 20; // how far the view's class is from the column's: 0 its own, N > 0 a superclass N levels up, -N a subclass N levels down
 }
 
 // ── Read responses ─────────────────────────────────────────────────────────────

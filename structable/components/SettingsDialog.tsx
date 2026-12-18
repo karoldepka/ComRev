@@ -147,6 +147,12 @@ const SETTINGS: SettingEntry[] = [
     control: <Toggle name="wholeOutline" label="Whole outline" />,
   },
   {
+    label: 'Subclasses’ columns',
+    description:
+      'A class’s table also shows the columns of its subclasses, after its own (and its superclasses’ before them); cells of items without that attribute show greyed. Off: only the columns its items all have.',
+    control: <Toggle name="subclassColumns" label="Subclasses’ columns" />,
+  },
+  {
     label: 'Email when sharing',
     description:
       'After you share with people by email, your email app opens a message to them with the link and what they can do (you send it). Off: they find it under “Shared with me”.',

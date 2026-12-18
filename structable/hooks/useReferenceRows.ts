@@ -8,6 +8,8 @@ import logger from '../utils/logger';
 /** Reference targets are lookup tables (statuses, categories, technologies); one table page of this size. */
 const MAX_REFERENCE_ROWS = 1000;
 const RETRY_MS = 5000;
+/** All a reference cell or its picker shows of a node: its name and classes (icons, allowed classes); a quick read. */
+const REFERENCE_FIELDS = 'full_name,classes';
 
 /**
  * Rows of every table referenced by a reference column, in manual order (the picker order).
@@ -22,7 +24,7 @@ export function useReferenceRows(api: SyncClient | null, refTableIds: string[]):
     let active = true;
     const timers: ReturnType<typeof setTimeout>[] = [];
     const load = (tableId: string) => {
-      const params = new URLSearchParams({ sort: `${MANUAL_ORDER_SORT.col}:${MANUAL_ORDER_SORT.dir}` });
+      const params = new URLSearchParams({ sort: `${MANUAL_ORDER_SORT.col}:${MANUAL_ORDER_SORT.dir}`, select: REFERENCE_FIELDS });
       fetchTablePage((chunkParams) => api.fetchDataRows(tableId, chunkParams), (chunkParams) => api.peekDataRows(tableId, chunkParams), params, 1, MAX_REFERENCE_ROWS)
         .then((payload) => {
           if (active) setRowsByTable((prev) => new Map(prev).set(tableId, payload.data));

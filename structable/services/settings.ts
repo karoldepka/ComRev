@@ -34,6 +34,8 @@ export type Settings = {
    * outliner); off: in pages of rows, as when sorted or filtered (quicker to open for a very large table).
    */
   wholeOutline: boolean;
+  /** A class's table also shows its subclasses' columns (greyed for items without them); off: its own and inherited ones only. */
+  subclassColumns: boolean;
   /** After sharing with people by email, your email app opens a message to them with the link. */
   shareNotifyByEmail: boolean;
   /** What the bottom bar shows about the selected cells / nodes: sum, average, min, max, count, words, characters. */
@@ -55,6 +57,7 @@ export const DEFAULT_SETTINGS: Settings = {
   closeBrackets: true,
   urlPreviewOnPaste: true,
   wholeOutline: true,
+  subclassColumns: true,
   shareNotifyByEmail: true,
   selectionStats: [...STAT_KINDS],
   themeId: SYSTEM_THEME_ID,
