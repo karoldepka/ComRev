@@ -161,7 +161,14 @@ export default function BoardCanvas({ api, boardId, items, dark, toolsSlot, onRe
     remember(item, elementId);
     seenVersionRef.current.set(elementId, next.version);
     showElements(previous ? scene.map((element) => (element.id === elementId ? next : element)) : [...scene, next]);
-  }, [remember, showElements]);
+    // What is drawn is the baseline, not what was received: Excalidraw tidies an element as it draws it (its place
+    // in the stacking order, empty lists), and that is no edit of this page's to save back.
+    const shown = excalidraw.getSceneElementsIncludingDeleted().find((element) => element.id === elementId);
+    if (shown) {
+      knownRef.current.set(item.id, fieldsOfElement(shown, origin));
+      seenVersionRef.current.set(elementId, shown.version);
+    }
+  }, [origin, remember, showElements]);
 
   const removeItem = useCallback((nodeId: string) => {
     const excalidraw = excalidrawRef.current;

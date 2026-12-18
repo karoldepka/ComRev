@@ -9,7 +9,7 @@
 // Once loaded it is a singleton; safe to call from multiple components.
 
 import { BehaviorSubject, NEVER, Observable, Subject } from 'rxjs';
-import { filter, first, takeUntil } from 'rxjs/operators';
+import { filter, first, share, takeUntil } from 'rxjs/operators';
 import logger from '../utils/logger';
 import { backendFetch, HAS_BACKEND, REST_BASE } from './apiBase';
 import { cachedRead, peekRead, readThrough, type ReadCopy } from './offlineReads';
@@ -318,6 +318,8 @@ export class SyncClient {
     }
     // A value older than this device's queued edit of the same cell (e.g. our own previous edit coming back while
     // the next one waits) is not shown: the screen keeps the later edit, which wins on the server too.
+    // Judged once per event and shared: the judging remembers the event as seen, so judging it again for each
+    // listener would give it to the first listener only (a page listening in several places missed others' changes).
     const events$ = HAS_BACKEND
       ? serverEvents$.pipe(filter((event) => {
           if (client?.alreadyShown(event)) {
@@ -327,7 +329,7 @@ export class SyncClient {
           const older = client !== null && client.supersedes(event);
           if (older) logger.debug({ event }, 'sync event older than an edit made here: not shown');
           return !older;
-        }))
+        }), share())
       : NEVER;
 
     client = new SyncClient(inner, events$, queueLength$);
