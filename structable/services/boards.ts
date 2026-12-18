@@ -180,6 +180,25 @@ export function createBoard(api: SyncClient, name: string): string {
   return id;
 }
 
+/** Whether this device still has the board's creation to send (then the server lacking it is no loss). */
+const creationQueued = (api: SyncClient, boardId: string): boolean =>
+  api.getQueueSummary().some((change) => change.kind === 'create_row' && change.data['id'] === boardId);
+
+/**
+ * A board the server lacks, though not waiting to be sent from here (its creation was lost, e.g. by an early
+ * version of boards): made again, and the changes refused for lack of it (its items' placement) sent again after
+ * it. Nothing drawn on it is lost. True when it was healed.
+ */
+export async function healMissingBoard(api: SyncClient, boardId: string): Promise<boolean> {
+  if (!/^[A-Za-z0-9_]{1,64}$/.test(boardId) || creationQueued(api, boardId)) return false;
+  const now = new Date().toISOString();
+  await api.createRow(BOARD_CLASS_ID, boardId, { full_name: 'Board', classes: [BOARD_CLASS_ID], when_created: now, when_last_modified: now });
+  const refused = api.rejected$.value.filter((change) => change.data['row_id'] === boardId);
+  for (const change of refused) await api.retryRejected(change.id);
+  logger.warn({ boardId, retried: refused.length }, 'boards: the server lacked this board; made it again and sent its refused changes again');
+  return true;
+}
+
 /**
  * Puts a new item on the board (a child node of it, after `afterId`). Its creation is queued before this returns
  * anything to wait for, so changes made to it later are queued (and sent) after it.

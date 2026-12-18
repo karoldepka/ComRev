@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { getSyncClient, peekSyncClient, type SyncClient } from '../../services/syncClient';
-import { BOARD_CLASS_ID, BOARD_ITEM_CLASS_ID, cachedBoard, ensureBoardClasses, fetchBoard, peekBoard, type Board } from '../../services/boards';
+import { BOARD_CLASS_ID, BOARD_ITEM_CLASS_ID, cachedBoard, ensureBoardClasses, fetchBoard, healMissingBoard, peekBoard, type Board } from '../../services/boards';
 import { itemHref } from '../../services/nodeAddress';
 import { settings$, DEFAULT_SETTINGS } from '../../services/settings';
 import { isDarkColor } from '../../services/themeColors';
@@ -41,6 +41,7 @@ function useBoard(api: SyncClient | null, boardId: string): { board: Board | nul
         if (!active) return;
         // The server's copy: its name, and items the copy here lacked (the drawing adds those, keeping what is on screen).
         setBoard(fresh);
+        if (!fresh.board) void healMissingBoard(api, boardId).catch((error: unknown) => showProblem('Could not save the board again', error));
         logger.info({ boardId, items: fresh.items.length, ms: Math.round(performance.now() - started) }, 'board: read');
       })
       .catch((error: unknown) => logger.warn({ error: String(error), boardId }, 'board: could not read it from the server; showing this device’s copy'))
