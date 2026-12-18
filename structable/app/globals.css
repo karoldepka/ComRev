@@ -5408,6 +5408,12 @@ tr.row-cut > td {
   font-size: 0.85rem;
   color: var(--color-primary-text);
 }
+.board-header .searchable-select {
+  width: auto;
+  max-width: 16rem;
+  padding: 3px 8px;
+  font-size: 0.85rem;
+}
 .board-hint {
   font-size: 0.8rem;
   color: var(--text-muted);

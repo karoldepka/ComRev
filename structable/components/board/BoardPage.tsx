@@ -39,8 +39,8 @@ function useBoard(api: SyncClient | null, boardId: string): { board: Board | nul
     fetchBoard(api, boardId)
       .then((fresh) => {
         if (!active) return;
-        // The drawing keeps what is on screen; the server's copy is shown only when there was none.
-        setBoard((current) => current ?? fresh);
+        // The server's copy: its name, and items the copy here lacked (the drawing adds those, keeping what is on screen).
+        setBoard(fresh);
         logger.info({ boardId, items: fresh.items.length, ms: Math.round(performance.now() - started) }, 'board: read');
       })
       .catch((error: unknown) => logger.warn({ error: String(error), boardId }, 'board: could not read it from the server; showing this device’s copy'))

@@ -211,6 +211,12 @@ export default function BoardCanvas({ api, boardId, items, dark, onReady }: Prop
     return restoreElements(withBorder(elements), null, { repairBindings: true });
   }, [items, remember, withBorder]);
 
+  // Items read later (the server's copy after this device's): those not drawn yet are added; drawn ones stay as they are.
+  useEffect(() => {
+    if (!excalidrawRef.current) return;
+    items.filter((item) => !knownRef.current.has(item.id)).forEach(applyItem);
+  }, [items, applyItem]);
+
   const place = useCallback((tableId: string, nodeId: string | null) => {
     const excalidraw = excalidrawRef.current;
     if (!excalidraw) return;

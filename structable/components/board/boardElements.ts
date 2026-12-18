@@ -6,7 +6,7 @@ import { tablePath } from '../../services/nodeAddress';
 export const BORDER_ELEMENT_ID = 'board_border';
 /** Room between the border and what is drawn; and the least the border spans (a new board's empty area). */
 const BORDER_PADDING = 240;
-const MIN_BORDER = { x: -800, y: -500, width: 1600, height: 1000 };
+const MIN_BORDER = { x: -500, y: -300, width: 1000, height: 600 };
 
 /** Element fields kept in cells of their own (where it sits), or Excalidraw's own bookkeeping: not in the look. */
 const NOT_IN_LOOK = new Set(['x', 'y', 'width', 'height', 'version', 'versionNonce', 'updated', 'isDeleted']);
