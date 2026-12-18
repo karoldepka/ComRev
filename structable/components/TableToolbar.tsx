@@ -17,6 +17,8 @@ import { installTapSound } from '../services/tapSound';
 import { setSignInSkipped, signOut, useSession } from '../services/auth';
 import { toast } from 'sonner';
 import { showProblem } from './problemToast';
+import { BOARD_CLASS_ID } from '../services/boards';
+import { tablePath } from '../services/nodeAddress';
 
 type Props = {
   tableId?: string;
@@ -196,6 +198,12 @@ export default function TableToolbar({
                   + Add table
                 </button>
               )}
+              <Link href="/b" className="table-dropdown-link" data-keywords="board whiteboard draw miro canvas new" onClick={() => setMenuOpen(false)}>
+                + New whiteboard
+              </Link>
+              <Link href={tablePath(BOARD_CLASS_ID)} className="table-dropdown-link" data-keywords="boards whiteboards draw miro canvas" onClick={() => setMenuOpen(false)}>
+                Whiteboards
+              </Link>
               {onAddColumn && (
                 <button type="button" onClick={() => { setMenuOpen(false); onAddColumn(); }}>
                   + Add column

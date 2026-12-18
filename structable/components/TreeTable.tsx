@@ -8,7 +8,7 @@ import { toast } from 'sonner';
 import { newId } from '../utils/ids';
 import { nodeScope } from '../services/nodeScope';
 import { getSyncClient, isRowDeletedError, peekSyncClient, SyncClient, type TableExtras } from '../services/syncClient';
-import { queuedChangeText, shownQueuedChange, shownRefusedChange, shownSyncedChange, shownUpload, type ChangeNames } from '../services/pendingChanges';
+import { queuedChangeText, type ChangeNames } from '../services/pendingChanges';
 import { useSyncChanges } from '../hooks/useSyncChanges';
 import { commandHint, tableCommandOf, type TableCommand } from './tree-table/tableCommands';
 import { copyLink } from '../utils/copyLink';
@@ -45,7 +45,8 @@ import { filtersOfSearch, keepFilterParams, showFiltersInAddress } from '../serv
 import NodeRemarkDot from './tree-table/NodeRemarkDot';
 import RatingStars, { DEFAULT_RATING_MAX, ratingMaxOf } from './RatingStars';
 import BooleanCheckbox from './BooleanCheckbox';
-import SyncIndicator from './SyncIndicator';
+import SyncStatus from './SyncStatus';
+import { BOARD_CLASS_ID, boardHref } from '../services/boards';
 import { hasValue, rowVal } from '../utils/rowVal';
 import { parseTimestampInput } from '../utils/formatting';
 import { useAllRowSearch } from '../hooks/useAllRowSearch';
@@ -242,8 +243,6 @@ import { coloredStyle } from '../services/themeColors';
 // ── Component ──────────────────────────────────────────────────────────────────
 
 const GLOBAL_SEARCH_DEBOUNCE_MS = 250;
-/** Changes the sync panel lists as synced lately (below those still waiting). */
-const SHOWN_SYNCED_CHANGES = 30;
 /**
  * Tint of the selected columns' body cells, as a style rule on their data-col: a horizontal cursor move changes
  * only this rule, not every row (which would re-render the whole table). Same looks as .row-highlight/.col-highlight.
@@ -4306,6 +4305,11 @@ export default function TreeTable({
     );
   }, [persistCellValue, rows]);
 
+  /** A board node opens as the whiteboard it is (its items are its children here). */
+  const boardActions = (rowId: string) => (rowClassIds(rows.find((row) => String(row['id'] ?? '') === rowId)).includes(BOARD_CLASS_ID)
+    ? [{ id: 'open-board', label: 'Open as whiteboard', run: () => { window.location.assign(boardHref(rowId)); } }]
+    : []);
+
   const openRowAsTable = useCallback((rowId: string) => {
     if (!onOpenRowAsTable) return;
     const row = rows.find((candidate) => String(candidate['id'] ?? '') === rowId);
@@ -4994,15 +4998,6 @@ export default function TreeTable({
   };
   const changeNames: ChangeNames = { node: findNode, columnLabel: shownColumnLabel };
   changeNamesRef.current = changeNames;
-  const waitingChanges = [
-    ...syncChanges.queued.map((change) => shownQueuedChange(change, changeNames)),
-    ...syncChanges.uploads.map(shownUpload),
-  ];
-  const handleRefused = (action: 'retry' | 'discard') => (id: string) => {
-    if (!api) return;
-    (action === 'retry' ? api.retryRejected(id) : api.discardRejected(id))
-      .catch((err: unknown) => showProblem(`Could not ${action} the refused change`, err));
-  };
 
   /** Everything the Properties dialog shows about the open node (null when closed or the row is gone). */
   const nodeProperties = ((): NodeProperties | null => {
@@ -5372,16 +5367,7 @@ export default function TreeTable({
 
   return (
     <>
-      <SyncIndicator
-        isDownloading={isDownloading}
-        tableId={tableId}
-        badgesFor={classIdsBadges}
-        pendingChanges={waitingChanges}
-        syncedChanges={syncChanges.synced.slice(0, SHOWN_SYNCED_CHANGES).map((change) => shownSyncedChange(change, changeNames))}
-        refusedChanges={syncChanges.refused.map((change) => shownRefusedChange(change, changeNames))}
-        onRetryRefused={handleRefused('retry')}
-        onDiscardRefused={handleRefused('discard')}
-      />
+      <SyncStatus api={api} changes={syncChanges} isDownloading={isDownloading} tableId={tableId} badgesFor={classIdsBadges} names={changeNames} />
       {isGlobalSearchOpen && (
         <GlobalSearchDialog
           query={globalSearchQuery}
@@ -5929,6 +5915,7 @@ export default function TreeTable({
               label: action.label,
               run: () => runObjectAction(action, cellMenu.targets[0].rowId),
             })),
+            ...boardActions(cellMenu.targets[0].rowId),
           ]}
           endActions={[
             ...(conflictsIn(rows, { rowId: cellMenu.targets[0].rowId, columnId: cellMenu.targets[0].colId }).length > 0 ? [{

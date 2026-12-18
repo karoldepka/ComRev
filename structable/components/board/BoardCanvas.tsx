@@ -1,0 +1,247 @@
+'use client';
+
+import { useCallback, useEffect, useRef } from 'react';
+import { CaptureUpdateAction, Excalidraw, getCommonBounds, restoreElements } from '@excalidraw/excalidraw';
+import '@excalidraw/excalidraw/index.css';
+import type { ExcalidrawElement, NonDeleted, ExcalidrawEmbeddableElement } from '@excalidraw/excalidraw/element/types';
+import type { ExcalidrawImperativeAPI } from '@excalidraw/excalidraw/types';
+import type { SyncClient, ServerEvent } from '../../services/syncClient';
+import {
+  addBoardItem, BOARD_COLUMN_FIELD, boardItemOfRow, changeBoardItem, changedFields, fetchBoard, removeBoardItem,
+  type BoardItem, type BoardItemFields,
+} from '../../services/boards';
+import { BORDER_ELEMENT_ID, borderRectangle, elementOfItem, embedAddress, fieldsOfElement, ownLinkTarget } from './boardElements';
+import { newId } from '../../utils/ids';
+import logger from '../../utils/logger';
+import { showProblem } from '../problemToast';
+
+/** How often drawn changes are saved while drawing or dragging (each save sends only the fields that changed). */
+const SAVE_EVERY_MS = 250;
+/** Other people's new items are read this long after the last sign of them (several come together). */
+const NEW_ITEMS_READ_DELAY_MS = 400;
+
+type Props = {
+  api: SyncClient;
+  boardId: string;
+  items: BoardItem[];
+  dark: boolean;
+  /** Hands over what places things on the board from outside (the "Place a table" picker). */
+  onReady: (place: (tableId: string, nodeId: string | null) => void) => void;
+};
+
+/**
+ * The drawing of a board (Excalidraw), kept in step with its nodes: what is drawn here is saved as board items, one
+ * changed cell at a time, and what others change arrives live (cells at once, new items in a moment).
+ */
+export default function BoardCanvas({ api, boardId, items, dark, onReady }: Props) {
+  const excalidrawRef = useRef<ExcalidrawImperativeAPI | null>(null);
+  /** What each item is as last saved or received: a drawn change is saved only where it differs. */
+  const knownRef = useRef(new Map<string, BoardItemFields>());
+  /** Node id of each drawn element (an element made here gets a new node id). */
+  const nodeOfElementRef = useRef(new Map<string, string>());
+  /** The version of each element already looked at: unchanged elements are skipped. */
+  const seenVersionRef = useRef(new Map<string, number>());
+  const lastItemIdRef = useRef('');
+  const pendingRef = useRef<readonly ExcalidrawElement[] | null>(null);
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const origin = typeof window === 'undefined' ? '' : window.location.origin;
+
+  const remember = useCallback((item: BoardItem, elementId: string) => {
+    const { id, ...fields } = item;
+    knownRef.current.set(id, fields);
+    nodeOfElementRef.current.set(elementId, id);
+  }, []);
+
+  /** The border element around what is drawn now. */
+  const withBorder = useCallback((elements: readonly ExcalidrawElement[]): ExcalidrawElement[] => {
+    const drawn = elements.filter((element) => element.id !== BORDER_ELEMENT_ID && !element.isDeleted);
+    const area = borderRectangle(drawn.length > 0 ? getCommonBounds(drawn) : null);
+    const previous = elements.find((element) => element.id === BORDER_ELEMENT_ID);
+    if (previous && previous.x === area.x && previous.y === area.y && previous.width === area.width && previous.height === area.height) {
+      return [...elements];
+    }
+    const border = {
+      ...(previous ?? {}), ...area, id: BORDER_ELEMENT_ID, type: 'rectangle', locked: true, strokeStyle: 'dashed', strokeWidth: 2,
+      strokeColor: '#f9731680', backgroundColor: 'transparent', fillStyle: 'solid', roughness: 0, opacity: 100, roundness: { type: 3 },
+      isDeleted: false, version: (previous?.version ?? 0) + 1, versionNonce: Math.floor(Math.random() * 2 ** 31), updated: Date.now(),
+    } as unknown as ExcalidrawElement;
+    seenVersionRef.current.set(BORDER_ELEMENT_ID, border.version);
+    return previous ? elements.map((element) => (element.id === BORDER_ELEMENT_ID ? border : element)) : [border, ...elements];
+  }, []);
+
+  /** Shows elements given from outside (others' changes, the border) without making them an undo step or a save. */
+  const showElements = useCallback((elements: readonly ExcalidrawElement[]) => {
+    const excalidraw = excalidrawRef.current;
+    if (!excalidraw) return;
+    const restored = restoreElements(withBorder(elements), null, { repairBindings: true });
+    for (const element of restored) if (element.id !== BORDER_ELEMENT_ID && !seenVersionRef.current.has(element.id)) seenVersionRef.current.set(element.id, element.version);
+    excalidraw.updateScene({ elements: restored, captureUpdate: CaptureUpdateAction.NEVER });
+  }, [withBorder]);
+
+  /** One item as others changed it: drawn as they have it (and known, so it is not saved back). */
+  const applyItem = useCallback((item: BoardItem) => {
+    const excalidraw = excalidrawRef.current;
+    if (!excalidraw) return;
+    const scene = excalidraw.getSceneElementsIncludingDeleted();
+    const elementId = typeof item.look['id'] === 'string' ? item.look['id'] : item.id;
+    const previous = scene.find((element) => element.id === elementId);
+    const next = elementOfItem(item, previous) as ExcalidrawElement;
+    remember(item, elementId);
+    seenVersionRef.current.set(elementId, next.version);
+    showElements(previous ? scene.map((element) => (element.id === elementId ? next : element)) : [...scene, next]);
+  }, [remember, showElements]);
+
+  const removeItem = useCallback((nodeId: string) => {
+    const excalidraw = excalidrawRef.current;
+    if (!excalidraw || !knownRef.current.delete(nodeId)) return;
+    const scene = excalidraw.getSceneElementsIncludingDeleted();
+    const elementId = [...nodeOfElementRef.current].find(([, id]) => id === nodeId)?.[0];
+    showElements(scene.map((element) => {
+      if (element.id !== elementId) return element;
+      const deleted = { ...element, isDeleted: true, version: element.version + 1 } as ExcalidrawElement;
+      seenVersionRef.current.set(element.id, deleted.version);
+      return deleted;
+    }));
+  }, [showElements]);
+
+  /** Saves what was drawn since the last save: new items, changed fields, removed items. */
+  const save = useCallback((elements: readonly ExcalidrawElement[]) => {
+    const failed = (what: string) => (error: unknown) => {
+      logger.error({ error: String(error), boardId }, `board: could not queue ${what}`);
+      showProblem(`Could not save ${what} on the board`, error);
+    };
+    for (const element of elements) {
+      if (element.id === BORDER_ELEMENT_ID || seenVersionRef.current.get(element.id) === element.version) continue;
+      seenVersionRef.current.set(element.id, element.version);
+      const nodeId = nodeOfElementRef.current.get(element.id);
+      const known = nodeId ? knownRef.current.get(nodeId) : undefined;
+      if (element.isDeleted) {
+        if (nodeId && known) {
+          knownRef.current.delete(nodeId);
+          removeBoardItem(api, nodeId).catch(failed('a removal'));
+        }
+        continue;
+      }
+      const fields = fieldsOfElement(element, origin);
+      if (!nodeId || !known) {
+        const id = nodeId ?? newId();
+        remember({ id, ...fields }, element.id);
+        addBoardItem(api, boardId, { id, ...fields }, lastItemIdRef.current).catch(failed('a new item'));
+        lastItemIdRef.current = id;
+        continue;
+      }
+      const changes = changedFields(known, fields);
+      if (Object.keys(changes).length === 0) continue;
+      knownRef.current.set(nodeId, fields);
+      changeBoardItem(api, nodeId, changes).catch(failed('a change'));
+    }
+    const excalidraw = excalidrawRef.current;
+    const border = elements.find((element) => element.id === BORDER_ELEMENT_ID);
+    const area = borderRectangle(getCommonBounds(elements.filter((element) => element.id !== BORDER_ELEMENT_ID && !element.isDeleted)));
+    if (excalidraw && (!border || border.x !== area.x || border.y !== area.y || border.width !== area.width || border.height !== area.height)) {
+      showElements(excalidraw.getSceneElementsIncludingDeleted());
+    }
+  }, [api, boardId, origin, remember, showElements]);
+
+  const handleChange = useCallback((elements: readonly ExcalidrawElement[]) => {
+    pendingRef.current = elements;
+    if (saveTimerRef.current) return;
+    saveTimerRef.current = setTimeout(() => {
+      saveTimerRef.current = null;
+      const latest = pendingRef.current;
+      pendingRef.current = null;
+      if (latest) save(latest);
+    }, SAVE_EVERY_MS);
+  }, [save]);
+
+  // Saved before leaving: a change drawn in the last moment is not lost.
+  useEffect(() => () => {
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    if (pendingRef.current) save(pendingRef.current);
+  }, [save]);
+
+  // Others' changes, live: a changed cell of a known item at once; new items once read.
+  useEffect(() => {
+    let readTimer: ReturnType<typeof setTimeout> | null = null;
+    const readNewItems = () => {
+      readTimer = null;
+      const started = performance.now();
+      fetchBoard(api, boardId)
+        .then(({ items: current }) => {
+          const fresh = current.filter((item) => !knownRef.current.has(item.id));
+          fresh.forEach(applyItem);
+          if (fresh.length > 0) logger.info({ boardId, items: fresh.length, ms: Math.round(performance.now() - started) }, 'board: others’ new items shown');
+        })
+        .catch((error: unknown) => logger.warn({ error: String(error), boardId }, 'board: could not read new items; they show on the next change'));
+    };
+    const readSoon = () => {
+      if (readTimer) clearTimeout(readTimer);
+      readTimer = setTimeout(readNewItems, NEW_ITEMS_READ_DELAY_MS);
+    };
+    const subscription = api.events$.subscribe((event: ServerEvent) => {
+      if ('cell_value' in event) {
+        const { row_id: rowId, col_id: columnId, value } = event.cell_value;
+        const field = BOARD_COLUMN_FIELD.get(columnId);
+        const known = knownRef.current.get(rowId);
+        if (!field || !known) return;
+        const next = { ...known, [field]: boardItemOfRow({ id: rowId, [columnId]: value })[field] };
+        if (Object.keys(changedFields(known, next)).length > 0) applyItem({ id: rowId, ...next });
+      } else if ('row_deleted' in event) {
+        removeItem(event.row_deleted.row_id);
+      } else if ('many_to_many' in event && event.many_to_many.data.row_id === boardId) {
+        readSoon();
+      } else if ('row_created' in event) {
+        readSoon();
+      }
+    });
+    return () => {
+      subscription.unsubscribe();
+      if (readTimer) clearTimeout(readTimer);
+    };
+  }, [api, boardId, applyItem, removeItem]);
+
+  const initialElements = useCallback(() => {
+    const elements = items.map((item) => {
+      const element = elementOfItem(item) as ExcalidrawElement;
+      remember(item, element.id);
+      seenVersionRef.current.set(element.id, element.version);
+      return element;
+    });
+    lastItemIdRef.current = items.at(-1)?.id ?? '';
+    return restoreElements(withBorder(elements), null, { repairBindings: true });
+  }, [items, remember, withBorder]);
+
+  const place = useCallback((tableId: string, nodeId: string | null) => {
+    const excalidraw = excalidrawRef.current;
+    if (!excalidraw) return;
+    const { scrollX, scrollY, zoom, width, height } = excalidraw.getAppState();
+    const size = nodeId ? { width: 480, height: 320 } : { width: 720, height: 480 };
+    const center = { x: width / 2 / zoom.value - scrollX, y: height / 2 / zoom.value - scrollY };
+    const element = restoreElements([{
+      type: 'embeddable', id: newId(), x: center.x - size.width / 2, y: center.y - size.height / 2, ...size,
+      link: embedAddress(tableId, nodeId), strokeColor: '#0ea5e9', backgroundColor: 'transparent', roundness: { type: 3 },
+    } as unknown as ExcalidrawElement], null)[0];
+    excalidraw.updateScene({ elements: [...excalidraw.getSceneElementsIncludingDeleted(), element], captureUpdate: CaptureUpdateAction.IMMEDIATELY });
+  }, []);
+
+  const renderEmbeddable = useCallback((element: NonDeleted<ExcalidrawEmbeddableElement>) => {
+    const target = ownLinkTarget(element.link, origin);
+    if (!target) return null;
+    return <iframe className="board-embed" src={embedAddress(target.tableId, target.nodeId)} title={target.nodeId ? 'A node of a table' : 'A table'} />;
+  }, [origin]);
+
+  return (
+    <Excalidraw
+      excalidrawAPI={(excalidraw) => {
+        excalidrawRef.current = excalidraw;
+        onReady(place);
+      }}
+      initialData={() => ({ elements: initialElements(), scrollToContent: true })}
+      onChange={handleChange}
+      theme={dark ? 'dark' : 'light'}
+      validateEmbeddable={(link) => (ownLinkTarget(link, origin) ? true : undefined)}
+      renderEmbeddable={renderEmbeddable}
+      UIOptions={{ tools: { image: false } }}
+    />
+  );
+}

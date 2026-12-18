@@ -33,6 +33,8 @@ export default function TablePage({ tableId }: Props) {
   const [showAddTable, setShowAddTable] = useState(false);
   const [searchOpenRequest, setSearchOpenRequest] = useState(0);
   const [chatOpen, setChatOpen] = useState(false);
+  /** Shown inside another page (`?embed=1`, e.g. placed on a board): the table alone, without the app's menus. */
+  const [embedded] = useState(() => typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('embed') === '1');
 
   const handleCreateTable = useCallback((payload: AddTablePayload) => {
     const id = payload.customId ?? newId();
@@ -145,7 +147,7 @@ export default function TablePage({ tableId }: Props) {
 
   return (
     <>
-      <TableToolbar
+      {!embedded && <TableToolbar
         tableId={tableId}
         tables={tables}
         onAddTable={() => setShowAddTable(true)}
@@ -156,7 +158,7 @@ export default function TablePage({ tableId }: Props) {
         onNukeDb={handleNukeDb}
         onToggleChat={() => setChatOpen((v) => !v)}
         chatOpen={chatOpen}
-      />
+      />}
       {showAddTable && (
         <AddTableDialog
           onConfirm={handleCreateTable}
