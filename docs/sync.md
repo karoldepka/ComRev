@@ -168,6 +168,15 @@ audio, video and PDFs; inline image references use the same zoomable viewer. A p
 link: `![name|240](files/<id>)`. Other files remain
 openable/downloadable.
 
+**Presence (live, never stored):** `SendPresence` carries where someone is on a node, such as a board:
+their pointer, selection, name and colour. It can also carry drafts, the elements they are drawing
+or moving right now. The server checks that the sender may see the node, sets who sent it, bounds
+the sizes, and broadcasts it as a `presence` event. Each subscriber's access is checked and kept for
+30 s rather than for every move. Nothing is logged, queued or stored, so offline you simply see
+nobody. A draft is shown at once but never saved by the receivers; the sender's stored operations
+follow as usual and match it. A page sends at most every 80 ms, re-sends every 15 s, and says
+`gone` when it closes. Others drop it after 45 s of silence.
+
 ## 5. Verification
 
 Fault-injection tests: offline for hours with hundreds of ops; reload/crash between persist and send;
