@@ -68,10 +68,23 @@ const COLUMNS: { id: string; title: string; types: string[]; dataTypes: string[]
 
 let classesReady: Promise<void> | null = null;
 
-/** The Board and Board item classes, their tables and columns (idempotent; queued, so it works offline too). */
+/** The board item columns there are already (the server's list, else this device's copy; none known: none). */
+async function existingColumnIds(api: SyncClient): Promise<Set<string>> {
+  const columns = await api.fetchCustomColumns(BOARD_ITEM_CLASS_ID)
+    .catch(async () => (await api.cachedCustomColumns(BOARD_ITEM_CLASS_ID)) ?? []);
+  return new Set(columns.map((column) => column.id));
+}
+
+/**
+ * The Board and Board item classes, their tables and columns, made once (queued, so offline too); later page loads
+ * find them and queue nothing. Boards and items never wait for this: a cell is kept before its column is described.
+ */
 export function ensureBoardClasses(api: SyncClient): Promise<void> {
   classesReady ??= (async () => {
     const started = performance.now();
+    const existing = await existingColumnIds(api);
+    const missing = COLUMNS.filter((column) => !existing.has(column.id));
+    if (missing.length === 0) return;
     await api.createRowClass(CLASSES_TABLE_ID, BOARD_CLASS_ID, 'Board', '#f97316');
     await api.createRowClass(CLASSES_TABLE_ID, BOARD_ITEM_CLASS_ID, 'Board item', '#0ea5e9');
     await api.upsertCellValue(BOARD_CLASS_ID, CLASS_ICON_COLUMN_ID, '🧩', CLASSES_TABLE_ID);
@@ -80,12 +93,11 @@ export function ensureBoardClasses(api: SyncClient): Promise<void> {
     await api.createTable({ id: BOARD_ITEM_CLASS_ID, title: 'Board items', tagline: 'Shapes, notes and placed nodes of the boards' });
     // A board's children are its items: the Boards table lists them under it.
     await api.setViewChildClasses(BOARD_CLASS_ID, [BOARD_ITEM_CLASS_ID]);
-    let after = 'full_name';
-    for (const column of COLUMNS) {
+    for (const column of missing) {
+      const after = COLUMNS[COLUMNS.indexOf(column) - 1]?.id ?? 'full_name';
       await api.createCustomColumn(BOARD_ITEM_CLASS_ID, { title: column.title, types: column.types, data_types: column.dataTypes, position_after: after }, column.id);
-      after = column.id;
     }
-    logger.info({ ms: Math.round(performance.now() - started) }, 'boards: classes, tables and columns queued');
+    logger.info({ missing: missing.length, ms: Math.round(performance.now() - started) }, 'boards: classes, tables and missing columns queued');
   })().catch((error: unknown) => {
     classesReady = null;
     throw error;
@@ -162,30 +174,34 @@ export async function fetchBoard(api: SyncClient, boardId: string): Promise<Boar
 export function createBoard(api: SyncClient, name: string): string {
   const id = newId();
   const now = new Date().toISOString();
-  void ensureBoardClasses(api)
-    .then(() => api.createRow(BOARD_CLASS_ID, id, { full_name: name, classes: [BOARD_CLASS_ID], when_created: now, when_last_modified: now }))
+  api.createRow(BOARD_CLASS_ID, id, { full_name: name, classes: [BOARD_CLASS_ID], when_created: now, when_last_modified: now })
     .catch((error: unknown) => logger.error({ error: String(error), id }, 'boards: could not queue the new board'));
+  void ensureBoardClasses(api).catch((error: unknown) => logger.error({ error: String(error) }, 'boards: could not set up the classes'));
   return id;
 }
 
-/** Puts a new item on the board (a child node of it, after `afterId`); queued at once. */
+/**
+ * Puts a new item on the board (a child node of it, after `afterId`). Its creation is queued before this returns
+ * anything to wait for, so changes made to it later are queued (and sent) after it.
+ */
 export async function addBoardItem(api: SyncClient, boardId: string, item: BoardItem, afterId: string): Promise<void> {
-  await ensureBoardClasses(api);
   const now = new Date().toISOString();
   const values: Record<string, unknown> = { classes: [BOARD_ITEM_CLASS_ID], when_created: now, when_last_modified: now, [PARENT_CHILD_FIELD]: [] };
   for (const field of Object.keys(FIELD_COLUMNS) as (keyof BoardItemFields)[]) {
     const value = item[field];
     if (value !== null && value !== '') values[FIELD_COLUMNS[field]] = cellValue(field, value);
   }
-  await api.createRow(BOARD_CLASS_ID, item.id, values);
-  await api.placeRelationItem(BOARD_CLASS_ID, boardId, PARENT_CHILD_FIELD, item.id, afterId, '');
+  const created = api.createRow(BOARD_CLASS_ID, item.id, values);
+  const placed = api.placeRelationItem(BOARD_CLASS_ID, boardId, PARENT_CHILD_FIELD, item.id, afterId, '');
+  await Promise.all([created, placed]);
 }
 
 /** Saves what changed of an item: one cell per changed field (a move is two). */
 export async function changeBoardItem(api: SyncClient, itemId: string, changes: Partial<BoardItemFields>): Promise<void> {
-  for (const field of Object.keys(changes) as (keyof BoardItemFields)[]) {
-    await api.upsertCellValue(itemId, FIELD_COLUMNS[field], cellValue(field, changes[field] as BoardItemFields[typeof field]), BOARD_CLASS_ID);
-  }
+  // All queued now, in this call: after the item's creation, before anything drawn later.
+  await Promise.all((Object.keys(changes) as (keyof BoardItemFields)[]).map((field) => (
+    api.upsertCellValue(itemId, FIELD_COLUMNS[field], cellValue(field, changes[field] as BoardItemFields[typeof field]), BOARD_CLASS_ID)
+  )));
 }
 
 /** Takes an item off the board (into the recycle bin, like any node). */
