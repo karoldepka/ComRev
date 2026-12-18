@@ -153,21 +153,29 @@ export function boardOfRows(rows: DataRow[], boardId: string): Board {
   return { board, items };
 }
 
+/** Where a board's nodes are: the boards, and the items on them (each of its own class, so in its own table). */
+const BOARD_TABLES = [BOARD_CLASS_ID, BOARD_ITEM_CLASS_ID] as const;
+
+/** A board from the rows of its tables; undefined while the boards themselves are not there. */
+function boardOfTables(tables: readonly (DataRow[] | undefined)[], boardId: string): Board | undefined {
+  const [boards, ...rest] = tables;
+  return boards && boardOfRows([...boards, ...rest.flatMap((rows) => rows ?? [])], boardId);
+}
+
 /** The board as this tab has it now (RAM), else undefined. */
 export function peekBoard(api: SyncClient, boardId: string): Board | undefined {
-  const rows = peekAllRows(api, BOARD_CLASS_ID);
-  return rows && boardOfRows(rows, boardId);
+  return boardOfTables(BOARD_TABLES.map((tableId) => peekAllRows(api, tableId)), boardId);
 }
 
 /** The board as this device keeps it (IndexedDB), for a fresh page load; undefined when it has no copy. */
 export async function cachedBoard(api: SyncClient, boardId: string): Promise<Board | undefined> {
-  const rows = await cachedAllRows(api, BOARD_CLASS_ID);
-  return rows && boardOfRows(rows, boardId);
+  return boardOfTables(await Promise.all(BOARD_TABLES.map((tableId) => cachedAllRows(api, tableId))), boardId);
 }
 
 /** The board from the server (with the changes not sent yet). */
 export async function fetchBoard(api: SyncClient, boardId: string): Promise<Board> {
-  return boardOfRows(await fetchAllRows(api, BOARD_CLASS_ID), boardId);
+  const tables = await Promise.all(BOARD_TABLES.map((tableId) => fetchAllRows(api, tableId)));
+  return boardOfTables(tables, boardId) ?? { board: null, items: [] };
 }
 
 /** A new board (a node of class Board, at the top of the Boards table); its id. */
