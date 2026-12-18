@@ -344,6 +344,9 @@ impl PgStore {
         match col_id {
             "types" => validate_column_types(&column_setting_texts(col_id, value)?, &[])?,
             "data_types" => validate_column_types(&["text".to_string()], &column_setting_texts(col_id, value)?)?,
+            "ref_class_ids" => {
+                column_setting_texts(col_id, value)?;
+            }
             "source_path" if !value.is_null() => {
                 column_setting_texts(col_id, value)?;
             }

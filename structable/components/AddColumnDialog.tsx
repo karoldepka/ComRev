@@ -7,8 +7,8 @@ import { DEFAULT_RATING_MAX, MAX_RATING_MAX } from './RatingStars';
 import { idCharsOf, idFromName } from '../utils/ids';
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import ItemPicker, { isEscapeForPicker, type PickerItem } from './ItemPicker';
-import ClassChips from './ClassChips';
+import { isEscapeForPicker, type PickerItem } from './ItemPicker';
+import ReferenceClassesField from './ReferenceClassesField';
 import SegmentedControl from './ui/SegmentedControl';
 import SearchableSelect from './ui/SearchableSelect';
 import { MATRIX_VALUE_TYPES, type MatrixValueType } from './tree-table/matrix';
@@ -114,7 +114,6 @@ export default function AddColumnDialog({ afterColId, existingNames, existingCol
   const [refTableId, setRefTableId] = useState(currentTableId);
   const [refClassIds, setRefClassIds] = useState<string[]>([]);
   const [matrixValueType, setMatrixValueType] = useState<MatrixValueType>('text');
-  const [classPickerAnchor, setClassPickerAnchor] = useState<{ top: number; left: number } | null>(null);
   const [description, setDescription] = useState('');
   const [expression, setExpression] = useState('');
   const [showAdvanced, setShowAdvanced] = useState(false);
@@ -316,44 +315,7 @@ export default function AddColumnDialog({ afterColId, existingNames, existingCol
           </label>
         )}
 
-        {isReference && (
-          <div className="dialog-field">
-            <span className="dialog-label">{isMatrix ? 'Sub-columns from table' : 'Choices from table'}</span>
-            <SearchableSelect
-              label={isMatrix ? 'Sub-columns from table' : 'Choices from table'}
-              value={refTableId}
-              options={tableChoices}
-              onChange={setRefTableId}
-              placeholder="Pick a table…"
-            />
-          </div>
-        )}
-
-        {isReference && (
-          <div className="dialog-field">
-            <span className="dialog-label">
-              Only nodes of classes
-              <span className="dialog-hint"> — subclasses included; none picked = any node</span>
-            </span>
-            <ClassChips
-              classIds={refClassIds}
-              classChoices={classes}
-              onRemove={(classId) => setRefClassIds((ids) => ids.filter((id) => id !== classId))}
-              onChoose={setClassPickerAnchor}
-            />
-          </div>
-        )}
-
-        {classPickerAnchor && (
-          <ItemPicker
-            title="Only nodes of classes"
-            items={classes}
-            selectedIds={refClassIds}
-            anchor={classPickerAnchor}
-            onConfirm={(ids) => { setRefClassIds(ids); setClassPickerAnchor(null); }}
-            onClose={() => setClassPickerAnchor(null)}
-          />
-        )}
+        {isReference && <ReferenceClassesField classIds={refClassIds} classes={classes} onChange={setRefClassIds} />}
 
         <label className="dialog-field">
           <span className="dialog-label">

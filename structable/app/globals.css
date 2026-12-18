@@ -881,11 +881,12 @@
   }
 
   th[draggable] {
-    @apply cursor-grab;
+    cursor: var(--cursor-grab, grab);
   }
 
   .resizer {
-    @apply absolute right-0 top-0 h-full w-2.5 cursor-col-resize touch-none;
+    @apply absolute right-0 top-0 h-full w-2.5 touch-none;
+    cursor: var(--cursor-col-resize, col-resize);
   }
 
   .tree-table td .resizer {
@@ -1104,7 +1105,7 @@
 
   .media-preview-image {
     @apply inline-block max-h-40 max-w-full rounded-app object-contain align-middle;
-    cursor: zoom-in;
+    cursor: var(--cursor-zoom-in, zoom-in);
   }
 
   /* Given a width of its own (see imageSize): as wide as that, where the column allows. */
@@ -2557,13 +2558,13 @@
   .markdown-text img,
   .formatted-text img.markdown-image {
     @apply inline-block max-h-40 max-w-full rounded-app align-middle;
-    cursor: zoom-in;
+    cursor: var(--cursor-zoom-in, zoom-in);
   }
 
   .markdown-text .markdown-image-link,
   .formatted-text .markdown-image-link {
     @apply inline-block max-w-full align-middle;
-    cursor: zoom-in;
+    cursor: var(--cursor-zoom-in, zoom-in);
     text-decoration: none;
   }
 
@@ -3447,11 +3448,11 @@ body:has(.chat-panel) .copilotKitButton {
 }
 
 .row-object-button:not(:disabled) {
-  cursor: grab;
+  cursor: var(--cursor-grab, grab);
 }
 
 .row-object-button.is-dragging {
-  cursor: grabbing;
+  cursor: var(--cursor-grabbing, grabbing);
 }
 
 /* A node handle with class badges: icons (emoji) or initials in the class colour, then "+N". */
@@ -3565,7 +3566,7 @@ tr.row-drop-after > td.tree-control-td::before {
   border: 1px solid var(--color-primary);
   box-shadow: var(--shadow-popover);
   color: var(--app-fg);
-  cursor: grabbing;
+  cursor: var(--cursor-grabbing, grabbing);
 }
 
 /* Footer switch: All / Not done / Done. */

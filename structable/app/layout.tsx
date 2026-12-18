@@ -9,6 +9,7 @@ import ThemedToaster from '../components/ThemedToaster';
 import { THEME_BOOT_SCRIPT } from '../services/themeBoot';
 import 'yet-another-react-lightbox/styles.css';
 import './globals.css';
+import './cursors.css';
 
 // Android Chrome: the on-screen keyboard shrinks the layout, so bottom bars (outliner toolbar) stay above it.
 export const viewport: Viewport = {

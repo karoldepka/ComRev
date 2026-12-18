@@ -62,6 +62,7 @@ const COLUMN_SETTING_WORDS: Record<string, string> = {
   data_types: 'the kind of data',
   source_path: 'the source',
   is_group: 'whether it is a group',
+  ref_class_ids: 'the allowed classes',
 };
 
 /** 'Rename column Stars to "Stars (total)"', 'Change the formula of column Score'. */

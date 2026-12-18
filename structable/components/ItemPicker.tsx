@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { useVisibleViewport, type VisibleViewport } from '../hooks/useVisibleViewport';
 import SearchFilterPopup, { type SearchFilterItemProps } from './SearchFilterPopup';
@@ -303,7 +304,8 @@ export default function ItemPicker({
     setNewColor(colorChoices[0] ?? '#6366f1');
   }
 
-  return (
+  // Its own layer on top: inside a dialog, the dialog's styling would move it and cut it off.
+  return createPortal(
     <div className="item-picker-overlay">
       <div className={`item-picker${single && viewport.height < CRAMPED_HEIGHT ? ' item-picker-cramped' : ''}`} style={placePanel(anchor, viewport, panelHeight)} ref={panelRef} role="dialog" aria-label={title}>
         <div className="item-picker-header">
@@ -399,7 +401,8 @@ export default function ItemPicker({
           )}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

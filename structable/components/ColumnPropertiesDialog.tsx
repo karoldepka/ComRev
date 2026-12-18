@@ -11,7 +11,8 @@ import { formulaError } from '../services/formula';
 import { columnTypesForDataType } from './tree-table/columns';
 import { DATA_TYPE_CHOICES, type ColumnDataType } from './AddColumnDialog';
 import SearchableSelect from './ui/SearchableSelect';
-import { isEscapeForPicker } from './ItemPicker';
+import { isEscapeForPicker, type PickerItem } from './ItemPicker';
+import ReferenceClassesField from './ReferenceClassesField';
 import { MATRIX_VALUE_TYPES, type MatrixValueType } from './tree-table/matrix';
 
 /** Types of columns that hold values, named as when adding one. */
@@ -30,12 +31,16 @@ export type ColumnPropertiesPayload = {
   columnType?: ColumnDataType;
   freeformType?: string;
   matrixValueType?: MatrixValueType;
+  /** Reference columns: the classes whose nodes it may hold (undefined: unchanged). */
+  refClassIds?: string[];
 };
 
 type Props = {
   column: ApiCustomColumn;
   /** Fields a calculated column's formula can read. */
   formulaFields: FormulaFieldChoice[];
+  /** Classes a reference column can be limited to. */
+  classes: PickerItem[];
   onSave: (columnId: string, payload: ColumnPropertiesPayload) => void;
   onClose: () => void;
 };
@@ -66,7 +71,7 @@ function stringToPath(s: string): string[] | null {
   return trimmed.split('.').map((p) => p.trim()).filter(Boolean);
 }
 
-export default function ColumnPropertiesDialog({ column, formulaFields, onSave, onClose }: Props) {
+export default function ColumnPropertiesDialog({ column, formulaFields, classes, onSave, onClose }: Props) {
   const [titleStr, setTitleStr] = useState(() => column.title ?? '');
   const savedDescription = column.description ?? '';
   const [description, setDescription] = useState(savedDescription);
@@ -79,6 +84,10 @@ export default function ColumnPropertiesDialog({ column, formulaFields, onSave, 
   const initialType = dataTypeOf(column);
   const [columnType, setColumnType] = useState<ColumnDataType>(initialType);
   const [freeformType, setFreeformType] = useState(() => column.types?.[0] ?? '');
+  const savedClassIds = column.ref_class_ids ?? [];
+  const [refClassIds, setRefClassIds] = useState<string[]>(savedClassIds);
+  const isReference = columnType === 'reference' || columnType === 'reference_multi';
+  const classesChanged = isReference && JSON.stringify(refClassIds) !== JSON.stringify(savedClassIds);
   const [matrixValueType, setMatrixValueType] = useState<MatrixValueType>(() => (column.types ?? []).find((t) => ['text','numeric','boolean','rating'].includes(t) && t !== 'matrix') as MatrixValueType ?? 'text');
 
   useEffect(() => {
@@ -98,13 +107,14 @@ export default function ColumnPropertiesDialog({ column, formulaFields, onSave, 
       columnType: columnType === initialType ? undefined : columnType,
       matrixValueType,
       freeformType: columnType === 'freeform' && freeformType.trim() ? freeformType.trim() : undefined,
+      refClassIds: classesChanged ? refClassIds : undefined,
     });
     onClose();
   };
 
   const currentPath = pathToString(column.source_path);
   const formulaOk = !isFormula || (formula.trim().length > 0 && !formulaError(formula));
-  const isDirty = (titleStr !== (column.title ?? '') || description.trim() !== savedDescription.trim() || pathStr !== currentPath || formula.trim() !== savedFormula || columnType !== initialType || (columnType === 'freeform' && freeformType !== (column.types?.[0] ?? ''))) && formulaOk;
+  const isDirty = (titleStr !== (column.title ?? '') || description.trim() !== savedDescription.trim() || pathStr !== currentPath || formula.trim() !== savedFormula || columnType !== initialType || (columnType === 'freeform' && freeformType !== (column.types?.[0] ?? '')) || classesChanged) && formulaOk;
 
   return createPortal(
     <div className="dialog-backdrop" onMouseDown={onClose}>
@@ -149,6 +159,8 @@ export default function ColumnPropertiesDialog({ column, formulaFields, onSave, 
         )}
 
         {columnType === 'freeform' && <label className="dialog-field"><span className="dialog-label">Type label</span><input value={freeformType} onChange={(e) => setFreeformType(e.target.value)} placeholder="e.g. email, ISBN, status code" /></label>}
+
+        {isReference && !isFormula && <ReferenceClassesField classIds={refClassIds} classes={classes} onChange={setRefClassIds} />}
 
         {columnType === 'matrix' && <label className="dialog-field"><span className="dialog-label">Matrix value type</span><select value={matrixValueType} onChange={(e) => setMatrixValueType(e.target.value as MatrixValueType)}>{MATRIX_VALUE_TYPES.map(({ type, label }) => <option key={type} value={type}>{label}</option>)}</select></label>}
 

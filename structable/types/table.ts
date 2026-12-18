@@ -105,6 +105,7 @@ export const COLUMN_SETTING_FIELDS = {
   data_types: 'data_types',
   source_path: 'source_path',
   is_group: 'is_group',
+  ref_class_ids: 'ref_class_ids',
 } as const satisfies Record<string, keyof ApiCustomColumn>;
 export type ColumnSetting = keyof typeof COLUMN_SETTING_FIELDS;
 

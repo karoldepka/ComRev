@@ -1946,6 +1946,7 @@ async fn integration_column_settings_are_cells_of_the_column_node() {
         ("description", serde_json::json!("What it holds")),
         ("types", serde_json::json!(["integer"])),
         ("data_types", serde_json::json!(["numeric"])),
+        ("ref_class_ids", serde_json::json!(["class_a", "class_b"])),
     ] {
         store.patch_row_value("columns", "setting_child", setting, value).await.unwrap();
     }
@@ -1955,9 +1956,10 @@ async fn integration_column_settings_are_cells_of_the_column_node() {
     assert_eq!(saved.description.as_deref(), Some("What it holds"));
     assert_eq!(saved.types, ["integer"]);
     assert_eq!(saved.data_types, ["numeric"]);
+    assert_eq!(saved.ref_class_ids, ["class_a", "class_b"]);
     assert_eq!(saved.parent_ids, ["setting_group"], "a setting write must not move the column out of its group");
 
-    for (setting, value) in [("when_done", serde_json::json!(true)), ("types", serde_json::json!(["no_such_type"]))] {
+    for (setting, value) in [("when_done", serde_json::json!(true)), ("types", serde_json::json!(["no_such_type"])), ("ref_class_ids", serde_json::json!("class_a"))] {
         assert!(store.patch_row_value("columns", "setting_child", setting, value).await.is_err(), "{setting} must be refused");
     }
     let missing = store.patch_row_value("columns", "setting_no_such_column", "full_name", serde_json::json!("x")).await;

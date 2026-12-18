@@ -257,7 +257,7 @@ fn validate_column_types(types: &[String], data_types: &[String]) -> Result<()> 
 
 /// A column's settings that are written as its cells (docs/columns-as-nodes.md, phase 3): `full_name` is its
 /// name, the others are kept in its `custom_vals`. Its place in the tree is moved, never written as a cell.
-const COLUMN_SETTING_CELLS: [&str; 7] = ["full_name", "description", "expression", "types", "data_types", "source_path", "is_group"];
+const COLUMN_SETTING_CELLS: [&str; 8] = ["full_name", "description", "expression", "types", "data_types", "source_path", "is_group", "ref_class_ids"];
 
 /// Strings of a list cell value, or a refusal naming the setting.
 fn column_setting_texts(col_id: &str, value: &serde_json::Value) -> Result<Vec<String>> {

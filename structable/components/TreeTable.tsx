@@ -6275,6 +6275,7 @@ export default function TreeTable({
         <ColumnPropertiesDialog
           column={propertiesCol}
           formulaFields={isColumnsSetup ? targetColumnChoices : formulaFields}
+          classes={treePickerItems}
           onSave={saveColumnProperties}
           onClose={() => setPropertiesCol(null)}
         />
