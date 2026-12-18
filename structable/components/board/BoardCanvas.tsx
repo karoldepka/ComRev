@@ -2,10 +2,10 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { CaptureUpdateAction, Excalidraw, getCommonBounds, restoreElements } from '@excalidraw/excalidraw';
+import { CaptureUpdateAction, Excalidraw, getCommonBounds, newElementWith, restoreElements } from '@excalidraw/excalidraw';
 import '@excalidraw/excalidraw/index.css';
 import type { ExcalidrawElement, NonDeleted, ExcalidrawEmbeddableElement } from '@excalidraw/excalidraw/element/types';
-import type { AppState, ExcalidrawImperativeAPI } from '@excalidraw/excalidraw/types';
+import type { AppState, BinaryFiles, ExcalidrawImperativeAPI } from '@excalidraw/excalidraw/types';
 import type { SyncClient, ServerEvent } from '../../services/syncClient';
 import {
   addBoardItem, BOARD_COLUMN_FIELD, boardItemOfRow, changeBoardItem, changedFields, fetchBoard, removeBoardItem,
@@ -19,6 +19,7 @@ import BoardLayers from './BoardLayers';
 import BoardDesign from './BoardDesign';
 import BoardTools from './BoardTools';
 import { useBoardScene } from './useBoardScene';
+import { loadMissingPictures, storeNewPictures } from './boardImages';
 
 /** How often drawn changes are saved while drawing or dragging (each save sends only the fields that changed). */
 const SAVE_EVERY_MS = 250;
@@ -46,6 +47,26 @@ function savePanels(panels: Panels): void {
   } catch (error) {
     logger.warn({ error: String(error) }, 'board: could not keep which panels are open');
   }
+}
+
+/** Figma's keys for its panels: Alt+1 Layers, Alt+8 Design (not while typing, where Option+digit types a character on a Mac). */
+const PANEL_KEYS: Record<string, keyof Panels> = { Digit1: 'layers', Digit8: 'design' };
+
+function usePanelKeys(toggle: (panel: keyof Panels) => void): void {
+  const toggleRef = useRef(toggle);
+  useEffect(() => { toggleRef.current = toggle; }, [toggle]);
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const panel = PANEL_KEYS[event.code];
+      if (!panel || !event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('input, textarea, [contenteditable="true"]')) return;
+      event.preventDefault();
+      toggleRef.current(panel);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 }
 
 type Props = {
@@ -106,7 +127,23 @@ export default function BoardCanvas({ api, boardId, items, dark, toolsSlot, onRe
     const restored = restoreElements(withBorder(elements), null, { repairBindings: true });
     for (const element of restored) if (element.id !== BORDER_ELEMENT_ID && !seenVersionRef.current.has(element.id)) seenVersionRef.current.set(element.id, element.version);
     excalidraw.updateScene({ elements: restored, captureUpdate: CaptureUpdateAction.NEVER });
+    loadMissingPictures(excalidraw, restored);
   }, [withBorder]);
+
+  /** A picture just added is stored as a file first, so its item is saved with it; true when that happened now. */
+  const storePictures = useCallback((elements: readonly ExcalidrawElement[], files: BinaryFiles): boolean => {
+    const excalidraw = excalidrawRef.current;
+    const patches = excalidraw ? storeNewPictures(elements, files) : new Map();
+    if (!excalidraw || patches.size === 0) return false;
+    queueMicrotask(() => excalidraw.updateScene({
+      elements: excalidraw.getSceneElementsIncludingDeleted().map((element) => {
+        const patch = patches.get(element.id);
+        return patch ? newElementWith(element, patch as never) : element;
+      }),
+      captureUpdate: CaptureUpdateAction.EVENTUALLY,
+    }));
+    return true;
+  }, []);
 
   /** One item as others changed it: drawn as they have it (and known, so it is not saved back). */
   const applyItem = useCallback((item: BoardItem) => {
@@ -182,8 +219,11 @@ export default function BoardCanvas({ api, boardId, items, dark, toolsSlot, onRe
     return next;
   });
 
-  const handleChange = useCallback((elements: readonly ExcalidrawElement[], appState: AppState) => {
+  usePanelKeys(togglePanel);
+
+  const handleChange = useCallback((elements: readonly ExcalidrawElement[], appState: AppState, files: BinaryFiles) => {
     track(elements, appState);
+    if (storePictures(elements, files)) return;
     pendingRef.current = elements;
     if (saveTimerRef.current) return;
     saveTimerRef.current = setTimeout(() => {
@@ -192,7 +232,7 @@ export default function BoardCanvas({ api, boardId, items, dark, toolsSlot, onRe
       pendingRef.current = null;
       if (latest) save(latest);
     }, SAVE_EVERY_MS);
-  }, [save, track]);
+  }, [save, storePictures, track]);
 
   // Saved before leaving: a change drawn in the last moment is not lost.
   useEffect(() => () => {
@@ -286,7 +326,6 @@ export default function BoardCanvas({ api, boardId, items, dark, toolsSlot, onRe
       theme={dark ? 'dark' : 'light'}
       validateEmbeddable={(link) => (ownLinkTarget(link, origin) ? true : undefined)}
       renderEmbeddable={renderEmbeddable}
-      UIOptions={{ tools: { image: false } }}
     />
       </div>
       {toolsSlot && createPortal(

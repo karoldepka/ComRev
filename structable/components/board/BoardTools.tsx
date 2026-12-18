@@ -51,8 +51,8 @@ export default function BoardTools(props: Props) {
       />
       <Toggle on={props.grid} label="Grid" shortcut="Ctrl+'" onClick={props.onToggleGrid}><Grid3x3 size={16} /></Toggle>
       <Toggle on={props.snap} label="Snap to objects" shortcut="Alt+S" onClick={props.onToggleSnap}><Magnet size={16} /></Toggle>
-      <Toggle on={props.layersOpen} label="Layers" onClick={props.onToggleLayers}><Layers size={16} /></Toggle>
-      <Toggle on={props.designOpen} label="Design" onClick={props.onToggleDesign}><SlidersHorizontal size={16} /></Toggle>
+      <Toggle on={props.layersOpen} label="Layers" shortcut="Alt+1" onClick={props.onToggleLayers}><Layers size={16} /></Toggle>
+      <Toggle on={props.designOpen} label="Design" shortcut="Alt+8" onClick={props.onToggleDesign}><SlidersHorizontal size={16} /></Toggle>
     </div>
   );
 }

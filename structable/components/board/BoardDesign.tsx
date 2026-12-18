@@ -19,12 +19,12 @@ type Props = {
 
 /** Figma's row of align and distribute buttons, in its order. */
 const ARRANGEMENTS = [
-  { how: 'left', label: 'Align left', Icon: AlignStartVertical },
+  { how: 'left', label: 'Align left (Ctrl+Shift+←)', Icon: AlignStartVertical },
   { how: 'center', label: 'Align horizontal centers', Icon: AlignCenterVertical },
-  { how: 'right', label: 'Align right', Icon: AlignEndVertical },
-  { how: 'top', label: 'Align top', Icon: AlignStartHorizontal },
+  { how: 'right', label: 'Align right (Ctrl+Shift+→)', Icon: AlignEndVertical },
+  { how: 'top', label: 'Align top (Ctrl+Shift+↑)', Icon: AlignStartHorizontal },
   { how: 'middle', label: 'Align vertical centers', Icon: AlignCenterHorizontal },
-  { how: 'bottom', label: 'Align bottom', Icon: AlignEndHorizontal },
+  { how: 'bottom', label: 'Align bottom (Ctrl+Shift+↓)', Icon: AlignEndHorizontal },
   { how: 'spread-x', label: 'Space evenly across (3 or more)', Icon: AlignHorizontalSpaceBetween },
   { how: 'spread-y', label: 'Space evenly down (3 or more)', Icon: AlignVerticalSpaceBetween },
 ] as const;
