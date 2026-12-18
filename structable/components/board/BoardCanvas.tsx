@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { CaptureUpdateAction, Excalidraw, getCommonBounds, restoreElements } from '@excalidraw/excalidraw';
 import '@excalidraw/excalidraw/index.css';
 import type { ExcalidrawElement, NonDeleted, ExcalidrawEmbeddableElement } from '@excalidraw/excalidraw/element/types';
@@ -52,6 +53,8 @@ type Props = {
   boardId: string;
   items: BoardItem[];
   dark: boolean;
+  /** Where the board's design tools go (the header bar): the canvas's own corners stay Excalidraw's. */
+  toolsSlot: HTMLElement | null;
   /** Hands over what places things on the board from outside (the "Place a table" picker). */
   onReady: (place: (tableId: string, nodeId: string | null) => void) => void;
 };
@@ -60,7 +63,7 @@ type Props = {
  * The drawing of a board (Excalidraw), kept in step with its nodes: what is drawn here is saved as board items, one
  * changed cell at a time, and what others change arrives live (cells at once, new items in a moment).
  */
-export default function BoardCanvas({ api, boardId, items, dark, onReady }: Props) {
+export default function BoardCanvas({ api, boardId, items, dark, toolsSlot, onReady }: Props) {
   const excalidrawRef = useRef<ExcalidrawImperativeAPI | null>(null);
   /** What each item is as last saved or received: a drawn change is saved only where it differs. */
   const knownRef = useRef(new Map<string, BoardItemFields>());
@@ -284,7 +287,9 @@ export default function BoardCanvas({ api, boardId, items, dark, onReady }: Prop
       validateEmbeddable={(link) => (ownLinkTarget(link, origin) ? true : undefined)}
       renderEmbeddable={renderEmbeddable}
       UIOptions={{ tools: { image: false } }}
-      renderTopRightUI={() => (
+    />
+      </div>
+      {toolsSlot && createPortal(
         <BoardTools
           layersOpen={panels.layers}
           designOpen={panels.design}
@@ -295,12 +300,11 @@ export default function BoardCanvas({ api, boardId, items, dark, onReady }: Prop
           onToggleGrid={boardScene.toggleGrid}
           onToggleSnap={boardScene.toggleSnap}
           onAddFrame={boardScene.addFrame}
-        />
+        />,
+        toolsSlot,
       )}
-    />
-      </div>
       {panels.design && (
-        <BoardDesign selected={scene.elements.filter((element) => scene.selectedIds.has(element.id) && !element.isDeleted)} onChange={boardScene.design} />
+        <BoardDesign selected={scene.elements.filter((element) => scene.selectedIds.has(element.id) && !element.isDeleted)} onChange={boardScene.design} onArrange={boardScene.arrange} />
       )}
     </div>
   );

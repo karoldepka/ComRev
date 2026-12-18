@@ -7,6 +7,7 @@ import type { AppState, ExcalidrawImperativeAPI } from '@excalidraw/excalidraw/t
 import type { DesignChange } from './BoardDesign';
 import type { FramePreset } from './BoardTools';
 import { newId } from '../../utils/ids';
+import { arrangeShifts, withBelongings, type Arrangement } from './boardArrange';
 
 export type BoardScene = { elements: readonly ExcalidrawElement[]; selectedIds: ReadonlySet<string>; grid: boolean; snap: boolean };
 
@@ -54,6 +55,22 @@ export function useBoardScene(excalidrawRef: RefObject<ExcalidrawImperativeAPI |
     excalidraw.updateScene({ elements, captureUpdate: CaptureUpdateAction.IMMEDIATELY });
   }, [excalidrawRef]);
 
+  /** Aligns or spreads the selected objects, in one undoable step. */
+  const arrange = useCallback((how: Arrangement) => {
+    const excalidraw = excalidrawRef.current;
+    if (!excalidraw) return;
+    const all = excalidraw.getSceneElementsIncludingDeleted();
+    const { selectedElementIds } = excalidraw.getAppState();
+    const selected = all.filter((element) => selectedElementIds[element.id] && !element.isDeleted && !element.locked);
+    const shifts = withBelongings(arrangeShifts(selected, how), all);
+    if (shifts.size === 0) return;
+    const elements = all.map((element) => {
+      const shift = shifts.get(element.id);
+      return shift ? newElementWith(element, { x: element.x + shift.dx, y: element.y + shift.dy }) : element;
+    });
+    excalidraw.updateScene({ elements, captureUpdate: CaptureUpdateAction.IMMEDIATELY });
+  }, [excalidrawRef]);
+
   const select = useCallback((elementId: string, add: boolean) => {
     const excalidraw = excalidrawRef.current;
     if (!excalidraw) return;
@@ -96,7 +113,7 @@ export function useBoardScene(excalidrawRef: RefObject<ExcalidrawImperativeAPI |
   }), [addAtCenter]);
 
   return {
-    scene, track, select, rename, toggleLock, design, addAtCenter, addFrame,
+    scene, track, select, rename, toggleLock, design, arrange, addAtCenter, addFrame,
     toggleGrid: () => setMode('gridModeEnabled'),
     toggleSnap: () => setMode('objectsSnapModeEnabled'),
   };

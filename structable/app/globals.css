@@ -5559,6 +5559,18 @@ tr.row-cut > td {
   gap: 0.4rem;
   margin-top: 0.6rem;
 }
+.board-header-tools {
+  margin-left: auto;
+}
+.board-arrange {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+}
+.board-tool:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
 .board-tools {
   display: flex;
   align-items: center;
@@ -5579,7 +5591,7 @@ tr.row-cut > td {
   color: inherit;
   cursor: pointer;
 }
-.board-tool:hover {
+.board-tool:hover:not(:disabled) {
   background: var(--highlight);
 }
 .board-tool.is-on {

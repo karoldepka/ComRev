@@ -1,7 +1,12 @@
 'use client';
 
 import type { ExcalidrawElement } from '@excalidraw/excalidraw/element/types';
+import {
+  AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical,
+  AlignHorizontalSpaceBetween, AlignStartHorizontal, AlignStartVertical, AlignVerticalSpaceBetween,
+} from 'lucide-react';
 import { elementName } from './boardElements';
+import type { Arrangement } from './boardArrange';
 
 /** What the panel edits, in Figma's terms (rotation in degrees, opacity in percent). */
 export type DesignChange = Partial<{ x: number; y: number; width: number; height: number; rotation: number; opacity: number; rounded: boolean }>;
@@ -9,7 +14,40 @@ export type DesignChange = Partial<{ x: number; y: number; width: number; height
 type Props = {
   selected: readonly ExcalidrawElement[];
   onChange: (elementId: string, change: DesignChange) => void;
+  onArrange: (how: Arrangement) => void;
 };
+
+/** Figma's row of align and distribute buttons, in its order. */
+const ARRANGEMENTS = [
+  { how: 'left', label: 'Align left', Icon: AlignStartVertical },
+  { how: 'center', label: 'Align horizontal centers', Icon: AlignCenterVertical },
+  { how: 'right', label: 'Align right', Icon: AlignEndVertical },
+  { how: 'top', label: 'Align top', Icon: AlignStartHorizontal },
+  { how: 'middle', label: 'Align vertical centers', Icon: AlignCenterHorizontal },
+  { how: 'bottom', label: 'Align bottom', Icon: AlignEndHorizontal },
+  { how: 'spread-x', label: 'Space evenly across (3 or more)', Icon: AlignHorizontalSpaceBetween },
+  { how: 'spread-y', label: 'Space evenly down (3 or more)', Icon: AlignVerticalSpaceBetween },
+] as const;
+
+function ArrangeButtons({ count, onArrange }: { count: number; onArrange: (how: Arrangement) => void }) {
+  return (
+    <div className="board-arrange" role="group" aria-label="Align and distribute">
+      {ARRANGEMENTS.map(({ how, label, Icon }) => (
+        <button
+          key={how}
+          type="button"
+          className="board-tool"
+          title={label}
+          aria-label={label}
+          disabled={count < (how.startsWith('spread') ? 3 : 2)}
+          onClick={() => onArrange(how)}
+        >
+          <Icon size={16} />
+        </button>
+      ))}
+    </div>
+  );
+}
 
 const ROUNDABLE = new Set(['rectangle', 'diamond', 'line', 'arrow', 'embeddable', 'image', 'frame']);
 
@@ -42,12 +80,14 @@ function NumberField({ label, value, unit, onCommit }: { label: string; value: n
 /** Lines, arrows and freehand drawings are sized by their points, so a plain width and height would distort them. */
 const RESIZABLE = new Set(['rectangle', 'ellipse', 'diamond', 'frame', 'embeddable', 'image', 'text']);
 
-export default function BoardDesign({ selected, onChange }: Props) {
+export default function BoardDesign({ selected, onChange, onArrange }: Props) {
   if (selected.length !== 1) {
     return (
       <aside className="board-panel board-design" aria-label="Design">
-        <h2 className="board-panel-title">Design</h2>
-        <p className="board-panel-empty">{selected.length === 0 ? 'Select an object to set its position, size and look exactly.' : `${selected.length} objects selected: align and distribute them in the board’s own panel.`}</p>
+        <h2 className="board-panel-title">Design{selected.length > 1 && <span className="board-panel-count">{selected.length} selected</span>}</h2>
+        {selected.length > 1
+          ? <ArrangeButtons count={selected.length} onArrange={onArrange} />
+          : <p className="board-panel-empty">Select an object to set its position, size and look exactly; select several to align them.</p>}
       </aside>
     );
   }

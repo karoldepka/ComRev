@@ -65,6 +65,7 @@ export default function BoardPage({ boardId }: { boardId: string }) {
   const [dark, setDark] = useState(looksDark);
   useEffect(() => setDark(looksDark()), [settings.themeId]);
   const [tables] = useTables();
+  const [toolsSlot, setToolsSlot] = useState<HTMLDivElement | null>(null);
   const placeRef = useRef<((tableId: string, nodeId: string | null) => void) | null>(null);
   const tableChoices = useMemo(() => tables.map((table) => ({ value: table.id, label: table.title || 'Untitled table' })), [tables]);
   const name = board?.board ? rowTitle(board.board) : 'Board';
@@ -83,6 +84,7 @@ export default function BoardPage({ boardId }: { boardId: string }) {
           onChange={(tableId) => placeRef.current?.(tableId, null)}
         />
         <span className="board-hint">Paste a link of a node or table to place it live.</span>
+        <div className="board-header-tools" ref={setToolsSlot} />
       </header>
       <SyncStatus
         api={api}
@@ -94,7 +96,7 @@ export default function BoardPage({ boardId }: { boardId: string }) {
       />
       <div className="board-canvas">
         {api && board
-          ? <BoardCanvas api={api} boardId={boardId} items={board.items} dark={dark} onReady={(place) => { placeRef.current = place; }} />
+          ? <BoardCanvas api={api} boardId={boardId} items={board.items} dark={dark} toolsSlot={toolsSlot} onReady={(place) => { placeRef.current = place; }} />
           : <div className="table-loading-state"><LoadingLabel /></div>}
       </div>
     </div>
