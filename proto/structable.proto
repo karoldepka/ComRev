@@ -35,6 +35,7 @@ message Presence {
   repeated string selected_ids = 8;
   bool gone = 9;                  // the page closed
   string user_id = 10;            // set by the server (who sent it), never by the client
+  string elements_json = 11;      // drafts: what is being drawn or moved right now, shown before it is stored
 }
 message PresenceAck {}
 

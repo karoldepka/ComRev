@@ -96,6 +96,10 @@ export default function BoardCanvas({ api, boardId, items, dark, toolsSlot, onRe
   /** The version of each element already looked at: unchanged elements are skipped. */
   const seenVersionRef = useRef(new Map<string, number>());
   const lastItemIdRef = useRef('');
+  /** Elements only drafted by others so far (not stored yet): never saved from here as new items. */
+  const draftOnlyRef = useRef(new Set<string>());
+  /** The version of each element last sent to the others as a draft. */
+  const draftedVersionRef = useRef(new Map<string, number>());
   /** Counts the nodes made for drawn objects, so what shows an object's node (its comments) updates once it has one. */
   const [, setNodesMade] = useState(0);
   const pendingRef = useRef<readonly ExcalidrawElement[] | null>(null);
@@ -103,6 +107,7 @@ export default function BoardCanvas({ api, boardId, items, dark, toolsSlot, onRe
   const origin = typeof window === 'undefined' ? '' : window.location.origin;
 
   const remember = useCallback((item: BoardItem, elementId: string) => {
+    draftOnlyRef.current.delete(elementId);
     const { id, ...fields } = item;
     knownRef.current.set(id, fields);
     nodeOfElementRef.current.set(elementId, id);
@@ -170,6 +175,26 @@ export default function BoardCanvas({ api, boardId, items, dark, toolsSlot, onRe
     }
   }, [origin, remember, showElements]);
 
+  /** Others' drafts, drawn at once; they are theirs to store, so what they show is this page's baseline. */
+  const applyDrafts = useCallback((drafts: ExcalidrawElement[]) => {
+    const excalidraw = excalidrawRef.current;
+    if (!excalidraw) return;
+    const scene = excalidraw.getSceneElementsIncludingDeleted();
+    const byId = new Map(scene.map((element) => [element.id, element]));
+    const newer = drafts.filter((draft) => typeof draft?.id === 'string' && draft.id !== BORDER_ELEMENT_ID && (byId.get(draft.id)?.version ?? -1) < draft.version);
+    if (newer.length === 0) return;
+    const replaced = new Map(newer.map((draft) => [draft.id, draft]));
+    for (const draft of newer) if (!nodeOfElementRef.current.has(draft.id)) draftOnlyRef.current.add(draft.id);
+    showElements([...scene.map((element) => replaced.get(element.id) ?? element), ...newer.filter((draft) => !byId.has(draft.id))]);
+    for (const shown of excalidraw.getSceneElementsIncludingDeleted()) {
+      if (!replaced.has(shown.id)) continue;
+      seenVersionRef.current.set(shown.id, shown.version);
+      draftedVersionRef.current.set(shown.id, shown.version);
+      const nodeId = nodeOfElementRef.current.get(shown.id);
+      if (nodeId && knownRef.current.has(nodeId) && !shown.isDeleted) knownRef.current.set(nodeId, fieldsOfElement(shown, origin));
+    }
+  }, [origin, showElements]);
+
   const removeItem = useCallback((nodeId: string) => {
     const excalidraw = excalidrawRef.current;
     if (!excalidraw || !knownRef.current.delete(nodeId)) return;
@@ -191,6 +216,7 @@ export default function BoardCanvas({ api, boardId, items, dark, toolsSlot, onRe
     };
     for (const element of elements) {
       if (element.id === BORDER_ELEMENT_ID || seenVersionRef.current.get(element.id) === element.version) continue;
+      if (draftOnlyRef.current.has(element.id)) continue;
       seenVersionRef.current.set(element.id, element.version);
       const nodeId = nodeOfElementRef.current.get(element.id);
       const known = nodeId ? knownRef.current.get(nodeId) : undefined;
@@ -233,7 +259,8 @@ export default function BoardCanvas({ api, boardId, items, dark, toolsSlot, onRe
   });
 
   usePanelKeys(togglePanel);
-  const presence = useBoardPresence(api, boardId, excalidrawRef);
+  const presence = useBoardPresence(api, boardId, excalidrawRef, applyDrafts);
+  const { drafted } = presence;
   const { selectionChanged } = presence;
   useEffect(() => selectionChanged(boardScene.scene.selectedIds), [boardScene.scene.selectedIds, selectionChanged]);
   const { remarksByNode, addComment } = useObjectRemarks(api);
@@ -245,6 +272,14 @@ export default function BoardCanvas({ api, boardId, items, dark, toolsSlot, onRe
   const handleChange = useCallback((elements: readonly ExcalidrawElement[], appState: AppState, files: BinaryFiles) => {
     track(elements, appState);
     if (storePictures(elements, files)) return;
+    const changedHere = elements.filter((element) => element.id !== BORDER_ELEMENT_ID
+      && seenVersionRef.current.get(element.id) !== element.version
+      && draftedVersionRef.current.get(element.id) !== element.version
+      && !draftOnlyRef.current.has(element.id));
+    if (changedHere.length > 0) {
+      for (const element of changedHere) draftedVersionRef.current.set(element.id, element.version);
+      drafted(changedHere);
+    }
     pendingRef.current = elements;
     if (saveTimerRef.current) return;
     saveTimerRef.current = setTimeout(() => {
@@ -253,7 +288,7 @@ export default function BoardCanvas({ api, boardId, items, dark, toolsSlot, onRe
       pendingRef.current = null;
       if (latest) save(latest);
     }, SAVE_EVERY_MS);
-  }, [save, storePictures, track]);
+  }, [drafted, save, storePictures, track]);
 
   // Saved before leaving: a change drawn in the last moment is not lost.
   useEffect(() => () => {

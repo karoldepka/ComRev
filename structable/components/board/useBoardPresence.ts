@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, type RefObject } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import type { Collaborator, ExcalidrawImperativeAPI, SocketId } from '@excalidraw/excalidraw/types';
+import type { ExcalidrawElement } from '@excalidraw/excalidraw/element/types';
 import type { PresenceData, ServerEvent, SyncClient } from '../../services/syncClient';
 import { BOARD_CLASS_ID } from '../../services/boards';
 import { useSession } from '../../services/auth';
@@ -37,18 +38,30 @@ type Others = Map<string, { collaborator: Collaborator; heardAt: number }>;
  * Figma's multiplayer cursors: where everyone's pointer is and what they selected, live, on this board only.
  * Presence is never stored or queued: offline, nobody sees you (and you see nobody), and nothing is lost by that.
  */
-export function useBoardPresence(api: SyncClient, boardId: string, excalidrawRef: RefObject<ExcalidrawImperativeAPI | null>) {
+export function useBoardPresence(
+  api: SyncClient,
+  boardId: string,
+  excalidrawRef: RefObject<ExcalidrawImperativeAPI | null>,
+  /** Others' drafts: what they are drawing or moving right now, before it is stored. */
+  onDrafts: (elements: ExcalidrawElement[]) => void,
+) {
   const session = useSession();
   const sessionId = useMemo(() => newId(), []);
   const me = useRef<PresenceData>({ session_id: sessionId, table_id: BOARD_CLASS_ID, row_id: boardId, name: 'Guest', color: colorOf(sessionId), x: 0, y: 0, selected_ids: [], gone: false });
   const lastSentRef = useRef(0);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const failingRef = useRef(false);
+  /** This page's changes not sent as drafts yet (the latest of each element). */
+  const draftsRef = useRef(new Map<string, ExcalidrawElement>());
+  const onDraftsRef = useRef(onDrafts);
+  useEffect(() => { onDraftsRef.current = onDrafts; }, [onDrafts]);
 
   const sendNow = useCallback(() => {
     timerRef.current = null;
     lastSentRef.current = Date.now();
-    api.sendPresence(me.current).then(
+    const drafts = [...draftsRef.current.values()];
+    draftsRef.current.clear();
+    api.sendPresence(drafts.length > 0 ? { ...me.current, elements_json: JSON.stringify(drafts) } : me.current).then(
       () => { failingRef.current = false; },
       (error: unknown) => {
         if (!failingRef.current) logger.info({ error: String(error), boardId }, 'board: presence not sent (offline?); others see you again once it is');
@@ -93,6 +106,13 @@ export function useBoardPresence(api: SyncClient, boardId: string, excalidrawRef
       if (!('presence' in event)) return;
       const presence = event.presence;
       if (presence.row_id !== boardId || presence.session_id === sessionId) return;
+      if (presence.elements_json) {
+        try {
+          onDraftsRef.current(JSON.parse(presence.elements_json) as ExcalidrawElement[]);
+        } catch (error) {
+          logger.warn({ error: String(error), from: presence.session_id }, 'board: unreadable drafts from someone; their stored changes still show');
+        }
+      }
       if (presence.gone) {
         if (others.delete(presence.session_id)) show();
         return;
@@ -136,5 +156,11 @@ export function useBoardPresence(api: SyncClient, boardId: string, excalidrawRef
     send();
   }, [send]);
 
-  return { pointerMoved, selectionChanged };
+  /** Changes drawn here, shown to the others at once (the stored change follows, a moment later). */
+  const drafted = useCallback((elements: readonly ExcalidrawElement[]) => {
+    for (const element of elements) draftsRef.current.set(element.id, element);
+    send();
+  }, [send]);
+
+  return { pointerMoved, selectionChanged, drafted };
 }

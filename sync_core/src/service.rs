@@ -312,7 +312,11 @@ impl<B: SyncBackend> SyncGrpc for SyncServiceImpl<B> {
 /// Presence as passed on: who sent it as the server knows them, and no field larger than a page needs.
 fn bounded_presence(presence: Presence, user_id: String) -> Presence {
     const MAX_SELECTED: usize = 500;
+    /// Drafts larger than this are left out (a huge freehand stroke): the stored change still shows it, a moment later.
+    const MAX_DRAFTS_BYTES: usize = 256 * 1024;
+    let elements_json = if presence.elements_json.len() <= MAX_DRAFTS_BYTES { presence.elements_json } else { String::new() };
     Presence {
+        elements_json,
         name: presence.name.chars().take(80).collect(),
         color: presence.color.chars().take(32).collect(),
         selected_ids: presence.selected_ids.into_iter().take(MAX_SELECTED).collect(),
@@ -1033,6 +1037,8 @@ mod tests {
         assert_eq!(presence.user_id, "ana");
         assert_eq!(presence.name.chars().count(), 80);
         assert_eq!(presence.selected_ids.len(), 500);
+        let huge = Presence { elements_json: "x".repeat(300 * 1024), ..presence_on("open", "board") };
+        assert!(bounded_presence(huge, String::new()).elements_json.is_empty());
     }
 
     #[tokio::test]

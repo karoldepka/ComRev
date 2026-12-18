@@ -1730,6 +1730,7 @@ impl SyncClient {
                     .unwrap_or_default(),
                 gone: value["gone"].as_bool().unwrap_or_default(),
                 user_id: String::new(),
+                elements_json: text("elements_json"),
             };
             grpc_client(&base_url)
                 .send_presence(tonic::Request::new(presence))
@@ -2351,6 +2352,7 @@ impl serde::Serialize for ServerEvent {
                         "selected_ids": v.selected_ids,
                         "gone":         v.gone,
                         "user_id":      v.user_id,
+                        "elements_json": v.elements_json,
                     }),
                 )?;
             }

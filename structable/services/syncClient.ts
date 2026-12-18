@@ -33,7 +33,7 @@ export type FlagData      = { id: string; key: string; color: string };
 export type RemarkTarget  = { row_id: string; column_id: string };
 export type RemarkData    = { id: string; body: string; kind: 'note'|'comment'; is_private: boolean; user_ids_can_read: string[]; resolved_at: string; targets: RemarkTarget[] };
 /** Someone's pointer and selection on a node (a board), live; `gone` when their page closed. */
-export type PresenceData  = { session_id: string; table_id: string; row_id: string; name: string; color: string; x: number; y: number; selected_ids: string[]; gone: boolean };
+export type PresenceData  = { session_id: string; table_id: string; row_id: string; name: string; color: string; x: number; y: number; selected_ids: string[]; gone: boolean; elements_json?: string };
 export type HiddenRowData = { id: string; row_id: string };
 export type HiddenColData = { id: string; column_id: string };
 export type CustomColData = {
