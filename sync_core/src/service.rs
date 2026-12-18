@@ -245,6 +245,28 @@ impl<B: SyncBackend> SyncGrpc for SyncServiceImpl<B> {
         }
     }
 
+    // ── Presence ──────────────────────────────────────────────────────────────
+
+    async fn send_presence(&self, request: Request<Presence>) -> Result<Response<PresenceAck>, Status> {
+        let actor = request.extensions().get::<Actor>().cloned();
+        let presence = request.into_inner();
+        if presence.session_id.is_empty() || presence.table_id.is_empty() || presence.row_id.is_empty() {
+            return Err(Status::invalid_argument("presence needs a session and the node it is on"));
+        }
+        let principals = actor_principals(actor.as_ref());
+        let level = self
+            .backend
+            .access_level(&principals, &presence.table_id, Some(&presence.row_id))
+            .await
+            .map_err(|e| Status::unavailable(format!("could not check access to {}: {e}", describe_node(&presence.table_id, Some(&presence.row_id)))))?;
+        if level < AccessLevel::View {
+            return Err(Status::permission_denied(format!("you may not see {}", describe_node(&presence.table_id, Some(&presence.row_id)))));
+        }
+        let presence = bounded_presence(presence, actor.map(|actor| actor.user_id).unwrap_or_default());
+        let _ = self.backend.event_tx().send(ServerEvent { payload: Some(server_event::Payload::Presence(presence)), ..Default::default() });
+        Ok(Response::new(PresenceAck {}))
+    }
+
     // ── Subscribe stream ──────────────────────────────────────────────────────
 
     type SubscribeStream = SubscribeStream;
@@ -262,6 +284,7 @@ impl<B: SyncBackend> SyncGrpc for SyncServiceImpl<B> {
         let backend = Arc::clone(&self.backend);
         // Each subscriber only hears about nodes it may see.
         tokio::spawn(async move {
+            let mut presence_access = PresenceAccess::default();
             while let Some(next) = events.next().await {
                 let event = match next {
                     Ok(event) => event,
@@ -270,7 +293,11 @@ impl<B: SyncBackend> SyncGrpc for SyncServiceImpl<B> {
                         continue;
                     }
                 };
-                if !may_read_event(&*backend, &principals, &event).await {
+                let allowed = match &event.payload {
+                    Some(server_event::Payload::Presence(presence)) => presence_access.may_see(&*backend, &principals, presence).await,
+                    _ => may_read_event(&*backend, &principals, &event).await,
+                };
+                if !allowed {
                     continue;
                 }
                 if sender.send(Ok(event)).await.is_err() {
@@ -279,6 +306,46 @@ impl<B: SyncBackend> SyncGrpc for SyncServiceImpl<B> {
             }
         });
         Ok(Response::new(Box::pin(tokio_stream::wrappers::ReceiverStream::new(receiver))))
+    }
+}
+
+/// Presence as passed on: who sent it as the server knows them, and no field larger than a page needs.
+fn bounded_presence(presence: Presence, user_id: String) -> Presence {
+    const MAX_SELECTED: usize = 500;
+    Presence {
+        name: presence.name.chars().take(80).collect(),
+        color: presence.color.chars().take(32).collect(),
+        selected_ids: presence.selected_ids.into_iter().take(MAX_SELECTED).collect(),
+        user_id,
+        ..presence
+    }
+}
+
+/// A subscriber's access to the nodes others' cursors are on, checked once a while rather than for every move.
+#[derive(Default)]
+struct PresenceAccess {
+    checked: std::collections::HashMap<(String, String), (bool, std::time::Instant)>,
+}
+
+impl PresenceAccess {
+    const KEEP_FOR: std::time::Duration = std::time::Duration::from_secs(30);
+
+    async fn may_see<B: SyncBackend + ?Sized>(&mut self, backend: &B, principals: &[String], presence: &Presence) -> bool {
+        let key = (presence.table_id.clone(), presence.row_id.clone());
+        if let Some((allowed, at)) = self.checked.get(&key) {
+            if at.elapsed() < Self::KEEP_FOR {
+                return *allowed;
+            }
+        }
+        let allowed = match backend.access_level(principals, &presence.table_id, Some(&presence.row_id)).await {
+            Ok(level) => level >= AccessLevel::View,
+            Err(e) => {
+                tracing::warn!("subscribe: could not check access to {} for presence: {e}", describe_node(&presence.table_id, Some(&presence.row_id)));
+                false
+            }
+        };
+        self.checked.insert(key, (allowed, std::time::Instant::now()));
+        allowed
     }
 }
 
@@ -738,6 +805,7 @@ fn event_node(event: &ServerEvent) -> Option<(&str, &str)> {
         server_event::Payload::RowCreated(e) => Some((&e.table_id, &e.row_id)),
         server_event::Payload::MatrixCell(e) => Some((&e.table_id, &e.row_id)),
         server_event::Payload::NodeGrant(e) => Some((&e.table_id, &e.row_id)),
+        server_event::Payload::Presence(e) => Some((&e.table_id, &e.row_id)),
         server_event::Payload::ManyToMany(e) => e.data.as_ref().map(|data| (data.table_id.as_str(), data.row_id.as_str())),
         _ => None,
     }
@@ -935,6 +1003,36 @@ mod tests {
 
     async fn authorize_as(actor: Option<Actor>, payload: OpPayload) -> anyhow::Result<Vec<SetNodeGrantOp>> {
         with_actor(actor, authorize(&DummyBackend, &payload)).await
+    }
+
+    // ── presence ──────────────────────────────────────────────────────────────
+
+    fn presence_on(table_id: &str, row_id: &str) -> Presence {
+        Presence {
+            session_id: "s".into(),
+            table_id: table_id.into(),
+            row_id: row_id.into(),
+            name: "x".repeat(200),
+            selected_ids: (0..900).map(|index| index.to_string()).collect(),
+            user_id: "forged".into(),
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn presence_reaches_only_those_who_may_see_the_node() {
+        let mut access = PresenceAccess::default();
+        assert!(access.may_see(&DummyBackend, &principals_of(None, None), &presence_on("open", "board")).await);
+        assert!(!access.may_see(&DummyBackend, &principals_of(Some("ana"), None), &presence_on("private_boards", "other")).await);
+        assert!(access.may_see(&DummyBackend, &principals_of(Some("ana"), None), &presence_on("private_boards", "mine")).await);
+    }
+
+    #[test]
+    fn presence_is_bounded_and_says_who_really_sent_it() {
+        let presence = bounded_presence(presence_on("open", "board"), "ana".into());
+        assert_eq!(presence.user_id, "ana");
+        assert_eq!(presence.name.chars().count(), 80);
+        assert_eq!(presence.selected_ids.len(), 500);
     }
 
     #[tokio::test]

@@ -1708,6 +1708,37 @@ impl SyncClient {
         })
     }
 
+    /// Tells the others on a node (a board) where this page's pointer and selection are: sent at once, never
+    /// queued or stored (a lost one is replaced by the next). `presence_json`: session_id, table_id, row_id, name,
+    /// color, x, y, selected_ids, gone.
+    pub fn send_presence(&self, presence_json: String) -> js_sys::Promise {
+        let base_url = self.inner.borrow().base_url.clone();
+        future_to_promise(async move {
+            let value: serde_json::Value = serde_json::from_str(&presence_json).map_err(|e| JsValue::from_str(&e.to_string()))?;
+            let text = |key: &str| value[key].as_str().unwrap_or_default().to_string();
+            let presence = Presence {
+                session_id: text("session_id"),
+                table_id: text("table_id"),
+                row_id: text("row_id"),
+                name: text("name"),
+                color: text("color"),
+                x: value["x"].as_f64().unwrap_or_default(),
+                y: value["y"].as_f64().unwrap_or_default(),
+                selected_ids: value["selected_ids"]
+                    .as_array()
+                    .map(|ids| ids.iter().filter_map(|id| id.as_str().map(str::to_string)).collect())
+                    .unwrap_or_default(),
+                gone: value["gone"].as_bool().unwrap_or_default(),
+                user_id: String::new(),
+            };
+            grpc_client(&base_url)
+                .send_presence(tonic::Request::new(presence))
+                .await
+                .map_err(|e| JsValue::from_str(&e.to_string()))?;
+            Ok(JsValue::UNDEFINED)
+        })
+    }
+
     pub fn fetch_remarks(&self) -> js_sys::Promise {
         let base_url = self.inner.borrow().base_url.clone();
         future_to_promise(async move {
@@ -2303,6 +2334,23 @@ impl serde::Serialize for ServerEvent {
                         "row_id":   v.row_id,
                         "row":      serde_json::from_str::<serde_json::Value>(&v.row_json)
                                         .unwrap_or(serde_json::Value::Null),
+                    }),
+                )?;
+            }
+            Some(server_event::Payload::Presence(v)) => {
+                map.serialize_entry(
+                    "presence",
+                    &serde_json::json!({
+                        "session_id":   v.session_id,
+                        "table_id":     v.table_id,
+                        "row_id":       v.row_id,
+                        "name":         v.name,
+                        "color":        v.color,
+                        "x":            v.x,
+                        "y":            v.y,
+                        "selected_ids": v.selected_ids,
+                        "gone":         v.gone,
+                        "user_id":      v.user_id,
                     }),
                 )?;
             }

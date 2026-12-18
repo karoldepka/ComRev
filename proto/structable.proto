@@ -18,7 +18,25 @@ service Sync {
   // Server-streaming push — server sends events as they happen
   // gRPC-Web supports server-streaming from browsers
   rpc Subscribe (SubscribeRequest) returns (stream ServerEvent);
+
+  // Live presence on a node (a board's cursors and selections): passed on at once to those who may see the node,
+  // never stored or queued (a lost one is replaced by the next).
+  rpc SendPresence (Presence) returns (PresenceAck);
 }
+
+message Presence {
+  string session_id = 1;          // one per open page
+  string table_id = 2;            // the node it is on
+  string row_id = 3;
+  string name = 4;                // as others see them
+  string color = 5;
+  double x = 6;                   // pointer, in the node's own coordinates (the board's)
+  double y = 7;
+  repeated string selected_ids = 8;
+  bool gone = 9;                  // the page closed
+  string user_id = 10;            // set by the server (who sent it), never by the client
+}
+message PresenceAck {}
 
 // ── Common ─────────────────────────────────────────────────────────────────────
 
@@ -138,6 +156,7 @@ message ServerEvent {
     StoreErrorEvent  store_error = 20;
     MatrixCellEvent  matrix_cell = 21;
     NodeGrantEvent   node_grant  = 22;
+    Presence         presence    = 23;
   }
   // The operation that caused it and which of its events this is (0, 1…): a page recognises its own changes and
   // those it already showed. Empty when no operation caused it (e.g. a store error).

@@ -32,6 +32,8 @@ import { localStore } from './localStore';
 export type FlagData      = { id: string; key: string; color: string };
 export type RemarkTarget  = { row_id: string; column_id: string };
 export type RemarkData    = { id: string; body: string; kind: 'note'|'comment'; is_private: boolean; user_ids_can_read: string[]; resolved_at: string; targets: RemarkTarget[] };
+/** Someone's pointer and selection on a node (a board), live; `gone` when their page closed. */
+export type PresenceData  = { session_id: string; table_id: string; row_id: string; name: string; color: string; x: number; y: number; selected_ids: string[]; gone: boolean };
 export type HiddenRowData = { id: string; row_id: string };
 export type HiddenColData = { id: string; column_id: string };
 export type CustomColData = {
@@ -105,6 +107,7 @@ export type ServerEvent = CausedBy & (
   | { row_deleted: RowDeletedData }
   | { row_created: RowCreatedData }
   | { node_grant:  { table_id: string; row_id: string; principal: string; level: string } }
+  | { presence:    PresenceData & { user_id: string } }
   | { store_error: StoreErrorData }
   /** The live stream reconnected: changes made elsewhere meanwhile were missed, so re-read quietly. */
   | { resync: Record<string, never> }
@@ -156,6 +159,7 @@ interface WasmSyncClient {
   move_relation_item(tableId: string, fromRowId: string, rowId: string, fieldId: string, itemId: string, afterId: string, beforeId: string): Promise<void>;
 
   fetch_flags(): Promise<string>;
+  send_presence(presenceJson: string): Promise<void>;
   fetch_remarks(): Promise<string>;
   fetch_hidden_rows(): Promise<string>;
   fetch_hidden_columns(): Promise<string>;
@@ -479,6 +483,8 @@ export class SyncClient {
   }
 
   deleteRemark(id: string):          Promise<void> { return this.inner.delete_remark(id); }
+  /** Where this page's pointer and selection are on a node (a board): sent at once, never queued or stored. */
+  sendPresence(presence: PresenceData): Promise<void> { return this.inner.send_presence(JSON.stringify(presence)); }
   addHiddenRow(rowId: string):    Promise<void> { return this.inner.add_hidden_row(rowId); }
   removeHiddenRow(rowId: string): Promise<void> { return this.inner.remove_hidden_row(rowId); }
   addHiddenColumn(columnId: string):                Promise<void>   { return this.inner.add_hidden_column(columnId); }

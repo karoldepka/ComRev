@@ -42,6 +42,7 @@ export const syncclient_remove_relation_item: (a: number, b: number, c: number, 
 export const syncclient_rescan: (a: number) => any;
 export const syncclient_restore_row: (a: number, b: number, c: number, d: number, e: number) => any;
 export const syncclient_retry_rejected: (a: number, b: number, c: number) => any;
+export const syncclient_send_presence: (a: number, b: number, c: number) => any;
 export const syncclient_set_column_frozen: (a: number, b: number, c: number, d: number, e: number, f: number) => any;
 export const syncclient_set_column_source_path: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => any;
 export const syncclient_set_many_to_many: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => any;

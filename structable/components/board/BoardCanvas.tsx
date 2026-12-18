@@ -22,6 +22,7 @@ import { useBoardScene } from './useBoardScene';
 import { loadMissingPictures, storeNewPictures } from './boardImages';
 import BoardComments from './BoardComments';
 import { useObjectRemarks } from './useObjectRemarks';
+import { useBoardPresence } from './useBoardPresence';
 
 /** How often drawn changes are saved while drawing or dragging (each save sends only the fields that changed). */
 const SAVE_EVERY_MS = 250;
@@ -225,6 +226,9 @@ export default function BoardCanvas({ api, boardId, items, dark, toolsSlot, onRe
   });
 
   usePanelKeys(togglePanel);
+  const presence = useBoardPresence(api, boardId, excalidrawRef);
+  const { selectionChanged } = presence;
+  useEffect(() => selectionChanged(boardScene.scene.selectedIds), [boardScene.scene.selectedIds, selectionChanged]);
   const { remarksByNode, addComment } = useObjectRemarks(api);
   const remarksOfElement = (elementId: string) => {
     const nodeId = nodeOfElementRef.current.get(elementId);
@@ -334,6 +338,8 @@ export default function BoardCanvas({ api, boardId, items, dark, toolsSlot, onRe
       }}
       initialData={() => ({ elements: initialElements(), scrollToContent: true })}
       onChange={handleChange}
+      isCollaborating
+      onPointerUpdate={({ pointer }) => presence.pointerMoved(pointer.x, pointer.y)}
       theme={dark ? 'dark' : 'light'}
       validateEmbeddable={(link) => (ownLinkTarget(link, origin) ? true : undefined)}
       renderEmbeddable={renderEmbeddable}

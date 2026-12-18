@@ -138,6 +138,12 @@ export class SyncClient {
      * Sends a refused change again (queued last, as a new change).
      */
     retry_rejected(op_id: string): Promise<any>;
+    /**
+     * Tells the others on a node (a board) where this page's pointer and selection are: sent at once, never
+     * queued or stored (a lost one is replaced by the next). `presence_json`: session_id, table_id, row_id, name,
+     * color, x, y, selected_ids, gone.
+     */
+    send_presence(presence_json: string): Promise<any>;
     set_column_frozen(table_id: string, column_id: string, is_frozen: boolean): Promise<any>;
     set_column_source_path(table_id: string, column_id: string, path_json: string): Promise<any>;
     set_many_to_many(table_id: string, row_id: string, field_id: string, item_ids_json: string): Promise<any>;
@@ -226,6 +232,7 @@ export interface InitOutput {
     readonly syncclient_rescan: (a: number) => any;
     readonly syncclient_restore_row: (a: number, b: number, c: number, d: number, e: number) => any;
     readonly syncclient_retry_rejected: (a: number, b: number, c: number) => any;
+    readonly syncclient_send_presence: (a: number, b: number, c: number) => any;
     readonly syncclient_set_column_frozen: (a: number, b: number, c: number, d: number, e: number, f: number) => any;
     readonly syncclient_set_column_source_path: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => any;
     readonly syncclient_set_many_to_many: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => any;
