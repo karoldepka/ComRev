@@ -8,7 +8,7 @@ import { idCharsOf, idFromName } from '../utils/ids';
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { isEscapeForPicker, type PickerItem } from './ItemPicker';
-import ReferenceClassesField from './ReferenceClassesField';
+import ClassesField from './ClassesField';
 import SegmentedControl from './ui/SegmentedControl';
 import SearchableSelect from './ui/SearchableSelect';
 import { MATRIX_VALUE_TYPES, type MatrixValueType } from './tree-table/matrix';
@@ -315,7 +315,7 @@ export default function AddColumnDialog({ afterColId, existingNames, existingCol
           </label>
         )}
 
-        {isReference && <ReferenceClassesField classIds={refClassIds} classes={classes} onChange={setRefClassIds} />}
+        {isReference && <ClassesField label="Only nodes of classes" hint="subclasses included; none picked = any node" classIds={refClassIds} classes={classes} onChange={setRefClassIds} />}
 
         <label className="dialog-field">
           <span className="dialog-label">

@@ -53,25 +53,33 @@ export function useItemAttributes({ api, viewId, viewClassIds, classRows, custom
     setQuestion({ rowId, columnId, classIds: [...new Set([...own, ...classesWithSuperclasses(own, classRows)])] });
   };
 
-  /** Gives the attribute to the class: one more place of the column in the column tree (queued; undoable). */
-  const giveToClass = (columnId: string, classId: string, names: { column: string; className: string }) => {
+  /**
+   * Gives the attribute to a class, or takes it away: a place of the column in the column tree more or less
+   * (queued; undoable). The class's nodes (and its subclasses') then have it, or show it greyed.
+   */
+  const setAttributeOf = (columnId: string, classId: string, given: boolean, names: { column: string; className: string }) => {
     if (!api) return;
     const last = customColumns.filter((column) => column.tree_parent_id === classId).at(-1)?.id ?? '';
-    const apply = (given: boolean) => {
-      setCustomColumns((columns) => withColumnOwner(columns, columnId, classId, given));
-      const saved = given
+    const apply = (isGiven: boolean) => {
+      setCustomColumns((columns) => withColumnOwner(columns, columnId, classId, isGiven));
+      const saved = isGiven
         ? api.placeRelationItem(COLUMNS_SCOPE, classId, PARENT_CHILD_FIELD_ID, columnId, last, '')
         : api.removeRelationItem(COLUMNS_SCOPE, classId, PARENT_CHILD_FIELD_ID, columnId);
       saved.catch((err: unknown) => {
-        logger.error({ err, columnId, classId, given }, 'could not change which classes have an attribute');
-        showProblem(`Could not ${given ? 'add' : 'remove'} the attribute "${names.column}"`, err);
-        setCustomColumns((columns) => withColumnOwner(columns, columnId, classId, !given));
+        logger.error({ err, columnId, classId, given: isGiven }, 'could not change which classes have an attribute');
+        showProblem(`Could not ${isGiven ? 'add' : 'remove'} the attribute "${names.column}"`, err);
+        setCustomColumns((columns) => withColumnOwner(columns, columnId, classId, !isGiven));
       });
     };
-    apply(true);
-    undoHistory.push({ label: `Add attribute "${names.column}" to ${names.className}`, undo: () => apply(false), redo: () => apply(true) });
+    apply(given);
+    const label = given ? `Add attribute "${names.column}" to ${names.className}` : `Remove attribute "${names.column}" from ${names.className}`;
+    undoHistory.push({ label, undo: () => apply(!given), redo: () => apply(given) });
+  };
+
+  const giveToClass = (columnId: string, classId: string, names: { column: string; className: string }) => {
+    setAttributeOf(columnId, classId, true, names);
     toast.success(`"${names.column}" is now an attribute of ${names.className}.`, { id: 'attribute-added' });
   };
 
-  return { hasAttribute, lacksAttribute, question, ask, closeQuestion: () => setQuestion(null), giveToClass };
+  return { hasAttribute, lacksAttribute, question, ask, closeQuestion: () => setQuestion(null), giveToClass, setAttributeOf };
 }

@@ -5,19 +5,22 @@ import ClassChips from './ClassChips';
 import ItemPicker, { type PickerItem } from './ItemPicker';
 
 type Props = {
+  label: string;
+  /** Shown after the label, e.g. what choosing none means. */
+  hint?: string;
   classIds: string[];
   classes: PickerItem[];
   onChange: (classIds: string[]) => void;
 };
 
-/** A reference column's allowed classes: chips, and a searchable picker to choose them. */
-export default function ReferenceClassesField({ classIds, classes, onChange }: Props) {
+/** Some classes of a column (which nodes it may refer to, which classes it is an attribute of): chips, and a searchable picker. */
+export default function ClassesField({ label, hint, classIds, classes, onChange }: Props) {
   const [pickerAnchor, setPickerAnchor] = useState<{ top: number; left: number } | null>(null);
   return (
     <div className="dialog-field">
       <span className="dialog-label">
-        Only nodes of classes
-        <span className="dialog-hint"> — subclasses included; none picked = any node</span>
+        {label}
+        {hint && <span className="dialog-hint"> — {hint}</span>}
       </span>
       <ClassChips
         classIds={classIds}
@@ -27,7 +30,7 @@ export default function ReferenceClassesField({ classIds, classes, onChange }: P
       />
       {pickerAnchor && (
         <ItemPicker
-          title="Only nodes of classes"
+          title={label}
           items={classes}
           selectedIds={classIds}
           anchor={pickerAnchor}

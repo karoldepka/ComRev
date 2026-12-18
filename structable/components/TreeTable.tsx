@@ -4540,10 +4540,19 @@ export default function TreeTable({
   }, [api, customColumns, undoHistory]);
   setColumnFormulaRef.current = setColumnFormula;
 
+  /** The column becomes an attribute of exactly these classes (its places in other tables' trees stay). */
+  const setAttributeClasses = (column: ApiCustomColumn, classIds: string[]) => {
+    const before = (column.owner_ids ?? []).filter((id) => classBadgeById.has(id));
+    const names = (classId: string) => ({ column: column.title?.trim() || 'this column', className: classBadgeById.get(classId)?.name ?? 'a class' });
+    for (const classId of classIds.filter((id) => !before.includes(id))) itemAttributes.setAttributeOf(column.id, classId, true, names(classId));
+    for (const classId of before.filter((id) => !classIds.includes(id))) itemAttributes.setAttributeOf(column.id, classId, false, names(classId));
+  };
+
   const saveColumnProperties = useCallback((columnId: string, payload: ColumnPropertiesPayload) => {
     if (!api) return;
     const setup = columnsSetupForTableId ? setupDataRef.current : null;
     const current = (setup?.customColumns ?? customColumns).find((cc) => cc.id === columnId);
+    if (payload.ownerClassIds && current) setAttributeClasses(current, payload.ownerClassIds);
     // Each changed setting is one cell of the column node, queued (works offline; the column stays in its group).
     const changes = columnPropertyChanges(current, payload);
     if (payload.expression !== undefined) {
@@ -4560,7 +4569,7 @@ export default function TreeTable({
         showProblem('Could not update the column', err);
       });
     }
-  }, [api, customColumns, columnsSetupForTableId, setColumnFormula]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [api, customColumns, columnsSetupForTableId, setColumnFormula, classBadgeById, itemAttributes]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** The class chosen for the missing attribute gets it, and the cell the user wanted to edit opens. */
   const addAskedAttribute = (badge: ClassBadge) => {
