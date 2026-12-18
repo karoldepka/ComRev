@@ -10,7 +10,8 @@ set -euo pipefail
 
 repo_root="$(cd "$(dirname "$0")/../.." && pwd)"
 host="${VPS_HOST:?set VPS_HOST, e.g. ubuntu@203.0.113.7}"
-secrets_file="$repo_root/backend_rs/databases.secrets.toml"
+# DATABASES_SECRETS_TOML: the DB passwords from elsewhere, e.g. the main checkout when deploying from a git worktree.
+secrets_file="${DATABASES_SECRETS_TOML:-$repo_root/backend_rs/databases.secrets.toml}"
 remote_dir=/opt/structable
 ssh_options=(-o StrictHostKeyChecking=accept-new ${SSH_KEY:+-i "$SSH_KEY"})
 
