@@ -13,6 +13,8 @@ type Props = {
   onSelect: (elementId: string, add: boolean) => void;
   onRename: (elementId: string, name: string) => void;
   onToggleLock: (elementId: string) => void;
+  /** How many comments and notes an object has (shown beside it, as Figma's comment pins). */
+  remarkCount: (elementId: string) => number;
 };
 
 const KIND_ICONS: Record<string, string> = {
@@ -20,7 +22,7 @@ const KIND_ICONS: Record<string, string> = {
 };
 
 /** The board's objects as Figma lists them: topmost first, searchable; select, rename, lock. Texts inside shapes go with their shape. */
-export default function BoardLayers({ elements, selectedIds, onSelect, onRename, onToggleLock }: Props) {
+export default function BoardLayers({ elements, selectedIds, onSelect, onRename, onToggleLock, remarkCount }: Props) {
   const [query, setQuery] = useState('');
   const [renaming, setRenaming] = useState<string | null>(null);
   const layers = useMemo(() => elements
@@ -60,6 +62,7 @@ export default function BoardLayers({ elements, selectedIds, onSelect, onRename,
                 {name}
               </button>
             )}
+            {remarkCount(element.id) > 0 && <span className="board-layer-remarks" title="Comments and notes">💬{remarkCount(element.id)}</span>}
             <button type="button" className="board-layer-lock" title={element.locked ? 'Unlock' : 'Lock (no moving or selecting on the board)'} aria-label={element.locked ? 'Unlock' : 'Lock'} onClick={() => onToggleLock(element.id)}>
               {element.locked ? <Lock size={13} /> : <LockOpen size={13} className="board-layer-unlocked" />}
             </button>

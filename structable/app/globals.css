@@ -5559,6 +5559,51 @@ tr.row-cut > td {
   gap: 0.4rem;
   margin-top: 0.6rem;
 }
+.board-layer-remarks {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+.board-comments {
+  margin-top: 0.9rem;
+  padding-top: 0.6rem;
+  border-top: 1px solid var(--border);
+}
+.board-comments-open {
+  margin-left: auto;
+  font-weight: 400;
+  color: var(--color-primary-text);
+}
+.board-comment-list {
+  list-style: none;
+  margin: 0 0 0.5rem;
+  padding: 0;
+  display: grid;
+  gap: 0.35rem;
+}
+.board-comment {
+  padding: 0.3rem 0.45rem;
+  border-radius: 5px;
+  background: var(--surface-soft);
+  overflow-wrap: anywhere;
+}
+.board-comment.is-resolved {
+  opacity: 0.6;
+}
+.board-comment-kind {
+  display: block;
+  font-size: 0.7rem;
+  color: var(--text-muted);
+}
+.board-comment-input {
+  width: 100%;
+  resize: vertical;
+  padding: 0.3rem 0.45rem;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--app-bg);
+  color: inherit;
+  font: inherit;
+}
 .board-header-tools {
   margin-left: auto;
 }

@@ -15,6 +15,8 @@ type Props = {
   selected: readonly ExcalidrawElement[];
   onChange: (elementId: string, change: DesignChange) => void;
   onArrange: (how: Arrangement) => void;
+  /** Shown under a single object's design (its comments). */
+  children?: React.ReactNode;
 };
 
 /** Figma's row of align and distribute buttons, in its order. */
@@ -80,7 +82,7 @@ function NumberField({ label, value, unit, onCommit }: { label: string; value: n
 /** Lines, arrows and freehand drawings are sized by their points, so a plain width and height would distort them. */
 const RESIZABLE = new Set(['rectangle', 'ellipse', 'diamond', 'frame', 'embeddable', 'image', 'text']);
 
-export default function BoardDesign({ selected, onChange, onArrange }: Props) {
+export default function BoardDesign({ selected, onChange, onArrange, children }: Props) {
   if (selected.length !== 1) {
     return (
       <aside className="board-panel board-design" aria-label="Design">
@@ -114,6 +116,7 @@ export default function BoardDesign({ selected, onChange, onArrange }: Props) {
           Rounded corners
         </label>
       )}
+      {children}
     </aside>
   );
 }

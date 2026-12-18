@@ -20,6 +20,8 @@ import BoardDesign from './BoardDesign';
 import BoardTools from './BoardTools';
 import { useBoardScene } from './useBoardScene';
 import { loadMissingPictures, storeNewPictures } from './boardImages';
+import BoardComments from './BoardComments';
+import { useObjectRemarks } from './useObjectRemarks';
 
 /** How often drawn changes are saved while drawing or dragging (each save sends only the fields that changed). */
 const SAVE_EVERY_MS = 250;
@@ -93,6 +95,8 @@ export default function BoardCanvas({ api, boardId, items, dark, toolsSlot, onRe
   /** The version of each element already looked at: unchanged elements are skipped. */
   const seenVersionRef = useRef(new Map<string, number>());
   const lastItemIdRef = useRef('');
+  /** Counts the nodes made for drawn objects, so what shows an object's node (its comments) updates once it has one. */
+  const [, setNodesMade] = useState(0);
   const pendingRef = useRef<readonly ExcalidrawElement[] | null>(null);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const origin = typeof window === 'undefined' ? '' : window.location.origin;
@@ -195,6 +199,7 @@ export default function BoardCanvas({ api, boardId, items, dark, toolsSlot, onRe
         remember({ id, ...fields }, element.id);
         addBoardItem(api, boardId, { id, ...fields }, lastItemIdRef.current).catch(failed('a new item'));
         lastItemIdRef.current = id;
+        if (!nodeId) setNodesMade((count) => count + 1);
         continue;
       }
       const changes = changedFields(known, fields);
@@ -220,6 +225,11 @@ export default function BoardCanvas({ api, boardId, items, dark, toolsSlot, onRe
   });
 
   usePanelKeys(togglePanel);
+  const { remarksByNode, addComment } = useObjectRemarks(api);
+  const remarksOfElement = (elementId: string) => {
+    const nodeId = nodeOfElementRef.current.get(elementId);
+    return (nodeId && remarksByNode.get(nodeId)) || [];
+  };
 
   const handleChange = useCallback((elements: readonly ExcalidrawElement[], appState: AppState, files: BinaryFiles) => {
     track(elements, appState);
@@ -310,10 +320,11 @@ export default function BoardCanvas({ api, boardId, items, dark, toolsSlot, onRe
   }, [origin]);
 
   const { scene } = boardScene;
+  const selected = scene.elements.filter((element) => scene.selectedIds.has(element.id) && !element.isDeleted);
   return (
     <div className="board-workspace">
       {panels.layers && (
-        <BoardLayers elements={scene.elements} selectedIds={scene.selectedIds} onSelect={boardScene.select} onRename={boardScene.rename} onToggleLock={boardScene.toggleLock} />
+        <BoardLayers elements={scene.elements} selectedIds={scene.selectedIds} onSelect={boardScene.select} onRename={boardScene.rename} onToggleLock={boardScene.toggleLock} remarkCount={(elementId) => remarksOfElement(elementId).length} />
       )}
       <div className="board-excalidraw">
     <Excalidraw
@@ -343,7 +354,11 @@ export default function BoardCanvas({ api, boardId, items, dark, toolsSlot, onRe
         toolsSlot,
       )}
       {panels.design && (
-        <BoardDesign selected={scene.elements.filter((element) => scene.selectedIds.has(element.id) && !element.isDeleted)} onChange={boardScene.design} onArrange={boardScene.arrange} />
+        <BoardDesign selected={selected} onChange={boardScene.design} onArrange={boardScene.arrange}>
+          {selected.length === 1 && (
+            <BoardComments nodeId={nodeOfElementRef.current.get(selected[0].id)} remarks={remarksOfElement(selected[0].id)} onComment={addComment} />
+          )}
+        </BoardDesign>
       )}
     </div>
   );
