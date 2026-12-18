@@ -1017,8 +1017,12 @@
   }
 
   .reference-chip {
-    @apply inline-block max-w-full truncate rounded-app px-1.5 py-px align-middle;
+    @apply inline-flex max-w-full items-center gap-1 overflow-hidden whitespace-nowrap rounded-app px-1.5 py-px align-middle;
     background: color-mix(in srgb, var(--color-secondary) 14%, transparent);
+  }
+
+  .reference-chip + .reference-chip {
+    margin-inline-start: 0.25rem;
   }
 
   /* A #tag or @mention in text (Workflowy): a click shows only the nodes that have it. */

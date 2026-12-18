@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { usePathname } from 'next/navigation';
 import { NODE_PARAM, nodeAddress, nodeOfAddress } from '../../services/nodeAddress';
+import { keepFilterParams } from '../../services/filterAddress';
 
 /** The node in the page's address (none: the virtual root, i.e. the whole table). */
 const zoomFromUrl = (): string | null => nodeOfAddress(window.location.pathname, window.location.search);
@@ -12,7 +13,7 @@ function tidyAddress(): void {
   const { pathname, search, hash } = window.location;
   // Any other query is not ours to remove (signing in comes back with `?code=…`).
   if (!new URLSearchParams(search).has(NODE_PARAM)) return;
-  const address = nodeAddress(pathname, zoomFromUrl());
+  const address = keepFilterParams(nodeAddress(pathname, zoomFromUrl()), search);
   if (address !== `${pathname}${search}`) window.history.replaceState(null, '', `${address}${hash}`);
 }
 
@@ -42,7 +43,8 @@ export function useNodeZoom(tableId: string) {
 
   /** `replace` swaps the history entry (e.g. leaving a zoom into a node that no longer exists). */
   const zoomTo = useCallback((rowId: string | null, { replace = false }: { replace?: boolean } = {}) => {
-    const url = nodeAddress(window.location.pathname, rowId);
+    // A zoom keeps the view's filters (they stay applied, so the address keeps naming them).
+    const url = keepFilterParams(nodeAddress(window.location.pathname, rowId), window.location.search);
     if (replace) window.history.replaceState(null, '', url);
     else window.history.pushState(null, '', url);
     setZoomRowId(rowId);

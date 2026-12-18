@@ -5,6 +5,8 @@ import { formatCell } from '../utils/formatting';
 import { rowVal } from '../utils/rowVal';
 import RatingStars, { isRatingColumnType, ratingMaxOf } from './RatingStars';
 import RichText from './RichText';
+import NodeLabel, { nodeTooltip } from './NodeLabel';
+import type { ClassBadge } from './tree-table/classBadges';
 
 const PINNED_COL = 'name';
 
@@ -17,9 +19,20 @@ type Props = {
   compiledExpr?: (row: DataRow) => unknown;
   hasNote?: boolean;
   hasComment?: boolean;
-  /** Reference columns: label of the referenced row (null = empty cell). Undefined for other columns. */
-  referenceLabel?: string | null;
+  /** Reference columns: the nodes the cell points to (null = empty cell). Undefined for other columns. */
+  referenceNodes?: ReferenceNode[] | null;
 };
+
+/** A node a reference cell points to, shown as everywhere else: its class icons, then its name. */
+export type ReferenceNode = { id: string; title: string; richTitle?: string; badges: ClassBadge[] };
+
+function ReferenceChips({ nodes }: { nodes: ReferenceNode[] }) {
+  return nodes.map((node) => (
+    <span key={node.id} className="reference-chip" title={nodeTooltip(node.title, node.badges)}>
+      <NodeLabel title={node.title} richTitle={node.richTitle} badges={node.badges} />
+    </span>
+  ));
+}
 
 function BooleanCell({ value }: { value: boolean }) {
   return (
@@ -41,11 +54,11 @@ function renderCellValue(value: unknown, formatNumericStrings?: boolean): React.
   return formatCell(value, { formatNumericStrings });
 }
 
-export default function CellContent({ row, colId, sourcePath, types, formatNumericStrings, compiledExpr, hasNote, hasComment, referenceLabel }: Props) {
+export default function CellContent({ row, colId, sourcePath, types, formatNumericStrings, compiledExpr, hasNote, hasComment, referenceNodes }: Props) {
   let content: React.ReactNode;
 
-  if (referenceLabel !== undefined) {
-    content = referenceLabel === null ? '' : <span className="reference-chip">{referenceLabel}</span>;
+  if (referenceNodes !== undefined) {
+    content = referenceNodes === null ? '' : <ReferenceChips nodes={referenceNodes} />;
   } else if (isRatingColumnType(types)) {
     try {
       const value = compiledExpr ? compiledExpr(row) : rowVal(row, colId, sourcePath);

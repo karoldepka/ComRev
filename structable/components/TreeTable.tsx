@@ -40,7 +40,8 @@ import ColumnPropertiesDialog, { type ColumnPropertiesPayload } from './ColumnPr
 import AiFillDialog from './AiFillDialog';
 import AiFillClassesDialog from './AiFillClassesDialog';
 import { useJobs } from '../hooks/useJobs';
-import CellContent from './CellContent';
+import CellContent, { type ReferenceNode } from './CellContent';
+import { filtersOfSearch, keepFilterParams, showFiltersInAddress } from '../services/filterAddress';
 import NodeRemarkDot from './tree-table/NodeRemarkDot';
 import RatingStars, { DEFAULT_RATING_MAX, ratingMaxOf } from './RatingStars';
 import BooleanCheckbox from './BooleanCheckbox';
@@ -723,7 +724,10 @@ export default function TreeTable({
   const [sort, setSort] = useState<{ col: string; dir: 'asc' | 'desc'; colType?: string }>(
     () => localStore.getSort(tableId) ?? { ...MANUAL_ORDER_SORT },
   );
-  const [filters, setFilters] = useState<Record<string, string>>(() => localStore.getFilters(tableId));
+  /** The address's filters (a shared link, a reload) win; without any, this device's last filters of the table. */
+  const startingFilters = (): Record<string, string> =>
+    (typeof window === 'undefined' ? null : filtersOfSearch(window.location.search)) ?? localStore.getFilters(tableId);
+  const [filters, setFilters] = useState<Record<string, string>>(startingFilters);
   const filtersTableRef = useRef(tableId);
   const [filterDraft, setFilterDraft] = useState<Record<string, string>>({});
 
@@ -775,11 +779,20 @@ export default function TreeTable({
   useEffect(() => {
     if (filtersTableRef.current !== tableId) {
       filtersTableRef.current = tableId;
-      setFilters(localStore.getFilters(tableId));
+      setFilters(startingFilters());
       return;
     }
     localStore.setFilters(tableId, filters);
-  }, [tableId, filters]);
+    showFiltersInAddress(filters);
+  }, [tableId, filters]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Back / Forward (cells, zooms) never change the filters by surprise: the address is made to name them again.
+  const filtersRef = useRef(filters);
+  filtersRef.current = filters;
+  useEffect(() => {
+    const onPopState = () => showFiltersInAddress(filtersRef.current);
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
   useEffect(() => { localStore.setPerPage(tableId, perPage); }, [tableId, perPage]);
   useEffect(() => { localStore.setMaxCellLines(tableId, maxCellLines); }, [tableId, maxCellLines]);
   useEffect(() => { localStore.setShowRowNumbers(tableId, showRowNumbers); }, [tableId, showRowNumbers]);
@@ -1658,18 +1671,21 @@ export default function TreeTable({
   const isGlobalSearchSettling = globalSearchQuery.trim() !== globalSearchTerm;
 
   // ── Reference columns ──────────────────────────────────────────────────────
-  /** Display label for a reference cell: the referenced row's name, or its raw id until rows load. */
-  const referenceLabel = useCallback((row: DataRow, col: Column & { refTableId: string }): string | null => {
+  /** The nodes a reference cell points to, with their class icons; a node not loaded yet shows its id. */
+  const referenceNodes = useCallback((row: DataRow, col: Column & { refTableId: string }): ReferenceNode[] | null => {
     const ids = referenceIds(rowVal(row, col.id, col.sourcePath));
     if (ids.length === 0) return null;
     const targets = referenceRows.get(col.refTableId) ?? [];
-    return ids
-      .map((id) => {
-        const target = targets.find((candidate) => String(candidate['id'] ?? '') === id);
-        return target ? rowTitle(target) : id;
-      })
-      .join(', ');
-  }, [referenceRows]);
+    return ids.map((id) => {
+      const target = targets.find((candidate) => String(candidate['id'] ?? '') === id);
+      if (!target) return { id, title: id, badges: [] };
+      return { id, title: rowTitle(target), richTitle: rowRichTitle(target), badges: badgesOfClasses(classBadgeById, rowClassIds(target)) };
+    });
+  }, [referenceRows, classBadgeById]);
+  /** A reference cell as text (sorting, grouping, copying): the referenced nodes' names. */
+  const referenceLabel = useCallback((row: DataRow, col: Column & { refTableId: string }): string | null => (
+    referenceNodes(row, col)?.map((node) => node.title).join(', ') ?? null
+  ), [referenceNodes]);
 
   /** A cell as a pivot groups it: linked nodes by their names. */
   const pivotCell = useCallback((row: DataRow, col: Column): unknown => (
@@ -2053,7 +2069,7 @@ export default function TreeTable({
         formatNumericStrings={isNumericColumn(column)}
         hasNote={false}
         hasComment={false}
-        referenceLabel={isReferenceColumn(column) ? referenceLabel(row, column) : undefined}
+        referenceNodes={isReferenceColumn(column) ? referenceNodes(row, column) : undefined}
       />
     );
   };
@@ -2964,7 +2980,9 @@ export default function TreeTable({
           const rowId = String(row['id'] ?? '');
           const hash = `#${encodeURIComponent(rowId)}--${encodeURIComponent(colId)}`;
           appliedHashRef.current = hash.slice(1);
-          const targetUrl = tableId === TABLES_TABLE_ID ? `${nodeAddress(TABLES_TABLE_PATH, zoomRowId)}${hash}` : hash;
+          const targetUrl = tableId === TABLES_TABLE_ID
+            ? `${keepFilterParams(nodeAddress(TABLES_TABLE_PATH, zoomRowId), window.location.search)}${hash}`
+            : hash;
           const target = new URL(targetUrl, window.location.href);
           // Cell selection is navigation: Back should return to the previously selected cell.
           if (target.hash !== window.location.hash) {
@@ -5309,7 +5327,7 @@ export default function TreeTable({
                       compiledExpr={compiledExprs.get(col.id)}
                       hasNote={cellRemarks[noteKey]?.some((r) => r.kind === 'note') ?? false}
                       hasComment={cellRemarks[noteKey]?.some((r) => r.kind === 'comment') ?? false}
-                      referenceLabel={isReferenceColumn(col) ? referenceLabel(row, col) : undefined}
+                      referenceNodes={isReferenceColumn(col) ? referenceNodes(row, col) : undefined}
                     />
                   </span>
                 )}
