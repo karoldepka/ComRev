@@ -1770,6 +1770,20 @@
     @apply flex flex-col gap-1 text-sm;
   }
 
+  /* One choice of several in a dialog: a checkbox beside its name (an id only in the tooltip, never shown). */
+  .dialog-check-row {
+    @apply flex cursor-pointer items-center gap-2 rounded-app px-1.5 py-1 text-sm;
+  }
+
+  .dialog-check-row:hover {
+    background: var(--surface-soft);
+  }
+
+  .dialog-field .dialog-check-row input[type='checkbox'] {
+    @apply m-0 shrink-0 border-0 p-0;
+    accent-color: var(--color-primary);
+  }
+
   .dialog-field input,
   .dialog-field select,
   .dialog-field textarea,

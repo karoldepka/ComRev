@@ -276,7 +276,7 @@ export default function AddColumnDialog({ afterColId, existingNames, existingCol
               {groupableColumns.map((column) => {
                 const title = column.title?.trim() || column.id.replace(/_/g, ' ');
                 return (
-                  <label key={column.id} className="dialog-field">
+                  <label key={column.id} className="dialog-check-row" title={`ID: ${column.id}`}>
                     <input
                       type="checkbox"
                       checked={groupColumnIds.includes(column.id)}
@@ -286,7 +286,7 @@ export default function AddColumnDialog({ afterColId, existingNames, existingCol
                           : ids.filter((id) => id !== column.id)
                       ))}
                     />
-                    <span>{title} <code>{column.id}</code></span>
+                    <span>{title}</span>
                   </label>
                 );
               })}
