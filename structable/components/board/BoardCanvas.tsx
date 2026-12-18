@@ -1,10 +1,10 @@
 'use client';
 
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { CaptureUpdateAction, Excalidraw, getCommonBounds, restoreElements } from '@excalidraw/excalidraw';
 import '@excalidraw/excalidraw/index.css';
 import type { ExcalidrawElement, NonDeleted, ExcalidrawEmbeddableElement } from '@excalidraw/excalidraw/element/types';
-import type { ExcalidrawImperativeAPI } from '@excalidraw/excalidraw/types';
+import type { AppState, ExcalidrawImperativeAPI } from '@excalidraw/excalidraw/types';
 import type { SyncClient, ServerEvent } from '../../services/syncClient';
 import {
   addBoardItem, BOARD_COLUMN_FIELD, boardItemOfRow, changeBoardItem, changedFields, fetchBoard, removeBoardItem,
@@ -14,11 +14,38 @@ import { BORDER_ELEMENT_ID, borderRectangle, elementOfItem, embedAddress, fields
 import { newId } from '../../utils/ids';
 import logger from '../../utils/logger';
 import { showProblem } from '../problemToast';
+import BoardLayers from './BoardLayers';
+import BoardDesign from './BoardDesign';
+import BoardTools from './BoardTools';
+import { useBoardScene } from './useBoardScene';
 
 /** How often drawn changes are saved while drawing or dragging (each save sends only the fields that changed). */
 const SAVE_EVERY_MS = 250;
 /** Other people's new items are read this long after the last sign of them (several come together). */
 const NEW_ITEMS_READ_DELAY_MS = 400;
+
+/** Which side panels are open (Figma's Layers and Design): this device's choice; on a narrow screen, closed at first. */
+type Panels = { layers: boolean; design: boolean };
+const PANELS_KEY = 'structable.board.panels';
+
+function initialPanels(): Panels {
+  const wide = typeof window !== 'undefined' && window.innerWidth >= 1100;
+  try {
+    const saved: unknown = JSON.parse(window.localStorage.getItem(PANELS_KEY) ?? 'null');
+    if (saved && typeof saved === 'object') return { layers: wide, design: wide, ...(saved as Partial<Panels>) };
+  } catch (error) {
+    logger.warn({ error: String(error) }, 'board: could not read which panels were open');
+  }
+  return { layers: wide, design: wide };
+}
+
+function savePanels(panels: Panels): void {
+  try {
+    window.localStorage.setItem(PANELS_KEY, JSON.stringify(panels));
+  } catch (error) {
+    logger.warn({ error: String(error) }, 'board: could not keep which panels are open');
+  }
+}
 
 type Props = {
   api: SyncClient;
@@ -143,7 +170,17 @@ export default function BoardCanvas({ api, boardId, items, dark, onReady }: Prop
     }
   }, [api, boardId, origin, remember, showElements]);
 
-  const handleChange = useCallback((elements: readonly ExcalidrawElement[]) => {
+  const boardScene = useBoardScene(excalidrawRef);
+  const { track } = boardScene;
+  const [panels, setPanels] = useState(initialPanels);
+  const togglePanel = (panel: keyof Panels) => setPanels((current) => {
+    const next = { ...current, [panel]: !current[panel] };
+    savePanels(next);
+    return next;
+  });
+
+  const handleChange = useCallback((elements: readonly ExcalidrawElement[], appState: AppState) => {
+    track(elements, appState);
     pendingRef.current = elements;
     if (saveTimerRef.current) return;
     saveTimerRef.current = setTimeout(() => {
@@ -152,7 +189,7 @@ export default function BoardCanvas({ api, boardId, items, dark, onReady }: Prop
       pendingRef.current = null;
       if (latest) save(latest);
     }, SAVE_EVERY_MS);
-  }, [save]);
+  }, [save, track]);
 
   // Saved before leaving: a change drawn in the last moment is not lost.
   useEffect(() => () => {
@@ -217,18 +254,11 @@ export default function BoardCanvas({ api, boardId, items, dark, onReady }: Prop
     items.filter((item) => !knownRef.current.has(item.id)).forEach(applyItem);
   }, [items, applyItem]);
 
-  const place = useCallback((tableId: string, nodeId: string | null) => {
-    const excalidraw = excalidrawRef.current;
-    if (!excalidraw) return;
-    const { scrollX, scrollY, zoom, width, height } = excalidraw.getAppState();
-    const size = nodeId ? { width: 480, height: 320 } : { width: 720, height: 480 };
-    const center = { x: width / 2 / zoom.value - scrollX, y: height / 2 / zoom.value - scrollY };
-    const element = restoreElements([{
-      type: 'embeddable', id: newId(), x: center.x - size.width / 2, y: center.y - size.height / 2, ...size,
-      link: embedAddress(tableId, nodeId), strokeColor: '#0ea5e9', backgroundColor: 'transparent', roundness: { type: 3 },
-    } as unknown as ExcalidrawElement], null)[0];
-    excalidraw.updateScene({ elements: [...excalidraw.getSceneElementsIncludingDeleted(), element], captureUpdate: CaptureUpdateAction.IMMEDIATELY });
-  }, []);
+  const { addAtCenter } = boardScene;
+  const place = useCallback((tableId: string, nodeId: string | null) => addAtCenter({
+    type: 'embeddable', ...(nodeId ? { width: 480, height: 320 } : { width: 720, height: 480 }),
+    link: embedAddress(tableId, nodeId), strokeColor: '#0ea5e9', backgroundColor: 'transparent', roundness: { type: 3 },
+  }), [addAtCenter]);
 
   const renderEmbeddable = useCallback((element: NonDeleted<ExcalidrawEmbeddableElement>) => {
     const target = ownLinkTarget(element.link, origin);
@@ -236,7 +266,13 @@ export default function BoardCanvas({ api, boardId, items, dark, onReady }: Prop
     return <iframe className="board-embed" src={embedAddress(target.tableId, target.nodeId)} title={target.nodeId ? 'A node of a table' : 'A table'} />;
   }, [origin]);
 
+  const { scene } = boardScene;
   return (
+    <div className="board-workspace">
+      {panels.layers && (
+        <BoardLayers elements={scene.elements} selectedIds={scene.selectedIds} onSelect={boardScene.select} onRename={boardScene.rename} onToggleLock={boardScene.toggleLock} />
+      )}
+      <div className="board-excalidraw">
     <Excalidraw
       excalidrawAPI={(excalidraw) => {
         excalidrawRef.current = excalidraw;
@@ -248,6 +284,24 @@ export default function BoardCanvas({ api, boardId, items, dark, onReady }: Prop
       validateEmbeddable={(link) => (ownLinkTarget(link, origin) ? true : undefined)}
       renderEmbeddable={renderEmbeddable}
       UIOptions={{ tools: { image: false } }}
+      renderTopRightUI={() => (
+        <BoardTools
+          layersOpen={panels.layers}
+          designOpen={panels.design}
+          grid={scene.grid}
+          snap={scene.snap}
+          onToggleLayers={() => togglePanel('layers')}
+          onToggleDesign={() => togglePanel('design')}
+          onToggleGrid={boardScene.toggleGrid}
+          onToggleSnap={boardScene.toggleSnap}
+          onAddFrame={boardScene.addFrame}
+        />
+      )}
     />
+      </div>
+      {panels.design && (
+        <BoardDesign selected={scene.elements.filter((element) => scene.selectedIds.has(element.id) && !element.isDeleted)} onChange={boardScene.design} />
+      )}
+    </div>
   );
 }

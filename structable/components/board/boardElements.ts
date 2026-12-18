@@ -35,12 +35,31 @@ export function embedAddress(tableId: string, nodeId: string | null): string {
   return `${tablePath(tableId)}${nodeId ? `/${encodeURIComponent(nodeId)}` : ''}?embed=1`;
 }
 
-/** What the tree table calls an item: its text, else what it shows, else its kind ("Rectangle"). */
-function nameOf(element: Element, target: ReturnType<typeof ownLinkTarget>): string {
-  const text = typeof element['text'] === 'string' ? element['text'].trim() : '';
+/** The name given to an element (Layers, the table): a frame's own, else the one kept in its custom data. */
+function givenName(element: ExcalidrawElement): string {
+  const frameName = element.type === 'frame' || element.type === 'magicframe' ? element.name : null;
+  const customName = (element.customData as { name?: unknown } | undefined)?.name;
+  return (frameName ?? (typeof customName === 'string' ? customName : '')).trim();
+}
+
+/**
+ * What the tree table and the Layers panel call an element: its text, else the name given to it, else what it
+ * shows, else its kind ("Rectangle").
+ */
+export function elementName(element: ExcalidrawElement, origin = typeof window === 'undefined' ? '' : window.location.origin): string {
+  const text = element.type === 'text' ? element.text.trim() : '';
   if (text) return text;
+  const given = givenName(element);
+  if (given) return given;
+  const target = element.type === 'embeddable' ? ownLinkTarget(element.link, origin) : null;
   if (target) return target.nodeId ? 'Placed node' : 'Placed table';
   return element.type.charAt(0).toUpperCase() + element.type.slice(1);
+}
+
+/** The element with this name given to it (a frame's own name, else kept in its custom data). */
+export function withName<T extends ExcalidrawElement>(element: T, name: string): T {
+  if (element.type === 'frame' || element.type === 'magicframe') return { ...element, name };
+  return { ...element, customData: { ...element.customData, name } };
 }
 
 /** A drawn element as a board item's fields. */
@@ -49,7 +68,7 @@ export function fieldsOfElement(element: ExcalidrawElement, origin: string): Boa
   for (const [key, value] of Object.entries(element)) if (!NOT_IN_LOOK.has(key)) look[key] = value;
   const target = element.type === 'embeddable' ? ownLinkTarget(element.link, origin) : null;
   return {
-    name: nameOf(element as Element, target),
+    name: elementName(element, origin),
     x: element.x,
     y: element.y,
     width: element.width,
@@ -62,7 +81,7 @@ export function fieldsOfElement(element: ExcalidrawElement, origin: string): Boa
 
 /** A board item as an element to draw (its look, where it sits); `previous` (this tab's copy) keeps its version going. */
 export function elementOfItem(item: BoardItem, previous?: ExcalidrawElement): Element {
-  const look = item.look;
+  const look = lookWithName(item);
   const link = item.tableId ? embedAddress(item.tableId, item.nodeId) : (look['link'] as string | null | undefined) ?? null;
   return {
     ...look,
@@ -79,6 +98,14 @@ export function elementOfItem(item: BoardItem, previous?: ExcalidrawElement): El
     versionNonce: Math.floor(Math.random() * 2 ** 31),
     updated: Date.now(),
   } as Element;
+}
+
+/** An item's look with its name (as given in the table) as the element's: a frame's own name, else in custom data; a text is named by what it says. */
+function lookWithName(item: BoardItem): Record<string, unknown> {
+  const type = item.look['type'];
+  if (!item.name || type === 'text') return item.look;
+  if (type === 'frame' || type === 'magicframe') return { ...item.look, name: item.name };
+  return { ...item.look, customData: { ...(item.look['customData'] as object | undefined), name: item.name } };
 }
 
 /** The border around what is drawn (`bounds`: minX, minY, maxX, maxY), at least the empty board's area. */

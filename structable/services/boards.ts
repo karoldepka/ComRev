@@ -210,7 +210,8 @@ export async function addBoardItem(api: SyncClient, boardId: string, item: Board
     const value = item[field];
     if (value !== null && value !== '') values[FIELD_COLUMNS[field]] = cellValue(field, value);
   }
-  const created = api.createRow(BOARD_CLASS_ID, item.id, values);
+  // Made in its own class's table (so it gets that class, not the Board class a node made in the Boards table gets).
+  const created = api.createRow(BOARD_ITEM_CLASS_ID, item.id, values);
   const placed = api.placeRelationItem(BOARD_CLASS_ID, boardId, PARENT_CHILD_FIELD, item.id, afterId, '');
   await Promise.all([created, placed]);
 }
