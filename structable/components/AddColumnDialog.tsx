@@ -20,7 +20,7 @@ import type { ApiCustomColumn } from '../types/table';
 // Column ids that are reserved by the built-in table schema.
 const BUILTIN_IDS = new Set([
   'id', 'when_created', 'who_created', 'when_last_modified', 'who_last_modified', 'custom_values',
-  'full_name', 'fullName', 'description', 'modify_count', 'classes', 'parent_child',
+  'full_name', 'fullName', 'description', 'modify_count', 'classes', 'parent_child', 'effective_classes',
 ]);
 
 export type AddColumnPayload = {

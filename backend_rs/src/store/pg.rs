@@ -9,7 +9,7 @@ use fractional_index::FractionalIndex;
 use sqlx::{postgres::PgPoolOptions, PgPool, Postgres, QueryBuilder, Row};
 
 use super::DataStore;
-use super::WHEN_HAPPENED;
+use super::{EFFECTIVE_CLASSES, WHEN_HAPPENED};
 use crate::store::{CellWrite, MoveOutcome, RelationMove};
 
 /// Concurrent edits: later edit of a cell wins, atomic moves of nodes (see merge.rs).
@@ -141,11 +141,14 @@ fn view_rule_key(col_id: &str) -> Option<(&'static str, &str)> {
 pub(super) const BUILT_IN_FIELDS_SQL: &str = concat!(
     "ARRAY['id', 'table_id', 'full_name', 'classes', 'parent_child', 'position', ",
     "'who_created', 'when_created', 'who_last_modified', 'when_last_modified', 'modify_count', ",
-    "'user_ids_can_read', 'when_deleted', 'cell_hlc']::text[]"
+    "'user_ids_can_read', 'when_deleted', 'cell_hlc', 'effective_classes']::text[]"
 );
 
 /// Row fields stored as many-to-many relations; a cell write replaces the whole id list.
 const RELATION_FIELDS: [&str; 2] = ["classes", "parent_child"];
+
+/// A node's class lists, each its own indexed column: its own classes, and those with the inherited ones.
+const CLASS_LIST_COLUMNS: [&str; 2] = ["classes", EFFECTIVE_CLASSES];
 
 /// Physical table holding the rows of `table_id` (the registry for the meta-table).
 fn row_table_ident(table_id: &str) -> String {
@@ -2077,7 +2080,13 @@ impl DataStore for PgStore {
         // Audit fields last, after the user's own columns; one the user has moved is stored (with its place) and
         // already listed, so it is not added a second time.
         let listed: HashSet<String> = columns.iter().map(|column| column.id.clone()).collect();
-        columns.extend(super::row_event_columns().into_iter().chain(super::audit_columns()).filter(|column| !listed.contains(&column.id)));
+        columns.extend(
+            super::row_event_columns()
+                .into_iter()
+                .chain(super::derived_columns())
+                .chain(super::audit_columns())
+                .filter(|column| !listed.contains(&column.id)),
+        );
         Ok(columns)
     }
 
@@ -2471,6 +2480,12 @@ impl DataStore for PgStore {
             return Ok(CellWrite::Written);
         }
         let table_id = node_scope(table_id);
+        if col_id == EFFECTIVE_CLASSES {
+            return Err(crate::store::Refusal(
+                "Effective Classes are worked out from the classes: change the classes (or what they inherit from) instead".to_string(),
+            )
+            .into());
+        }
         if RELATION_FIELDS.contains(&col_id) {
             let values = value.as_array().ok_or_else(|| {
                 crate::store::Refusal(format!("{col_id} cell value must be a list of node ids"))
@@ -2700,6 +2715,7 @@ impl DataStore for PgStore {
                'modify_count', modify_count, \
                'user_ids_can_read', user_ids_can_read, \
                'classes', COALESCE(classes, '[]'::jsonb), \
+               'effective_classes', effective_classes, \
                'position', position, \
                'parent_child', COALESCE(parent_child, '[]'::jsonb)) || (custom_vals - {BUILT_IN_FIELDS_SQL})"
         );
@@ -3003,6 +3019,7 @@ impl DataStore for PgStore {
                        'who_last_modified', who_last_modified, \
                        'user_ids_can_read', user_ids_can_read, \
                        'classes', COALESCE(classes, '[]'::jsonb),\
+                       'effective_classes', effective_classes,\
                        'position', position,\
                        'parent_child', COALESCE(parent_child, '[]'::jsonb),\
                        'when_deleted', when_deleted\
@@ -3309,7 +3326,10 @@ fn push_filter_conditions<'q>(
             continue;
         }
         let col_name = path.split('.').next().unwrap_or(path.as_str());
-        if col_has_type(col_types, col_name, "array") || col_has_type(col_types, col_name, "reference") {
+        if CLASS_LIST_COLUMNS.contains(&path.as_str()) {
+            // Always lists, kept in their own indexed columns: "instances of any of these" is one index lookup.
+            qb.push(format!(" AND {path} ?| ")).push_bind(vals.clone());
+        } else if col_has_type(col_types, col_name, "array") || col_has_type(col_types, col_name, "reference") {
             // A reference holds one node id or a list of them: either way, one of the wanted ids is enough.
             if let Some(obj_expr) = path_to_jsonb_value_expr(path) {
                 qb.push(format!(" AND (CASE WHEN jsonb_typeof({obj_expr}) = 'array' THEN {obj_expr} ELSE jsonb_build_array({obj_expr}) END) ?| "))
@@ -3470,18 +3490,19 @@ fn push_shared_rows_filter(qb: &mut QueryBuilder<'_, Postgres>, table_id: &str, 
 /// Read from the registry in the same query (no extra round trip); a view with no registry entry shows
 /// the class with its id.
 fn push_view_filter(qb: &mut QueryBuilder<'_, Postgres>, view_id: &str) {
-    qb.push(" AND id IN (WITH RECURSIVE view_classes AS (SELECT classes_with_subclasses(COALESCE((SELECT class_ids FROM tables WHERE id = ")
+    // Instances of subclasses carry the view's classes among their effective classes: no walk of the class tree.
+    qb.push(" AND id IN (WITH RECURSIVE view_classes AS (SELECT COALESCE((SELECT class_ids FROM tables WHERE id = ")
         .push_bind(view_id.to_string())
         .push(" AND cardinality(class_ids) > 0), ARRAY[")
         .push_bind(view_id.to_string())
-        .push("::text])) AS class_ids), view_children AS (SELECT COALESCE((SELECT classes_with_subclasses(ARRAY(SELECT jsonb_array_elements_text(view_options->'child_class_ids'))) FROM tables WHERE id = ")
+        .push("::text]) AS class_ids), view_children AS (SELECT COALESCE((SELECT ARRAY(SELECT jsonb_array_elements_text(view_options->'child_class_ids')) FROM tables WHERE id = ")
         .push_bind(view_id.to_string())
         .push(
             " AND jsonb_typeof(view_options->'child_class_ids') = 'array'), (SELECT class_ids FROM view_classes)) AS class_ids), \
-             members(id) AS (SELECT n.id FROM nodes n WHERE n.classes ?| (SELECT class_ids FROM view_classes) \
+             members(id) AS (SELECT n.id FROM nodes n WHERE n.effective_classes ?| (SELECT class_ids FROM view_classes) \
              UNION SELECT child.id FROM members JOIN nodes p ON p.id = members.id \
              CROSS JOIN LATERAL jsonb_array_elements_text(p.parent_child) AS c(id) JOIN nodes child ON child.id = c.id \
-             WHERE child.classes ?| (SELECT class_ids FROM view_children) OR child.classes = '[]'::jsonb) \
+             WHERE child.effective_classes ?| (SELECT class_ids FROM view_children) OR child.classes = '[]'::jsonb) \
              SELECT id FROM members)",
         );
 }
@@ -3712,8 +3733,8 @@ fn path_to_jsonb_value_expr(path: &str) -> Option<String> {
     if path == "full_name" {
         return Some("to_jsonb(full_name)".to_string());
     }
-    if path == "classes" {
-        return Some("classes".to_string());
+    if CLASS_LIST_COLUMNS.contains(&path) {
+        return Some(path.to_string());
     }
     let parts = validated_path_parts(path)?;
     let mut expr = String::from("custom_vals");
@@ -3757,7 +3778,7 @@ fn col_to_sort_expr(col: &str, col_type: Option<&str>) -> Option<String> {
             return Some(col.to_string());
         }
         "full_name" => return Some(format!("full_name COLLATE {TEXT_SORT_COLLATION}")),
-        "classes" | ROW_POSITION_COL => return Some(col.to_string()),
+        "classes" | EFFECTIVE_CLASSES | ROW_POSITION_COL => return Some(col.to_string()),
         _ => path_to_jsonb_expr(col)?,
     };
     let cast = match col_type {

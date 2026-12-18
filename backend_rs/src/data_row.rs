@@ -102,7 +102,8 @@ pub async fn create_row_with_values(
     let mut row = store.create_row_at(table_id, row_id, full_name, who_created, when_created).await?;
     for (col_id, value) in values.into_iter().flatten() {
         // A value the new row has already (its view's class, usually) needs no write of its own.
-        if CREATE_ROW_META_KEYS.contains(&col_id.as_str()) || row.get(col_id) == Some(value) {
+        // Effective classes are worked out by the store from the classes (a copied node may carry the old ones).
+        if CREATE_ROW_META_KEYS.contains(&col_id.as_str()) || col_id == crate::store::EFFECTIVE_CLASSES || row.get(col_id) == Some(value) {
             continue;
         }
         store.patch_row_value(table_id, row_id, col_id, value.clone()).await?;

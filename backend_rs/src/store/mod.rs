@@ -84,9 +84,32 @@ pub fn row_event_columns() -> Vec<CustomColumn> {
     }]
 }
 
+/// Every class a node is an instance of, inherited ones too (its classes and all their superclasses). Worked out
+/// by the store whenever classes or the class tree change; indexed, so all instances of a class (subclasses
+/// included) are one lookup. Never written by people.
+pub const EFFECTIVE_CLASSES: &str = "effective_classes";
+
+/// The class list a node is stored with: each row's classes as a reference to the classes table (shown by name).
+pub const CLASSES_TABLE_ID: &str = "classes";
+
+/// Built-in columns worked out from other values (read-only): after the user's columns, before the audit fields.
+pub fn derived_columns() -> Vec<CustomColumn> {
+    vec![CustomColumn {
+        description: Some("Its classes and every class they inherit from.".to_string()),
+        ref_table_id: Some(CLASSES_TABLE_ID.to_string()),
+        data_types: vec!["jsonb".to_string()],
+        ..builtin_column(EFFECTIVE_CLASSES, "Effective Classes", "reference")
+    }]
+}
+
 /// The built-in column every row has with this id (Full Name, When Created…), if any.
 pub fn builtin_row_column(id: &str) -> Option<CustomColumn> {
-    row_builtin_columns().into_iter().chain(row_event_columns()).chain(audit_columns()).find(|column| column.id == id)
+    row_builtin_columns()
+        .into_iter()
+        .chain(row_event_columns())
+        .chain(derived_columns())
+        .chain(audit_columns())
+        .find(|column| column.id == id)
 }
 
 /// Columns for the "tables" meta-table view.

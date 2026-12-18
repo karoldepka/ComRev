@@ -6,6 +6,8 @@
  * - Pages and Next data requests: network first (a slow or flaky network falls back after
  *   NETWORK_TIMEOUT_MS), else the copy from the last visit. A table zoomed into a node (/t/<table>/<node>)
  *   is the same page as the table: without a copy of its own, the table's is used (zooming loads no page).
+ *   A page's query (filters, `?code=` after signing in) only tells the app what to show: pages are kept
+ *   by their path, so a filtered address opens offline (or on a slow network) like the plain one.
  * - /_next/static (content-hashed, immutable): cache first.
  * - /wasm and other files: network first, cached copy (ignoring ?v=) when offline.
  */
@@ -22,10 +24,17 @@ self.addEventListener('activate', (event) => {
   })());
 });
 
+/** What a request is kept under: a page by its path alone (see the top); anything else as asked. */
+function cacheKey(request) {
+  if (request.mode !== 'navigate') return request;
+  const url = new URL(request.url);
+  return `${url.origin}${url.pathname}`;
+}
+
 async function put(request, response) {
   if (!response || !response.ok || response.type === 'opaque') return;
   const cache = await caches.open(CACHE);
-  await cache.put(request, response);
+  await cache.put(cacheKey(request), response);
 }
 
 function withTimeout(promise, ms) {
@@ -42,7 +51,7 @@ async function networkFirst(request, { ignoreSearch = false } = {}) {
   try {
     return await withTimeout(network, NETWORK_TIMEOUT_MS);
   } catch (error) {
-    const cached = await caches.match(request, { ignoreSearch }) ?? await cachedTablePage(request);
+    const cached = await caches.match(cacheKey(request), { ignoreSearch }) ?? await cachedTablePage(request);
     if (cached) return cached;
     return network; // nothing cached: let the network (or its error) decide
   }

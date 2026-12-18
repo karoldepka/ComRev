@@ -1679,7 +1679,9 @@ export default function TreeTable({
     return ids.map((id) => {
       const target = targets.find((candidate) => String(candidate['id'] ?? '') === id);
       if (!target) return { id, title: id, badges: [] };
-      return { id, title: rowTitle(target), richTitle: rowRichTitle(target), badges: badgesOfClasses(classBadgeById, rowClassIds(target)) };
+      // A class shows its own icon (Person: 👤), not that of the class of classes.
+      const badgeClassIds = col.refTableId === CLASSES_TABLE_ID ? [id] : rowClassIds(target);
+      return { id, title: rowTitle(target), richTitle: rowRichTitle(target), badges: badgesOfClasses(classBadgeById, badgeClassIds) };
     });
   }, [referenceRows, classBadgeById]);
   /** A reference cell as text (sorting, grouping, copying): the referenced nodes' names. */

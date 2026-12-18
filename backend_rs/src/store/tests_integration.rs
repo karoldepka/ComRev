@@ -41,6 +41,21 @@ async fn global_test_init() {
 
 fn load_env() {
     dotenvy::dotenv().ok();
+    use_main_checkout_secrets();
+}
+
+const SECRETS_FILE: &str = "databases.secrets.toml";
+
+/// A git worktree (e.g. under `.claude/worktrees/`) has no credentials of its own (they are not committed):
+/// it uses the main checkout's, found up the directory tree, instead of logging in with the placeholders.
+fn use_main_checkout_secrets() {
+    if std::env::var_os("DATABASES_SECRETS_TOML").is_some() || std::path::Path::new(SECRETS_FILE).exists() {
+        return;
+    }
+    let Ok(here) = std::env::current_dir() else { return };
+    if let Some(found) = here.ancestors().skip(1).map(|dir| dir.join("backend_rs").join(SECRETS_FILE)).find(|path| path.exists()) {
+        std::env::set_var("DATABASES_SECRETS_TOML", found);
+    }
 }
 
 /// Tests isolate themselves with a session-level `SET search_path`, which a transaction-mode pooler (Neon's
@@ -212,10 +227,9 @@ async fn ready_test_store(pg_url: String, schema: String, opened: anyhow::Result
     global_test_init().await;
     let store = match opened {
         Ok(s) => s,
-        Err(e) => {
-            eprintln!("Failed to open test store (schema={schema}): {e}");
-            return None;
-        }
+        // A database that is configured but cannot be opened (wrong password, unreachable) is a failure too:
+        // returning early here would report the test as passed without it having run.
+        Err(e) => panic!("Failed to open test store (schema={schema}): {e}"),
     };
     // A schema that cannot be set up is a failure, not a skip (a skipped test looks like a passing one).
     if let Err(e) = store.ensure_schema().await {
@@ -3229,4 +3243,63 @@ async fn integration_when_really_happened_and_reference_filters() {
     assert_eq!(matched, ["happened_a", "happened_c"]);
     let by_when = ids(store.list_data_rows(table_id, &query(&[("sort", "when_happened:asc:timestamptz")])).await.unwrap());
     assert_eq!(by_when, ["happened_b", "happened_c", "happened_a"], "sorted by when it really happened");
+}
+
+/// Effective classes: a node's classes and everything they inherit from, kept up to date as the class tree changes.
+#[tokio::test]
+async fn integration_effective_classes_follow_the_class_tree() {
+    let store = setup!();
+    // Base <- Middle (as a superclass) <- Leaf (nested under Middle in the classes tree).
+    for class_id in ["eff_base", "eff_middle", "eff_leaf"] {
+        store.create_row_class("classes", class_id, class_id, None).await.unwrap();
+        store.create_table(class_id, class_id, None, None, None).await.unwrap();
+        let item = vec![serde_json::json!({ "id": format!("{class_id}_item"), "full_name": class_id })];
+        store.upsert_rows_batch(class_id, &item).await.unwrap();
+    }
+    store.set_row_class_superclasses("classes", "eff_middle", &["eff_base".to_owned()]).await.unwrap();
+    store.set_many_to_many_assignments("classes", "eff_middle", "parent_child", &["eff_leaf".to_owned()]).await.unwrap();
+
+    let effective = |row_id: &'static str| {
+        let store = &store;
+        async move {
+            let row = store.create_row_at("nodes", row_id, None, None, None).await.unwrap();
+            row[super::EFFECTIVE_CLASSES].as_array().unwrap().iter().map(|id| id.as_str().unwrap().to_owned()).collect::<Vec<_>>()
+        }
+    };
+    assert_eq!(effective("eff_leaf_item").await, ["eff_leaf", "eff_base", "eff_middle"], "own class first, then inherited");
+    assert_eq!(effective("eff_base_item").await, ["eff_base"]);
+
+    let instances = |class_id: &'static str| {
+        let store = &store;
+        async move {
+            let map = std::collections::HashMap::from([(super::EFFECTIVE_CLASSES.to_owned(), class_id.to_owned())]);
+            let page = store.list_data_rows("eff_base", &RowQuery { page: 1, per_page: 50, ..RowQuery::from_map(&map) }).await.unwrap();
+            let mut ids: Vec<String> = page.data.iter().map(|row| row["id"].as_str().unwrap().to_owned()).collect();
+            ids.sort();
+            ids
+        }
+    };
+    assert_eq!(instances("eff_middle").await, ["eff_leaf_item", "eff_middle_item"], "instances of subclasses too, by one filter");
+
+    // Middle no longer inherits from Base: its instances (and its subclasses') lose Base, without counting as edited.
+    let modified_before = store.create_row_at("nodes", "eff_leaf_item", None, None, None).await.unwrap()["when_last_modified"].clone();
+    store.set_row_class_superclasses("classes", "eff_middle", &[]).await.unwrap();
+    assert_eq!(effective("eff_leaf_item").await, ["eff_leaf", "eff_middle"]);
+    let modified_after = store.create_row_at("nodes", "eff_leaf_item", None, None, None).await.unwrap()["when_last_modified"].clone();
+    assert_eq!(modified_before, modified_after, "worked out, not an edit of the node");
+    assert_eq!(instances("eff_base").await, ["eff_base_item"]);
+
+    // A deleted class is inherited from no more; restored, it is again.
+    store.delete_row("classes", "eff_middle").await.unwrap();
+    assert_eq!(effective("eff_leaf_item").await, ["eff_leaf"]);
+    store.restore_row("classes", "eff_middle").await.unwrap();
+    assert_eq!(effective("eff_leaf_item").await, ["eff_leaf", "eff_middle"]);
+
+    // A node's own classes changing: worked out again at once.
+    store.set_many_to_many_assignments("eff_base", "eff_base_item", "classes", &["eff_base".to_owned(), "eff_leaf".to_owned()]).await.unwrap();
+    assert_eq!(effective("eff_base_item").await, ["eff_base", "eff_leaf", "eff_middle"]);
+
+    // Never written by people.
+    let refused = store.patch_cell_at("eff_base", "eff_base_item", super::EFFECTIVE_CLASSES, serde_json::json!(["x"]), None, "1780000000000-0-test").await;
+    assert!(refused.is_err(), "effective classes are worked out, not edited");
 }

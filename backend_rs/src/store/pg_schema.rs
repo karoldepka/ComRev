@@ -19,9 +19,10 @@ pub const POSTGRES_SCHEMA: &[&str] = &[
     BEGIN
       -- Rows (nodes): any change to their data stamps when_last_modified, unless the UPDATE sets it itself
       -- (sync repair keeps the other store's time). Updates touching only creation metadata, or nothing, don't.
+      -- Effective classes are worked out (a class gaining a superclass is no edit of its instances).
       IF NEW.when_last_modified IS NOT DISTINCT FROM OLD.when_last_modified
-         AND (to_jsonb(NEW) - 'when_last_modified' - 'when_created' - 'who_created' - 'modify_count')
-             IS DISTINCT FROM (to_jsonb(OLD) - 'when_last_modified' - 'when_created' - 'who_created' - 'modify_count') THEN
+         AND (to_jsonb(NEW) - 'when_last_modified' - 'when_created' - 'who_created' - 'modify_count' - 'effective_classes')
+             IS DISTINCT FROM (to_jsonb(OLD) - 'when_last_modified' - 'when_created' - 'who_created' - 'modify_count' - 'effective_classes') THEN
         NEW.when_last_modified := NOW();
       END IF;
       RETURN NEW;
@@ -734,6 +735,112 @@ pub(super) const CLASS_INHERITANCE_SQL: &[&str] = &[
       )
       SELECT COALESCE(array_agg(class_id), ARRAY[]::TEXT[]) FROM found
     $$;
+    "#,
+    // ── Effective classes: what a node is an instance of, inherited too ─────────────────────────────────────
+    // Kept on the node (and indexed), so "every instance of X, subclasses included" is one index lookup
+    // (`effective_classes ? X`), not a walk of the class tree per query. Worked out here, never written by people.
+    "ALTER TABLE nodes ADD COLUMN IF NOT EXISTS effective_classes JSONB NOT NULL DEFAULT '[]'::jsonb;",
+    "CREATE INDEX IF NOT EXISTS idx_nodes_effective_classes ON nodes USING GIN (effective_classes);",
+    // Up from some classes along the same links as `class_links()`, starting from them (indexed lookups only).
+    // Their own classes first, as given, then the inherited ones by id.
+    r#"
+    CREATE OR REPLACE FUNCTION classes_with_superclasses(class_ids TEXT[]) RETURNS TEXT[] LANGUAGE sql STABLE AS $$
+      WITH RECURSIVE found(class_id) AS (
+        SELECT unnest(class_ids)
+        UNION
+        SELECT link.superclass_id FROM found
+        JOIN (
+          SELECT row_id AS subclass_id, item_id AS superclass_id FROM many_to_many_assignments
+          WHERE table_id = 'nodes' AND field_id IN ('superclasses', 'part_of')
+          UNION ALL
+          SELECT item_id, row_id FROM many_to_many_assignments WHERE table_id = 'nodes' AND field_id = 'parent_child'
+        ) link ON link.subclass_id = found.class_id
+        JOIN nodes subclass ON subclass.id = link.subclass_id AND subclass.classes ? 'classes' AND subclass.when_deleted IS NULL
+        JOIN nodes superclass ON superclass.id = link.superclass_id AND superclass.classes ? 'classes' AND superclass.when_deleted IS NULL
+      )
+      SELECT class_ids || COALESCE(array_agg(DISTINCT class_id ORDER BY class_id) FILTER (WHERE NOT class_id = ANY(class_ids)), ARRAY[]::TEXT[])
+      FROM found
+    $$;
+    "#,
+    r#"
+    CREATE OR REPLACE FUNCTION node_effective_classes(classes JSONB) RETURNS JSONB LANGUAGE sql STABLE AS $$
+      SELECT to_jsonb(classes_with_superclasses(ARRAY(
+        SELECT jsonb_array_elements_text(CASE WHEN jsonb_typeof(classes) = 'array' THEN classes ELSE '[]'::jsonb END)
+      )))
+    $$;
+    "#,
+    // After class `changed_class_id` gained or lost a superclass (or was deleted, restored, or made or unmade a
+    // class): every node that was, or now is, an instance of it works its classes out again. Nodes with the same
+    // classes share one working-out.
+    r#"
+    CREATE OR REPLACE FUNCTION refresh_effective_classes_of(changed_class_id TEXT) RETURNS void LANGUAGE sql AS $$
+      WITH affected AS (
+        SELECT id, classes FROM nodes
+        WHERE effective_classes ? changed_class_id
+           OR effective_classes ?| (SELECT classes_with_subclasses(ARRAY[changed_class_id]))
+      ), worked_out AS (
+        SELECT classes, node_effective_classes(classes) AS effective FROM (SELECT DISTINCT classes FROM affected) sets
+      )
+      UPDATE nodes SET effective_classes = worked_out.effective
+      FROM affected JOIN worked_out ON worked_out.classes = affected.classes
+      WHERE nodes.id = affected.id AND nodes.effective_classes IS DISTINCT FROM worked_out.effective
+    $$;
+    "#,
+    r#"
+    CREATE OR REPLACE FUNCTION set_node_effective_classes() RETURNS TRIGGER LANGUAGE plpgsql AS $$
+    BEGIN
+      NEW.effective_classes := node_effective_classes(NEW.classes);
+      RETURN NEW;
+    END;
+    $$;
+    "#,
+    "CREATE OR REPLACE TRIGGER trg_nodes_effective_classes BEFORE INSERT OR UPDATE OF classes ON nodes \
+     FOR EACH ROW EXECUTE FUNCTION set_node_effective_classes();",
+    // A class deleted, restored, made a class or no longer one (or gone for good): its instances follow.
+    r#"
+    CREATE OR REPLACE FUNCTION refresh_effective_classes_on_class_change() RETURNS TRIGGER LANGUAGE plpgsql AS $$
+    BEGIN
+      IF TG_OP = 'DELETE' THEN
+        IF OLD.classes ? 'classes' THEN PERFORM refresh_effective_classes_of(OLD.id); END IF;
+      ELSIF (OLD.classes ? 'classes') <> (NEW.classes ? 'classes')
+         OR (NEW.classes ? 'classes' AND OLD.when_deleted IS DISTINCT FROM NEW.when_deleted) THEN
+        PERFORM refresh_effective_classes_of(NEW.id);
+      END IF;
+      RETURN NULL;
+    END;
+    $$;
+    "#,
+    "CREATE OR REPLACE TRIGGER trg_nodes_class_change AFTER UPDATE OF classes, when_deleted OR DELETE ON nodes \
+     FOR EACH ROW EXECUTE FUNCTION refresh_effective_classes_on_class_change();",
+    // A link between classes added or removed (superclass, "part of", nesting in the classes tree).
+    r#"
+    CREATE OR REPLACE FUNCTION refresh_effective_classes_on_link() RETURNS TRIGGER LANGUAGE plpgsql AS $$
+    DECLARE
+      link many_to_many_assignments%ROWTYPE;
+      subclass_id TEXT;
+    BEGIN
+      IF TG_OP = 'DELETE' THEN link := OLD; ELSE link := NEW; END IF;
+      IF link.table_id <> 'nodes' OR link.field_id NOT IN ('superclasses', 'part_of', 'parent_child') THEN
+        RETURN NULL;
+      END IF;
+      subclass_id := CASE WHEN link.field_id = 'parent_child' THEN link.item_id ELSE link.row_id END;
+      IF EXISTS (SELECT 1 FROM nodes WHERE id = subclass_id AND classes ? 'classes') THEN
+        PERFORM refresh_effective_classes_of(subclass_id);
+      END IF;
+      RETURN NULL;
+    END;
+    $$;
+    "#,
+    "CREATE OR REPLACE TRIGGER trg_mma_effective_classes AFTER INSERT OR DELETE ON many_to_many_assignments \
+     FOR EACH ROW EXECUTE FUNCTION refresh_effective_classes_on_link();",
+    // Nodes from before (or any the triggers missed): worked out once per distinct set of classes.
+    r#"
+    WITH worked_out AS (
+      SELECT classes, node_effective_classes(classes) AS effective
+      FROM (SELECT DISTINCT classes FROM nodes WHERE effective_classes = '[]'::jsonb AND classes <> '[]'::jsonb) sets
+    )
+    UPDATE nodes SET effective_classes = worked_out.effective
+    FROM worked_out WHERE nodes.classes = worked_out.classes AND nodes.effective_classes = '[]'::jsonb
     "#,
     // The classes / views a column belongs to: the tops of the column tree above it.
     r#"
