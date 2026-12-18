@@ -34,12 +34,18 @@ export default function FilterChips({ filters, onClear, onClearAll }: {
 }
 
 /** Words for each filter: `q` is a text search, `<column>_min` a lowest value, any other an exact value. */
-export function activeFilters(filters: Record<string, string>, columnLabel: (columnId: string) => string): ActiveFilter[] {
+/** `valueLabel`: a filter's value as people read it (names of the chosen nodes, not their ids). */
+export function activeFilters(
+  filters: Record<string, string>,
+  columnLabel: (columnId: string) => string,
+  valueLabel: (columnId: string, value: string) => string = (_, value) => value,
+): ActiveFilter[] {
   return Object.entries(filters)
     .filter(([, value]) => value !== '')
     .map(([key, value]) => {
       if (key === 'q') return { key, label: `Contains “${value}”` };
       if (key.endsWith('_min')) return { key, label: `${columnLabel(key.slice(0, -'_min'.length))} ≥ ${value}` };
-      return { key, label: `${columnLabel(key)} = ${value}` };
+      if (key.endsWith('_like')) return { key, label: `${columnLabel(key.slice(0, -'_like'.length))} contains “${value}”` };
+      return { key, label: `${columnLabel(key)} = ${valueLabel(key, value)}` };
     });
 }

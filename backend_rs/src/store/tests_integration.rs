@@ -3189,3 +3189,44 @@ async fn survey_search_paths() {
         eprintln!("{host}: built-in fields stored as custom values: {stray:?}");
     }
 }
+
+#[tokio::test]
+async fn integration_when_really_happened_and_reference_filters() {
+    // When Really Happened: a built-in column every table has, filled in by people, after their own columns.
+    let store = setup!();
+    let table_id = "table_when_happened";
+    store.create_table(table_id, "When happened", None, None, None).await.unwrap();
+    let reference = crate::custom_column::CustomColumnInput {
+        types: Some(vec!["reference".to_owned()]),
+        ref_table_id: Some(table_id.to_owned()),
+        ..Default::default()
+    };
+    store.upsert_custom_column(table_id, "happened_who", &reference).await.unwrap();
+    let columns = store.list_custom_columns(table_id).await.unwrap();
+    let place = |id: &str| columns.iter().position(|column| column.id == id).unwrap_or_else(|| panic!("{id} not listed"));
+    let when = &columns[place(super::WHEN_HAPPENED)];
+    assert!(!when.read_only, "people fill it in");
+    assert_eq!(when.types, ["timestamptz"]);
+    assert!(place("happened_who") < place(super::WHEN_HAPPENED) && place(super::WHEN_HAPPENED) < place("when_created"));
+
+    // A reference holds one id or a list of them; a filter by node matches both.
+    for (row_id, who, happened) in [
+        ("happened_a", serde_json::json!("person_1"), "2026-12-16T15:25:00Z"),
+        ("happened_b", serde_json::json!(["person_2"]), "2026-12-14T10:00:00Z"),
+        ("happened_c", serde_json::json!(["person_3", "person_1"]), "2026-12-15T08:00:00Z"),
+    ] {
+        store.create_row(table_id, row_id, Some(row_id), None).await.unwrap();
+        store.patch_row_value(table_id, row_id, "happened_who", who).await.unwrap();
+        store.patch_row_value(table_id, row_id, super::WHEN_HAPPENED, serde_json::json!(happened)).await.unwrap();
+    }
+    let query = |params: &[(&str, &str)]| {
+        let map: std::collections::HashMap<String, String> = params.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        RowQuery { page: 1, per_page: 50, ..RowQuery::from_map(&map) }
+    };
+    let ids = |page: crate::types::PagedResponse| page.data.iter().map(|row| row["id"].as_str().unwrap_or("").to_owned()).collect::<Vec<_>>();
+    let mut matched = ids(store.list_data_rows(table_id, &query(&[("happened_who", "person_1")])).await.unwrap());
+    matched.sort();
+    assert_eq!(matched, ["happened_a", "happened_c"]);
+    let by_when = ids(store.list_data_rows(table_id, &query(&[("sort", "when_happened:asc:timestamptz")])).await.unwrap());
+    assert_eq!(by_when, ["happened_b", "happened_c", "happened_a"], "sorted by when it really happened");
+}

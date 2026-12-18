@@ -30,6 +30,7 @@ import logger from '../utils/logger';
 
 export { COLUMNS_SETUP_PREFIX } from './virtualTables';
 import { COLUMNS_SETUP_PREFIX } from './virtualTables';
+import { pageRowsLocally } from './localRowQuery';
 export const VISIBLE_COL_ID = 'visible';
 export const FROZEN_COL_ID = 'is_frozen';
 export const WIDTH_COL_ID = 'width';
@@ -402,33 +403,7 @@ function matchesParams(row: DataRow, params: URLSearchParams): boolean {
 }
 
 export function queryColumnsSetupRows(allRows: DataRow[], params: URLSearchParams): PagedResponse {
-  const filtered = allRows.filter((row) => matchesParams(row, params));
-  const sortParam = params.get('sort') ?? `${POSITION_FIELD}:asc`;
-  const [sortCol = POSITION_FIELD, sortDir = 'asc'] = sortParam.split(':');
-  const dir = sortDir === 'desc' ? -1 : 1;
-
-  const sorted = sortCol === POSITION_FIELD && dir === 1
-    ? sortByPosition(filtered)
-    : [...filtered].sort((a, b) => {
-        const av = a[sortCol];
-        const bv = b[sortCol];
-        if (av == null && bv == null) return 0;
-        if (av == null) return 1;
-        if (bv == null) return -1;
-        if (typeof av === 'number' && typeof bv === 'number') return (av - bv) * dir;
-        if (typeof av === 'boolean' && typeof bv === 'boolean') return (Number(av) - Number(bv)) * dir;
-        return String(av).localeCompare(String(bv), undefined, { numeric: true }) * dir;
-      });
-
-  const page = Math.max(1, Number(params.get('page') ?? 1) || 1);
-  const perPage = Math.max(1, Number(params.get('per_page') ?? 50) || 50);
-  const start = (page - 1) * perPage;
-  return {
-    data: sorted.slice(start, start + perPage),
-    total: sorted.length,
-    page,
-    per_page: perPage,
-  };
+  return pageRowsLocally(allRows.filter((row) => matchesParams(row, params)), params);
 }
 
 export function isColumnSetupCellEditable(

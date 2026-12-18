@@ -82,6 +82,10 @@ export type HeaderMenuProps = BaseProps & {
   onValidationRule?: (colId: string) => void;
   /** Open the Columns setup view for this table. */
   onOpenColumnsSetup?: () => void;
+  /** Reference columns: open a searchable list of the nodes the column can refer to, to keep rows of those. */
+  onChooseFilterNodes?: (colId: string, anchor: { top: number; left: number }) => void;
+  /** Reference columns: the names of the nodes the filter keeps now. */
+  filterNodesSummary?: string;
 };
 
 export type CellMenuProps = BaseProps & {
@@ -182,6 +186,7 @@ export default function ContextMenu(props: ContextMenuProps) {
       draftText, setDraftText,
       onSetMode, onSort, onApplyFilter, onClearFilter,
       onHide, onMoveToLeftEdge, onAddColClick, onToggleFrozen, onDeleteCol, onProperties, onValidationRule, onOpenColumnsSetup,
+      onChooseFilterNodes, filterNodesSummary,
     } = props;
 
     const flagKey    = `header:${column.id}`;
@@ -240,49 +245,66 @@ export default function ContextMenu(props: ContextMenuProps) {
               <>
                 <div className="menu-divider" />
                 <div className="menu-section-label">Filter</div>
-                <div className="menu-filter">
-                  <span className="menu-filter-field">
-                    <input
-                      type={colType(column) === 'numeric' ? 'number' : 'text'}
-                      placeholder={colFilterPlaceholder(column)}
-                      value={filterDraft[column.id] ?? ''}
-                      onChange={(e) =>
-                        setFilterDraft((prev) => ({ ...prev, [column.id]: e.target.value }))
-                      }
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') onApplyFilter(column.id);
-                        // Escape clears first (and the filter with it), then closes the menu.
-                        if (e.key === 'Escape' && (filterDraft[column.id] || colHasFilter())) {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          onClearFilter(column.id);
-                        }
+                {colType(column) === 'reference' ? (
+                  <div className="menu-filter">
+                    <button
+                      type="button"
+                      className="menu-filter-choose"
+                      title="Keep only rows that refer to the nodes you choose"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        onChooseFilterNodes?.(column.id, { top: rect.bottom + 4, left: rect.left });
                       }}
-                      onClick={(e) => e.stopPropagation()}
-                    />
-                    {(filterDraft[column.id] || colHasFilter()) && (
-                      <button
-                        type="button"
-                        className="menu-filter-clear"
-                        aria-label="Clear the filter"
-                        title="Clear the filter (Esc)"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onClearFilter(column.id);
-                          (e.currentTarget.previousElementSibling as HTMLInputElement | null)?.focus();
+                    >
+                      {filterNodesSummary || 'Choose…'}
+                    </button>
+                  </div>
+                ) : (
+                  <div className="menu-filter">
+                    <span className="menu-filter-field">
+                      <input
+                        type={colType(column) === 'numeric' ? 'number' : 'text'}
+                        placeholder={colFilterPlaceholder(column)}
+                        value={filterDraft[column.id] ?? ''}
+                        onChange={(e) =>
+                          setFilterDraft((prev) => ({ ...prev, [column.id]: e.target.value }))
+                        }
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') onApplyFilter(column.id);
+                          // Escape clears first (and the filter with it), then closes the menu.
+                          if (e.key === 'Escape' && (filterDraft[column.id] || colHasFilter())) {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            onClearFilter(column.id);
+                          }
                         }}
-                      >
-                        <X size={14} aria-hidden />
-                      </button>
-                    )}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={(e) => { e.stopPropagation(); onApplyFilter(column.id); }}
-                  >
-                    Apply
-                  </button>
-                </div>
+                        onClick={(e) => e.stopPropagation()}
+                      />
+                      {(filterDraft[column.id] || colHasFilter()) && (
+                        <button
+                          type="button"
+                          className="menu-filter-clear"
+                          aria-label="Clear the filter"
+                          title="Clear the filter (Esc)"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onClearFilter(column.id);
+                            (e.currentTarget.previousElementSibling as HTMLInputElement | null)?.focus();
+                          }}
+                        >
+                          <X size={14} aria-hidden />
+                        </button>
+                      )}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={(e) => { e.stopPropagation(); onApplyFilter(column.id); }}
+                    >
+                      Apply
+                    </button>
+                  </div>
+                )}
                 {colHasFilter() && (
                   <button
                     type="button"

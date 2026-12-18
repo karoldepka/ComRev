@@ -71,9 +71,22 @@ pub fn audit_columns() -> Vec<CustomColumn> {
     AUDIT_COLUMNS.iter().map(|(id, title, ty)| builtin_column(id, title, ty)).collect()
 }
 
+/// When the thing a row is about really happened (a payment, a meeting), which may differ from When Created.
+pub const WHEN_HAPPENED: &str = "when_happened";
+
+/// Built-in columns every row has that people fill in themselves (kept with the custom values): after their own
+/// columns, before the audit fields.
+pub fn row_event_columns() -> Vec<CustomColumn> {
+    vec![CustomColumn {
+        description: Some("When it really happened, which may differ from When Created.".to_string()),
+        read_only: false,
+        ..builtin_column(WHEN_HAPPENED, "When Really Happened", "timestamptz")
+    }]
+}
+
 /// The built-in column every row has with this id (Full Name, When Created…), if any.
 pub fn builtin_row_column(id: &str) -> Option<CustomColumn> {
-    row_builtin_columns().into_iter().chain(audit_columns()).find(|column| column.id == id)
+    row_builtin_columns().into_iter().chain(row_event_columns()).chain(audit_columns()).find(|column| column.id == id)
 }
 
 /// Columns for the "tables" meta-table view.

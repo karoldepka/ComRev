@@ -6,7 +6,10 @@ import { motionAllowed } from '../services/settings';
 
 /** More rows appearing/disappearing at once than this is paging or filtering, not an edit: no animation. */
 const MAX_ANIMATED_ROW_CHANGES = 5;
-/** Measuring every row on each change gets costly on big pages. */
+/**
+ * Measuring every row on each change gets costly on big pages: a bigger table body is not given to auto-animate at
+ * all (switching it off is not enough: it still measures, and puts each removed row back to animate it out).
+ */
 const MAX_ANIMATED_ROWS = 300;
 const DURATION_MS = 220;
 
@@ -27,6 +30,8 @@ const noAnimation = (element: Element) => new KeyframeEffect(element, [], { dura
  *
  * `prepareFold()`, called right before nodes are collapsed / expanded, makes that change fold smoothly
  * (see rowFold.ts) instead. Moved nodes (shown under a new path) glide from where they were (rowMove.ts).
+ * `tbodyKey`: the <tbody>'s React key; it changes when the rows get too many to animate (or few enough again), so
+ * a fresh table body is given to auto-animate, or not.
  */
 export function useRowAnimations(rowKeys: readonly string[]) {
   const animateRef = useRef(false);
@@ -125,9 +130,10 @@ export function useRowAnimations(rowKeys: readonly string[]) {
   }, []);
 
   // Re-typed: auto-animate's RefCallback comes from another @types/react copy in the workspace.
+  const animated = rowKeys.length <= MAX_ANIMATED_ROWS;
   const setTbody = useCallback((element: HTMLTableSectionElement | null) => {
     tbodyElementRef.current = element;
-    tbodyRef(element);
-  }, [tbodyRef]);
-  return { tbodyRef: setTbody, prepareFold };
+    tbodyRef(animated ? element : null);
+  }, [tbodyRef, animated]);
+  return { tbodyRef: setTbody, tbodyKey: animated ? 'animated' : 'plain', prepareFold };
 }

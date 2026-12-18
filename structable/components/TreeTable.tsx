@@ -71,6 +71,7 @@ import TriangularCell from './TriangularCell';
 import { outlineClipboard } from '../services/outlineText';
 import { ancestorIds, applyChildEdits, applyMove, cachedAllRows, childEditsForItem, childEditsForList, childIdsOf, copySubtrees, descendantIds, fetchAllRows, peekAllRows, planMove, subtreeRows, subtreeView, treePickerItems as treePickerItemsFor, wholeTableRows as wholeTableRowsOf, wholeTableRowsNow } from '../services/rowTree';
 import { colFilterParam } from '../utils/columnFilters';
+import { filterRowsLocally, pageRowsLocally } from '../services/localRowQuery';
 import logger from '../utils/logger';
 
 import type { ApiCustomColumn, ApiRemark, ApiTable, CellTarget, ColumnSetting, PagedResponse, RemarkTarget, DataRow, RowClass, ViewRules } from '../types/table';
@@ -638,6 +639,8 @@ export default function TreeTable({
   });
   type ReferenceEditorState = { rowIndex: number; rowId: string; colId: string; anchor: { top: number; left: number } };
   const [referenceEditor, setReferenceEditor] = useState<ReferenceEditorState | null>(null);
+  /** The list of nodes a reference column's filter keeps, open under its menu. */
+  const [referenceFilter, setReferenceFilter] = useState<{ colId: string; anchor: { top: number; left: number } } | null>(null);
   const [referenceTargetTables, setReferenceTargetTables] = useState<ApiTable[]>([]);
   const [rowClassesRetryKey, setRowClassesRetryKey] = useState(0);
   const rowClassesRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -881,8 +884,18 @@ export default function TreeTable({
       return (allRows && allRowsView(allRows)) ?? undefined;
     }
     const columns = client.peekCustomColumns(tableId) ?? customColumnsRef.current;
-    const payload = peekTablePage((params) => client.peekDataRows(tableId, params), pageQuery(columns), page, perPage);
+    const payload = peekTablePage((params) => client.peekDataRows(tableId, params), pageQuery(columns), page, perPage)
+      ?? localTablePage(peekAllRows(client, tableId), columns);
     return payload && pagedView(payload);
+  };
+  /** This page worked out from the whole table kept here (a filter or sort not asked before): shown at once. */
+  const localTablePage = (allRows: DataRow[] | undefined, columns: ApiCustomColumn[]): PagedResponse | undefined => {
+    if (!allRows) return undefined;
+    const params = pageQuery(columns);
+    params.set('page', String(page));
+    params.set('per_page', String(perPage));
+    const matching = filterRowsLocally(allRows, params, columns);
+    return matching ? pageRowsLocally(matching, params) : undefined;
   };
   /** This view from this device's copies (RAM, else IndexedDB) — for a fresh page load. */
   const cachedViewRows = async (client: SyncClient): Promise<ViewRows | undefined> => {
@@ -891,7 +904,8 @@ export default function TreeTable({
       const allRows = await cachedAllRows(client, tableId);
       return (allRows && allRowsView(allRows)) ?? undefined;
     }
-    const payload = await cachedTablePage((params) => client.cachedDataRows(tableId, params), pageQuery(customColumnsRef.current), page, perPage);
+    const payload = await cachedTablePage((params) => client.cachedDataRows(tableId, params), pageQuery(customColumnsRef.current), page, perPage)
+      ?? localTablePage(await cachedAllRows(client, tableId), customColumnsRef.current);
     return payload && pagedView(payload);
   };
 
@@ -1281,7 +1295,7 @@ export default function TreeTable({
   previousTreeRowsRef.current = treeRows;
   /** Flat tables skip the expand-toggle spacer, which only keeps toggles aligned in trees (and costs a phone 24px per row). */
   const anyRowHasChildren = useMemo(() => treeRows.some((treeRow) => treeRow.hasChildren), [treeRows]);
-  const { tbodyRef, prepareFold } = useRowAnimations(useMemo(() => treeRows.map((treeRow) => treeRow.pathKey), [treeRows]));
+  const { tbodyRef, tbodyKey, prepareFold } = useRowAnimations(useMemo(() => treeRows.map((treeRow) => treeRow.pathKey), [treeRows]));
   /** Latest tree rows for deferred callbacks (e.g. re-selecting a row after it moved). */
   /** Latest rows for event handlers (which outlive renders). */
   const rowsRef = useRef(rows);
@@ -1664,6 +1678,17 @@ export default function TreeTable({
 
   /** Rows a reference cell can point to: the target table's rows, limited to the column's classes (subclasses included). */
   const referenceChoices = (col: Column & { refTableId: string }): DataRow[] => instancesFor(col, referenceRows, classDataRows);
+  /** The nodes a reference column can refer to, as a searchable list: one for its cells' editor and its filter alike. */
+  const referencePickerItems = (col: Column & { refTableId: string }): PickerItem[] =>
+    referenceChoices(col).map((target) => ({ id: String(target['id'] ?? ''), label: rowTitle(target), node: nodePickerLook(target) }));
+  /** The names of the nodes a reference filter keeps ("Anna or Bartek"); undefined: not a reference column. */
+  const referenceFilterNames = (colId: string, value: string | undefined): string | undefined => {
+    const col = allLeafColumns.find((candidate) => candidate.id === colId);
+    if (!col || !isReferenceColumn(col)) return undefined;
+    const ids = (value ?? '').split(',').map((id) => id.trim()).filter(Boolean);
+    const byId = new Map(referenceChoices(col).map((target) => [String(target['id'] ?? ''), target]));
+    return ids.map((id) => { const target = byId.get(id); return target ? rowTitle(target) : id; }).join(' or ');
+  };
 
   /** Classes an item made in a reference cell's picker can have: the column's (then their subclasses), else the target table's. */
   const newReferenceClasses = (col: Column & { refTableId: string }): ClassChoice[] => {
@@ -3023,7 +3048,7 @@ export default function TreeTable({
   const removeFilter = (key: string) => {
     setFilters((prev) => { const { [key]: _, ...rest } = prev; return rest; });
     setFilterDraft((prev) => {
-      const columnId = key === 'q' ? allLeafColumns.find((col) => colFilterParam(col) === 'q')?.id : key.replace(/_min$/, '');
+      const columnId = key === 'q' ? undefined : key.replace(/_(min|like)$/, '');
       if (!columnId) return prev;
       const { [columnId]: _, ...rest } = prev;
       return rest;
@@ -5652,6 +5677,8 @@ export default function TreeTable({
                                   onSort={handleSort}
                                   onApplyFilter={applyFilter}
                                   onClearFilter={clearColFilter}
+                                  onChooseFilterNodes={(colId, anchor) => { setOpenMenuColumn(null); setMenuAnchor(null); setReferenceFilter({ colId, anchor }); }}
+                                  filterNodesSummary={referenceFilterNames(column.id, filters[column.id])}
                                   onHide={hideColumns}
                                   onMoveToLeftEdge={(colIds) => { reorderUndoably(`Move ${columnNames(colIds)} to the left edge`, () => moveColumnsToLeftEdge(colIds, allLeafColumns.map((c) => c.id))); setOpenMenuColumn(null); setMenuAnchor(null); }}
                                   onAddColClick={(colId) => { setAddColGroupId(isSavedGroup(colId) ? colId : customColumns.find((cc) => cc.id === colId)?.parent_ids?.at(-1) ?? null); setAddColAfter(colId || null); setOpenMenuColumn(null); setMenuAnchor(null); }}
@@ -5720,7 +5747,7 @@ export default function TreeTable({
                 </tr>
               ))}
             </thead>
-            <tbody ref={tbodyRef}>
+            <tbody ref={tbodyRef} key={tbodyKey}>
               {treeRows.map((treeRow: TreeRow, rowIndex: number) => (
                 <MemoRow key={treeRow.pathKey} deps={bodyRowDeps(treeRow, rowIndex)} render={() => renderBodyRow(treeRow, rowIndex)} />
               ))}
@@ -5799,7 +5826,7 @@ export default function TreeTable({
         onOpenExport={() => setExportOpen(true)}
         onOpenFindReplace={() => setFindReplaceOpen(true)}
         selectionSummary={selectionSummary}
-        filterChips={<FilterChips filters={activeFilters(filters, (columnId) => shownColumnLabel(columnId) ?? columnId)} onClear={removeFilter} onClearAll={clearAllFilters} />}
+        filterChips={<FilterChips filters={activeFilters(filters, (columnId) => shownColumnLabel(columnId) ?? columnId, (columnId, value) => referenceFilterNames(columnId, value) ?? value)} onClear={removeFilter} onClearAll={clearAllFilters} />}
         doneFilter={doneFilter}
         onDoneFilterChange={setDoneFilter}
         total={total}
@@ -6420,6 +6447,28 @@ export default function TreeTable({
           />
         );
       })()}
+      {referenceFilter && (() => {
+        const col = allLeafColumns.find((candidate) => candidate.id === referenceFilter.colId);
+        if (!col || !isReferenceColumn(col)) return null;
+        const close = () => { setReferenceFilter(null); wrapperRef.current?.focus({ preventScroll: true }); };
+        return (
+          <ItemPicker
+            title={`Rows whose ${col.label} is…`}
+            items={referencePickerItems(col)}
+            selectedIds={(filters[col.id] ?? '').split(',').filter(Boolean)}
+            anchor={referenceFilter.anchor}
+            onConfirm={(pickedIds) => {
+              setFilters((prev) => {
+                const { [col.id]: _, ...rest } = prev;
+                return pickedIds.length > 0 ? { ...rest, [col.id]: pickedIds.join(',') } : rest;
+              });
+              setPage(1);
+              close();
+            }}
+            onClose={close}
+          />
+        );
+      })()}
       {referenceEditor && (() => {
         const col = allLeafColumns.find((candidate) => candidate.id === referenceEditor.colId);
         if (!col || !isReferenceColumn(col)) return null;
@@ -6431,7 +6480,7 @@ export default function TreeTable({
           <ItemPicker
             single={!multiple}
             title={col.label}
-            items={referenceChoices(col).map((target) => ({ id: String(target['id'] ?? ''), label: rowTitle(target), node: nodePickerLook(target) }))}
+            items={referencePickerItems(col)}
             selectedIds={row ? referenceIds(rowVal(row, col.id, col.sourcePath)) : []}
             anchor={referenceEditor.anchor}
             createFromSearch={{

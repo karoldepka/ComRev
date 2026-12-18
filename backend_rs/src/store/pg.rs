@@ -9,6 +9,7 @@ use fractional_index::FractionalIndex;
 use sqlx::{postgres::PgPoolOptions, PgPool, Postgres, QueryBuilder, Row};
 
 use super::DataStore;
+use super::WHEN_HAPPENED;
 use crate::store::{CellWrite, MoveOutcome, RelationMove};
 
 /// Concurrent edits: later edit of a cell wins, atomic moves of nodes (see merge.rs).
@@ -738,6 +739,15 @@ impl PgStore {
         .await
         .map_err(|e| anyhow::anyhow!("ensure_user_table full_name lower index({table_id}): {e}"))?;
 
+        // When Really Happened (a built-in column kept with the custom values): sorted by, so indexed.
+        sqlx::query(&format!(
+            "CREATE INDEX IF NOT EXISTS \"idx_{}_{WHEN_HAPPENED}\" ON {tname} ((custom_vals->>'{WHEN_HAPPENED}'))",
+            table_id.replace('"', "")
+        ))
+        .execute(&self.pool)
+        .await
+        .map_err(|e| anyhow::anyhow!("ensure_user_table {WHEN_HAPPENED} index({table_id}): {e}"))?;
+
         sqlx::query(&format!(
             "CREATE INDEX IF NOT EXISTS \"idx_{}_classes\" ON {tname} USING GIN (classes)",
             table_id.replace('"', "")
@@ -1091,6 +1101,7 @@ impl PgStore {
             "modify_count",
             "who_last_modified",
             "user_ids_can_read",
+            WHEN_HAPPENED,
             // Relation fields (RELATION_FIELDS) are physical columns, not custom ones.
             "classes",
             "parent_child",
@@ -2066,7 +2077,7 @@ impl DataStore for PgStore {
         // Audit fields last, after the user's own columns; one the user has moved is stored (with its place) and
         // already listed, so it is not added a second time.
         let listed: HashSet<String> = columns.iter().map(|column| column.id.clone()).collect();
-        columns.extend(super::audit_columns().into_iter().filter(|column| !listed.contains(&column.id)));
+        columns.extend(super::row_event_columns().into_iter().chain(super::audit_columns()).filter(|column| !listed.contains(&column.id)));
         Ok(columns)
     }
 
@@ -3298,9 +3309,10 @@ fn push_filter_conditions<'q>(
             continue;
         }
         let col_name = path.split('.').next().unwrap_or(path.as_str());
-        if col_has_type(col_types, col_name, "array") {
+        if col_has_type(col_types, col_name, "array") || col_has_type(col_types, col_name, "reference") {
+            // A reference holds one node id or a list of them: either way, one of the wanted ids is enough.
             if let Some(obj_expr) = path_to_jsonb_value_expr(path) {
-                qb.push(format!(" AND {obj_expr} ?| "))
+                qb.push(format!(" AND (CASE WHEN jsonb_typeof({obj_expr}) = 'array' THEN {obj_expr} ELSE jsonb_build_array({obj_expr}) END) ?| "))
                     .push_bind(vals.clone());
             }
         } else if let Some(expr) = path_to_jsonb_expr(path) {

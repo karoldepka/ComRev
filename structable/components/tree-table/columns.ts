@@ -331,7 +331,7 @@ export function columnsFromMetadata(customColumns: ApiCustomColumn[]): Column[] 
       ...(cc.is_group ? { subColumns: [] } : {}),
       types: cc.types ?? ['text'],
       dataTypes: cc.data_types ?? ['text'],
-      filterType: (cc.data_types?.[0] as ColType | undefined) ?? null,
+      filterType: cc.types?.includes(REFERENCE_TYPE) ? 'reference' : (cc.data_types?.[0] as ColType | undefined) ?? null,
       sourcePath: cc.source_path ?? null,
       refTableId: cc.ref_table_id ?? null,
       refClassIds: cc.ref_class_ids ?? [],

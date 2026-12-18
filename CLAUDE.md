@@ -65,6 +65,7 @@ The user should always feel confident in the app:
 * **Predictable conflicts**: the later edit of the same cell wins; different cells never conflict; a delete is reported to whoever is still editing it.
 * **Keyboard-first, touch-equal**: every outliner command has a shortcut and a touch control; focus always stays where the user is working.
 * A plain keypress never starts editing a cell (no type-to-overwrite).
+* **Controls act where they sit**: a control shown on a column, row, node or cell, and every action in its context menu, acts on exactly that element (a menu item that acts on more, e.g. the whole table, says so in its label). A column menu's Filter filters that column only (never the whole-table search, which is the search box's); a reference column's filter lists the nodes it can refer to, by name. A filter's chip names the column and what it keeps, in names, not ids. A control that acts more widely says so in its own label. (A column's Filter once ran a whole-table search: it looked like a broken filter.)
 * **Scrollable when big**: anything that can hold a large amount of data (panels, popovers, menus, lists, dialogs, details) scrolls within the screen; content is never cut off or pushed out of reach.
 * **Searchable when long**: every long list, menu, picker and settings panel has a search (filter) box; typing narrows it at once, Enter takes the first match, Escape clears then closes.
 
