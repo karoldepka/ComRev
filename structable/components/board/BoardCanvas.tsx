@@ -137,6 +137,22 @@ export default function BoardCanvas({ api, boardId, items, dark, toolsSlot, onRe
     return previous ? elements.map((element) => (element.id === BORDER_ELEMENT_ID ? border : element)) : [border, ...elements];
   }, []);
 
+  /**
+   * What Excalidraw changed by itself while showing elements (it gives neighbours new stacking-order keys around one
+   * that arrived) is no edit of this page's: it becomes the baseline. Saved, it would come back to every other page as
+   * an edit, which their Excalidraw tidies again in its own way, and so on without end. An element with an edit made
+   * here and not saved yet keeps that edit to save.
+   */
+  const acceptTidying = useCallback((shown: readonly ExcalidrawElement[], versionsGiven: Map<string, number>) => {
+    for (const element of shown) {
+      const given = versionsGiven.get(element.id);
+      if (given === undefined || given === element.version || seenVersionRef.current.get(element.id) !== given) continue;
+      seenVersionRef.current.set(element.id, element.version);
+      const nodeId = nodeOfElementRef.current.get(element.id);
+      if (nodeId && knownRef.current.has(nodeId) && !element.isDeleted) knownRef.current.set(nodeId, fieldsOfElement(element, origin));
+    }
+  }, [origin]);
+
   /** Shows elements given from outside (others' changes, the border) without making them an undo step or a save. */
   const showElements = useCallback((elements: readonly ExcalidrawElement[]) => {
     const excalidraw = excalidrawRef.current;
@@ -149,9 +165,11 @@ export default function BoardCanvas({ api, boardId, items, dark, toolsSlot, onRe
     const restoredById = new Map(restoreElements(given, null, { repairBindings: true }).map((element) => [element.id, element]));
     const restored = given.map((element) => (inScene.has(element) ? element : restoredById.get(element.id) ?? element));
     for (const element of restored) if (element.id !== BORDER_ELEMENT_ID && !seenVersionRef.current.has(element.id)) seenVersionRef.current.set(element.id, element.version);
+    const versionsGiven = new Map(restored.map((element) => [element.id, element.version]));
     excalidraw.updateScene({ elements: restored, captureUpdate: CaptureUpdateAction.NEVER });
+    acceptTidying(excalidraw.getSceneElementsIncludingDeleted(), versionsGiven);
     loadMissingPictures(excalidraw, restored);
-  }, [withBorder]);
+  }, [withBorder, acceptTidying]);
 
   /** A picture just added is stored as a file first, so its item is saved with it; true when that happened now. */
   const storePictures = useCallback((elements: readonly ExcalidrawElement[], files: BinaryFiles): boolean => {
