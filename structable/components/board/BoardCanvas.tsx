@@ -100,6 +100,8 @@ export default function BoardCanvas({ api, boardId, items, dark, toolsSlot, onRe
   /** The version of each element already looked at: unchanged elements are skipped. */
   const seenVersionRef = useRef(new Map<string, number>());
   const lastItemIdRef = useRef('');
+  /** Items first drawn from a copy (this device's): those the server's read lacks were removed elsewhere meanwhile. */
+  const firstShownIdsRef = useRef<Set<string> | null>(null);
   /** Elements only drafted by others so far (not stored yet): never saved from here as new items. */
   const draftOnlyRef = useRef(new Set<string>());
   /** The version of each element last sent to the others as a draft. */
@@ -390,14 +392,28 @@ export default function BoardCanvas({ api, boardId, items, dark, toolsSlot, onRe
       return element;
     });
     lastItemIdRef.current = items.at(-1)?.id ?? '';
+    firstShownIdsRef.current = new Set(items.map((item) => item.id));
     return restoreElements(withBorder(elements), null, { repairBindings: true });
   }, [items, remember, withBorder]);
+
+  // The first items read after the copy drawn at first (the server's, with this device's unsent changes): what that copy
+  // had and they lack was removed elsewhere, so it goes here too (else each change around it would be refused).
+  const takeOffRemovedMeanwhile = useCallback((current: BoardItem[]) => {
+    const firstShown = firstShownIdsRef.current;
+    if (!firstShown) return;
+    firstShownIdsRef.current = null;
+    const present = new Set(current.map((item) => item.id));
+    const removed = [...firstShown].filter((id) => !present.has(id) && knownRef.current.has(id));
+    removed.forEach(removeItem);
+    if (removed.length > 0) logger.info({ boardId, removed }, 'board: objects removed elsewhere since this device’s copy taken off');
+  }, [boardId, removeItem]);
 
   // Items read later (the server's copy after this device's): those not drawn yet are added; drawn ones stay as they are.
   useEffect(() => {
     if (!excalidrawRef.current) return;
     items.filter((item) => !knownRef.current.has(item.id)).forEach(applyItem);
-  }, [items, applyItem]);
+    takeOffRemovedMeanwhile(items);
+  }, [items, applyItem, takeOffRemovedMeanwhile]);
 
   const { addAtCenter } = boardScene;
   const place = useCallback((tableId: string, nodeId: string | null) => addAtCenter({
