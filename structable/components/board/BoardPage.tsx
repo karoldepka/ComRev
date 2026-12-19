@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { getSyncClient, peekSyncClient, type SyncClient } from '../../services/syncClient';
-import { BOARD_CLASS_ID, BOARD_ITEM_CLASS_ID, cachedBoard, ensureBoardClasses, fetchBoard, healMissingBoard, peekBoard, type Board } from '../../services/boards';
+import { BOARD_CLASS_ID, BOARD_ITEM_CLASS_ID, boardColumnTitle, cachedBoard, ensureBoardClasses, fetchBoard, healMissingBoard, peekBoard, type Board } from '../../services/boards';
 import { itemHref } from '../../services/nodeAddress';
 import { settings$, DEFAULT_SETTINGS } from '../../services/settings';
 import { isDarkColor } from '../../services/themeColors';
@@ -92,7 +92,7 @@ export default function BoardPage({ boardId }: { boardId: string }) {
         isDownloading={isDownloading}
         tableId={BOARD_CLASS_ID}
         badgesFor={(classIds) => badgesOfClasses(classBadges, classIds)}
-        names={{ node: (id) => (itemNames.has(id) ? { full_name: itemNames.get(id) || '', classes: [BOARD_ITEM_CLASS_ID] } : undefined), columnLabel: () => undefined }}
+        names={{ node: (id) => (itemNames.has(id) ? { full_name: itemNames.get(id) || '', classes: [BOARD_ITEM_CLASS_ID] } : undefined), columnLabel: boardColumnTitle }}
       />
       <div className="board-canvas">
         {api && board

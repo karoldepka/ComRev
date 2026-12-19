@@ -31,6 +31,16 @@ function preview(value: unknown): string {
   return quote(JSON.stringify(value));
 }
 
+/** Whether a value is a whole object as JSON text (a drawing's look, settings): no words to show in a sentence. */
+function isObjectText(value: unknown): boolean {
+  if (typeof value !== 'string' || !value.trimStart().startsWith('{')) return false;
+  try {
+    return typeof JSON.parse(value) === 'object';
+  } catch {
+    return false;
+  }
+}
+
 /** The node's name as text; undefined when it has none or is not known here. */
 const nodeTitle = (names: ChangeNames, rowId: string): string | undefined =>
   plainText(names.node(rowId)?.full_name ?? '').trim() || undefined;
@@ -156,6 +166,7 @@ function describeQueuedChange(change: QueuedChange, names: ChangeNames): string 
       if (columnId === 'when_done') return value ? `Mark ${node} complete` : `Mark ${node} not complete`;
       if (columnId === 'position') return `Reorder ${node}`;
       if (columnOfConflictField(columnId)) return `${value ? 'Reopen' : 'Settle'} ${columnName(names, columnId)} of ${node}`;
+      if (isObjectText(value)) return `Change ${columnName(names, columnId)} of ${node}`;
       return `Set ${columnName(names, columnId)} of ${node} to ${preview(value)}`;
     }
     case 'set_many_to_many': {
@@ -316,7 +327,24 @@ export const shownSyncedChange = ({ change, sentAt }: SentChange, names: ChangeN
   ({ ...shown(change, names, `On the server since ${new Date(sentAt).toLocaleString()}`), timestamp: sentAt });
 
 export const shownRefusedChange = (change: RejectedChange, names: ChangeNames): ShownChange & { reason: string } =>
-  ({ ...shown(change, names, 'Refused by the server'), timestamp: change.rejected_at, reason: change.reason });
+  ({ ...shown(change, names, 'Refused by the server'), timestamp: change.rejected_at, reason: readableReason(change, names) });
+
+/** The server's reason with the change's nodes by name, not id: 'This node was deleted…', '"Plan" does not exist'. */
+function readableReason(change: RejectedChange, names: ChangeNames): string {
+  const data = change.data ?? {};
+  const known = namesWith(change, names);
+  let reason = change.reason;
+  for (const key of ['row_id', 'id', 'item_id']) {
+    const id = text(data[key]);
+    if (!/^[A-Za-z0-9_-]+$/.test(id)) continue;
+    const title = nodeTitle(known, id);
+    const said = title ? quote(title) : key === 'item_id' ? 'the node placed' : 'this node';
+    reason = reason.replace(new RegExp(`\\b(?:node|row) '?${id}'?(?: in table '[^']*')?`, 'g'), said);
+  }
+  // Where nodes are stored is no news to the user.
+  reason = reason.replace(/ in table 'nodes'/g, '');
+  return reason.charAt(0).toUpperCase() + reason.slice(1);
+}
 
 /** A file on its way to the server. */
 export function shownUpload({ ref, sourceUrl, since, attempts, problem }: PendingUpload): ShownChange {

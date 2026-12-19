@@ -66,6 +66,9 @@ const COLUMNS: { id: string; title: string; types: string[]; dataTypes: string[]
   { id: BOARD_FIELDS.table, title: 'Board Table', types: ['text'], dataTypes: ['text'] },
 ];
 
+/** A board column's name in words ("Board Look"), for what speaks of changes; undefined for other columns. */
+export const boardColumnTitle = (columnId: string): string | undefined => COLUMNS.find((column) => column.id === columnId)?.title;
+
 let classesReady: Promise<void> | null = null;
 
 /** The board item columns there are already (the server's list, else this device's copy; none known: none). */
