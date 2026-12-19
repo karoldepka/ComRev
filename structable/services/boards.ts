@@ -200,11 +200,35 @@ const creationQueued = (api: SyncClient, boardId: string): boolean =>
 export async function healMissingBoard(api: SyncClient, boardId: string): Promise<boolean> {
   if (!/^[A-Za-z0-9_]{1,64}$/.test(boardId) || creationQueued(api, boardId)) return false;
   const now = new Date().toISOString();
-  await api.createRow(BOARD_CLASS_ID, boardId, { full_name: 'Board', classes: [BOARD_CLASS_ID], when_created: now, when_last_modified: now });
+  await api.createRow(BOARD_CLASS_ID, boardId, { full_name: 'Recovered board', classes: [BOARD_CLASS_ID], when_created: now, when_last_modified: now });
   const refused = api.rejected$.value.filter((change) => change.data['row_id'] === boardId);
   for (const change of refused) await api.retryRejected(change.id);
   logger.warn({ boardId, retried: refused.length }, 'boards: the server lacked this board; made it again and sent its refused changes again');
   return true;
+}
+
+/** The server's refusal of a change to a node it does not have. */
+const MISSING_NODE = /does not exist/i;
+
+/**
+ * Wherever the app is open, not only on the board's page: a refused placement under a board the server lacks
+ * makes the board again (healMissingBoard), so its items land on it and the refusal goes away by itself.
+ */
+export function recoverMissingBoards(api: SyncClient): () => void {
+  const tried = new Set<string>();
+  const subscription = api.rejected$.subscribe((refused) => {
+    for (const change of refused) {
+      const boardId = String(change.data['row_id'] ?? '');
+      const isBoardPlacement = change.kind === 'place_relation_item' && change.data['table_id'] === BOARD_CLASS_ID;
+      if (!isBoardPlacement || !MISSING_NODE.test(change.reason) || tried.has(boardId)) continue;
+      tried.add(boardId);
+      healMissingBoard(api, boardId).catch((error: unknown) => {
+        tried.delete(boardId);
+        logger.error({ error: String(error), boardId }, 'boards: could not make a missing board again; its refused changes stay kept');
+      });
+    }
+  });
+  return () => subscription.unsubscribe();
 }
 
 /**

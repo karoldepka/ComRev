@@ -346,6 +346,11 @@ export class SyncClient {
     queueLength$.pipe(first((waiting) => waiting > 0)).subscribe(() => { void askForPersistentStorage(); });
 
     client.rejected$.next(client.getRejectedChanges());
+    // Loaded later, not imported: boards use this client (an import would go round in a circle).
+    const startedClient = client;
+    void import('./boards')
+      .then(({ recoverMissingBoards }) => recoverMissingBoards(startedClient))
+      .catch((error: unknown) => logger.error({ error: String(error) }, 'sync: could not start recovering missing boards'));
 
     if (typeof window !== 'undefined') {
       window.addEventListener('online', () => {
