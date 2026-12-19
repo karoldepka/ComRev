@@ -140,10 +140,12 @@ export default function BoardCanvas({ api, boardId, items, dark, toolsSlot, onRe
     const excalidraw = excalidrawRef.current;
     if (!excalidraw) return;
     const given = withBorder(elements);
-    // Excalidraw's restore leaves out "invisibly small" elements, such as a shape at the moment it is begun: dropping
-    // that would take it away under the pointer of whoever is drawing it (it stays as it is instead).
+    // Only what came from outside is restored (made whole): the scene's own elements stay the very objects Excalidraw
+    // works on. A shape being drawn this moment is changed in place as the pointer moves, so a copy of it would stop
+    // growing; and restore leaves out "invisibly small" elements, which a shape just begun is.
+    const inScene = new Set<ExcalidrawElement>(excalidraw.getSceneElementsIncludingDeleted());
     const restoredById = new Map(restoreElements(given, null, { repairBindings: true }).map((element) => [element.id, element]));
-    const restored = given.map((element) => restoredById.get(element.id) ?? element);
+    const restored = given.map((element) => (inScene.has(element) ? element : restoredById.get(element.id) ?? element));
     for (const element of restored) if (element.id !== BORDER_ELEMENT_ID && !seenVersionRef.current.has(element.id)) seenVersionRef.current.set(element.id, element.version);
     excalidraw.updateScene({ elements: restored, captureUpdate: CaptureUpdateAction.NEVER });
     loadMissingPictures(excalidraw, restored);
