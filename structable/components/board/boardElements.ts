@@ -9,7 +9,8 @@ const BORDER_PADDING = 240;
 const MIN_BORDER = { x: -500, y: -300, width: 1000, height: 600 };
 
 /** Element fields kept in cells of their own (where it sits), or Excalidraw's own bookkeeping: not in the look. */
-const NOT_IN_LOOK = new Set(['x', 'y', 'width', 'height', 'version', 'versionNonce', 'updated', 'isDeleted']);
+/** Kept apart (own cells), or this page's own: `index` is Excalidraw's stacking key (the order is the board's list, see boardOrder.ts). */
+const NOT_IN_LOOK = new Set(['x', 'y', 'width', 'height', 'version', 'versionNonce', 'updated', 'isDeleted', 'index']);
 
 type Element = ExcalidrawElement & Record<string, unknown>;
 
@@ -93,6 +94,8 @@ export function elementOfItem(item: BoardItem, previous?: ExcalidrawElement): El
     width: item.width || 200,
     height: item.height || 120,
     link,
+    // Its stacking key is this page's (looks saved earlier carry one too): its place in the order stays as it is.
+    index: previous?.index ?? null,
     isDeleted: false,
     version: (previous?.version ?? 0) + 1,
     versionNonce: Math.floor(Math.random() * 2 ** 31),

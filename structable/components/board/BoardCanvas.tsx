@@ -8,7 +8,7 @@ import type { ExcalidrawElement, NonDeleted, ExcalidrawEmbeddableElement } from 
 import type { AppState, BinaryFiles, ExcalidrawImperativeAPI } from '@excalidraw/excalidraw/types';
 import type { SyncClient, ServerEvent } from '../../services/syncClient';
 import {
-  addBoardItem, BOARD_COLUMN_FIELD, boardItemOfRow, changeBoardItem, changedFields, fetchBoard, removeBoardItem,
+  addBoardItem, BOARD_COLUMN_FIELD, boardItemOfRow, changeBoardItem, changedFields, fetchBoard, placeBoardItem, removeBoardItem,
   restoreBoardItem,
   type BoardItem, type BoardItemFields,
 } from '../../services/boards';
@@ -25,6 +25,8 @@ import { loadMissingPictures, storeNewPictures } from './boardImages';
 import BoardComments from './BoardComments';
 import { useObjectRemarks } from './useObjectRemarks';
 import { useBoardPresence } from './useBoardPresence';
+import { orderMoves, sortedLike } from './boardOrder';
+import { PARENT_CHILD_FIELD } from '../../services/rowTree';
 
 /** How often drawn changes are saved while drawing or dragging (each save sends only the fields that changed). */
 const SAVE_EVERY_MS = 250;
@@ -99,7 +101,8 @@ export default function BoardCanvas({ api, boardId, items, dark, toolsSlot, onRe
   const nodeOfElementRef = useRef(new Map<string, string>());
   /** The version of each element already looked at: unchanged elements are skipped. */
   const seenVersionRef = useRef(new Map<string, number>());
-  const lastItemIdRef = useRef('');
+  /** The stacking order (node ids, bottom to top) as last sent or received: a change of it is sent as moves. */
+  const orderRef = useRef<string[]>([]);
   /** Items first drawn from a copy (this device's): those the server's read lacks were removed elsewhere meanwhile. */
   const firstShownIdsRef = useRef<Set<string> | null>(null);
   /** Elements only drafted by others so far (not stored yet): never saved from here as new items. */
@@ -254,6 +257,36 @@ export default function BoardCanvas({ api, boardId, items, dark, toolsSlot, onRe
     logger.info({ boardId, nodeId, elsewhere: removed.elsewhere, changed: Object.keys(changes) }, 'board: removed item drawn again, restored');
   }, [api, boardId]);
 
+  /** Node ids of the drawn items, bottom to top (the order the board's list of children should have). */
+  const nodeOrder = useCallback((elements: readonly ExcalidrawElement[]): string[] => elements.flatMap((element) => {
+    if (element.isDeleted || element.id === BORDER_ELEMENT_ID) return [];
+    const nodeId = nodeOfElementRef.current.get(element.id);
+    return nodeId && knownRef.current.has(nodeId) ? [nodeId] : [];
+  }), []);
+
+  /** The node drawn right below `element` (a new item goes right after it in the list); '' when none is. */
+  const nodeBelow = useCallback((elements: readonly ExcalidrawElement[], element: ExcalidrawElement): string =>
+    nodeOrder(elements.slice(0, elements.indexOf(element))).at(-1) ?? '', [nodeOrder]);
+
+  /** A changed stacking order (brought to front, sent back…), sent as the fewest moves in the board's list. */
+  const sendOrder = useCallback((elements: readonly ExcalidrawElement[], failed: (what: string) => (error: unknown) => void) => {
+    const order = nodeOrder(elements);
+    const moves = orderMoves(orderRef.current, order);
+    orderRef.current = order;
+    for (const move of moves) placeBoardItem(api, boardId, move.itemId, move.afterId, move.beforeId).catch(failed('a new stacking order'));
+    if (moves.length > 0) logger.info({ boardId, moves: moves.length }, 'board: stacking order changed here, sent');
+  }, [api, boardId, nodeOrder]);
+
+  /** The board's list as it is now (changed elsewhere): what is drawn is stacked in its order. */
+  const followOrder = useCallback((itemIds: readonly string[]) => {
+    const excalidraw = excalidrawRef.current;
+    // A change drawn here and not saved yet is sent first (its order too); the list follows from the server after it.
+    if (!excalidraw || pendingRef.current) return;
+    const sorted = sortedLike(excalidraw.getSceneElementsIncludingDeleted(), (element) => nodeOfElementRef.current.get(element.id), itemIds);
+    if (sorted) showElements(sorted);
+    orderRef.current = nodeOrder(excalidraw.getSceneElementsIncludingDeleted());
+  }, [nodeOrder, showElements]);
+
   /** Saves what was drawn since the last save: new items, changed fields, removed items. */
   const save = useCallback((elements: readonly ExcalidrawElement[]) => {
     const failed = (what: string) => (error: unknown) => {
@@ -283,8 +316,7 @@ export default function BoardCanvas({ api, boardId, items, dark, toolsSlot, onRe
       if (!nodeId || !known) {
         const id = nodeId ?? newId();
         remember({ id, ...fields }, element.id);
-        addBoardItem(api, boardId, { id, ...fields }, lastItemIdRef.current).catch(failed('a new item'));
-        lastItemIdRef.current = id;
+        addBoardItem(api, boardId, { id, ...fields }, nodeBelow(elements, element)).catch(failed('a new item'));
         if (!nodeId) setNodesMade((count) => count + 1);
         continue;
       }
@@ -293,13 +325,14 @@ export default function BoardCanvas({ api, boardId, items, dark, toolsSlot, onRe
       knownRef.current.set(nodeId, fields);
       changeBoardItem(api, nodeId, changes).catch(failed('a change'));
     }
+    sendOrder(elements, failed);
     const excalidraw = excalidrawRef.current;
     const border = elements.find((element) => element.id === BORDER_ELEMENT_ID);
     const area = borderRectangle(getCommonBounds(elements.filter((element) => element.id !== BORDER_ELEMENT_ID && !element.isDeleted)));
     if (excalidraw && (!border || border.x !== area.x || border.y !== area.y || border.width !== area.width || border.height !== area.height)) {
       showElements(excalidraw.getSceneElementsIncludingDeleted());
     }
-  }, [api, boardId, origin, remember, restore, showElements]);
+  }, [api, boardId, origin, nodeBelow, remember, restore, sendOrder, showElements]);
 
   const boardScene = useBoardScene(excalidrawRef);
   const { track } = boardScene;
@@ -358,6 +391,7 @@ export default function BoardCanvas({ api, boardId, items, dark, toolsSlot, onRe
         .then(({ items: current }) => {
           const fresh = current.filter((item) => !knownRef.current.has(item.id));
           fresh.forEach(applyItem);
+          followOrder(current.map((item) => item.id));
           if (fresh.length > 0) logger.info({ boardId, items: fresh.length, ms: Math.round(performance.now() - started) }, 'board: others’ new items shown');
         })
         .catch((error: unknown) => logger.warn({ error: String(error), boardId }, 'board: could not read new items; they show on the next change'));
@@ -377,6 +411,7 @@ export default function BoardCanvas({ api, boardId, items, dark, toolsSlot, onRe
       } else if ('row_deleted' in event) {
         removeItem(event.row_deleted.row_id);
       } else if ('many_to_many' in event && event.many_to_many.data.row_id === boardId) {
+        if (event.many_to_many.data.field_id === PARENT_CHILD_FIELD) followOrder(event.many_to_many.data.item_ids);
         readSoon();
       } else if ('row_created' in event) {
         readSoon();
@@ -386,7 +421,7 @@ export default function BoardCanvas({ api, boardId, items, dark, toolsSlot, onRe
       subscription.unsubscribe();
       if (readTimer) clearTimeout(readTimer);
     };
-  }, [api, boardId, applyItem, removeItem]);
+  }, [api, boardId, applyItem, followOrder, removeItem]);
 
   // An object the server says is deleted (removed elsewhere, while this page drew it from its own copy) is taken off
   // here too: otherwise each move around it sends another change the server refuses. Undo brings it back (restored).
@@ -409,7 +444,7 @@ export default function BoardCanvas({ api, boardId, items, dark, toolsSlot, onRe
       seenVersionRef.current.set(element.id, element.version);
       return element;
     });
-    lastItemIdRef.current = items.at(-1)?.id ?? '';
+    orderRef.current = items.map((item) => item.id);
     firstShownIdsRef.current = new Set(items.map((item) => item.id));
     return restoreElements(withBorder(elements), null, { repairBindings: true });
   }, [items, remember, withBorder]);

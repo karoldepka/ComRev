@@ -269,7 +269,7 @@ export async function addBoardItem(api: SyncClient, boardId: string, item: Board
   }
   // Made in its own class's table (so it gets that class, not the Board class a node made in the Boards table gets).
   const created = api.createRow(BOARD_ITEM_CLASS_ID, item.id, values);
-  const placed = api.placeRelationItem(BOARD_CLASS_ID, boardId, PARENT_CHILD_FIELD, item.id, afterId, '');
+  const placed = placeBoardItem(api, boardId, item.id, afterId, '');
   await Promise.all([created, placed]);
 }
 
@@ -279,6 +279,11 @@ export async function changeBoardItem(api: SyncClient, itemId: string, changes: 
   await Promise.all((Object.keys(changes) as (keyof BoardItemFields)[]).map((field) => (
     api.upsertCellValue(itemId, FIELD_COLUMNS[field], cellValue(field, changes[field] as BoardItemFields[typeof field]), BOARD_CLASS_ID)
   )));
+}
+
+/** Puts an item in its new place in the board's stacking order (its list of children). */
+export function placeBoardItem(api: SyncClient, boardId: string, itemId: string, afterId: string, beforeId: string): Promise<void> {
+  return api.placeRelationItem(BOARD_CLASS_ID, boardId, PARENT_CHILD_FIELD, itemId, afterId, beforeId);
 }
 
 /** Takes an item off the board (into the recycle bin, like any node). */
