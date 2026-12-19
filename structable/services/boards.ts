@@ -1,4 +1,4 @@
-import type { SyncClient } from './syncClient';
+import type { RejectedChange, SyncClient } from './syncClient';
 import type { DataRow } from '../types/table';
 import { CLASSES_TABLE_ID, CLASS_ICON_COLUMN_ID } from './hardcodedClasses';
 import { cachedAllRows, childIdsOf, fetchAllRows, peekAllRows, PARENT_CHILD_FIELD } from './rowTree';
@@ -216,11 +216,22 @@ const MISSING_NODE = /does not exist/i;
  */
 export function recoverMissingBoards(api: SyncClient): () => void {
   const tried = new Set<string>();
-  const subscription = api.rejected$.subscribe((refused) => {
+  const retried = new Set<string>();
+  const isBoardPlacement = (change: RejectedChange) =>
+    change.kind === 'place_relation_item' && change.data['table_id'] === BOARD_CLASS_ID && MISSING_NODE.test(change.reason);
+  // Once the board is there (made here, in another tab or on another device), what was refused for lack of it
+  // goes out again: once each, so a board still missing does not make them go round and round.
+  const retryRefusedUnder = (boardId: string) => {
+    for (const change of api.rejected$.value) {
+      if (!isBoardPlacement(change) || change.data['row_id'] !== boardId || retried.has(change.id)) continue;
+      retried.add(change.id);
+      api.retryRejected(change.id).catch((error: unknown) => logger.error({ error: String(error), boardId }, 'boards: could not send a refused placement again'));
+    }
+  };
+  const refusals = api.rejected$.subscribe((refused) => {
     for (const change of refused) {
       const boardId = String(change.data['row_id'] ?? '');
-      const isBoardPlacement = change.kind === 'place_relation_item' && change.data['table_id'] === BOARD_CLASS_ID;
-      if (!isBoardPlacement || !MISSING_NODE.test(change.reason) || tried.has(boardId)) continue;
+      if (!isBoardPlacement(change) || tried.has(boardId)) continue;
       tried.add(boardId);
       healMissingBoard(api, boardId).catch((error: unknown) => {
         tried.delete(boardId);
@@ -228,7 +239,18 @@ export function recoverMissingBoards(api: SyncClient): () => void {
       });
     }
   });
-  return () => subscription.unsubscribe();
+  const creations = api.events$.subscribe((event) => {
+    if ('row_created' in event && tried.has(event.row_created.row_id)) retryRefusedUnder(event.row_created.row_id);
+  });
+  const acknowledged = api.events$.subscribe((event) => {
+    // This page's own creation of the board was taken (its event may not come back here): the same.
+    if ('ack' in event) for (const boardId of tried) if (!creationQueued(api, boardId)) retryRefusedUnder(boardId);
+  });
+  return () => {
+    refusals.unsubscribe();
+    creations.unsubscribe();
+    acknowledged.unsubscribe();
+  };
 }
 
 /**
