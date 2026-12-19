@@ -362,6 +362,20 @@ export default function BoardCanvas({ api, boardId, items, dark, toolsSlot, onRe
     };
   }, [api, boardId, applyItem, removeItem]);
 
+  // An object the server says is deleted (removed elsewhere, while this page drew it from its own copy) is taken off
+  // here too: otherwise each move around it sends another change the server refuses. Undo brings it back (restored).
+  useEffect(() => {
+    const subscription = api.rejected$.subscribe((refused) => {
+      for (const change of refused) {
+        const rowId = change.data['row_id'];
+        if (typeof rowId !== 'string' || !knownRef.current.has(rowId) || !/was deleted/.test(change.reason)) continue;
+        logger.info({ boardId, nodeId: rowId }, 'board: an object deleted on the server is taken off here too');
+        removeItem(rowId);
+      }
+    });
+    return () => subscription.unsubscribe();
+  }, [api, boardId, removeItem]);
+
   const initialElements = useCallback(() => {
     const elements = items.map((item) => {
       const element = elementOfItem(item) as ExcalidrawElement;
