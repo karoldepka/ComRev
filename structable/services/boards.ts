@@ -283,6 +283,11 @@ export function removeBoardItem(api: SyncClient, itemId: string): Promise<void> 
   return api.deleteRow(BOARD_CLASS_ID, itemId);
 }
 
+/** Brings an item back from the recycle bin (an undone removal): it keeps its place on the board. */
+export function restoreBoardItem(api: SyncClient, itemId: string): Promise<void> {
+  return api.restoreRow(BOARD_CLASS_ID, itemId);
+}
+
 /** The fields of `next` that differ from `known` (what to save). */
 export function changedFields(known: BoardItemFields | undefined, next: BoardItemFields): Partial<BoardItemFields> {
   const changes: Partial<BoardItemFields> = {};

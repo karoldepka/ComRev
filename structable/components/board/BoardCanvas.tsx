@@ -9,11 +9,13 @@ import type { AppState, BinaryFiles, ExcalidrawImperativeAPI } from '@excalidraw
 import type { SyncClient, ServerEvent } from '../../services/syncClient';
 import {
   addBoardItem, BOARD_COLUMN_FIELD, boardItemOfRow, changeBoardItem, changedFields, fetchBoard, removeBoardItem,
+  restoreBoardItem,
   type BoardItem, type BoardItemFields,
 } from '../../services/boards';
 import { BORDER_ELEMENT_ID, borderRectangle, elementOfItem, embedAddress, fieldsOfElement, ownLinkTarget } from './boardElements';
 import { newId } from '../../utils/ids';
 import logger from '../../utils/logger';
+import { toast } from 'sonner';
 import { showProblem } from '../problemToast';
 import BoardLayers from './BoardLayers';
 import BoardDesign from './BoardDesign';
@@ -91,6 +93,8 @@ export default function BoardCanvas({ api, boardId, items, dark, toolsSlot, onRe
   const excalidrawRef = useRef<ExcalidrawImperativeAPI | null>(null);
   /** What each item is as last saved or received: a drawn change is saved only where it differs. */
   const knownRef = useRef(new Map<string, BoardItemFields>());
+  /** Items taken off the board (here or elsewhere), as they last were: one drawn again (undo) is restored, not made anew. */
+  const removedRef = useRef(new Map<string, { fields: BoardItemFields; elsewhere: boolean }>());
   /** Node id of each drawn element (an element made here gets a new node id). */
   const nodeOfElementRef = useRef(new Map<string, string>());
   /** The version of each element already looked at: unchanged elements are skipped. */
@@ -109,6 +113,7 @@ export default function BoardCanvas({ api, boardId, items, dark, toolsSlot, onRe
   const remember = useCallback((item: BoardItem, elementId: string) => {
     draftOnlyRef.current.delete(elementId);
     const { id, ...fields } = item;
+    removedRef.current.delete(id);
     knownRef.current.set(id, fields);
     nodeOfElementRef.current.set(elementId, id);
   }, []);
@@ -197,7 +202,10 @@ export default function BoardCanvas({ api, boardId, items, dark, toolsSlot, onRe
 
   const removeItem = useCallback((nodeId: string) => {
     const excalidraw = excalidrawRef.current;
-    if (!excalidraw || !knownRef.current.delete(nodeId)) return;
+    const known = knownRef.current.get(nodeId);
+    if (!excalidraw || !known) return;
+    knownRef.current.delete(nodeId);
+    removedRef.current.set(nodeId, { fields: known, elsewhere: true });
     const scene = excalidraw.getSceneElementsIncludingDeleted();
     const elementId = [...nodeOfElementRef.current].find(([, id]) => id === nodeId)?.[0];
     showElements(scene.map((element) => {
@@ -207,6 +215,18 @@ export default function BoardCanvas({ api, boardId, items, dark, toolsSlot, onRe
       return deleted;
     }));
   }, [showElements]);
+
+  /** An item drawn again after its removal (undo, or still being edited when someone removed it): restored with its edits. */
+  const restore = useCallback((nodeId: string, removed: { fields: BoardItemFields; elsewhere: boolean }, fields: BoardItemFields,
+    failed: (what: string) => (error: unknown) => void) => {
+    removedRef.current.delete(nodeId);
+    knownRef.current.set(nodeId, fields);
+    restoreBoardItem(api, nodeId).catch(failed('a restored item'));
+    const changes = changedFields(removed.fields, fields);
+    if (Object.keys(changes).length > 0) changeBoardItem(api, nodeId, changes).catch(failed('a change'));
+    if (removed.elsewhere) toast.info(`Brought back “${fields.name || 'an object'}”: it was removed elsewhere while you were changing it`);
+    logger.info({ boardId, nodeId, elsewhere: removed.elsewhere, changed: Object.keys(changes) }, 'board: removed item drawn again, restored');
+  }, [api, boardId]);
 
   /** Saves what was drawn since the last save: new items, changed fields, removed items. */
   const save = useCallback((elements: readonly ExcalidrawElement[]) => {
@@ -223,11 +243,17 @@ export default function BoardCanvas({ api, boardId, items, dark, toolsSlot, onRe
       if (element.isDeleted) {
         if (nodeId && known) {
           knownRef.current.delete(nodeId);
+          removedRef.current.set(nodeId, { fields: known, elsewhere: false });
           removeBoardItem(api, nodeId).catch(failed('a removal'));
         }
         continue;
       }
       const fields = fieldsOfElement(element, origin);
+      const removed = nodeId ? removedRef.current.get(nodeId) : undefined;
+      if (nodeId && removed) {
+        restore(nodeId, removed, fields, failed);
+        continue;
+      }
       if (!nodeId || !known) {
         const id = nodeId ?? newId();
         remember({ id, ...fields }, element.id);
@@ -247,7 +273,7 @@ export default function BoardCanvas({ api, boardId, items, dark, toolsSlot, onRe
     if (excalidraw && (!border || border.x !== area.x || border.y !== area.y || border.width !== area.width || border.height !== area.height)) {
       showElements(excalidraw.getSceneElementsIncludingDeleted());
     }
-  }, [api, boardId, origin, remember, showElements]);
+  }, [api, boardId, origin, remember, restore, showElements]);
 
   const boardScene = useBoardScene(excalidrawRef);
   const { track } = boardScene;
