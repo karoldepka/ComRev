@@ -36,6 +36,8 @@ export type Settings = {
   wholeOutline: boolean;
   /** A class's table also shows its subclasses' columns (greyed for items without them); off: its own and inherited ones only. */
   subclassColumns: boolean;
+  /** An open tab whose app is out of date (a newer version is out) reloads by itself while out of view, nothing being edited. */
+  reloadForNewVersion: boolean;
   /** After sharing with people by email, your email app opens a message to them with the link. */
   shareNotifyByEmail: boolean;
   /** What the bottom bar shows about the selected cells / nodes: sum, average, min, max, count, words, characters. */
@@ -58,6 +60,7 @@ export const DEFAULT_SETTINGS: Settings = {
   urlPreviewOnPaste: true,
   wholeOutline: true,
   subclassColumns: true,
+  reloadForNewVersion: true,
   shareNotifyByEmail: true,
   selectionStats: [...STAT_KINDS],
   themeId: SYSTEM_THEME_ID,

@@ -153,6 +153,12 @@ const SETTINGS: SettingEntry[] = [
     control: <Toggle name="subclassColumns" label="Subclasses’ columns" />,
   },
   {
+    label: 'Update open tabs',
+    description:
+      'When a newer version of the app is out, a tab you are not looking at (for a minute, nothing being edited) reloads by itself; what you changed is kept on this device first, so nothing is lost. Off: tabs only show a notice with a Reload button.',
+    control: <Toggle name="reloadForNewVersion" label="Update open tabs" />,
+  },
+  {
     label: 'Email when sharing',
     description:
       'After you share with people by email, your email app opens a message to them with the link and what they can do (you send it). Off: they find it under “Shared with me”.',
