@@ -5348,7 +5348,12 @@ export default function TreeTable({
               </div>
               <div
                 className="resizer"
-                onPointerDown={(e) => { e.stopPropagation(); rowEvents.current.resizerDown(e, col.id); }}
+                onPointerDown={(e) => {
+                  // A touch resizes a column only by its header: on a cell it scrolls or selects.
+                  if (e.pointerType === 'touch') return;
+                  e.stopPropagation();
+                  rowEvents.current.resizerDown(e, col.id);
+                }}
               />
             </td>
           );
