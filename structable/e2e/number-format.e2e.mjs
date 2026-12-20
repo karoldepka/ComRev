@@ -15,7 +15,7 @@ await e2e('number format', async ({ page, check, client, cleanup, waitFor, openP
   }).format(value), row.value);
 
   cleanup(() => client('await c.deleteCustomColumn(a);', amount));
-  await client('await c.createCustomColumn(a.t, { title: a.amount, types: ["number"] }, a.amount);', { t: TABLE, amount });
+  await client('await c.createCustomColumn(a.t, { title: a.amount, types: ["numeric"] }, a.amount);', { t: TABLE, amount });
   cleanup(() => client('await c.setViewColumnOption(a.t, "column_formats", a.amount, null);', { t: TABLE, amount }));
   cleanup(() => client('await c.deleteRow(a.t, a.id);', { t: TABLE, id: row.id }));
   await client('await c.createRow(a.t, a.id, { full_name: a.name, [a.amount]: a.value });', { t: TABLE, id: row.id, name: row.name, amount, value: row.value });

@@ -23,7 +23,7 @@ await e2e('rollup formulas', async ({ page, check, client, cleanup, waitFor }) =
 
   cleanup(() => client('for (const id of a.columns) await c.deleteCustomColumn(id);', { columns: [under, total, hours] }));
   await client(`
-    await c.createCustomColumn(a.t, { title: a.hours, types: ['number'] }, a.hours);
+    await c.createCustomColumn(a.t, { title: a.hours, types: ['numeric'] }, a.hours);
     await c.createCustomColumn(a.t, { title: a.total, expression: '_.' + a.hours + ' + SUM(children.' + a.total + ')' }, a.total);
     await c.createCustomColumn(a.t, { title: a.under, expression: 'SUM(descendants.' + a.hours + ')' }, a.under);
   `, { t: TABLE, hours, total, under });
