@@ -31,7 +31,8 @@ type Options = {
   moveRowsInto: (rowIds: string[], newParentId: string | null, allRows: DataRow[]) => boolean;
   /** Every row of the table as this device has it (read when this tab has not got them all). */
   wholeTableRows: (purpose: string) => Promise<DataRow[]>;
-  putCursorOnRow: (rowId: string, parentId?: string) => void;
+  /** Cursor and focus onto a node where it now shows (under `parentId`), `alsoSelectedIds` selected with it. */
+  putCursorOnRow: (rowId: string, parentId?: string, alsoSelectedIds?: string[]) => void;
   pushCreatedUndo: (label: string, rowIds: string[]) => void;
   /** Saves a note pasted with its node (a ref: remarks are saved further down in the table). */
   putRemarkRef: { readonly current: (id: string, kind: 'note' | 'comment', body: string, targets: RemarkTarget[]) => void };
@@ -43,6 +44,7 @@ const idOf = (row: DataRow) => String(row['id'] ?? '');
 /**
  * The app clipboard of nodes: copy or cut nodes (with everything under them; also onto the system clipboard, so
  * they paste in any tab, window or browser), paste them inside another node (cut ones move), duplicate them.
+ * What is pasted or duplicated gets the cursor and focus, all of it selected.
  */
 export function useNodeClipboard({
   api, tableId, rows, rowsRef, treeRowsRef, allLeafColumns, setRows, setTotal, setCollapsedRowIds, placeTopLevelRow,
@@ -173,7 +175,7 @@ export function useNodeClipboard({
     setCollapsedRowIds((prev) => { const next = new Set(prev); next.delete(targetId); return next; });
     const pasted = `Paste ${copy.ids.length === 1 ? 'a node' : `${copy.ids.length} nodes`} inside "${rowTitle(target)}"`;
     pushCreatedUndo(pasted, copy.ids);
-    putCursorOnRow(copy.rootIds[0], targetId);
+    putCursorOnRow(copy.rootIds[0], targetId, copy.rootIds);
   }, [api, tableId, rowsRef, moveRowsInto, wholeTableRows, addCopies, putRemarkRef, setCollapsedRowIds, putCursorOnRow, pushCreatedUndo]);
 
   /**
@@ -185,17 +187,19 @@ export function useNodeClipboard({
     const duplicate = (allRows: DataRow[]) => {
       const { nodes } = subtreeRows(allRows, rowIds);
       const created: string[] = [];
+      const copyIds: string[] = [];
       let firstCopy: { rowId: string; parentId: string | undefined } | null = null;
       for (const rowId of rowIds) {
         const shown = treeRowsRef.current.find((treeRow) => treeRow.rowId === rowId);
         const parentId = shown?.parentId ?? null;
         const copy = addCopies(nodes, [rowId], parentId, rowId, false);
         created.push(...copy.ids);
+        copyIds.push(...copy.rootIds);
         firstCopy ??= { rowId: copy.rootIds[0], parentId: parentId ?? undefined };
       }
       const what = rowIds.length === 1 ? `"${rowTitle(nodes[0] ?? {})}"` : `${rowIds.length} nodes`;
       pushCreatedUndo(`Duplicate ${what}`, created);
-      if (firstCopy) putCursorOnRow(firstCopy.rowId, firstCopy.parentId);
+      if (firstCopy) putCursorOnRow(firstCopy.rowId, firstCopy.parentId, copyIds);
     };
     const now = wholeTableRowsNow(api, tableId, rowsRef.current);
     if (now) duplicate(now);

@@ -311,6 +311,9 @@ const NO_SUMMARIES: ViewSummary[] = [];
 
 type ParsedEditorValue = { ok: true; value: unknown; base?: unknown; formula?: string } | { ok: false };
 
+/** How long the cursor waits for a node it follows to show (a parent unfolding, rows arriving). */
+const CURSOR_WAIT_MS = 2000;
+
 export default function TreeTable({
   tableId, searchTables, onNavigateSearchTarget, onRowClick, onOpenRowAsTable, onOpenClass, searchOpenRequest = 0, childClassIds = [], viewClassIds = [tableId], columnOwnerClasses = [],
   onChildClassIdsChange, viewTitle, viewRules, onViewRuleChange, summaries = NO_SUMMARIES, pivots, onSummaryChange, columnsSetupForTableId,
@@ -3279,17 +3282,33 @@ export default function TreeTable({
   }, [api, tableId]);
 
   /**
-   * After a move, the cursor and focus follow the node to where it now shows (under `parentId` when given;
-   * the column stays, the tree column when there was no cursor). Selecting scrolls it into view.
+   * After a move or a paste, the cursor and focus follow the node to where it now shows (under `parentId` when given;
+   * the column stays, the tree column when there was no cursor); `alsoSelectedIds` (more nodes moved or pasted with it)
+   * are selected too. Waits for the node to show (a parent unfolding, rows arriving), up to CURSOR_WAIT_MS.
+   * Selecting scrolls it into view.
    */
-  const putCursorOnRow = useCallback((rowId: string, parentId?: string) => setTimeout(() => {
-    const shown = treeRowsRef.current;
-    const index = shown.findIndex((candidate) => candidate.rowId === rowId && (parentId === undefined || candidate.parentId === parentId));
-    const colId = allColumnsForSelection[cursorPos?.col ?? 0]?.id ?? allColumnsForSelection[0]?.id;
-    if (index < 0 || !colId) return;
-    selectKey(`cell:${shown[index].pathKey}:${colId}`, false);
-    wrapperRef.current?.focus({ preventScroll: true });
-  }, 0), [allColumnsForSelection, cursorPos, selectKey]);
+  const putCursorOnRow = useCallback((rowId: string, parentId?: string, alsoSelectedIds: string[] = []) => {
+    const startedAt = performance.now();
+    const put = () => {
+      const shown = treeRowsRef.current;
+      const index = shown.findIndex((candidate) => candidate.rowId === rowId && (parentId === undefined || candidate.parentId === parentId));
+      const colId = allColumnsForSelection[cursorPos?.col ?? 0]?.id ?? allColumnsForSelection[0]?.id;
+      if (!colId) return;
+      if (index < 0) {
+        if (performance.now() - startedAt < CURSOR_WAIT_MS) requestAnimationFrame(put);
+        else logger.warn({ rowId, parentId }, 'cursor: the node did not show where it went');
+        return;
+      }
+      selectKey(`cell:${shown[index].pathKey}:${colId}`, false);
+      const others = new Set(alsoSelectedIds.filter((id) => id !== rowId));
+      if (others.size > 0) {
+        const otherKeys = shown.filter((candidate) => others.has(candidate.rowId)).map((candidate) => `cell:${candidate.pathKey}:${colId}`);
+        setSelectedKeys((keys) => [...keys, ...otherKeys.filter((key) => !keys.includes(key))]);
+      }
+      wrapperRef.current?.focus({ preventScroll: true });
+    };
+    setTimeout(put, 0);
+  }, [allColumnsForSelection, cursorPos, selectKey, setSelectedKeys]);
 
   const putCursorOnRowRef = useRef(putCursorOnRow);
   putCursorOnRowRef.current = putCursorOnRow;
@@ -3581,7 +3600,7 @@ export default function TreeTable({
       (previous, move) => previous.then(() => applyMove(api, tableId, move.rowId, move.changes, move.before)),
       Promise.resolve(),
     ).catch((err: unknown) => showProblem('Could not move', err));
-    putCursorOnRow(moves[0].rowId, newParentId ?? undefined);
+    putCursorOnRow(moves[0].rowId, newParentId ?? undefined, moves.map((move) => move.rowId));
     return true;
   }, [api, tableId, putCursorOnRow, undoHistory, pushMoveUndo]);
   moveRowsIntoRef.current = moveRowsInto;
