@@ -2373,12 +2373,15 @@ export default function TreeTable({
         return;
       }
     }
-    // Ctrl/Cmd+R fills the left value right, as in Google Sheets (the browser's reload stays on F5).
-    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (e.code === 'KeyD' || e.code === 'KeyR')) {
+    // Ctrl/Cmd+D fills the top value down, as in Google Sheets; Alt+R the left value right (Ctrl+R stays the
+    // browser's reload).
+    const fillsDown = (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.code === 'KeyD';
+    const fillsRight = e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.code === 'KeyR';
+    if (fillsDown || fillsRight) {
       const block = selectedCellBlock();
       if (block && settings$.value.valueCells === 'sheet') {
         e.preventDefault();
-        if (e.code === 'KeyD') fillDown(block);
+        if (fillsDown) fillDown(block);
         else fillRight(block);
         return;
       }

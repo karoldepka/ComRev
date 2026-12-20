@@ -95,7 +95,7 @@ const SETTINGS: SettingEntry[] = [
   {
     label: 'Cells outside the name column',
     description:
-      'Like a spreadsheet: Ctrl+C / Ctrl+X / Ctrl+V copy and paste their values (to and from Google Sheets, Excel…), Backspace clears them, Ctrl+D fills down. Act on the nodes: Ctrl+C / X / V copy and paste whole nodes there too.',
+      'Like a spreadsheet: Ctrl+C / Ctrl+X / Ctrl+V copy and paste their values (to and from Google Sheets, Excel…), Backspace clears them, Ctrl+D fills down, Alt+R fills right. Act on the nodes: Ctrl+C / X / V copy and paste whole nodes there too.',
     control: <Choice name="valueCells" label="Cells outside the name column" choices={VALUE_CELL_CHOICES} />,
   },
   {

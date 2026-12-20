@@ -58,7 +58,7 @@ export const SHORTCUT_SECTIONS: Section[] = [
       { keys: 'Ctrl+C / X / V in other columns', action: 'Copy, cut, paste the cell values (to and from spreadsheets; see Settings)' },
       { keys: 'Backspace in other columns', action: 'Clear the selected cells' },
       { keys: 'Ctrl+D', action: 'Fill down: the top selected value into the selected cells below it' },
-      { keys: 'Ctrl+R', action: 'Fill right: the leftmost selected value into the selected cells right of it' },
+      { keys: 'Alt+R', action: 'Fill right: the leftmost selected value into the selected cells right of it' },
       { keys: 'Ctrl+H', action: 'Find and replace (in the selected cells, or all shown)' },
       { keys: 'Ctrl+; / Ctrl+Shift+;', action: 'Today’s date / the time (with Ctrl+Alt+Shift+;: both), into the selected cells or at the caret' },
       { keys: 'Ctrl+Alt+D while editing', action: 'Insert a drawing (a whiteboard in the cell, shown as its picture; click it to draw). Also in the cell’s menu' },
