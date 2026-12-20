@@ -36,12 +36,7 @@ pub(crate) const HISTORY_PAGE_SIZE: i64 = 100;
 /// Event (not from the server) telling the page to reload what it shows: the stream was down for a while.
 pub(crate) const RESYNC_EVENT_JSON: &str = r#"{"resync":{}}"#;
 
-/// Ids without special characters (a device's name in a timestamp must not hold its separator '-').
-pub(crate) const ALPHANUMERIC: [char; 62] = [
-    '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l',
-    'm', 'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z', 'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H',
-    'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z',
-];
+pub(crate) use sync_model::operations::ALPHANUMERIC;
 
 impl Inner {
     pub(crate) fn new(base_url: String) -> Self {

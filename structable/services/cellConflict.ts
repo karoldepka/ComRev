@@ -1,6 +1,6 @@
 /**
  * A cell changed on two devices that did not know of each other's change (one was offline, say): it shows the later
- * value, and both are kept beside it (field `<column>__conflict`, written by the server: sync_core/src/conflict.rs)
+ * value, and both are kept beside it (field `<column>__conflict`, written by the server: sync_model/src/conflict.rs)
  * until someone chooses. Until then the cell stays marked, on every device.
  */
 import type { DataRow } from '../types/table';

@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::store::{HistoryPage, NodeSummary};
-use sync_core::history::{HistoryEntry, HistoryQuery, HistoryScope, NOT_EDITS};
+use sync_model::history::{HistoryEntry, HistoryQuery, HistoryScope, NOT_EDITS};
 
 /// A log entry as the database returns it.
 #[derive(sqlx::FromRow)]

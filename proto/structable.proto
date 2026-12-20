@@ -66,7 +66,7 @@ message ClientOp {
   // When the user did it: hybrid logical clock "<ms, 13 digits>-<counter, 5 digits>-<device>", compared as a
   // string. The later edit of a cell (or move of a node) wins, whatever order the ops arrive in.
   string hlc   = 3;
-  // This one operation: a random id, the same when it is sent again (see sync_core/src/operations.rs).
+  // This one operation: a random id, the same when it is sent again (see sync_model/src/operations.rs).
   string operation_id = 4;
 
   oneof payload {

@@ -1,5 +1,5 @@
 //! Edit history (REST): every applied edit is in the operations log with who made it, when, and what it
-//! touched (rules shared with the devices: `sync_core::history`). Views: one cell, one node, one table, and everything the reader can see
+//! touched (rules shared with the devices: `sync_model::history`). Views: one cell, one node, one table, and everything the reader can see
 //! (optionally one person's edits), newest first, a page at a time.
 
 use std::collections::HashMap;
@@ -11,9 +11,9 @@ use axum::{
 };
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use sync_core::access::AccessLevel;
-use sync_core::history::{redacted, HistoryEntry, HistoryQuery};
-use sync_core::service::{current_actor, describe_node};
+use sync_model::access::AccessLevel;
+use sync_model::history::{redacted, HistoryEntry, HistoryQuery};
+use sync_model::service::{current_actor, describe_node};
 
 use crate::{
     data_row::AppState,

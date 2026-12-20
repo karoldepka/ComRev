@@ -9,7 +9,7 @@
 
 use super::*;
 use crate::store::{CellWrite, MoveOutcome, Refusal, RelationMove};
-use sync_core::conflict;
+use sync_model::conflict;
 
 /// The relation that forms the tree: no node may end up inside itself.
 const TREE_FIELD: &str = "parent_child";
@@ -21,7 +21,7 @@ pub fn write_hlc() -> String {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|elapsed| elapsed.as_millis() as u64)
         .unwrap_or_default();
-    sync_core::hlc::effective(&sync_core::service::current_edit_clock(), now_ms)
+    sync_model::hlc::effective(&sync_model::service::current_edit_clock(), now_ms)
 }
 
 /// Serializes every change of a tree (moves, places) so a cycle check sees what it guards.
@@ -428,7 +428,7 @@ impl PgStore {
     }
 
     /// An edit that knows its base (the cell's value when the user started): if the stored value changed since,
-    /// the two are settled (sync_core conflict: texts merged word by word, else the later edit is shown), and what
+    /// the two are settled (sync_model conflict: texts merged word by word, else the later edit is shown), and what
     /// cannot both stand is kept in the cell's conflict field until someone chooses. The row is locked meanwhile,
     /// so concurrent edits see each other. None: no row yet, written the usual way.
     async fn settle_cell(

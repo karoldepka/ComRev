@@ -7,8 +7,15 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
+/// Ids without special characters (a device's name in a timestamp must not hold its separator '-').
+pub const ALPHANUMERIC: [char; 62] = [
+    '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l',
+    'm', 'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z', 'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H',
+    'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z',
+];
+
 /// Letters and digits only (an id may stand in an address or a log line), 21 of them: about 125 random bits.
-const ID_ALPHABET: [char; 62] = crate::ALPHANUMERIC;
+const ID_ALPHABET: [char; 62] = ALPHANUMERIC;
 const ID_LENGTH: usize = 21;
 
 /// Random, not based on the time: no id can be guessed from another.

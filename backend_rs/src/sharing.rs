@@ -1,4 +1,4 @@
-//! Sharing: who may see and change which nodes. The rules live in sync_core (`access`, `service::authorize`);
+//! Sharing: who may see and change which nodes. The rules live in sync_model (`access`, `service::authorize`);
 //! this module applies them to REST requests, serves the Share dialog, and makes the configured owner
 //! (`OWNER_EMAIL`) owner of every table that has none.
 
@@ -13,8 +13,8 @@ use axum::{
 };
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use sync_core::access::{email_principal, AccessLevel, PUBLIC_PRINCIPAL};
-use sync_core::service::{actor_principals, current_actor, describe_node, TABLES_REGISTRY};
+use sync_model::access::{email_principal, AccessLevel, PUBLIC_PRINCIPAL};
+use sync_model::service::{actor_principals, current_actor, describe_node, TABLES_REGISTRY};
 
 use crate::{data_row::AppState, error::db_err, store::DataStore};
 

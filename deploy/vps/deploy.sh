@@ -48,7 +48,7 @@ remote 'bash -s' < "$repo_root/deploy/vps/setup-host.sh"
 
 phase "uploading sources"
 tar -C "$repo_root" --exclude='*/target' -czf - \
-    proto structable_logger sync_core deploy \
+    proto structable_logger sync_model deploy \
     backend_rs/Cargo.toml backend_rs/Cargo.lock backend_rs/build.rs backend_rs/src backend_rs/databases.toml \
   | remote "rm -rf $remote_dir/src.new && mkdir -p $remote_dir/src.new && tar -xzf - -C $remote_dir/src.new \
             && rm -rf $remote_dir/src && mv $remote_dir/src.new $remote_dir/src"

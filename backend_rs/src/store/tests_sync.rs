@@ -11,12 +11,12 @@ use super::tests_integration::{fetch_row, make_multi_test_store};
 use super::DataStore;
 use crate::data_row::AppState;
 use std::sync::Arc;
-use sync_core::hlc::Clock;
-use sync_core::proto::{
+use sync_model::hlc::Clock;
+use sync_model::proto::{
     client_op::Payload, server_event, sync_server::Sync, ClientOp, CreateRowOp, DeleteRowOp, MoveRelationItemOp, OpResult,
     PatchCellOp, PlaceRelationItemOp, ServerEvent,
 };
-use sync_core::service::{make_channel, SyncServiceImpl};
+use sync_model::service::{make_channel, SyncServiceImpl};
 
 const CHILDREN: &str = "parent_child";
 /// Scenarios running at once (each holds a database connection while it applies an op).
@@ -139,7 +139,7 @@ impl Scenario {
 
     /// The edits of this scenario's table, of node `node`, or of its cell `column` (by `who`), newest first.
     async fn history(&self, node: Option<&str>, column: Option<&str>, who: Option<&str>) -> super::HistoryPage {
-        let query = sync_core::history::HistoryQuery {
+        let query = sync_model::history::HistoryQuery {
             table_ids: Some(vec![self.table.clone()]),
             row_id: node.map(|node| self.id(node)),
             column_id: column.map(str::to_owned),
@@ -214,7 +214,7 @@ impl Device {
             op_id: nanoid::nanoid!(),
             seq: 0,
             hlc: self.clock.tick(now_ms() - ago_ms),
-            operation_id: sync_core::operations::new_operation_id(),
+            operation_id: sync_model::operations::new_operation_id(),
             payload: Some(payload),
         }
     }
@@ -344,7 +344,7 @@ async fn a_clock_running_far_ahead_does_not_win_forever(store: Arc<dyn DataStore
     let h = Scenario::new(store.clone(), "a_clock_running_far_ahead_does_not_win_forever", &["plan"]).await;
     let mut fast = Device::new("fast");
     let mut laptop = Device::new("laptop");
-    let a_day_ahead = ClientOp { hlc: sync_core::hlc::format(now_ms() + 86_400_000, 0, "fast"), ..fast.op(0, h.rename("plan", "Fast clock")) };
+    let a_day_ahead = ClientOp { hlc: sync_model::hlc::format(now_ms() + 86_400_000, 0, "fast"), ..fast.op(0, h.rename("plan", "Fast clock")) };
     assert!(h.applied(a_day_ahead).await);
     tokio::time::sleep(std::time::Duration::from_millis(5)).await;
     assert!(h.applied(laptop.op(0, h.rename("plan", "Edited after it"))).await, "the far-future stamp was taken as the server's now");

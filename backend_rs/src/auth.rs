@@ -1,5 +1,5 @@
 //! Sign-in: verifies Supabase Auth access tokens (ES256, keys from the project's JWKS) on REST and
-//! gRPC requests and runs the request as that user (`sync_core::service::with_actor`), so writes
+//! gRPC requests and runs the request as that user (`sync_model::service::with_actor`), so writes
 //! record who made them. Requests without a token run as nobody (sharing will restrict those).
 
 use std::collections::{HashMap, HashSet};
@@ -15,7 +15,7 @@ use axum::{
 use jsonwebtoken::{decode, decode_header, jwk::JwkSet, Algorithm, DecodingKey, Validation};
 use serde::Deserialize;
 
-pub use sync_core::service::{current_actor, with_actor, Actor};
+pub use sync_model::service::{current_actor, with_actor, Actor};
 
 use crate::store::DataStore;
 
@@ -162,7 +162,7 @@ pub async fn rest_middleware(State(auth): State<Auth>, request: Request, next: N
     }
 }
 
-/// gRPC: the service reads the user from the request (see sync_core's apply_op).
+/// gRPC: the service reads the user from the request (see sync_model's apply_op).
 pub fn grpc_interceptor(auth: Auth) -> impl Fn(tonic::Request<()>) -> Result<tonic::Request<()>, tonic::Status> + Clone {
     move |mut request: tonic::Request<()>| {
         let header = request.metadata().get("authorization").and_then(|value| value.to_str().ok()).map(str::to_owned);

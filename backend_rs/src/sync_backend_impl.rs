@@ -1,10 +1,10 @@
-// Implements sync_core::service::SyncBackend for AppState.
+// Implements sync_model::service::SyncBackend for AppState.
 //
-// This is the adapter between the generic SyncServiceImpl (in sync_core) and
+// This is the adapter between the generic SyncServiceImpl (in sync_model) and
 // the concrete backend_rs store layer.  All domain→proto conversions live here.
 
 use async_trait::async_trait;
-use sync_core::{
+use sync_model::{
     access::AccessLevel,
     proto::*,
     service::{EventTx, SyncBackend},
@@ -12,7 +12,7 @@ use sync_core::{
 
 use crate::data_row::AppState;
 use crate::store::{CellWrite, MissingReference, Refusal, RelationMove, RowDeleted};
-use sync_core::service::{refused, CellWriteResult};
+use sync_model::service::{refused, CellWriteResult};
 
 #[async_trait]
 impl SyncBackend for AppState {

@@ -73,12 +73,12 @@ pub async fn create(
         .await
         .map_err(|e| db_err("table", e))?;
     // Same rule as a table created through the queue: the creator owns it (signed out: everyone edits it).
-    let actor = sync_core::service::current_actor();
-    let grants = sync_core::service::creator_grants(
+    let actor = sync_model::service::current_actor();
+    let grants = sync_model::service::creator_grants(
         &state,
         &crate::sharing::request_principals(),
         actor.as_ref(),
-        sync_core::service::TABLES_REGISTRY,
+        sync_model::service::TABLES_REGISTRY,
         &body.id,
     )
     .await

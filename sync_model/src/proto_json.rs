@@ -1,6 +1,6 @@
-//! The proto types as JSON, for what the read methods hand to JavaScript.
+//! The proto types as JSON, for what the browser's read methods hand to JavaScript.
 
-use super::*;
+use crate::proto::*;
 
 // ── serde impl for proto types (needed for JSON in read methods) ───────────────
 // prost types don't derive serde; add manual impls for the read-response types.

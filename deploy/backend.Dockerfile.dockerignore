@@ -1,7 +1,7 @@
 **
 !proto/**
 !structable_logger/**
-!sync_core/**
+!sync_model/**
 !backend_rs/Cargo.toml
 !backend_rs/Cargo.lock
 !backend_rs/build.rs

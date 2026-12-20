@@ -209,9 +209,9 @@ pub const POSTGRES_SCHEMA: &[&str] = &[
     "ALTER TABLE operations_log ADD COLUMN IF NOT EXISTS seq BIGINT GENERATED ALWAYS AS IDENTITY;",
     "CREATE INDEX IF NOT EXISTS idx_ops_log_created ON operations_log (when_created DESC);",
     "CREATE INDEX IF NOT EXISTS idx_ops_log_op ON operations_log (op);",
-    // Edit history: what each edit touched (from its payload, see sync_core::history::edit_targets), for the history views.
+    // Edit history: what each edit touched (from its payload, see sync_model::history::edit_targets), for the history views.
     "ALTER TABLE operations_log ADD COLUMN IF NOT EXISTS table_id TEXT, ADD COLUMN IF NOT EXISTS row_id TEXT, ADD COLUMN IF NOT EXISTS column_id TEXT, ADD COLUMN IF NOT EXISTS node_ids TEXT[] NOT NULL DEFAULT '{}';",
-    // The device an edit was made on and its clock (sync_core::hlc): who made it when nobody was signed in, and what
+    // The device an edit was made on and its clock (sync_model::hlc): who made it when nobody was signed in, and what
     // a device and the server compare to tell which operations the other lacks.
     "ALTER TABLE operations_log ADD COLUMN IF NOT EXISTS device_id TEXT, ADD COLUMN IF NOT EXISTS hlc TEXT;",
     "CREATE INDEX IF NOT EXISTS idx_ops_log_device ON operations_log (device_id, hlc);",
@@ -659,7 +659,7 @@ pub const POSTGRES_SCHEMA: &[&str] = &[
     "#,
     // "What is shared with me": a principal's grants, per table.
     "CREATE INDEX IF NOT EXISTS idx_node_grants_principal ON node_grants (principal, table_id);",
-    // Same numbering as sync_core::access::AccessLevel::rank.
+    // Same numbering as sync_model::access::AccessLevel::rank.
     r#"
     CREATE OR REPLACE FUNCTION access_rank(level TEXT) RETURNS INTEGER LANGUAGE sql IMMUTABLE AS $$
       SELECT CASE level WHEN 'view' THEN 1 WHEN 'note' THEN 2 WHEN 'comment' THEN 3 WHEN 'edit' THEN 4

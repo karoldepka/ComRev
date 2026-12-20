@@ -188,7 +188,7 @@ pub enum CellWrite {
     /// The text was edited meanwhile elsewhere (since the edit's base): both edits merged into `value`.
     Merged { value: serde_json::Value },
     /// Edited meanwhile elsewhere and both cannot stand: the cell shows `value`, and `values` (all in conflict)
-    /// are kept in the cell `field` of the same row, stamped `field_hlc` (see sync_core::conflict).
+    /// are kept in the cell `field` of the same row, stamped `field_hlc` (see sync_model::conflict).
     Conflict { value: serde_json::Value, values: serde_json::Value, field: String, field_hlc: String },
 }
 
@@ -214,7 +214,7 @@ pub struct NodeSummary {
 /// A page of history with the nodes its entries touch, as they are now.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct HistoryPage {
-    pub entries: Vec<sync_core::history::HistoryEntry>,
+    pub entries: Vec<sync_model::history::HistoryEntry>,
     pub nodes: std::collections::HashMap<String, NodeSummary>,
 }
 
@@ -543,7 +543,7 @@ pub trait DataStore: Send + Sync {
     async fn readable_table_ids(&self, principals: &[String]) -> Result<Vec<String>>;
 
     /// Applied edits matching `query`, newest first (the edit history views).
-    async fn edit_history(&self, query: &sync_core::history::HistoryQuery) -> Result<HistoryPage> {
+    async fn edit_history(&self, query: &sync_model::history::HistoryQuery) -> Result<HistoryPage> {
         let _ = query;
         anyhow::bail!("this store keeps no edit history")
     }

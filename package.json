@@ -6,7 +6,7 @@
     "dev": "./scripts/dev.sh",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "format:rust": "cargo fmt --manifest-path backend_rs/Cargo.toml && cargo fmt --manifest-path sync_core/Cargo.toml && cargo fmt --manifest-path star_diff_rs/Cargo.toml && cargo fmt --manifest-path structable_logger/Cargo.toml && cargo fmt --manifest-path tools/dman/Cargo.toml",
+    "format:rust": "cargo fmt --manifest-path backend_rs/Cargo.toml && cargo fmt --manifest-path sync_core/Cargo.toml && cargo fmt --manifest-path sync_model/Cargo.toml && cargo fmt --manifest-path star_diff_rs/Cargo.toml && cargo fmt --manifest-path structable_logger/Cargo.toml && cargo fmt --manifest-path tools/dman/Cargo.toml",
     "gen:api": "./scripts/gen-api.sh",
     "gen:gql": "pnpm --filter @comrev/graphql codegen",
     "web": "pnpm --filter web",

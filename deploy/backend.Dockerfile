@@ -8,7 +8,7 @@ FROM rust:1.95-bookworm AS build
 WORKDIR /src
 COPY proto proto
 COPY structable_logger structable_logger
-COPY sync_core sync_core
+COPY sync_model sync_model
 COPY backend_rs/Cargo.toml backend_rs/Cargo.lock backend_rs/build.rs backend_rs/
 COPY backend_rs/src backend_rs/src
 RUN --mount=type=cache,target=/usr/local/cargo/registry \

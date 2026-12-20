@@ -30,7 +30,7 @@ use std::{
 use super::divergence_log::{item_details, item_label};
 use super::row_repair::{self, Side};
 use super::DataStore;
-use sync_core::access::{AccessLevel, EVERYONE_EDITS_EVERYTHING};
+use sync_model::access::{AccessLevel, EVERYONE_EDITS_EVERYTHING};
 use crate::types::{PagedResponse, RowQuery};
 
 pub struct MultiStore {
@@ -315,7 +315,7 @@ fn fan_write<T>(results: Vec<Result<T>>, method: &str) -> Result<T> {
 /// The same nanoid `op_id` is used across all stores for cross-DB correlation.
 macro_rules! fan_out {
     ($self:ident, $op:literal, $payload:expr, $method:ident ( $($arg:expr),* ) ) => {{
-        let op_id = sync_core::service::next_edit_log_id().unwrap_or_else(|| nanoid::nanoid!());
+        let op_id = sync_model::service::next_edit_log_id().unwrap_or_else(|| nanoid::nanoid!());
         let payload = $payload;
         // Crash-recovery replay already owns a logged op; don't log the replayed write again.
         let log_op = !crate::ops_log::is_replaying();
@@ -1434,7 +1434,7 @@ impl DataStore for MultiStore {
     async fn upsert_user(&self, id: &str, email: Option<&str>) -> Result<()> {
         fan_out!(self, "user.upsert", serde_json::json!({"id": id, "email": email}), upsert_user(id, email))
     }
-    async fn edit_history(&self, query: &sync_core::history::HistoryQuery) -> Result<crate::store::HistoryPage> {
+    async fn edit_history(&self, query: &sync_model::history::HistoryQuery) -> Result<crate::store::HistoryPage> {
         self.first_answer("edit_history", |store| async move { store.edit_history(query).await }).await
     }
 
@@ -1459,7 +1459,7 @@ impl DataStore for MultiStore {
     async fn readable_table_ids(&self, principals: &[String]) -> Result<Vec<String>> {
         if EVERYONE_EDITS_EVERYTHING {
             let mut ids: Vec<String> = self.list_tables().await?.into_iter().map(|table| table.id).collect();
-            ids.push(sync_core::service::TABLES_REGISTRY.to_string());
+            ids.push(sync_model::service::TABLES_REGISTRY.to_string());
             return Ok(ids);
         }
         self.first_answer("readable_table_ids", |store| async move { store.readable_table_ids(principals).await }).await

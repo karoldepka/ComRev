@@ -1,8 +1,8 @@
 use crate::store::{DataStore, PendingOp};
 use serde_json::Value;
 use std::sync::Arc;
-use sync_core::history::edit_targets;
-use sync_core::service::current_edit_clock;
+use sync_model::history::edit_targets;
+use sync_model::service::current_edit_clock;
 
 /// Insert a pending ops log entry (applied_at = NULL), with who made it (the signed-in user, and the
 /// device) and what it touched (`edit_targets`). Idempotent: ON CONFLICT DO NOTHING.
@@ -10,7 +10,7 @@ pub async fn begin(pool: &sqlx::PgPool, id: &str, op: &str, payload: Value, tx_i
     let targets = edit_targets(op, &payload);
     let who = crate::auth::current_actor().map(|actor| actor.user_id);
     let hlc = Some(current_edit_clock()).filter(|clock| !clock.is_empty());
-    let device_id = hlc.as_deref().and_then(sync_core::hlc::device);
+    let device_id = hlc.as_deref().and_then(sync_model::hlc::device);
     let result = sqlx::query(
         "INSERT INTO operations_log (id, op, payload, tx_id, applied_at, who_created, table_id, row_id, column_id, node_ids, device_id, hlc, targets_filled)
          VALUES ($1, $2, $3, $4, NULL, $5, $6, $7, $8, $9, $10, $11, true)

@@ -1189,7 +1189,7 @@ impl PgStore {
 
         for (field, value) in obj {
             // `<column>__formula` and `<column>__conflict` belong to a cell of that column: no columns of their own.
-            if SKIP.contains(&field.as_str()) || sync_core::conflict::accompanies_a_cell(field) || value.is_null() {
+            if SKIP.contains(&field.as_str()) || sync_model::conflict::accompanies_a_cell(field) || value.is_null() {
                 continue;
             }
             if let Some(sub_obj) = value.as_object() {
@@ -2915,7 +2915,7 @@ impl DataStore for PgStore {
         Ok(())
     }
 
-    async fn edit_history(&self, query: &sync_core::history::HistoryQuery) -> Result<crate::store::HistoryPage> {
+    async fn edit_history(&self, query: &sync_model::history::HistoryQuery) -> Result<crate::store::HistoryPage> {
         self.read_edit_history(query).await
     }
 

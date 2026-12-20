@@ -76,6 +76,10 @@ delivery does not matter once `hlc` orders them), so retries, duplicates and reo
 
 ## 3. Client internals (sync_core, Rust → WASM)
 
+Three crates: `sync_model` holds what both ends share (the protocol, operation ids, clocks, sharing rules, conflicts,
+history, text merging; with the `server` feature also the gRPC service), `sync_core` is the browser client (WASM;
+IndexedDB queue, flushing, the stream), `backend_rs` the server (stores, REST, the gRPC service from `sync_model`).
+
 **Write path (per action):**
 1. Build the op(s) with a new `op_id`, the next `hlc`, a `tx_id` for multi-op actions.
 2. **Persist** to the IndexedDB queue (write-ahead) and apply optimistically to the in-memory view.
@@ -120,7 +124,7 @@ The device holds as much of the data as it can, and every operation it has ever 
    queue's: adding a store needs a version upgrade, which a tab open on the older version blocks.
 4. **Catching up, as peers.** The same question in both directions: *which operations do you have that I lack?*
    Each side describes its log per device (how many operations, and the clock `hlc` of the last one) and sends what
-   the other lacks, by the same code in `sync_core`. Nothing depends on the server's own time or sequence numbers, so
+   the other lacks, by the same code in `sync_model`. Nothing depends on the server's own time or sequence numbers, so
    the "server" may be another device one day. Equal last clocks but different counts mean an older one arrived late
    (made offline, refused and sent again): then the ids of that device are compared. Known ids are skipped, so sending
    too much only costs time. Too far behind (more operations than rows): a new snapshot is cheaper.
@@ -135,7 +139,7 @@ panel, never drop stored operations silently; data saver / metered connection: s
 browser share the one store, as they share nodes (decided 2026-12-17): an operation is in it once, with the users the
 server has shown it to (`seen_by`), and is shown to them only; a private note's text only to its readers.
 
-**One history, one code** (`sync_core`, compiled into the server and into the browser): `history.rs` (the log entry:
+**One history, one code** (`sync_model`, compiled into the server and into the browser): `history.rs` (the log entry:
 operation, user, device, time, table, node, column, every node it touched; what an operation touches; which entries a
 cell's, node's, table's, person's or global history lists; who may read a private note's text), `conflict.rs` (two edits
 of one cell: merged, the later one, or a conflict), `text_merge.rs`, `hlc.rs`, `operations.rs`, `access.rs`. Only
@@ -146,7 +150,7 @@ held when the user started). The values are kept in the row's field `<column>__c
 the same transaction as the cell, so they sync, repair and replay like any cell; choosing writes the cell and empties
 the field. A device never conflicts with its own earlier edit.
 
-## 4. Server internals (backend_rs + sync_core service)
+## 4. Server internals (backend_rs + sync_model service)
 
 1. **Receive** a batch; for each op: if `op_id` is already in the ops log, return the stored result
    (idempotent replay).
@@ -209,7 +213,7 @@ Costs and limits found:
   by the server; the CRDT updates go into the ops log.
 
 Decision (2026-12-05): text cells merge with a word-level three-way merge on the server
-(`sync_core/src/text_merge.rs`), not Loro: our editor is our own contentEditable (Loro's editor bindings are
+(`sync_model/src/text_merge.rs`), not Loro: our editor is our own contentEditable (Loro's editor bindings are
 for ProseMirror), the merge costs 3 KB of WASM instead of 1 MB, and an edit that carries its base (the text
 when editing started) is also what a CRDT needs later, so the protocol does not change if we move to one.
 Next CRDT candidates: the outline tree (only where one-parent placement fits) and divergence repair by
@@ -228,9 +232,9 @@ per-cell later-edit-wins rule (`cell_hlc`), which is already what a CRDT registe
 | Refused changes kept on the device (IndexedDB `rejected` store), listed in the sync panel with Retry / Discard, status "N changes refused" | done (Copy: **todo**) |
 | `when_created` from the client, `when_last_modified` on every change | done |
 | Ops log + crash replay + divergence repair on the server | done |
-| HLC timestamps on ops (`sync_core/src/hlc.rs`; server clamps clocks > 5 min ahead, devices observe the server's time) | done (`tx_id`: **todo**) |
+| HLC timestamps on ops (`sync_model/src/hlc.rs`; server clamps clocks > 5 min ahead, devices observe the server's time) | done (`tx_id`: **todo**) |
 | Per-cell last-writer-wins by HLC (`cell_hlc` per row; a stale edit is not applied and the winning value is broadcast) | done |
-| Text cells: concurrent edits merge word by word (an edit carries its base, the text when editing started; `sync_core/src/text_merge.rs`, merged in the row lock in Postgres; the same words changed on both: later wins there; both inserted at one place: both kept) | done |
+| Text cells: concurrent edits merge word by word (an edit carries its base, the text when editing started; `sync_model/src/text_merge.rs`, merged in the row lock in Postgres; the same words changed on both: later wins there; both inserted at one place: both kept) | done |
 | Move = one op (`move_relation_item`): atomic, later move of the same node wins (entry keeps `moved_hlc` + `came_from` lineage); moves into its own subtree or into a deleted node refused | done |
 | Whole children lists (`parent_child` cell) only add; the UI sends per-child removes / places | done |
 | Refusals (deleted node, cycle, invalid JSON, missing reference) answered at once as `ok:false`, not retried | done |
@@ -244,7 +248,7 @@ per-cell later-edit-wins rule (`cell_hlc`), which is already what a CRDT registe
 | App opens with no network | done (`public/sw.js` service worker, production builds: pages network-first with a 4 s fallback, hashed assets cache-first) |
 | Children as per-child positioned ops (not whole-list `set_many_to_many`) | done (`place_relation_item` / `remove_relation_item`; integration test with two concurrent adds) |
 | Older values coming back: a cell event carries the device clock of its edit (`hlc`); a value older than this device's queued edit of that cell (e.g. its own previous edit echoed while the next waits) is not shown (`olderThanQueued`, `services/queuedOverlay.ts`) | done (cells and matrix cells) |
-| Operation ids: each operation has a random `operation_id`, the same in the device's queue, the server's log and the events it causes; a page skips events it already showed and the deletions it made itself; the server answers an operation sent again from memory, without applying or announcing it twice (`sync_core/src/operations.rs`) | done |
+| Operation ids: each operation has a random `operation_id`, the same in the device's queue, the server's log and the events it causes; a page skips events it already showed and the deletions it made itself; the server answers an operation sent again from memory, without applying or announcing it twice (`sync_model/src/operations.rs`) | done |
 | Operations kept on the device forever (section 3b, step 3; `sync_core/src/kept_operations.rs`): its own when the server accepts them, others' from each history page read. History opens at once from them, for any cell, node, table or person, then the server's answer takes their place; offline it says that changes made elsewhere may be missing. The browser is asked not to clear the site's storage (`services/persistentStorage.ts`, at the first change, at most once in 30 days) | done |
 | Operations made elsewhere while the history was not open reach the device too: catch-up since the last received one, background fetching of everything else (section 3b, steps 1, 2, 4, 5) | **todo**, in this order: server `ListOperations(since)` and `as_of` on reads → catch-up into the store (replaces `resync`) → background fetching |
 | One server event stream per browser (Web Lock holder relays on a BroadcastChannel; `services/sharedEventStream.ts`) | done |
