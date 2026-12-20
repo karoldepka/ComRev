@@ -95,18 +95,28 @@ export type Formula = {
   evaluate: (row: DataRow, extra?: Record<string, unknown>) => unknown;
   /** Field ids the formula reads (`_.id` and `_["id"]`). */
   fieldIds: string[];
+  /** Field ids read from each extra name (`children.hours`: children → hours); only names it reads fields of. */
+  namedFieldIds: Record<string, string[]>;
 };
 
-/** The field a node of the tree reads from the row (`_.id`, `_["id"]`), if it is such a read. */
-export function rowFieldOf(node: AstNode): string | undefined {
-  if (node.type === 'Identifier' && isRowName(node.from)) return String(node.value);
-  if (node.type === 'FilterExpression' && !node.relative && isRowName(node.subject) && node.expr?.type === 'Literal') {
+/** The field a node of the tree reads from what `isSubject` accepts (`x.id`, `x["id"]`), if it is such a read. */
+function fieldReadOf(node: AstNode, isSubject: (subject: AstNode | undefined) => boolean): string | undefined {
+  if (node.type === 'Identifier' && isSubject(node.from)) return String(node.value);
+  if (node.type === 'FilterExpression' && !node.relative && isSubject(node.subject) && node.expr?.type === 'Literal') {
     return String(node.expr.value);
   }
   return undefined;
 }
 
-export type ParsedFormula = { expression: ReturnType<Engine['compile']>; ast: AstNode; fieldIds: string[] };
+/** The field a node of the tree reads from the row (`_.id`, `_["id"]`), if it is such a read. */
+export const rowFieldOf = (node: AstNode): string | undefined => fieldReadOf(node, isRowName);
+
+export type ParsedFormula = {
+  expression: ReturnType<Engine['compile']>;
+  ast: AstNode;
+  fieldIds: string[];
+  namedFieldIds: Record<string, string[]>;
+};
 
 /**
  * Parses a formula for `engine`, whose functions are `functionNames`. Throws (with a message for the user) on a
@@ -117,9 +127,14 @@ export function parseFormula(engine: Engine, functionNames: readonly string[], t
   const expression = engine.compile(withSigns(text.trim().replace(/^=(?!=)/, '')));
   const ast = (expression as unknown as { _getAst: () => AstNode })._getAst();
   const fieldIds = new Set<string>();
+  const namedFieldIds: Record<string, string[]> = {};
   for (const node of astNodes(ast)) {
     const fieldId = rowFieldOf(node);
     if (fieldId !== undefined) fieldIds.add(fieldId);
+    for (const name of extraNames) {
+      const namedField = fieldReadOf(node, (subject) => subject?.type === 'Identifier' && !subject.from && subject.value === name);
+      if (namedField !== undefined && !(namedFieldIds[name] ??= []).includes(namedField)) namedFieldIds[name].push(namedField);
+    }
     if (node.type === 'Identifier' && !node.from && !node.relative) {
       const name = String(node.value);
       if (!FORMULA_ROW_NAMES.includes(name as typeof FORMULA_ROW_NAMES[number]) && !extraNames.includes(name)) {
@@ -132,15 +147,16 @@ export function parseFormula(engine: Engine, functionNames: readonly string[], t
       node.name = name; // the tree is the one evaluated: any spelling calls the function
     }
   }
-  return { expression, ast, fieldIds: [...fieldIds] };
+  return { expression, ast, fieldIds: [...fieldIds], namedFieldIds };
 }
 
 /** Parses a formula of a row (a calculated column, a rule); see parseFormula for the errors it throws. */
 export function compileFormula(text: string, extraNames: readonly string[] = []): Formula {
-  const { expression, fieldIds } = parseFormula(jexl, FORMULA_FUNCTIONS, text, extraNames);
+  const { expression, fieldIds, namedFieldIds } = parseFormula(jexl, FORMULA_FUNCTIONS, text, extraNames);
   return {
     text,
     fieldIds,
+    namedFieldIds,
     evaluate: (row, extra) => {
       const view = rowView(row);
       const result = expression.evalSync({ _: view, row: view, ...extra });

@@ -7,7 +7,7 @@ import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { ApiCustomColumn } from '../types/table';
 import FormulaField, { type FormulaFieldChoice } from './FormulaField';
-import { formulaError } from '../services/formula';
+import { columnFormulaError } from '../services/columnFormulas';
 import { columnTypesForDataType } from './tree-table/columns';
 import { DATA_TYPE_CHOICES, type ColumnDataType } from './AddColumnDialog';
 import SearchableSelect from './ui/SearchableSelect';
@@ -121,7 +121,7 @@ export default function ColumnPropertiesDialog({ column, formulaFields, classes,
   };
 
   const currentPath = pathToString(column.source_path);
-  const formulaOk = !isFormula || (formula.trim().length > 0 && !formulaError(formula));
+  const formulaOk = !isFormula || (formula.trim().length > 0 && !columnFormulaError(formula));
   const isDirty = (titleStr !== (column.title ?? '') || description.trim() !== savedDescription.trim() || pathStr !== currentPath || formula.trim() !== savedFormula || columnType !== initialType || (columnType === 'freeform' && freeformType !== (column.types?.[0] ?? '')) || classesChanged || ownersChanged) && formulaOk && ownersOk;
 
   return createPortal(

@@ -19,7 +19,7 @@ import { expandMatrixColumns, isMatrixTypes } from '../components/tree-table/mat
 import { instancesFor } from '../components/tree-table/classInstances';
 import { rowTitle } from '../components/tree-table/search';
 import { CLASSES_TABLE_ID } from './hardcodedClasses';
-import { formulaError } from './formula';
+import { columnFormulaError } from './columnFormulas';
 import { localStore } from './localStore';
 import { POSITION_FIELD, sortByPosition } from './rowOrder';
 import { fetchAllRows } from './rowTree';
@@ -471,7 +471,7 @@ export async function applyColumnSetupCellEdit(
   const setting = SETUP_COLUMN_SETTINGS[colId];
   if (!setting) throw new Error(`Column property "${colId}" is read-only`);
   const typed = value == null ? '' : String(value);
-  const formulaProblem = setting === 'expression' && typed.trim() ? formulaError(typed.trim()) : null;
+  const formulaProblem = setting === 'expression' && typed.trim() ? columnFormulaError(typed.trim()) : null;
   if (formulaProblem) throw new Error(formulaProblem);
   // One cell of the column node, queued (works offline; the column stays where it is in the column tree).
   await api.setColumnSetting(rowId, setting, typed);

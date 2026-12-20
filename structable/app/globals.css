@@ -2206,6 +2206,12 @@
     color: var(--text-muted);
   }
 
+  /* A formula's cell without a value: why is in its tooltip. */
+  .cell-error {
+    color: var(--danger);
+    cursor: help;
+  }
+
   /* A drawing in a cell's text (DrawingCell): the picture of its board, then its name; a click opens it to draw on. */
   .board-cell {
     display: inline-flex;

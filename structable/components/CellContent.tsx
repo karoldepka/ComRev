@@ -54,6 +54,12 @@ function renderCellValue(value: unknown, formatNumericStrings?: boolean): React.
   return formatCell(value, { formatNumericStrings });
 }
 
+/** A formula's cell without a value: #ERR, and why on hover. */
+function formulaErrorContent(error: unknown): React.ReactNode {
+  const why = error instanceof Error ? error.message : String(error);
+  return <span className="cell-error" title={`The formula has no value here: ${why}`}>#ERR</span>;
+}
+
 export default function CellContent({ row, colId, sourcePath, types, formatNumericStrings, compiledExpr, hasNote, hasComment, referenceNodes }: Props) {
   let content: React.ReactNode;
 
@@ -63,8 +69,8 @@ export default function CellContent({ row, colId, sourcePath, types, formatNumer
     try {
       const value = compiledExpr ? compiledExpr(row) : rowVal(row, colId, sourcePath);
       content = <RatingStars value={value} max={ratingMaxOf(types)} readOnly />;
-    } catch {
-      content = '#ERR';
+    } catch (error) {
+      content = formulaErrorContent(error);
     }
   } else if (colId === PINNED_COL) {
     content = (
@@ -80,8 +86,8 @@ export default function CellContent({ row, colId, sourcePath, types, formatNumer
     try {
       const v = compiledExpr(row);
       content = renderCellValue(v, formatNumericStrings);
-    } catch {
-      content = '#ERR';
+    } catch (error) {
+      content = formulaErrorContent(error);
     }
   } else {
     content = renderCellValue(rowVal(row, colId, sourcePath), formatNumericStrings);

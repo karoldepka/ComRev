@@ -13,7 +13,7 @@ import SegmentedControl from './ui/SegmentedControl';
 import SearchableSelect from './ui/SearchableSelect';
 import { MATRIX_VALUE_TYPES, type MatrixValueType } from './tree-table/matrix';
 import FormulaField, { type FormulaFieldChoice } from './FormulaField';
-import { formulaError } from '../services/formula';
+import { columnFormulaError } from '../services/columnFormulas';
 import { columnLineage, type GroupChoice } from './tree-table/columns';
 import type { ApiCustomColumn } from '../types/table';
 
@@ -150,7 +150,7 @@ export default function AddColumnDialog({ afterColId, existingNames, existingCol
   /** Reference and matrix columns both choose nodes: from a table, limited to classes. */
   const isReference = columnType === 'reference' || columnType === 'reference_multi' || isMatrix;
   const isFormula = columnType === 'formula';
-  const formulaOk = !isFormula || (expression.trim().length > 0 && !formulaError(expression));
+  const formulaOk = !isFormula || (expression.trim().length > 0 && !columnFormulaError(expression));
   const parentGroupLineage = parentGroupId ? columnLineage(existingColumns, parentGroupId) : [];
   const groupableColumns = existingColumns.filter((column) => (
     !parentGroupLineage.includes(column.id)

@@ -193,7 +193,7 @@ import { nowShortcut } from './tree-table/insertNow';
 import { useBehaviorSubject } from '../hooks/useBehaviorSubject';
 import FileCell from './FileCell';
 import { actionsForClass, type ObjectAction } from '../services/objectActions';
-import { compileFormula } from '../services/formula';
+import { columnFormulaEvaluators, compileColumnFormulas, readsOtherRows } from '../services/columnFormulas';
 import type { FormulaFieldChoice } from './FormulaField';
 import MemoRow from './tree-table/MemoRow';
 import AddAttributeToClassDialog from './tree-table/AddAttributeToClassDialog';
@@ -1569,22 +1569,14 @@ export default function TreeTable({
     wrapperRef.current?.focus({ preventScroll: true });
   }, [selectKeyHook]);
 
-  const compiledExprs = useMemo(() => {
-    const map = new Map<string, (row: DataRow) => unknown>();
-    for (const cc of customColumns) {
-      const text = cc.expression?.trim();
-      if (!text) continue;
-      try {
-        const formula = compileFormula(text);
-        map.set(cc.id, (row: DataRow) => formula.evaluate(row));
-      } catch (err) {
-        // Its cells show #ERR (not the stored value, which would pass for a result).
-        logger.warn({ err, columnId: cc.id, expression: text }, 'invalid column formula');
-        map.set(cc.id, () => { throw err; });
-      }
-    }
-    return map;
-  }, [customColumns]);
+  const columnFormulas = useMemo(() => compileColumnFormulas(customColumns), [customColumns]);
+  /** The rows formulas reading other rows see (null when none does: then a change of one row re-renders only it). */
+  const formulaRows = useMemo(() => {
+    if (![...columnFormulas.values()].some(readsOtherRows)) return null;
+    // Nodes on other pages too, when this tab holds the whole table.
+    return (api && wholeTableRowsNow(api, tableId, rows)) || rows;
+  }, [columnFormulas, api, tableId, rows]);
+  const compiledExprs = useMemo(() => columnFormulaEvaluators(columnFormulas, formulaRows), [columnFormulas, formulaRows]);
 
   const ruleRowTitle = useCallback((rowId: string) => {
     const found = treeRows.find((treeRow) => treeRow.rowId === rowId);
