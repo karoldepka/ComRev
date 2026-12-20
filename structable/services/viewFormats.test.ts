@@ -81,6 +81,7 @@ describe('formats as a view keeps them', () => {
     expect(isCurrencyCode('EUR')).toBe(true);
     expect(isCurrencyCode('pln')).toBe(true);
     expect(isCurrencyCode('EU')).toBe(false);
+    expect(isCurrencyCode('ABC')).toBe(false);
     expect(isCurrencyCode('')).toBe(false);
   });
 });

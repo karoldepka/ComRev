@@ -8,7 +8,10 @@
  */
 import type { ViewOptions } from '../types/table';
 import logger from '../utils/logger';
+import { isCurrencyCode } from './numberInput';
 import { columnOptionsOf } from './viewColumnOptions';
+
+export { isCurrencyCode };
 
 export const NUMBER_STYLES = ['number', 'percent', 'currency', 'scientific'] as const;
 export type NumberStyle = typeof NUMBER_STYLES[number];
@@ -31,17 +34,6 @@ export const COMMON_CURRENCIES = ['USD', 'EUR', 'GBP', 'PLN', 'CHF', 'JPY', 'CNY
 const isStyle = (value: unknown): value is NumberStyle => NUMBER_STYLES.includes(value as NumberStyle);
 const validDecimals = (value: unknown): value is number =>
   typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= MAX_DECIMALS;
-
-/** Whether `code` is a currency the browser can show ('' and unknown codes are not). */
-export function isCurrencyCode(code: string): boolean {
-  if (!/^[A-Za-z]{3}$/.test(code)) return false;
-  try {
-    new Intl.NumberFormat(undefined, { style: 'currency', currency: code });
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 /** A format as stored (null when there is none, which removes it); only the settings that differ from the defaults. */
 export function numberFormatText(format: NumberFormat | null): string | null {

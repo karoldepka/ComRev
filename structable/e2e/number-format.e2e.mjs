@@ -1,5 +1,6 @@
 // Number formats (services/viewFormats.ts, components/NumberFormatDialog.tsx): "Number format…" in a column's menu
 // shows its numbers as currency (here euros with 2 decimals), here and on another device once synced; Ctrl+Z takes it back.
+// Numbers typed as in Sheets ("($1,234.50)", "25%") are read as numbers.
 import { e2e, runStamp, TABLE } from './harness.mjs';
 
 const stamp = runStamp();
@@ -43,4 +44,17 @@ await e2e('number format', async ({ page, check, client, cleanup, waitFor, openP
   await cellOn(page).click();
   await page.keyboard.press('Control+KeyZ');
   check('Ctrl+Z shows the number as it was', await waitFor(() => cellText(page), plain), await cellText(page));
+
+  // Typed as in Sheets (services/numberInput.ts): money, accounting negatives and percents are numbers.
+  const typeInto = async (text) => {
+    await cellOn(page).click();
+    await page.keyboard.press('F2');
+    await page.keyboard.press('Control+KeyA');
+    await page.keyboard.type(text);
+    await page.keyboard.press('Enter');
+  };
+  await typeInto('($1,234.50)');
+  check('"($1,234.50)" typed is -1234.5', await waitFor(() => cellText(page), '-1 234.5'), await cellText(page));
+  await typeInto('25%');
+  check('"25%" typed is 0.25', await waitFor(() => cellText(page), '0.25'), await cellText(page));
 });
