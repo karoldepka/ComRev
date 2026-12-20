@@ -115,12 +115,15 @@ pub struct SyncServiceImpl<B: SyncBackend> {
     backend: Arc<B>,
     /// A change sent again (its answer got lost) gets the same answer, without being applied or announced twice.
     applied: Arc<std::sync::Mutex<AppliedOperations>>,
+    /// Who was let show their presence on which node, lately: a pointer moving many times a second is not checked
+    /// against the database each time (that wait would hold every cursor and draft back behind the stored changes).
+    presence_senders: Arc<std::sync::Mutex<RecentAccess<(String, String, String)>>>,
 }
 
 impl<B: SyncBackend> SyncServiceImpl<B> {
     /// The service without the gRPC server around it (tests call its methods directly).
     pub fn new(backend: B) -> Self {
-        Self { backend: Arc::new(backend), applied: Arc::default() }
+        Self { backend: Arc::new(backend), applied: Arc::default(), presence_senders: Arc::default() }
     }
 }
 
@@ -254,12 +257,7 @@ impl<B: SyncBackend> SyncGrpc for SyncServiceImpl<B> {
             return Err(Status::invalid_argument("presence needs a session and the node it is on"));
         }
         let principals = actor_principals(actor.as_ref());
-        let level = self
-            .backend
-            .access_level(&principals, &presence.table_id, Some(&presence.row_id))
-            .await
-            .map_err(|e| Status::unavailable(format!("could not check access to {}: {e}", describe_node(&presence.table_id, Some(&presence.row_id)))))?;
-        if level < AccessLevel::View {
+        if !self.may_show_presence(&principals, &presence).await? {
             return Err(Status::permission_denied(format!("you may not see {}", describe_node(&presence.table_id, Some(&presence.row_id)))));
         }
         let presence = bounded_presence(presence, actor.map(|actor| actor.user_id).unwrap_or_default());
@@ -284,7 +282,7 @@ impl<B: SyncBackend> SyncGrpc for SyncServiceImpl<B> {
         let backend = Arc::clone(&self.backend);
         // Each subscriber only hears about nodes it may see.
         tokio::spawn(async move {
-            let mut presence_access = PresenceAccess::default();
+            let mut access = NodeAccess::default();
             while let Some(next) = events.next().await {
                 let event = match next {
                     Ok(event) => event,
@@ -293,11 +291,7 @@ impl<B: SyncBackend> SyncGrpc for SyncServiceImpl<B> {
                         continue;
                     }
                 };
-                let allowed = match &event.payload {
-                    Some(server_event::Payload::Presence(presence)) => presence_access.may_see(&*backend, &principals, presence).await,
-                    _ => may_read_event(&*backend, &principals, &event).await,
-                };
-                if !allowed {
+                if !access.may_read_event(&*backend, &principals, &event).await {
                     continue;
                 }
                 if sender.send(Ok(event)).await.is_err() {
@@ -325,30 +319,87 @@ fn bounded_presence(presence: Presence, user_id: String) -> Presence {
     }
 }
 
-/// A subscriber's access to the nodes others' cursors are on, checked once a while rather than for every move.
-#[derive(Default)]
-struct PresenceAccess {
-    checked: std::collections::HashMap<(String, String), (bool, std::time::Instant)>,
+/// Answers given lately, each kept for a while: what is asked again many times a second (a moving pointer, a cell
+/// dragged on a board) is not read from the database each time.
+struct RecentAccess<Key> {
+    answers: std::collections::HashMap<Key, (bool, std::time::Instant)>,
 }
 
-impl PresenceAccess {
-    const KEEP_FOR: std::time::Duration = std::time::Duration::from_secs(30);
+impl<Key> Default for RecentAccess<Key> {
+    fn default() -> Self {
+        Self { answers: std::collections::HashMap::new() }
+    }
+}
 
-    async fn may_see<B: SyncBackend + ?Sized>(&mut self, backend: &B, principals: &[String], presence: &Presence) -> bool {
-        let key = (presence.table_id.clone(), presence.row_id.clone());
-        if let Some((allowed, at)) = self.checked.get(&key) {
-            if at.elapsed() < Self::KEEP_FOR {
-                return *allowed;
-            }
+impl<Key: std::hash::Hash + Eq> RecentAccess<Key> {
+    /// Long enough to spare the database, short enough that a lost access stops showing soon.
+    const KEEP_FOR: std::time::Duration = std::time::Duration::from_secs(30);
+    /// Answers kept at most; the expired ones are dropped once there are more.
+    const MAX_KEPT: usize = 10_000;
+
+    fn get(&self, key: &Key) -> Option<bool> {
+        self.answers.get(key).filter(|(_, at)| at.elapsed() < Self::KEEP_FOR).map(|(allowed, _)| *allowed)
+    }
+
+    fn put(&mut self, key: Key, allowed: bool) {
+        if self.answers.len() >= Self::MAX_KEPT {
+            self.answers.retain(|_, (_, at)| at.elapsed() < Self::KEEP_FOR);
         }
-        let allowed = match backend.access_level(principals, &presence.table_id, Some(&presence.row_id)).await {
+        self.answers.insert(key, (allowed, std::time::Instant::now()));
+    }
+
+    fn forget_all(&mut self) {
+        self.answers.clear();
+    }
+}
+
+impl<B: SyncBackend> SyncServiceImpl<B> {
+    /// Whether these principals may show their presence on its node (see it), remembered for a while.
+    async fn may_show_presence(&self, principals: &[String], presence: &Presence) -> Result<bool, Status> {
+        let key = (principals.join(","), presence.table_id.clone(), presence.row_id.clone());
+        if let Some(allowed) = self.presence_senders.lock().map_err(|_| Status::internal("presence access memory poisoned"))?.get(&key) {
+            return Ok(allowed);
+        }
+        let level = self
+            .backend
+            .access_level(principals, &presence.table_id, Some(&presence.row_id))
+            .await
+            .map_err(|e| Status::unavailable(format!("could not check access to {}: {e}", describe_node(&presence.table_id, Some(&presence.row_id)))))?;
+        let allowed = level >= AccessLevel::View;
+        if let Ok(mut senders) = self.presence_senders.lock() {
+            senders.put(key, allowed);
+        }
+        Ok(allowed)
+    }
+}
+
+/// A subscriber's access to the nodes events are about, remembered for a while: its events go out one after another,
+/// so a database read per event would hold every later event (others' cursors and drafts too) back behind it.
+/// A changed grant is read anew at once.
+#[derive(Default)]
+struct NodeAccess {
+    recent: RecentAccess<(String, String)>,
+}
+
+impl NodeAccess {
+    async fn may_read_event<B: SyncBackend + ?Sized>(&mut self, backend: &B, principals: &[String], event: &ServerEvent) -> bool {
+        let Some((table_id, row_id)) = event_node(event) else { return true };
+        if matches!(event.payload, Some(server_event::Payload::NodeGrant(_))) {
+            self.recent.forget_all();
+        }
+        let key = (table_id.to_string(), row_id.to_string());
+        if let Some(allowed) = self.recent.get(&key) {
+            return allowed;
+        }
+        let allowed = match backend.access_level(principals, table_id, Some(row_id)).await {
             Ok(level) => level >= AccessLevel::View,
             Err(e) => {
-                tracing::warn!("subscribe: could not check access to {} for presence: {e}", describe_node(&presence.table_id, Some(&presence.row_id)));
-                false
+                // Withheld rather than leaked (and asked again next time); the client catches up on its next read.
+                tracing::warn!("subscribe: could not check access to {}: {e}", describe_node(table_id, Some(row_id)));
+                return false;
             }
         };
-        self.checked.insert(key, (allowed, std::time::Instant::now()));
+        self.recent.put(key, allowed);
         allowed
     }
 }
@@ -815,18 +866,6 @@ fn event_node(event: &ServerEvent) -> Option<(&str, &str)> {
     }
 }
 
-async fn may_read_event<B: SyncBackend + ?Sized>(backend: &B, principals: &[String], event: &ServerEvent) -> bool {
-    let Some((table_id, row_id)) = event_node(event) else { return true };
-    match backend.access_level(principals, table_id, Some(row_id)).await {
-        Ok(level) => level >= AccessLevel::View,
-        Err(e) => {
-            // Withheld rather than leaked; the client catches up on its next read.
-            tracing::warn!("subscribe: could not check access to {}: {e}", describe_node(table_id, Some(row_id)));
-            false
-        }
-    }
-}
-
 // ── Event constructors ────────────────────────────────────────────────────────
 
 pub fn flag_event(kind: EventKind, data: Flag) -> ServerEvent {
@@ -1025,10 +1064,22 @@ mod tests {
 
     #[tokio::test]
     async fn presence_reaches_only_those_who_may_see_the_node() {
-        let mut access = PresenceAccess::default();
-        assert!(access.may_see(&DummyBackend, &principals_of(None, None), &presence_on("open", "board")).await);
-        assert!(!access.may_see(&DummyBackend, &principals_of(Some("ana"), None), &presence_on("private_boards", "other")).await);
-        assert!(access.may_see(&DummyBackend, &principals_of(Some("ana"), None), &presence_on("private_boards", "mine")).await);
+        let event = |table_id: &str, row_id: &str| ServerEvent { payload: Some(server_event::Payload::Presence(presence_on(table_id, row_id))), ..Default::default() };
+        assert!(NodeAccess::default().may_read_event(&DummyBackend, &principals_of(None, None), &event("open", "board")).await);
+        let mut access = NodeAccess::default();
+        assert!(!access.may_read_event(&DummyBackend, &principals_of(Some("ana"), None), &event("private_boards", "other")).await);
+        assert!(access.may_read_event(&DummyBackend, &principals_of(Some("ana"), None), &event("private_boards", "mine")).await);
+    }
+
+    #[test]
+    fn access_answers_are_remembered_until_a_grant_changes() {
+        let mut recent = RecentAccess::<(String, String)>::default();
+        let key = ("board".to_string(), "b1".to_string());
+        assert_eq!(recent.get(&key), None);
+        recent.put(key.clone(), true);
+        assert_eq!(recent.get(&key), Some(true));
+        recent.forget_all();
+        assert_eq!(recent.get(&key), None);
     }
 
     #[test]

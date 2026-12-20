@@ -325,16 +325,23 @@ macro_rules! fan_out {
                 let store_name = $self.names.get(store_idx).cloned().unwrap_or_else(|| store_idx.to_string());
                 async move {
                     let t0 = Instant::now();
-                    if log_op {
-                        s.begin_ops_log(&op_id, $op, payload, None).await;
-                    }
-                    let result = s.$method($($arg),*).await;
+                    // The log entry and the write go side by side: after a crash either the log replays the write,
+                    // or (neither stored, the op not acknowledged) the device sends the op again.
+                    let result = if log_op {
+                        futures::future::join(s.begin_ops_log(&op_id, $op, payload, None), s.$method($($arg),*)).await.1
+                    } else {
+                        s.$method($($arg),*).await
+                    };
                     let ms = t0.elapsed().as_millis();
                     match &result {
                         Ok(_) => {
                             tracing::info!("store[{store_name}] {} write OK in {ms}ms", stringify!($method));
                             if log_op {
-                                s.mark_op_applied(&op_id).await;
+                                // Noted as applied after the answer: until then a replay would write it once more,
+                                // as it would after a crash right after the write.
+                                let store = Arc::clone(s);
+                                let op_id = op_id.clone();
+                                tokio::spawn(async move { store.mark_op_applied(&op_id).await });
                             }
                         }
                         Err(e) => tracing::warn!("store[{store_name}] {} write FAILED in {ms}ms: {e}", stringify!($method)),
@@ -2410,6 +2417,13 @@ mod tests {
         assert!(!s0.was_called("mark_op_applied"), "replay marks the original op, not a new one");
     }
 
+    /// Lets the ops noted as applied after the answer (in the background) be noted.
+    async fn ops_marked() {
+        for _ in 0..20 {
+            tokio::task::yield_now().await;
+        }
+    }
+
     #[tokio::test]
     async fn ops_log_begin_and_mark_fan_out_to_all_stores() {
         // A write (create_row) should trigger begin_ops_log before and mark_op_applied after on every store.
@@ -2421,6 +2435,7 @@ mod tests {
             .create_row("_test_", "row-ops", None, None)
             .await
             .unwrap();
+        ops_marked().await;
         assert!(
             s0.was_called("begin_ops_log"),
             "store-0 must receive begin_ops_log"
@@ -2456,6 +2471,7 @@ mod tests {
             .create_row("_test_", "row-fail", None, None)
             .await
             .ok();
+        ops_marked().await;
         assert!(
             s0.was_called("begin_ops_log"),
             "begin must be called even for failing store"

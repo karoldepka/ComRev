@@ -2223,6 +2223,10 @@ async fn integration_custom_column_full_metadata_round_trips() {
 
 // ── Ops log tests ─────────────────────────────────────────────────────────────
 
+/// How long a test waits for writes to be marked applied (done in the background after each write).
+const MARK_WAIT_TRIES: usize = 300;
+const MARK_WAIT_STEP: std::time::Duration = std::time::Duration::from_millis(200);
+
 #[tokio::test]
 async fn integration_ops_log_applied_at_set_after_write() {
     // After a write succeeds, its ops_log entry must have applied_at set.
@@ -2236,13 +2240,21 @@ async fn integration_ops_log_applied_at_set_after_write() {
     let Some(pool) = store.direct_pool().await else {
         return;
     };
-    let count: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM operations_log \
-         WHERE op = 'flag.upsert' AND applied_at IS NOT NULL",
-    )
-    .fetch_one(&pool)
-    .await
-    .unwrap_or(0);
+    // Marked applied in the background, right after the write.
+    let mut count: i64 = 0;
+    for _ in 0..MARK_WAIT_TRIES {
+        count = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM operations_log \
+             WHERE op = 'flag.upsert' AND applied_at IS NOT NULL",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap_or(0);
+        if count >= 1 {
+            break;
+        }
+        tokio::time::sleep(MARK_WAIT_STEP).await;
+    }
     assert!(
         count >= 1,
         "ops_log applied_at not set after write (got {count})"
@@ -2263,11 +2275,21 @@ async fn integration_ops_log_no_pending_after_all_writes_succeed() {
         .await
         .unwrap();
 
-    let pending = store.pending_ops().await.unwrap();
-    let ours: Vec<_> = pending
-        .iter()
-        .filter(|op| op.op.starts_with("flag.") || op.op.starts_with("row."))
-        .collect();
+    // Marked applied in the background, right after the write.
+    let mut ours = Vec::new();
+    for _ in 0..MARK_WAIT_TRIES {
+        ours = store
+            .pending_ops()
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(|op| op.op.starts_with("flag.") || op.op.starts_with("row."))
+            .collect();
+        if ours.is_empty() {
+            break;
+        }
+        tokio::time::sleep(MARK_WAIT_STEP).await;
+    }
     assert!(
         ours.is_empty(),
         "found {n} unexpected pending ops: {ours:?}",
