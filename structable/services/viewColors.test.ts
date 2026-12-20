@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { ViewOptions } from '../types/table';
 import {
-  cellColor, colorRuleHolds, colorRulesOf, colorRulesText, viewColorRules,
-  type ColorRule,
+  cellColor, colorRuleHolds, columnColorsOf, columnColorsText, scaleRange, scaleShade, viewColumnColors,
+  type ColorRule, type ColumnColors,
 } from './viewColors';
 import { withColumnOption } from './viewColumnOptions';
 
@@ -46,25 +46,59 @@ describe('colors of cells by their values', () => {
   });
 });
 
-describe('color rules as a view keeps them', () => {
+describe('colors as a view keeps them', () => {
   it('are stored as JSON, blank conditions left out, and read back the same', () => {
-    const text = colorRulesText([...rules, { when: '  ', color: 'blue' }]);
+    const text = columnColorsText({ rules: [...rules, { when: '  ', color: 'blue' }] });
     const options = withColumnOption(NO_OPTIONS, 'column_colors', 'status', text);
-    expect(colorRulesOf(options, 'status')).toEqual(rules);
-    expect(colorRulesText([{ when: ' ', color: 'red' }])).toBeNull();
+    expect(columnColorsOf(options, 'status')).toEqual({ rules });
+    expect(columnColorsText({ rules: [{ when: ' ', color: 'red' }] })).toBeNull();
   });
 
-  it('are removed with null, leaving other columns’ rules', () => {
-    const both = withColumnOption(withColumnOption(NO_OPTIONS, 'column_colors', 'a', colorRulesText(rules)), 'column_colors', 'b', colorRulesText(rules));
+  it('keep a color scale, also without rules', () => {
+    const colors: ColumnColors = { rules: [], scale: { low: 'red', high: 'green' } };
+    const options = withColumnOption(NO_OPTIONS, 'column_colors', 'score', columnColorsText(colors));
+    expect(columnColorsOf(options, 'score')).toEqual(colors);
+    expect([...viewColumnColors(options).keys()]).toEqual(['score']);
+  });
+
+  it('are removed with null, leaving other columns’ colors', () => {
+    const text = columnColorsText({ rules });
+    const both = withColumnOption(withColumnOption(NO_OPTIONS, 'column_colors', 'a', text), 'column_colors', 'b', text);
     const onlyB = withColumnOption(both, 'column_colors', 'a', null);
     expect(Object.keys(onlyB.column_colors ?? {})).toEqual(['b']);
-    expect([...viewColorRules(onlyB).keys()]).toEqual(['b']);
+    expect([...viewColumnColors(onlyB).keys()]).toEqual(['b']);
   });
 
-  it('skip what cannot be read (unknown colors, broken JSON) instead of failing', () => {
-    expect(colorRulesOf({ column_colors: { a: '[{"when":">0","color":"magenta"},{"when":">1","color":"red"}]' } }, 'a'))
-      .toEqual([{ when: '>1', color: 'red' }]);
-    expect(colorRulesOf({ column_colors: { a: '{broken' } }, 'a')).toEqual([]);
-    expect(viewColorRules({ column_colors: { a: '[]' } }).size).toBe(0);
+  it('skip what cannot be read (unknown colors, broken JSON, a list of rules alone) instead of failing', () => {
+    expect(columnColorsOf({ column_colors: { a: '[{"when":">0","color":"magenta"},{"when":">1","color":"red"}]' } }, 'a'))
+      .toEqual({ rules: [{ when: '>1', color: 'red' }] });
+    expect(columnColorsOf({ column_colors: { a: '{"rules":[],"scale":{"low":"red","high":"pink"}}' } }, 'a')).toEqual({ rules: [] });
+    expect(columnColorsOf({ column_colors: { a: '{broken' } }, 'a')).toEqual({ rules: [] });
+    expect(viewColumnColors({ column_colors: { a: '[]' } }).size).toBe(0);
+  });
+});
+
+describe('color scales', () => {
+  const scale = { low: 'red', high: 'green' } as const;
+
+  it('span the lowest to the highest number, numbers written as text too', () => {
+    expect(scaleRange([3, '10', 'abc', null, 5])).toEqual({ min: 3, max: 10 });
+  });
+
+  it('have nothing to shade with fewer than two different numbers', () => {
+    expect(scaleRange([4, 4, 'x'])).toBeNull();
+    expect(scaleRange([])).toBeNull();
+  });
+
+  it('mix the high color into the low one by the number\'s place, in steps of 5%', () => {
+    const range = { min: 0, max: 100 };
+    expect(scaleShade(scale, 0, range)).toBe('color-mix(in oklab, var(--cell-green) 0%, var(--cell-red))');
+    expect(scaleShade(scale, 100, range)).toBe('color-mix(in oklab, var(--cell-green) 100%, var(--cell-red))');
+    expect(scaleShade(scale, 52, range)).toBe('color-mix(in oklab, var(--cell-green) 50%, var(--cell-red))');
+  });
+
+  it('leave other values unshaded', () => {
+    expect(scaleShade(scale, 'abc', { min: 0, max: 1 })).toBeUndefined();
+    expect(scaleShade(scale, 5, null)).toBeUndefined();
   });
 });

@@ -4,17 +4,17 @@ import { ArrowDown, ArrowUp, Plus, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import DialogCloseButton from './ui/DialogCloseButton';
-import { CELL_COLORS, colorRuleHolds, type CellColor, type ColorRule } from '../services/viewColors';
+import { CELL_COLORS, colorRuleHolds, columnColorsText, scaleRange, scaleShade, type CellColor, type ColorRule, type ColorScale, type ColumnColors } from '../services/viewColors';
 import { compileRule, type RuleSample } from '../services/validation';
 
 type Props = {
   /** The column, in words: 'column "Status"'. */
   targetLabel: string;
-  initialRules: ColorRule[];
+  initialColors: ColumnColors;
   /** The column's loaded values, for the live preview. */
   samples: RuleSample[];
-  /** Saves the rules ([]: none). */
-  onSave: (rules: ColorRule[]) => void;
+  /** Saves the colors (no rules and no scale: none). */
+  onSave: (colors: ColumnColors) => void;
   onClose: () => void;
 };
 
@@ -29,6 +29,28 @@ const EXAMPLES: [string, string][] = [
   ['empty', 'an empty cell (other rules never color one)'],
   ['value > _.budget', 'a formula of the value and the row’s fields'],
 ];
+const DEFAULT_SCALE: ColorScale = { low: 'red', high: 'green' };
+
+/** One of the cell colors, as a row of swatches. */
+function ColorSwatches({ label, value, onChange }: { label: string; value: CellColor; onChange: (color: CellColor) => void }) {
+  return (
+    <div className="color-swatches" role="radiogroup" aria-label={label}>
+      {CELL_COLORS.map((color) => (
+        <button
+          key={color}
+          type="button"
+          role="radio"
+          aria-checked={value === color}
+          aria-label={COLOR_LABELS[color]}
+          title={COLOR_LABELS[color]}
+          className={`color-swatch cell-swatch-${color}`}
+          onClick={() => onChange(color)}
+        />
+      ))}
+    </div>
+  );
+}
+
 /** A new rule's color: the next one not used yet. */
 const nextColor = (rules: ColorRule[]): CellColor => CELL_COLORS.find((color) => !rules.some((rule) => rule.color === color)) ?? 'gray';
 
@@ -43,8 +65,11 @@ function coloredCounts(rules: ColorRule[], samples: RuleSample[]): number[] {
 }
 
 /** Colors a column's cells by their values (Sheets' conditional formatting); the first rule that holds wins. */
-export default function ColorRulesDialog({ targetLabel, initialRules, samples, onSave, onClose }: Props) {
-  const [rules, setRules] = useState<ColorRule[]>(() => (initialRules.length > 0 ? initialRules : [{ when: '', color: 'green' }]));
+export default function ColorRulesDialog({ targetLabel, initialColors, samples, onSave, onClose }: Props) {
+  const initialRules = initialColors.rules;
+  const [rules, setRules] = useState<ColorRule[]>(() => (initialRules.length > 0 || initialColors.scale ? initialRules : [{ when: '', color: 'green' }]));
+  const [scale, setScale] = useState<ColorScale | undefined>(initialColors.scale);
+  const range = useMemo(() => scaleRange(samples.map((sample) => sample.value)), [samples]);
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
@@ -58,8 +83,7 @@ export default function ColorRulesDialog({ targetLabel, initialRules, samples, o
     const compiled = compileRule(rule.when);
     return compiled.ok ? null : compiled.error;
   });
-  const kept = rules.filter((rule) => rule.when.trim());
-  const canSave = errors.every((error) => error === null) && JSON.stringify(kept) !== JSON.stringify(initialRules);
+  const canSave = errors.every((error) => error === null) && columnColorsText({ rules, scale }) !== columnColorsText(initialColors);
 
   if (typeof document === 'undefined') return null;
 
@@ -71,8 +95,8 @@ export default function ColorRulesDialog({ targetLabel, initialRules, samples, o
     return next;
   });
   const add = (when = '') => setRules((prev) => [...prev.filter((rule) => rule.when.trim()), { when, color: nextColor(prev) }]);
-  const save = (next: ColorRule[]) => {
-    onSave(next.filter((rule) => rule.when.trim()).map((rule) => ({ ...rule, when: rule.when.trim() })));
+  const save = (next: ColumnColors) => {
+    onSave({ ...next, rules: next.rules.filter((rule) => rule.when.trim()).map((rule) => ({ ...rule, when: rule.when.trim() })) });
     onClose();
   };
 
@@ -91,26 +115,13 @@ export default function ColorRulesDialog({ targetLabel, initialRules, samples, o
                   autoFocus={index === rules.length - 1}
                   value={rule.when}
                   onChange={(e) => update(index, { when: e.target.value })}
-                  onKeyDown={(e) => { if (e.key === 'Enter' && canSave) save(rules); }}
+                  onKeyDown={(e) => { if (e.key === 'Enter' && canSave) save({ rules, scale }); }}
                   placeholder="e.g. >100"
                   spellCheck={false}
                   aria-label={`Rule ${index + 1}`}
                   aria-invalid={errors[index] !== null}
                 />
-                <div className="color-swatches" role="radiogroup" aria-label={`Color of rule ${index + 1}`}>
-                  {CELL_COLORS.map((color) => (
-                    <button
-                      key={color}
-                      type="button"
-                      role="radio"
-                      aria-checked={rule.color === color}
-                      aria-label={COLOR_LABELS[color]}
-                      title={COLOR_LABELS[color]}
-                      className={`color-swatch cell-swatch-${color}`}
-                      onClick={() => update(index, { color })}
-                    />
-                  ))}
-                </div>
+                <ColorSwatches label={`Color of rule ${index + 1}`} value={rule.color} onChange={(color) => update(index, { color })} />
                 <button type="button" className="color-rule-button" aria-label="Move up" title="Move up (checked earlier)" disabled={index === 0} onClick={() => move(index, -1)}><ArrowUp size={14} /></button>
                 <button type="button" className="color-rule-button" aria-label="Move down" title="Move down (checked later)" disabled={index === rules.length - 1} onClick={() => move(index, 1)}><ArrowDown size={14} /></button>
                 <button type="button" className="color-rule-button" aria-label="Remove this rule" title="Remove this rule" onClick={() => remove(index)}><X size={14} /></button>
@@ -126,6 +137,32 @@ export default function ColorRulesDialog({ targetLabel, initialRules, samples, o
           <Plus size={14} /> Add a rule
         </button>
 
+        <div className="color-scale">
+          <label className="dialog-check-row">
+            <input type="checkbox" checked={scale !== undefined} onChange={(e) => setScale(e.target.checked ? DEFAULT_SCALE : undefined)} />
+            Shade the numbers no rule colors, from the lowest to the highest (a color scale)
+          </label>
+          {scale && (
+            <>
+              <div className="color-rule-line">
+                <span className="color-scale-label">Lowest</span>
+                <ColorSwatches label="Color of the lowest number" value={scale.low} onChange={(low) => setScale({ ...scale, low })} />
+              </div>
+              <div className="color-rule-line">
+                <span className="color-scale-label">Highest</span>
+                <ColorSwatches label="Color of the highest number" value={scale.high} onChange={(high) => setScale({ ...scale, high })} />
+              </div>
+              <div className="color-scale-preview" aria-label="Preview of the scale">
+                {range
+                  ? [range.min, (range.min + range.max) / 2, range.max].map((number) => (
+                    <span key={number} style={{ background: scaleShade(scale, number, range) }}>{number.toLocaleString()}</span>
+                  ))
+                  : <span className="dialog-hint">The loaded cells have no two different numbers to shade yet.</span>}
+              </div>
+            </>
+          )}
+        </div>
+
         <dl className="rule-examples">
           {EXAMPLES.map(([example, meaning]) => (
             <div key={example} className="rule-example">
@@ -140,11 +177,11 @@ export default function ColorRulesDialog({ targetLabel, initialRules, samples, o
         </dl>
 
         <div className="dialog-actions">
-          {initialRules.length > 0 && (
-            <button type="button" className="dialog-btn-secondary" onClick={() => save([])}>Remove colors</button>
+          {(initialRules.length > 0 || initialColors.scale) && (
+            <button type="button" className="dialog-btn-secondary" onClick={() => save({ rules: [] })}>Remove colors</button>
           )}
           <button type="button" className="dialog-btn-secondary" onClick={onClose}>Cancel</button>
-          <button type="button" className="dialog-btn-primary" disabled={!canSave} onClick={() => save(rules)}>Save</button>
+          <button type="button" className="dialog-btn-primary" disabled={!canSave} onClick={() => save({ rules, scale })}>Save</button>
         </div>
       </div>
     </div>,

@@ -191,7 +191,7 @@ import { nodeHasRule, nodeRuleLabel, viewRule } from '../services/viewRules';
 import { cellRuleValue, useCellRules } from './tree-table/useCellRules';
 import ValidationRuleDialog, { type RuleReach } from './ValidationRuleDialog';
 import ColumnOptionDialog, { type ColumnOptionEditor } from './tree-table/ColumnOptionDialog';
-import { cellColor, type ColorRule } from '../services/viewColors';
+import { cellColor, scaleRange, scaleShade, type ColumnColors } from '../services/viewColors';
 import type { ColumnOptionKey } from '../services/viewColumnOptions';
 import { numberFormatter, numberFormatText, type NumberFormat } from '../services/viewFormats';
 import ColumnRuleBadge from './tree-table/ColumnRuleBadge';
@@ -302,7 +302,7 @@ type Props = {
   viewRules?: ViewRules;
   onViewRuleChange?: (scope: RuleScope, targetId: string, rule: string | null) => void;
   /** The view's color rules, by column (cells are tinted by the first rule that holds). */
-  columnColors?: ReadonlyMap<string, ColorRule[]>;
+  columnColors?: ReadonlyMap<string, ColumnColors>;
   /** The view's number formats, by column. */
   numberFormats?: ReadonlyMap<string, NumberFormat>;
   /** Sets a column's setting in the view (color rules, number format; null removes it); without it, they can't be edited. */
@@ -323,7 +323,7 @@ type Props = {
 
 const NO_SUMMARIES: ViewSummary[] = [];
 const NO_SORT_LEVELS: StoredSort[] = [];
-const NO_COLUMN_COLORS: ReadonlyMap<string, ColorRule[]> = new Map();
+const NO_COLUMN_COLORS: ReadonlyMap<string, ColumnColors> = new Map();
 const NO_NUMBER_FORMATS: ReadonlyMap<string, NumberFormat> = new Map();
 
 type ParsedEditorValue = { ok: true; value: unknown; base?: unknown; formula?: string } | { ok: false };
@@ -1622,6 +1622,15 @@ export default function TreeTable({
   const summaryResults = useSummaryResults(rows, hiddenRowIds, allLeafColumns, compiledExprs);
   /** Column or row whose validation rule is being edited. */
   const [ruleEditor, setRuleEditor] = useState<{ kind: 'column' | 'node'; targetId: string } | null>(null);
+  /** The lowest and highest loaded number of each column with a color scale (its shades go from one to the other). */
+  const colorScaleRanges = useMemo(() => {
+    const ranges = new Map<string, { min: number; max: number } | null>();
+    for (const [columnId, colors] of columnColors) {
+      const col = colors.scale && visibleLeafColumns.find((candidate) => candidate.id === columnId);
+      if (col) ranges.set(columnId, scaleRange(treeRows.map(({ row }) => cellRuleValue(row, col, compiledExprs))));
+    }
+    return ranges;
+  }, [columnColors, visibleLeafColumns, treeRows, compiledExprs]);
   /** Column whose setting in the view (colors, number format) is being edited. */
   const [columnOptionEditor, setColumnOptionEditor] = useState<ColumnOptionEditor | null>(null);
   /** Loaded cells breaking a rule, per column with a rule of its own (shown on its header). */
@@ -4655,7 +4664,7 @@ export default function TreeTable({
     visibleLeafColumns, treeColumnId, cellFlags, cellRemarks, rowClasses, classBadgeById,
     cellRules.hasRules ? cellRules.failureTitle : null,
     frozenLeftByColumn, flashedCells, deletingCols, anyRowHasChildren, showRowNumbers, showAddColumn,
-    isCellEditable, hasAttribute, compiledExprs, referenceLabel, Boolean(onOpenClass), Boolean(onRowClick), columnColors, numberFormats,
+    isCellEditable, hasAttribute, compiledExprs, referenceLabel, Boolean(onOpenClass), Boolean(onRowClick), columnColors, colorScaleRanges, numberFormats,
   ];
   const bodyRowDeps = (treeRow: TreeRow, rowIndex: number): unknown[] => [
     ...sharedRowDeps,
@@ -4780,8 +4789,11 @@ export default function TreeTable({
             : undefined;
           const ruleTitle = cellRules.failureTitle(treeRow, col);
           const conflict = conflictOfCell(row, col.id);
-          const colorRules = columnColors.get(col.id);
-          const color = colorRules && cellColor(colorRules, cellRuleValue(row, col, compiledExprs), row);
+          const colors = columnColors.get(col.id);
+          const colorValue = colors && cellRuleValue(row, col, compiledExprs);
+          const color = colors && cellColor(colors.rules, colorValue, row);
+          // Numbers no rule colors: their shade on the column's color scale.
+          const shade = colors?.scale && !color ? scaleShade(colors.scale, colorValue, colorScaleRanges.get(col.id) ?? null) : undefined;
           return (
             <td
               key={bodyKey}
@@ -4796,6 +4808,7 @@ export default function TreeTable({
                 hasAttribute(row, col.id) ? '' : 'cell-no-attribute',
                 conflict ? 'cell-conflict' : '',
                 color ? `cell-color-${color}` : '',
+                shade ? 'cell-scaled' : '',
                 selectedSet.has(bodyKey)
                   ? 'cell-selected'
                   // The selected columns' tint comes from bodyColumnHighlightCss (rows need not re-render for it).
@@ -4807,7 +4820,7 @@ export default function TreeTable({
                 flashedCells.has(`${rowId}:${col.id}`) ? 'cell-flash' : '',
                 isNumericCell(col, rowVal(row, col.id, col.sourcePath)) ? 'cell-numeric' : '',
               ].filter(Boolean).join(' ') || undefined}
-              style={{ ...(col.isFrozen ? { left: frozenLeftByColumn.get(col.id) ?? 0 } : undefined), ...flagStyle }}
+              style={{ ...(col.isFrozen ? { left: frozenLeftByColumn.get(col.id) ?? 0 } : undefined), ...flagStyle, ...(shade ? { '--cell-shade': shade } as React.CSSProperties : undefined) }}
               onClick={(e) => rowEvents.current.cellClick(e, bodyKey, rowId)}
               onDoubleClick={(e) => rowEvents.current.cellDoubleClick(e, rowIndex, rowId, row, col)}
               onContextMenu={(e) => rowEvents.current.cellMenu(e, rowIndex, rowId, col, bodyKey)}

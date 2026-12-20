@@ -4,7 +4,7 @@ import ColorRulesDialog from '../ColorRulesDialog';
 import NumberFormatDialog from '../NumberFormatDialog';
 import type { RuleSample } from '../../services/validation';
 import type { UndoHistory } from '../../services/undoHistory';
-import { colorRulesText, type ColorRule } from '../../services/viewColors';
+import { columnColorsText, type ColumnColors } from '../../services/viewColors';
 import { COLUMN_OPTION_WORDS, type ColumnOptionKey } from '../../services/viewColumnOptions';
 import { numberFormatText, type NumberFormat } from '../../services/viewFormats';
 
@@ -15,7 +15,7 @@ type Props = {
   editor: ColumnOptionEditor;
   /** The column's name, as shown. */
   columnTitle: string;
-  columnColors: ReadonlyMap<string, ColorRule[]>;
+  columnColors: ReadonlyMap<string, ColumnColors>;
   numberFormats: ReadonlyMap<string, NumberFormat>;
   /** The column's loaded cells, for the previews. */
   samples: RuleSample[];
@@ -41,13 +41,13 @@ export default function ColumnOptionDialog({ editor, columnTitle, columnColors, 
   };
 
   if (key === 'column_colors') {
-    const initialRules = columnColors.get(columnId) ?? [];
+    const initialColors = columnColors.get(columnId) ?? { rules: [] };
     return (
       <ColorRulesDialog
         targetLabel={targetLabel}
-        initialRules={initialRules}
+        initialColors={initialColors}
         samples={samples}
-        onSave={(rules) => save(colorRulesText(initialRules), colorRulesText(rules))}
+        onSave={(colors) => save(columnColorsText(initialColors), columnColorsText(colors))}
         onClose={onClose}
       />
     );

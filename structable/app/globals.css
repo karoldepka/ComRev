@@ -2234,6 +2234,8 @@
   td.cell-color-blue:not(.cell-selected) { background-color: var(--cell-blue); }
   td.cell-color-purple:not(.cell-selected) { background-color: var(--cell-purple); }
   td.cell-color-gray:not(.cell-selected) { background-color: var(--cell-gray); }
+  /* A number's shade on its column's color scale (services/viewColors.ts scaleShade), set per cell. */
+  td.cell-scaled:not(.cell-selected) { background-color: var(--cell-shade); }
 
   /* A formula's cell without a value: why is in its tooltip. */
   .cell-error {
@@ -2489,6 +2491,24 @@
     align-items: center;
     gap: 0.25rem;
     margin-bottom: 0.75rem;
+  }
+
+  .color-scale {
+    @apply flex flex-col gap-1.5;
+  }
+
+  .color-scale-label {
+    @apply w-16 shrink-0 text-sm text-app-muted;
+  }
+
+  /* The lowest, middle and highest loaded numbers in their shades. */
+  .color-scale-preview {
+    @apply flex flex-wrap gap-1 text-sm;
+  }
+
+  .color-scale-preview > span:not(.dialog-hint) {
+    @apply rounded-app px-2 py-0.5;
+    font-variant-numeric: tabular-nums;
   }
   .cell-swatch-red { background-color: var(--cell-red); }
   .cell-swatch-orange { background-color: var(--cell-orange); }

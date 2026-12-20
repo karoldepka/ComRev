@@ -13,7 +13,7 @@ import type { ApiTable } from '../types/table';
 import type { RuleScope } from '../services/validation';
 import { withViewRule } from '../services/viewRules';
 import { viewSummaries, withViewSummary, type SummaryPart } from '../services/viewSummaries';
-import { viewColorRules } from '../services/viewColors';
+import { viewColumnColors } from '../services/viewColors';
 import { viewNumberFormats } from '../services/viewFormats';
 import { COLUMN_OPTION_WORDS, withColumnOption, type ColumnOptionKey } from '../services/viewColumnOptions';
 import { columnOwnerClasses } from './tree-table/newColumn';
@@ -85,7 +85,7 @@ export default function TablePage({ tableId }: Props) {
       });
   }, [tableId]);
 
-  const columnColors = useMemo(() => viewColorRules(view?.view_options), [view?.view_options]);
+  const columnColors = useMemo(() => viewColumnColors(view?.view_options), [view?.view_options]);
   const numberFormats = useMemo(() => viewNumberFormats(view?.view_options), [view?.view_options]);
   /** A setting of one column of this view (color rules, number format: services/viewColumnOptions.ts); null removes it. Queued like any edit. */
   const handleColumnOptionChange = useCallback((key: ColumnOptionKey, columnId: string, text: string | null) => {
