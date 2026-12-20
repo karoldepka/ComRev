@@ -24,6 +24,7 @@ const TABLE_COMMANDS = {
   moveLast: { keys: { code: 'ArrowDown', alt: true, shift: true }, action: 'Move the node to the end of its list' },
   showCursor: { keys: { code: 'Backspace', ctrl: true }, action: 'Scroll back to the cursor' },
   export: { keys: { code: 'KeyE', alt: true, shift: true }, action: 'Export (CSV, Markdown, OPML, text)' },
+  import: { keys: { code: 'KeyI', alt: true, shift: true }, action: 'Import a file (CSV, TSV, OPML, Markdown, text)' },
   recycleBin: { keys: { code: 'KeyR', alt: true, shift: true }, action: 'Recycle bin' },
 } satisfies Record<string, Shortcut>;
 

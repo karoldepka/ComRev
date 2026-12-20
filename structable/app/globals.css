@@ -2527,6 +2527,39 @@
     font-variant-numeric: tabular-nums;
   }
 
+  /* Import dialog: a drop zone for the file, then where each of its columns goes (scrolls when the file is wide). */
+  .import-drop {
+    @apply flex cursor-pointer items-center justify-center gap-2 rounded-app border border-dashed border-app-border-strong p-4 text-sm text-app-muted;
+  }
+
+  .import-drop:hover,
+  .import-drop:focus-within,
+  .import-drop-active {
+    border-color: var(--color-primary);
+    background: var(--surface-soft);
+  }
+
+  .import-columns {
+    @apply flex max-h-[45vh] flex-col gap-2 overflow-y-auto;
+  }
+
+  .import-column {
+    @apply grid items-center gap-2;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  .import-column-source {
+    @apply flex min-w-0 flex-col text-sm;
+  }
+
+  .import-column-samples {
+    @apply truncate text-xs text-app-muted;
+  }
+
+  .import-outline-preview {
+    @apply m-0 list-disc pl-5 text-sm;
+  }
+
   .rule-reach {
     @apply flex flex-wrap gap-x-4 gap-y-1 text-sm;
   }

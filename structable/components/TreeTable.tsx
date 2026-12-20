@@ -175,6 +175,8 @@ import type { SelectionSummary } from './tree-table/SelectionStatsButton';
 import FilterChips, { activeFilters } from './tree-table/FilterChips';
 import { TagClickContext } from './TaggedText';
 import ExportDialog from './tree-table/ExportDialog';
+import ImportDialog from './tree-table/ImportDialog';
+import { importableColumns, useImportFile } from './tree-table/useImportFile';
 import FillHandle from './tree-table/FillHandle';
 import { useValueCells } from './tree-table/useValueCells';
 import type { ExportInput } from '../services/exportOutline';
@@ -699,6 +701,7 @@ export default function TreeTable({
   const [shortcutsHelpOpen, setShortcutsHelpOpen] = useState(false);
   const [findReplaceOpen, setFindReplaceOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   /**
    * The node picker (searchable, whole table): `move` the nodes `rowIds` into the picked node, or `add-child`:
    * put the picked existing node under `rowIds[0]` too (it then shows in both places).
@@ -2294,6 +2297,7 @@ export default function TreeTable({
   /** The commands with a shortcut of their own (tableCommands.ts), on the cursor's or the selected nodes / cells. */
   const runTableCommand = (command: TableCommand) => {
     if (command === 'export') { setExportOpen(true); return; }
+    if (command === 'import') { if (!isColumnsSetup) setImportOpen(true); return; }
     if (command === 'recycleBin') { deletion.openBin(); return; }
     const treeRow = cursorPos ? treeRows[cursorPos.row] : undefined;
     const columnId = cursorPos ? selectableColumns[cursorPos.col]?.id : undefined;
@@ -2305,7 +2309,7 @@ export default function TreeTable({
     if (!treeRow) { toast.info('Put the cursor on a node first.'); return; }
     const { rowId } = treeRow;
     const ofNode = !columnId || columnId === ROW_NUM_COL_ID || columnId === ADD_COL_VIRTUAL_ID;
-    const run: Record<Exclude<TableCommand, 'export' | 'recycleBin' | 'columnMenu'>, () => void> = {
+    const run: Record<Exclude<TableCommand, 'export' | 'import' | 'recycleBin' | 'columnMenu'>, () => void> = {
       properties: () => setPropertiesRowId(rowId),
       classes: () => { if (tableId !== TABLES_TABLE_ID && !isColumnsSetup) setClassEditorState({ rowId, anchor: belowCursor() }); },
       copyLink: () => void copyLink(ofNode || columnId === treeColumnId ? sharedLink(tableId, [rowId], window.location) : window.location.href),
@@ -3683,7 +3687,7 @@ export default function TreeTable({
   /** Set below, where remarks are saved. */
   const putRemarkRef = useRef<(id: string, kind: 'note' | 'comment', body: string, targets: RemarkTarget[]) => void>(() => {});
   // ── App clipboard: copy or cut nodes, paste them inside another node ──────
-  const { cutRowIds, pasteLabel, copyNodes, duplicateNodes, pasteInsideChecked } = useNodeClipboard({
+  const { cutRowIds, pasteLabel, copyNodes, duplicateNodes, pasteInsideChecked, importNodes } = useNodeClipboard({
     api, tableId, rows, rowsRef, treeRowsRef, allLeafColumns, setRows, setTotal, setCollapsedRowIds, placeTopLevelRow,
     moveRowsInto, wholeTableRows, putCursorOnRow, pushCreatedUndo, putRemarkRef, rowClassBadges,
   });
@@ -4071,6 +4075,17 @@ export default function TreeTable({
     const viewOnly = classChoices.some((owner) => owner.id === viewId) ? [] : [{ id: viewId, label: 'Only this view', isClass: false }];
     return [...classChoices, ...viewOnly];
   }, [childClassIds, classDataRows, columnOwnerClasses, columnsSetupForTableId, rowClasses, tableId, treePickerItems, viewClassIds]);
+
+  /** A file brought in (Import): new columns belong where Add column puts them first (the class, else the view). */
+  const runImport = useImportFile({
+    api, tableId, allLeafColumns, zoomRowId, setCustomColumns, insertColumnAfter, importNodes,
+    ownerId: (columnOwnerChoices.find((choice) => choice.isClass) ?? columnOwnerChoices[0])?.id ?? tableId,
+  });
+  /** Columns a file column can go into, the name first. */
+  const importColumnChoices = useMemo(() => {
+    const choices = importableColumns(allLeafColumns).map((column) => ({ id: column.id, label: column.label }));
+    return [...choices.filter((choice) => choice.id === FULL_NAME_COL_ID), ...choices.filter((choice) => choice.id !== FULL_NAME_COL_ID)];
+  }, [allLeafColumns]);
 
   /** A column header dropped on the middle of another: both go into a new group column (saved for everyone), as Add column → Group would. */
   const groupTwoColumns = (fromId: string, toId: string) => {
@@ -5458,6 +5473,7 @@ export default function TreeTable({
         onOpenRecycleBin={deletion.openBin}
         onOpenHistory={() => openHistory()}
         onOpenExport={() => setExportOpen(true)}
+        onOpenImport={isColumnsSetup ? undefined : () => setImportOpen(true)}
         onOpenFindReplace={() => setFindReplaceOpen(true)}
         selectionSummary={selectionSummary}
         filterChips={<FilterChips filters={activeFilters(filters, (columnId) => shownColumnLabel(columnId) ?? columnId, (columnId, value) => referenceFilterNames(columnId, value) ?? value)} onClear={removeFilter} onClearAll={clearAllFilters} />}
@@ -5982,6 +5998,15 @@ export default function TreeTable({
             handleClassEditorConfirm(classEditorState.rowId, selectedIds, newClasses)
           }
           onClose={() => setClassEditorState(null)}
+        />
+      )}
+      {importOpen && (
+        <ImportDialog
+          tableId={tableId}
+          placeLabel={zoomedNode ? `inside “${rowTitle(zoomedNode)}”` : 'after the last node at the top level'}
+          columns={importColumnChoices}
+          onImport={runImport}
+          onClose={() => { setImportOpen(false); wrapperRef.current?.focus({ preventScroll: true }); }}
         />
       )}
       {exportOpen && (

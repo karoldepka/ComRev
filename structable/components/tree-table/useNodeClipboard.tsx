@@ -144,6 +144,14 @@ export function useNodeClipboard({
     return { rootIds: copy.rootIds, ids: created.map(idOf), idOfCopy: copy.idOfCopy };
   }, [api, tableId, allLeafColumns, placeTopLevelRow, setRows, setTotal]);
 
+  /** Notes of copied nodes onto their copies (queued after them; undoing the paste takes both away). */
+  const addCopiedNotes = useCallback((clipboard: NodeClipboard, idOfCopy: ReadonlyMap<string, string>) => {
+    for (const [nodeId, body] of Object.entries(clipboard.notes ?? {})) {
+      const rowId = idOfCopy.get(nodeId);
+      if (rowId) putRemarkRef.current(newId(), 'note', body, [{ row_id: rowId, column_id: NODE_REMARK_COLUMN_ID }]);
+    }
+  }, [putRemarkRef]);
+
   /** Paste inside `targetId` (as its last children): cut nodes move, copied ones are copied. */
   const pasteInside = useCallback((targetId: string, clipboard: NodeClipboard | null = appClipboard$.value) => {
     if (!api || !clipboard) return;
@@ -167,16 +175,12 @@ export function useNodeClipboard({
     const existingChildren = childIdsOf(target);
     // In another table the copies take that table's class.
     const copy = addCopies(clipboard.nodes, clipboard.rootIds, targetId, existingChildren[existingChildren.length - 1] ?? '', clipboard.tableId !== tableId);
-    // Notes follow their nodes (queued after them); undoing the paste takes both away.
-    for (const [nodeId, body] of Object.entries(clipboard.notes ?? {})) {
-      const rowId = copy.idOfCopy.get(nodeId);
-      if (rowId) putRemarkRef.current(newId(), 'note', body, [{ row_id: rowId, column_id: NODE_REMARK_COLUMN_ID }]);
-    }
+    addCopiedNotes(clipboard, copy.idOfCopy);
     setCollapsedRowIds((prev) => { const next = new Set(prev); next.delete(targetId); return next; });
     const pasted = `Paste ${copy.ids.length === 1 ? 'a node' : `${copy.ids.length} nodes`} inside "${rowTitle(target)}"`;
     pushCreatedUndo(pasted, copy.ids);
     putCursorOnRow(copy.rootIds[0], targetId, copy.rootIds);
-  }, [api, tableId, rowsRef, moveRowsInto, wholeTableRows, addCopies, putRemarkRef, setCollapsedRowIds, putCursorOnRow, pushCreatedUndo]);
+  }, [api, tableId, rowsRef, moveRowsInto, wholeTableRows, addCopies, addCopiedNotes, setCollapsedRowIds, putCursorOnRow, pushCreatedUndo]);
 
   /**
    * Duplicate nodes (with everything under them), Workflowy style: each copy lands right below its original,
@@ -205,6 +209,22 @@ export function useNodeClipboard({
     if (now) duplicate(now);
     else void wholeTableRows('duplicate nodes').then(duplicate);
   }, [api, tableId, rowsRef, treeRowsRef, addCopies, wholeTableRows, pushCreatedUndo, putCursorOnRow]);
+
+  /**
+   * Nodes brought in from a file (services/importFile.ts): the last children of `parentId`, or after the last node
+   * shown at the top level (null); one undoable step, the cursor on the first and all of them selected.
+   */
+  const importNodes = useCallback((clipboard: NodeClipboard, parentId: string | null, label: string) => {
+    if (!api) return;
+    const parent = parentId === null ? undefined : rowsRef.current.find((row) => idOf(row) === parentId);
+    const afterId = parent
+      ? childIdsOf(parent).at(-1) ?? ''
+      : treeRowsRef.current.filter((treeRow) => treeRow.depth === 0).at(-1)?.rowId ?? '';
+    const copy = addCopies(clipboard.nodes, clipboard.rootIds, parent ? parentId : null, afterId, false);
+    addCopiedNotes(clipboard, copy.idOfCopy);
+    pushCreatedUndo(label, copy.ids);
+    putCursorOnRow(copy.rootIds[0], parent ? parentId ?? undefined : undefined, copy.rootIds);
+  }, [api, rowsRef, treeRowsRef, addCopies, addCopiedNotes, pushCreatedUndo, putCursorOnRow]);
 
   /**
    * Paste, but first warn when the target already has a pasted node (the same node, or, for a copy, a child of the
@@ -239,5 +259,5 @@ export function useNodeClipboard({
     );
   };
 
-  return { appClipboard, cutRowIds, pasteLabel, copyNodes, duplicateNodes, pasteInsideChecked };
+  return { appClipboard, cutRowIds, pasteLabel, copyNodes, duplicateNodes, pasteInsideChecked, importNodes };
 }

@@ -3,7 +3,7 @@
 import SelectionStatsButton, { type SelectionSummary } from './SelectionStatsButton';
 import React, { useState } from 'react';
 import * as Popover from '@radix-ui/react-popover';
-import { Download, Ellipsis, EyeOff, History, Replace, SlidersHorizontal, Trash2, type LucideIcon } from 'lucide-react';
+import { Download, Ellipsis, FileUp, EyeOff, History, Replace, SlidersHorizontal, Trash2, type LucideIcon } from 'lucide-react';
 import JobsIndicator from '../JobsIndicator';
 import { actionMatches } from '../MenuFilter';
 import SearchFilterPopup, { type SearchFilterItemProps } from '../SearchFilterPopup';
@@ -58,6 +58,8 @@ type Props = {
   onOpenHistory: () => void;
   /** Download or copy the table as CSV, Markdown, OPML or text. */
   onOpenExport: () => void;
+  /** Bring rows or an outline in from a file; undefined where the table takes none (columns setup). */
+  onOpenImport?: () => void;
   /** Find and replace in the cells shown (Ctrl+H). */
   onOpenFindReplace: () => void;
   /** About the selected cells (count, and sum / average… of numbers), when more than one is selected. */
@@ -150,6 +152,7 @@ function TableActionButtons({ props, onClose }: { props: Props; onClose: () => v
       <FooterAction label="Recycle bin" title={`Recycle bin: deleted nodes (${commandHint('recycleBin')})`} Icon={Trash2} onClick={run(props.onOpenRecycleBin)} />
       <FooterAction label="History" title="History: who changed what, and when" Icon={History} onClick={run(props.onOpenHistory)} />
       <FooterAction label="Find and replace" title="Find and replace (Ctrl+H)" Icon={Replace} onClick={run(props.onOpenFindReplace)} />
+      {props.onOpenImport && <FooterAction label="Import" title={`Import a file: CSV, TSV, OPML, Markdown or text (${commandHint('import')})`} Icon={FileUp} onClick={run(props.onOpenImport)} />}
       <FooterAction label="Export" title={`Export: download or copy as CSV, Markdown, OPML or text (${commandHint('export')})`} Icon={Download} onClick={run(props.onOpenExport)} />
       <HiddenColumnsControls {...props} />
     </>
