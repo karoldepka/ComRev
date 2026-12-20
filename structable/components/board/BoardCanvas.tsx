@@ -527,6 +527,8 @@ export default function BoardCanvas({ api, boardId, items, dark, toolsSlot, onRe
       }}
       initialData={() => ({ elements: initialElements(), scrollToContent: true })}
       onChange={handleChange}
+      // Keys go to the board at once (R for a rectangle…), on its page and in a drawing opened from a cell.
+      autoFocus
       isCollaborating
       onPointerUpdate={({ pointer }) => presence.pointerMoved(pointer.x, pointer.y)}
       theme={dark ? 'dark' : 'light'}
