@@ -19,9 +19,9 @@ import type { FindNode } from '../services/nodeMentions';
 import { MANUAL_ORDER_SORT, moveRowInList, planChildPlace, POSITION_FIELD, sortByPosition, type MoveDelta } from '../services/rowOrder';
 import { useColumnPrefs } from '../hooks/useColumnPrefs';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
-import { useAppClipboard } from '../hooks/useAppClipboard';
+import { useNodeClipboard } from './tree-table/useNodeClipboard';
 import {
-  appClipboard$, clipboardFromHtml, clipboardTitles, cutWasPasted, parentIdsOf, sameClipboardText, setAppClipboard, writeSystemClipboard, type NodeClipboard,
+  appClipboard$, clipboardFromHtml, clipboardTitles, sameClipboardText,
 } from '../services/appClipboard';
 import { localStore } from '../services/localStore';
 import { cellKeyRowId, useTableSelection } from '../hooks/useTableSelection';
@@ -69,7 +69,7 @@ import { expandMatrixColumns, isMatrixTypes, matrixValueOf, withMatrixValue, typ
 import { isTriangularTypes, parseTriangular, triangularEditText } from './tree-table/triangular';
 import TriangularCell from './TriangularCell';
 import { outlineClipboard } from '../services/outlineText';
-import { ancestorIds, applyChildEdits, applyMove, cachedAllRows, childEditsForItem, childEditsForList, childIdsOf, copySubtrees, descendantIds, fetchAllRows, peekAllRows, planMove, subtreeRows, subtreeView, treePickerItems as treePickerItemsFor, wholeTableRows as wholeTableRowsOf, wholeTableRowsNow } from '../services/rowTree';
+import { ancestorIds, applyChildEdits, applyMove, cachedAllRows, childEditsForItem, childEditsForList, childIdsOf, descendantIds, fetchAllRows, peekAllRows, planMove, subtreeView, treePickerItems as treePickerItemsFor, wholeTableRows as wholeTableRowsOf, wholeTableRowsNow } from '../services/rowTree';
 import { colFilterParam } from '../utils/columnFilters';
 import { filterRowsLocally, pageRowsLocally } from '../services/localRowQuery';
 import logger from '../utils/logger';
@@ -3677,186 +3677,13 @@ export default function TreeTable({
     putCursorOnRow(childId, parentId);
   }, [api, tableId, putCursorOnRow, pushMoveUndo]);
 
-  // ── App clipboard: copy or cut nodes, paste them inside another node ──────
-  const appClipboard = useAppClipboard();
-  /** Nodes cut and not yet pasted (shown faded until then). */
-  const cutRowIds = useMemo(
-    () => new Set(appClipboard?.mode === 'cut' && appClipboard.tableId === tableId ? appClipboard.rootIds : []),
-    [appClipboard, tableId],
-  );
-  // A cut pasted elsewhere (another tab, browser or device) moved its nodes: they no longer wait (nor look muted).
-  useEffect(() => {
-    if (appClipboard?.mode === 'cut' && appClipboard.tableId === tableId && cutWasPasted(appClipboard, rows)) setAppClipboard(null);
-  }, [appClipboard, rows, tableId]);
-
-  /**
-   * Put `rowIds` (with everything under them) on the app clipboard and on the system clipboard (so they
-   * paste in any tab, window or browser); other apps get their names. Synchronous until the clipboard
-   * write has started: browsers allow it only during the key press / click.
-   */
-  const copyNodes = useCallback((rowIds: string[], mode: NodeClipboard['mode']) => {
-    if (!api || rowIds.length === 0) return;
-    const content = (async () => {
-      let source = rowsRef.current;
-      let { nodes, complete } = subtreeRows(source, rowIds);
-      // A child on another page: read the whole table (offline: this device's copy).
-      if (!complete) {
-        source = await fetchAllRows(api, tableId);
-        ({ nodes } = subtreeRows(source, rowIds));
-      }
-      const clipboard: NodeClipboard = {
-        mode, tableId, rootIds: rowIds, nodes, when: Date.now(),
-        ...(mode === 'cut' ? { parentIdsAtCut: parentIdsOf(source, rowIds) } : {}),
-      };
-      return { clipboard, titles: clipboardTitles(clipboard, rowTitle) };
-    })();
-    writeSystemClipboard(content);
-    content
-      .then(({ clipboard, titles }) => {
-        setAppClipboard(clipboard);
-        const what = rowIds.length === 1 ? `"${titles[0] ?? ''}"` : `${rowIds.length} nodes`;
-        toast.success(`${mode === 'cut' ? 'Cut' : 'Copied'} ${what}. Paste inside a node with Ctrl+V (or its menu), in any tab.`, { id: 'app-clipboard' });
-      })
-      .catch((error: unknown) => {
-        logger.error({ error: String(error), rowIds }, 'clipboard: could not read the nodes to copy');
-        showProblem(`Could not ${mode} the nodes`, error);
-      });
-  }, [api, tableId]);
-
-  /**
-   * Fresh copies of `rootIds` (with everything under them, from `nodes`) under `parentId` (null: the top level),
-   * right after `afterId` ('' = first): shown at once, then queued. `otherTable`: the copies take this table's class.
-   */
-  const addCopies = useCallback((nodes: DataRow[], rootIds: string[], parentId: string | null, afterId: string, otherTable: boolean) => {
-    // Matrix cells are their own records.
-    const skip = new Set([
-      ...allLeafColumns.filter((col) => col.matrix).map((col) => col.id),
-      ...(otherTable ? [CLASSES_COL_ID] : []),
-    ]);
-    const copy = copySubtrees(nodes, rootIds, newId, skip);
-    const now = new Date().toISOString();
-    const created: DataRow[] = copy.rows.map((row) => ({ ...row, when_created: now, when_last_modified: now }));
-    setRows((prev) => {
-      const withParent = parentId === null ? prev : prev.map((row) => {
-        if (String(row['id'] ?? '') !== parentId) return row;
-        const children = childIdsOf(row);
-        const at = afterId ? children.indexOf(afterId) + 1 : 0;
-        return { ...row, [PARENT_CHILD_FIELD_ID]: [...children.slice(0, at), ...copy.rootIds, ...children.slice(at)] };
-      });
-      // Top level: the copies show right after `afterId` until the server's order arrives.
-      const after = parentId === null && afterId ? withParent.findIndex((row) => String(row['id'] ?? '') === afterId) : -1;
-      return after < 0 ? [...withParent, ...created] : [...withParent.slice(0, after + 1), ...created, ...withParent.slice(after + 1)];
-    });
-    setTotal((count) => count + created.length);
-    for (const row of created) {
-      const { id, ...values } = row;
-      api?.createRow(tableId, String(id), values)
-        .catch((error: unknown) => logger.error({ error: String(error), rowId: id }, 'copy: could not queue a copied node'));
-    }
-    let previousId = afterId;
-    for (const rootId of copy.rootIds) {
-      if (parentId === null) placeTopLevelRow(rootId, previousId, '');
-      else {
-        api?.placeRelationItem(tableId, parentId, PARENT_CHILD_FIELD_ID, rootId, previousId, '')
-          .catch((error: unknown) => logger.error({ error: String(error), rootId }, 'copy: could not queue placing a copied node'));
-      }
-      previousId = rootId;
-    }
-    return { rootIds: copy.rootIds, ids: created.map((row) => String(row['id'] ?? '')), idOfCopy: copy.idOfCopy };
-  }, [api, tableId, allLeafColumns, placeTopLevelRow]);
-
   /** Set below, where remarks are saved. */
   const putRemarkRef = useRef<(id: string, kind: 'note' | 'comment', body: string, targets: RemarkTarget[]) => void>(() => {});
-  /** Paste inside `targetId` (as its last children): cut nodes move, copied ones are copied. */
-  const pasteInside = useCallback((targetId: string, clipboard: NodeClipboard | null = appClipboard$.value) => {
-    if (!api || !clipboard) return;
-    if (clipboard.mode === 'cut') {
-      if (clipboard.tableId !== tableId) {
-        toast.info('A cut node can only be pasted in its own table for now; copy it to paste it here.');
-        return;
-      }
-      // The cut nodes' old parents may be outside this view (cut in another zoom, page or tab): without them the
-      // nodes would be added here and stay there too.
-      setAppClipboard(null);
-      const move = (allRows: DataRow[]) => { if (!moveRowsInto(clipboard.rootIds, targetId, allRows)) setAppClipboard(clipboard); };
-      // At once from this tab's copy of the table (the move is applied locally, then sent); else from the device's.
-      const now = wholeTableRowsNow(api, tableId, rowsRef.current);
-      if (now) move(now);
-      else void wholeTableRows('paste cut nodes').then(move);
-      return;
-    }
-    const target = rowsRef.current.find((row) => String(row['id'] ?? '') === targetId);
-    if (!target) return;
-    const existingChildren = childIdsOf(target);
-    // In another table the copies take that table's class.
-    const copy = addCopies(clipboard.nodes, clipboard.rootIds, targetId, existingChildren[existingChildren.length - 1] ?? '', clipboard.tableId !== tableId);
-    // Notes follow their nodes (queued after them); undoing the paste takes both away.
-    for (const [nodeId, body] of Object.entries(clipboard.notes ?? {})) {
-      const rowId = copy.idOfCopy.get(nodeId);
-      if (rowId) putRemarkRef.current(newId(), 'note', body, [{ row_id: rowId, column_id: NODE_REMARK_COLUMN_ID }]);
-    }
-    setCollapsedRowIds((prev) => { const next = new Set(prev); next.delete(targetId); return next; });
-    const pasted = `Paste ${copy.ids.length === 1 ? 'a node' : `${copy.ids.length} nodes`} inside "${rowTitle(target)}"`;
-    pushCreatedUndo(pasted, copy.ids);
-    putCursorOnRow(copy.rootIds[0], targetId);
-  }, [api, tableId, moveRowsInto, wholeTableRows, addCopies, putCursorOnRow, pushCreatedUndo]);
-
-  /**
-   * Duplicate nodes (with everything under them), Workflowy style: each copy lands right below its original,
-   * under the same parent (the one it shows under here). From this device's copy of the table, at once.
-   */
-  const duplicateNodes = useCallback((rowIds: string[]) => {
-    if (!api || rowIds.length === 0) return;
-    const duplicate = (allRows: DataRow[]) => {
-      const { nodes } = subtreeRows(allRows, rowIds);
-      const created: string[] = [];
-      let firstCopy: { rowId: string; parentId: string | undefined } | null = null;
-      for (const rowId of rowIds) {
-        const shown = treeRowsRef.current.find((treeRow) => treeRow.rowId === rowId);
-        const parentId = shown?.parentId ?? null;
-        const copy = addCopies(nodes, [rowId], parentId, rowId, false);
-        created.push(...copy.ids);
-        firstCopy ??= { rowId: copy.rootIds[0], parentId: parentId ?? undefined };
-      }
-      const what = rowIds.length === 1 ? `"${rowTitle(nodes[0] ?? {})}"` : `${rowIds.length} nodes`;
-      pushCreatedUndo(`Duplicate ${what}`, created);
-      if (firstCopy) putCursorOnRow(firstCopy.rowId, firstCopy.parentId);
-    };
-    const now = wholeTableRowsNow(api, tableId, rowsRef.current);
-    if (now) duplicate(now);
-    else void wholeTableRows('duplicate nodes').then(duplicate);
-  }, [api, tableId, addCopies, wholeTableRows, pushCreatedUndo, putCursorOnRow]);
-
-  /**
-   * Paste, but first warn when the target already has a pasted node (the same node, or a child of the same
-   * name): the warning links to what is there and offers "Paste anyway".
-   */
-  const pasteInsideChecked = (targetId: string, clipboard: NodeClipboard | null = appClipboard$.value) => {
-    if (!clipboard) return;
-    const rowById = new Map(rowsRef.current.map((row) => [String(row['id'] ?? ''), row]));
-    const target = rowById.get(targetId);
-    const children = (target ? childIdsOf(target) : []).map((id) => rowById.get(id)).filter((row): row is DataRow => Boolean(row));
-    const nameKey = (row: DataRow) => rowTitle(row).trim().toLowerCase();
-    const pastedIds = new Set(clipboard.rootIds);
-    const pastedNames = new Set(clipboard.nodes.filter((node) => pastedIds.has(String(node['id'] ?? ''))).map(nameKey));
-    const existing = children.filter((child) => pastedIds.has(String(child['id'] ?? '')) || pastedNames.has(nameKey(child)));
-    if (!target || existing.length === 0) {
-      pasteInside(targetId, clipboard);
-      return;
-    }
-    toast.warning(
-      <span className="toast-item-links">
-        “{truncateText(rowTitle(target), 40)}” already has{' '}
-        {existing.map((row, index) => (
-          <Fragment key={String(row['id'] ?? '')}>
-            {index > 0 && ', '}
-            <ItemLink tableId={tableId} rowId={String(row['id'] ?? '')} title={rowTitle(row)} badges={rowClassBadges(row)} />
-          </Fragment>
-        ))}
-      </span>,
-      { id: 'paste-duplicate', duration: 15_000, action: { label: 'Paste anyway', onClick: () => pasteInside(targetId, clipboard) } },
-    );
-  };
+  // ── App clipboard: copy or cut nodes, paste them inside another node ──────
+  const { cutRowIds, pasteLabel, copyNodes, duplicateNodes, pasteInsideChecked } = useNodeClipboard({
+    api, tableId, rows, rowsRef, treeRowsRef, allLeafColumns, setRows, setTotal, setCollapsedRowIds, placeTopLevelRow,
+    moveRowsInto, wholeTableRows, putCursorOnRow, pushCreatedUndo, putRemarkRef, rowClassBadges,
+  });
 
   /**
    * Ctrl+V in the table: nodes on the system clipboard (copied in any tab, window or browser of the app) are
@@ -4049,13 +3876,6 @@ export default function TreeTable({
     const byId = new Map(rows.map((row) => [String(row['id'] ?? ''), row]));
     refreshPins(tableId, (rowId) => { const row = byId.get(rowId); return row ? pinLook(row) : undefined; });
   }, [rows, tableId, toolbarPins, classBadgeById]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  /** "Paste … inside" for menus (null when the clipboard is empty). */
-  const pasteLabel = appClipboard
-    ? `Paste ${appClipboard.rootIds.length === 1
-      ? `"${truncateText(rowTitle(appClipboard.nodes.find((node) => String(node['id'] ?? '') === appClipboard.rootIds[0]) ?? {}), 30)}"`
-      : `${appClipboard.rootIds.length} nodes`} inside`
-    : null;
 
   // This table's class (table id = class id) decides which object actions its rows offer.
   const objectActions = useMemo(
