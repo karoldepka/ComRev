@@ -203,8 +203,9 @@ export function useNodeClipboard({
   }, [api, tableId, rowsRef, treeRowsRef, addCopies, wholeTableRows, pushCreatedUndo, putCursorOnRow]);
 
   /**
-   * Paste, but first warn when the target already has a pasted node (the same node, or a child of the same
-   * name): the warning links to what is there and offers "Paste anyway".
+   * Paste, but first warn when the target already has a pasted node (the same node, or, for a copy, a child of the
+   * same name; a cut node moving next to a namesake makes no duplicate): the warning links to what is there and
+   * offers "Paste anyway".
    */
   const pasteInsideChecked = (targetId: string, clipboard: NodeClipboard | null = appClipboard$.value) => {
     if (!clipboard) return;
@@ -213,7 +214,8 @@ export function useNodeClipboard({
     const children = (target ? childIdsOf(target) : []).map((id) => rowById.get(id)).filter((row): row is DataRow => Boolean(row));
     const nameKey = (row: DataRow) => rowTitle(row).trim().toLowerCase();
     const pastedIds = new Set(clipboard.rootIds);
-    const pastedNames = new Set(clipboard.nodes.filter((node) => pastedIds.has(idOf(node))).map(nameKey));
+    const copiedNodes = clipboard.mode === 'copy' ? clipboard.nodes.filter((node) => pastedIds.has(idOf(node))) : [];
+    const pastedNames = new Set(copiedNodes.map(nameKey));
     const existing = children.filter((child) => pastedIds.has(idOf(child)) || pastedNames.has(nameKey(child)));
     if (!target || existing.length === 0) {
       pasteInside(targetId, clipboard);

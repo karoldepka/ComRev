@@ -20,6 +20,7 @@ import { MANUAL_ORDER_SORT, moveRowInList, planChildPlace, POSITION_FIELD, sortB
 import { useColumnPrefs } from '../hooks/useColumnPrefs';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { useNodeClipboard } from './tree-table/useNodeClipboard';
+import { useColumnVisibility } from './tree-table/useColumnVisibility';
 import {
   appClipboard$, clipboardFromHtml, clipboardTitles, sameClipboardText,
 } from '../services/appClipboard';
@@ -3106,75 +3107,14 @@ export default function TreeTable({
     setPage(1);
   };
 
-  const hiddenColumnsRef = useRef(hiddenColumns);
-  hiddenColumnsRef.current = hiddenColumns;
-  const columnNames = useCallback((ids: string[]) => (ids.length === 1
-    ? `column "${allLeafColumns.find((col) => col.id === ids[0])?.label ?? ids[0]}"`
-    : `${ids.length} columns`), [allLeafColumns]);
-
-  /** Hides columns (they fold away, then leave the layout); no undo step. */
-  const hideColumnsNow = useCallback((ids: string[]) => {
-    if (!api || ids.length === 0) return;
-    ids.forEach((id) => api.addHiddenColumn(id));
-    setDeletingCols((d) => new Set([...d, ...ids]));
-    setTimeout(() => {
-      setHiddenColumns((h) => [...h, ...ids.filter((id) => !h.includes(id))]);
-      setDeletingCols((d) => { const next = new Set(d); ids.forEach((id) => next.delete(id)); return next; });
-    }, 380);
-  }, [api]);
-  const showColumnsNow = useCallback((ids: string[]) => {
-    if (ids.length === 0) return;
-    setHiddenColumns((prev) => prev.filter((c) => !ids.includes(c)));
-    ids.forEach((id) => api?.removeHiddenColumn(id));
-  }, [api]);
-
-  /** Hide columns (an undo step); closes the column menu. */
-  const hideColumns = useCallback((ids: string[]) => {
-    const newly = ids.filter((id, index) => !hiddenColumnsRef.current.includes(id) && ids.indexOf(id) === index);
-    hideColumnsNow(newly);
-    if (newly.length > 0) {
-      undoHistory.push({ label: `Hide ${columnNames(newly)}`, undo: () => showColumnsNow(newly), redo: () => hideColumnsNow(newly) });
-    }
-    setOpenMenuColumn(null);
-    setMenuAnchor(null);
-  }, [hideColumnsNow, showColumnsNow, columnNames, undoHistory]);
-  const showColumns = useCallback((ids: string[]) => {
-    const hidden = ids.filter((id) => hiddenColumnsRef.current.includes(id));
-    showColumnsNow(hidden);
-    if (hidden.length > 0) {
-      undoHistory.push({ label: `Show ${columnNames(hidden)}`, undo: () => hideColumnsNow(hidden), redo: () => showColumnsNow(hidden) });
-    }
-  }, [hideColumnsNow, showColumnsNow, columnNames, undoHistory]);
-  const showColumn = useCallback((id: string) => showColumns([id]), [showColumns]);
-
-  /** '#' and the "+" column shown or hidden (an undo step each). */
-  const showRowNumbersRef = useRef(showRowNumbers);
-  showRowNumbersRef.current = showRowNumbers;
-  const showAddColumnRef = useRef(showAddColumn);
-  showAddColumnRef.current = showAddColumn;
-  const setRowNumbersShown = useCallback((show: boolean) => {
-    if (showRowNumbersRef.current === show) return;
-    showRowNumbersRef.current = show;
-    setShowRowNumbers(show);
-    undoHistory.push({ label: `${show ? 'Show' : 'Hide'} row numbers`, undo: () => setShowRowNumbers(!show), redo: () => setShowRowNumbers(show) });
-  }, [undoHistory]);
-  const setAddColumnShown = useCallback((show: boolean) => {
-    if (showAddColumnRef.current === show) return;
-    showAddColumnRef.current = show;
-    setShowAddColumn(show);
-    undoHistory.push({ label: `${show ? 'Show' : 'Hide'} the + column`, undo: () => setShowAddColumn(!show), redo: () => setShowAddColumn(show) });
-  }, [undoHistory]);
-
-  // Only this table's columns: hidden-column prefs are shared by every table, and other tables keep theirs.
-  const showAllColumns = useCallback(() => {
-    const own = new Set(allLeafColumns.map((col) => col.id));
-    undoHistory.group('Show all columns', () => {
-      showColumns(hiddenColumnsRef.current.filter((id) => own.has(id)));
-      setRowNumbersShown(true);
-      setAddColumnShown(true);
-    });
-    setOpenMenuColumn(null);
-  }, [allLeafColumns, undoHistory, showColumns, setRowNumbersShown, setAddColumnShown]);
+  const {
+    columnNames, hideColumns, showColumns, showColumn, setRowNumbersShown, setAddColumnShown, showAllColumns,
+    canHideAllExceptTree, hideAllExceptTree,
+  } = useColumnVisibility({
+    api, allLeafColumns, visibleLeafColumns, treeColumnId, hiddenColumns, setHiddenColumns, setDeletingCols,
+    showRowNumbers, setShowRowNumbers, showAddColumn, setShowAddColumn, undoHistory,
+    closeMenus: () => { setOpenMenuColumn(null); setMenuAnchor(null); setRowNumberHeaderMenu(null); setAddColumnMenu(null); },
+  });
   /** The columns a header stands for: itself, or all in the group. */
   const leafIdsOf = (columnId: string): string[] => {
     const inGroup = allLeafColumns.filter((column) => column.id !== columnId && columnLineage(customColumns, column.id).includes(columnId));
@@ -3204,17 +3144,6 @@ export default function TreeTable({
     reorder();
     undoHistory.push({ label, undo: () => restoreColumnOrder(before), redo: reorder });
   };
-  /** Only the tree column stays: every other column, '#' and the "+" column step aside (Show all brings them back). */
-  const canHideAllExceptTree = visibleLeafColumns.length > 1 || showRowNumbers || showAddColumn;
-  const hideAllExceptTree = useCallback(() => {
-    undoHistory.group('Hide all columns except the tree', () => {
-      hideColumns(visibleLeafColumns.filter((col) => col.id !== treeColumnId).map((col) => col.id));
-      setRowNumbersShown(false);
-      setAddColumnShown(false);
-    });
-    setRowNumberHeaderMenu(null);
-    setAddColumnMenu(null);
-  }, [hideColumns, visibleLeafColumns, treeColumnId, undoHistory, setRowNumbersShown, setAddColumnShown]);
   const openAddColumnDialog = useCallback((groupId?: string) => {
     const targetColumns = targetCustomColsRef.current;
     setAddColGroupId(groupId ?? null);

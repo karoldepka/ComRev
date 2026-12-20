@@ -83,7 +83,11 @@ export function useBoardPresence(
   // A heartbeat; "gone" when the page closes.
   useEffect(() => {
     const heartbeat = setInterval(() => { if (Date.now() - lastSentRef.current >= HEARTBEAT_MS) send(); }, HEARTBEAT_MS / 3);
-    const leave = () => { void api.sendPresence({ ...me.current, gone: true }).catch(() => undefined); };
+    // Others drop a cursor whose heartbeat stops anyway, so a "gone" that does not get out is only noted.
+    const leave = () => {
+      void api.sendPresence({ ...me.current, gone: true })
+        .catch((error: unknown) => logger.debug({ error: String(error) }, 'board presence: "gone" not sent'));
+    };
     window.addEventListener('pagehide', leave);
     return () => {
       clearInterval(heartbeat);
