@@ -105,6 +105,11 @@ export function formatNumber(value: number, format: NumberFormat): string {
   return formatterOf(format).format(value);
 }
 
+/** How a format shows numbers (for totals of a column's cells); undefined without a format. */
+export function numberFormatter(format: NumberFormat | undefined): ((value: number) => string) | undefined {
+  return format && ((value: number) => formatNumber(value, format));
+}
+
 /** A cell's value as the format shows it; undefined when the cell holds no number (it is shown as it is). */
 export function formattedNumber(value: unknown, format: NumberFormat | undefined): string | undefined {
   if (!format) return undefined;

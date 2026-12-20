@@ -44,8 +44,11 @@ const WORD = /[\p{L}\p{N}][\p{L}\p{N}'’_-]*/gu;
 
 type Group = { values: number[]; format: (value: number) => string };
 
-/** The values grouped by kind of number (plain, durations in seconds, each other unit), plain numbers first. */
-function numberGroups(values: readonly unknown[]): Group[] {
+/**
+ * The values grouped by kind of number (plain, durations in seconds, each other unit), plain numbers first; plain
+ * numbers shown with `plainFormat` (the column's number format, when the cells share one).
+ */
+function numberGroups(values: readonly unknown[], plainFormat: (value: number) => string): Group[] {
   const groups = new Map<string, Group>();
   let unitSeconds = Infinity;
   const add = (key: string, value: number, format: (value: number) => string) => {
@@ -56,7 +59,7 @@ function numberGroups(values: readonly unknown[]): Group[] {
   for (const value of values) {
     const quantity = quantityOf(value);
     if (!quantity) continue;
-    if (quantity.kind === 'number') add('number', quantity.value, formatNumber);
+    if (quantity.kind === 'number') add('number', quantity.value, plainFormat);
     else if (quantity.kind === 'time') {
       // Shown in the smallest unit typed among them (1h + 30m = 90m).
       unitSeconds = Math.min(unitSeconds, quantity.unitSeconds);
@@ -66,7 +69,10 @@ function numberGroups(values: readonly unknown[]): Group[] {
       add(`unit:${prefix ? 'before' : 'after'}:${unit}`, quantity.value, (amount) => formatUnit(amount, unit, prefix));
     }
   }
-  return [...groups.values()];
+  // Plain numbers first, the others in the order first selected.
+  return [...groups.entries()]
+    .sort(([a], [b]) => Number(b === 'number') - Number(a === 'number'))
+    .map(([, group]) => group);
 }
 
 function totalsOf({ values, format }: Group): Totals {
@@ -86,12 +92,12 @@ function triangularTotals(values: readonly unknown[]): TriangularTotals | null {
   return { count: estimates.length, min: add((e) => e.min), mode: add(modeOf), max: add((e) => e.max), mean: add(meanOf) };
 }
 
-export function selectionStats(values: readonly unknown[]): SelectionStats {
+export function selectionStats(values: readonly unknown[], plainFormat: (value: number) => string = formatNumber): SelectionStats {
   const filled = values.filter((value) => !isEmpty(value));
   const texts = filled.filter((value): value is string => typeof value === 'string' && quantityOf(value) === null);
   return {
     count: filled.length,
-    totals: numberGroups(filled).map(totalsOf),
+    totals: numberGroups(filled, plainFormat).map(totalsOf),
     triangular: triangularTotals(filled),
     words: texts.reduce((total, text) => total + (text.match(WORD)?.length ?? 0), 0),
     characters: texts.reduce((total, text) => total + [...text].length, 0),

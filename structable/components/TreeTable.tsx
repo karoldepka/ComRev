@@ -193,7 +193,7 @@ import ValidationRuleDialog, { type RuleReach } from './ValidationRuleDialog';
 import ColumnOptionDialog, { type ColumnOptionEditor } from './tree-table/ColumnOptionDialog';
 import { cellColor, type ColorRule } from '../services/viewColors';
 import type { ColumnOptionKey } from '../services/viewColumnOptions';
-import type { NumberFormat } from '../services/viewFormats';
+import { numberFormatter, numberFormatText, type NumberFormat } from '../services/viewFormats';
 import ColumnRuleBadge from './tree-table/ColumnRuleBadge';
 import RuleOptions from './tree-table/RuleOptions';
 import { cellCopyText, cellEditText, imagePasteKind, parseCellFormula, parseCellText } from './tree-table/cellText';
@@ -3858,7 +3858,7 @@ export default function TreeTable({
       const columnLines = visibleLeafColumns
         .filter((col) => !NOT_TOTALLED_COLUMNS.has(col.id))
         .map((col) => {
-          const texts = numberStatsTexts(selectionStats(nodes.map(({ row }) => cellRuleValue(row, col, compiledExprs))), shown);
+          const texts = numberStatsTexts(selectionStats(nodes.map(({ row }) => cellRuleValue(row, col, compiledExprs)), numberFormatter(numberFormats.get(col.id))), shown);
           return texts.length > 0 ? `${col.label}: ${texts.join(' · ')}` : null;
         })
         .filter((line): line is string => line !== null);
@@ -3866,9 +3866,12 @@ export default function TreeTable({
       return lines.length > 0 || shown.length < STAT_KINDS.length ? { text: lines.join(' · '), lines } : null;
     }
     const values = block.rowIndexes.flatMap((rowIndex) => block.columns.map((col) => cellRuleValue(treeRows[rowIndex].row, col, compiledExprs)));
-    const text = selectionStatsText(selectionStats(values), shown, values.length === 1);
+    // Cells of columns sharing one number format: their totals in it too.
+    const formats = new Set(block.columns.map((col) => numberFormatText(numberFormats.get(col.id) ?? null)));
+    const sharedFormat = formats.size === 1 ? numberFormats.get(block.columns[0].id) : undefined;
+    const text = selectionStatsText(selectionStats(values, numberFormatter(sharedFormat)), shown, values.length === 1);
     return text ? { text, lines: text.split(' · ') } : null;
-  }, [selectedKeys, cursorPos, treeRows, selectableColumns, visibleLeafColumns, compiledExprs, appSettings.selectionStats]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [selectedKeys, cursorPos, treeRows, selectableColumns, visibleLeafColumns, compiledExprs, appSettings.selectionStats, numberFormats]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Top bar pins: nodes one click away from any table ─────────────────────
   const toolbarPins = useBehaviorSubject(toolbarPins$, []);

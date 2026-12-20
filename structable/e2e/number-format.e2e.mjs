@@ -6,20 +6,24 @@ import { e2e, runStamp, TABLE } from './harness.mjs';
 const stamp = runStamp();
 const amount = `__Test_Claude_amount_${stamp}`;
 const row = { id: `__Test_Claude_nf${stamp}`, name: `__Test_Claude_nf_${stamp}`, value: 1234.5 };
+const second = { id: `__Test_Claude_nf2${stamp}`, name: `__Test_Claude_nf2_${stamp}`, value: 0.5 };
 
 await e2e('number format', async ({ page, check, client, cleanup, waitFor, openPage, synced }) => {
   const cellOn = (onPage) => onPage.locator(`[data-key="cell:${row.id}:${amount}"]`);
   const cellText = (onPage) => cellOn(onPage).innerText().then((text) => text.trim(), () => '(not shown)');
   // As the browser's locale shows it (the check does not depend on the machine's language).
-  const euros = await page.evaluate((value) => new Intl.NumberFormat(undefined, {
+  const eurosOf = (value) => page.evaluate((amount) => new Intl.NumberFormat(undefined, {
     style: 'currency', currency: 'EUR', minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping: true,
-  }).format(value), row.value);
+  }).format(amount), value);
+  const euros = await eurosOf(row.value);
 
   cleanup(() => client('await c.deleteCustomColumn(a);', amount));
   await client('await c.createCustomColumn(a.t, { title: a.amount, types: ["numeric"] }, a.amount);', { t: TABLE, amount });
   cleanup(() => client('await c.setViewColumnOption(a.t, "column_formats", a.amount, null);', { t: TABLE, amount }));
-  cleanup(() => client('await c.deleteRow(a.t, a.id);', { t: TABLE, id: row.id }));
-  await client('await c.createRow(a.t, a.id, { full_name: a.name, [a.amount]: a.value });', { t: TABLE, id: row.id, name: row.name, amount, value: row.value });
+  cleanup(() => client('for (const id of a.ids) await c.deleteRow(a.t, id);', { t: TABLE, ids: [row.id, second.id] }));
+  for (const { id, name, value } of [row, second]) {
+    await client('await c.createRow(a.t, a.id, { full_name: a.name, [a.amount]: a.value });', { t: TABLE, id, name, amount, value });
+  }
   await cellOn(page).waitFor();
   const plain = await cellText(page);
   check('the number shows as it is before any format', plain !== euros, plain);
@@ -35,6 +39,12 @@ await e2e('number format', async ({ page, check, client, cleanup, waitFor, openP
   check('the preview shows the column\'s number in euros', await dialog.getByText(euros, { exact: true }).isVisible());
   await dialog.getByRole('button', { name: 'Save' }).click();
   check('the cell shows the number in euros', await waitFor(() => cellText(page), euros), await cellText(page));
+
+  // The bottom bar's totals of the selected cells, in the column's format too.
+  await cellOn(page).click();
+  await page.locator(`[data-key="cell:${second.id}:${amount}"]`).click({ modifiers: ['Shift'] });
+  const sum = `Sum ${await eurosOf(row.value + second.value)}`;
+  check('the selection\'s sum is in euros', await waitFor(() => page.getByText(sum).first().isVisible().catch(() => false), true), sum);
 
   await synced();
   const other = await openPage();
