@@ -13,6 +13,7 @@ import type { ApiTable } from '../types/table';
 import type { RuleScope } from '../services/validation';
 import { withViewRule } from '../services/viewRules';
 import { viewSummaries, withViewSummary, type SummaryPart } from '../services/viewSummaries';
+import { viewColorRules, withViewColors } from '../services/viewColors';
 import { columnOwnerClasses } from './tree-table/newColumn';
 import { localStore } from '../services/localStore';
 import { FULL_NAME_COL_ID, TABLES_TABLE_PATH } from './tree-table/columns';
@@ -79,6 +80,20 @@ export default function TablePage({ tableId }: Props) {
       .catch((err: unknown) => {
         logger.error({ error: String(err), tableId, scope, targetId }, 'could not queue the validation rule');
         showProblem('Could not save the validation rule', err);
+      });
+  }, [tableId]);
+
+  const columnColors = useMemo(() => viewColorRules(view?.view_options), [view?.view_options]);
+  /** The color rules of one column of this view (JSON, see services/viewColors.ts); null removes them. Queued like any edit. */
+  const handleColumnColorsChange = useCallback((columnId: string, rules: string | null) => {
+    setTables((prev) => prev.map((table) => (table.id === tableId
+      ? { ...table, view_options: withViewColors(table.view_options ?? {}, columnId, rules) }
+      : table)));
+    getSyncClient()
+      .then((c) => c.setViewColumnColors(tableId, columnId, rules))
+      .catch((err: unknown) => {
+        logger.error({ error: String(err), tableId, columnId }, 'could not queue the colors of the column');
+        showProblem('Could not save the colors of the column', err);
       });
   }, [tableId]);
 
@@ -190,6 +205,8 @@ export default function TablePage({ tableId }: Props) {
             onChildClassIdsChange={handleChildClassIdsChange}
             viewRules={view?.view_options ?? undefined}
             onViewRuleChange={view ? handleViewRuleChange : undefined}
+            columnColors={columnColors}
+            onColumnColorsChange={view ? handleColumnColorsChange : undefined}
             summaries={summaries}
             pivots={view?.view_options?.pivots}
             onSummaryChange={view ? handleSummaryChange : undefined}

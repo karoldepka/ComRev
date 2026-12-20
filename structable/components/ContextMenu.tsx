@@ -1,7 +1,7 @@
 'use client';
 
 import MenuIcon from './MenuIcon';
-import { ArrowDownWideNarrow, ArrowLeftToLine, ArrowRight, ArrowUpNarrowWide, Columns3, EyeOff, FilterX, Flag, Info, MessageSquare, Plus, ShieldCheck, Snowflake, StickyNote, Table2, X, Zap } from 'lucide-react';
+import { ArrowDownWideNarrow, ArrowLeftToLine, ArrowRight, ArrowUpNarrowWide, Columns3, EyeOff, FilterX, Flag, Info, MessageSquare, Palette, Plus, ShieldCheck, Snowflake, StickyNote, Table2, X, Zap } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { useEffect } from 'react';
 import { createPortal } from 'react-dom';
@@ -80,6 +80,10 @@ export type HeaderMenuProps = BaseProps & {
   onProperties?:  (colId: string) => void;
   /** Edit the column's validation rule (leaf columns of a view). */
   onValidationRule?: (colId: string) => void;
+  /** Edit the colors of the column's cells by their values (leaf columns of a view). */
+  onColorRules?: (colId: string) => void;
+  /** The column has color rules (its entry is then not a rare one). */
+  hasColorRules?: boolean;
   /** Open the Columns setup view for this table. */
   onOpenColumnsSetup?: () => void;
   /** Reference columns: open a searchable list of the nodes the column can refer to, to keep rows of those. */
@@ -185,7 +189,7 @@ export default function ContextMenu(props: ContextMenuProps) {
       sort, filters, filterDraft, setFilterDraft,
       draftText, setDraftText,
       onSetMode, onSort, onApplyFilter, onClearFilter,
-      onHide, onMoveToLeftEdge, onAddColClick, onToggleFrozen, onDeleteCol, onProperties, onValidationRule, onOpenColumnsSetup,
+      onHide, onMoveToLeftEdge, onAddColClick, onToggleFrozen, onDeleteCol, onProperties, onValidationRule, onColorRules, hasColorRules, onOpenColumnsSetup,
       onChooseFilterNodes, filterNodesSummary,
     } = props;
 
@@ -344,6 +348,15 @@ export default function ContextMenu(props: ContextMenuProps) {
               onClick={(e) => { e.stopPropagation(); onValidationRule(column.id); onClose(); }}
             >
               <MenuIcon icon={ShieldCheck} />Validation rule…
+            </button>
+          )}
+          {onColorRules && (
+            <button
+              type="button"
+              data-rare={hasColorRules ? undefined : 'true'}
+              onClick={(e) => { e.stopPropagation(); onColorRules(column.id); onClose(); }}
+            >
+              <MenuIcon icon={Palette} />Color cells…
             </button>
           )}
           <button

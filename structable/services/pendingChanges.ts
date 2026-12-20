@@ -4,6 +4,7 @@ import type { PendingUpload } from './fileStore';
 import type { QueuedChange, RejectedChange, SentChange } from './syncClient';
 import type { RuleScope } from './validation';
 import { parseViewRuleField } from './viewRules';
+import { parseViewColorField } from './viewColors';
 import { columnOfConflictField, companionFieldName } from './cellConflict';
 import { COLUMNS_SCOPE } from '../types/table';
 import { plainText } from '../utils/richText';
@@ -162,6 +163,8 @@ function describeQueuedChange(change: QueuedChange, names: ChangeNames): string 
       if (text(data['table_id']) === COLUMNS_SCOPE) return describeColumnSetting(names, rowId, columnId, value);
       const rule = text(data['table_id']) === TABLES_REGISTRY ? parseViewRuleField(columnId) : undefined;
       if (rule) return describeRuleChange(names, rule.scope, rule.targetId, value);
+      const colorsOf = text(data['table_id']) === TABLES_REGISTRY ? parseViewColorField(columnId) : undefined;
+      if (colorsOf) return `${value ? 'Set' : 'Remove'} the colors of column ${columnName(names, colorsOf)}`;
       if (columnId === 'full_name') return `Rename ${node} to ${preview(value)}`;
       if (columnId === 'when_done') return value ? `Mark ${node} complete` : `Mark ${node} not complete`;
       if (columnId === 'position') return `Reorder ${node}`;

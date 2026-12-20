@@ -2,6 +2,7 @@ import type { ApiCustomColumn, ApiFlag, ApiHiddenColumn, ApiHiddenRow, ApiRemark
 import { COLUMN_SETTING_FIELDS, COLUMNS_SCOPE, withColumnOwner, withColumnSetting } from '../types/table';
 import { parseViewRuleField, withViewRule } from './viewRules';
 import { parseViewSummaryField, withViewSummary } from './viewSummaries';
+import { parseViewColorField, withViewColors } from './viewColors';
 import { withDirectGrant, type AccessLevel, type NodeSharing } from './sharing';
 import { nodeScope } from './nodeScope';
 import { moveRowInList, POSITION_FIELD } from './rowOrder';
@@ -265,6 +266,8 @@ function withViewOption(options: ViewOptions, colId: string, value: unknown): Vi
   if (colId === 'child_class_ids') return { ...options, child_class_ids: Array.isArray(value) ? listOf(value) : undefined };
   const summary = parseViewSummaryField(colId);
   if (summary) return withViewSummary(options, summary.summaryId, summary.part, typeof value === 'string' ? value : null);
+  const colorsOf = parseViewColorField(colId);
+  if (colorsOf) return withViewColors(options, colorsOf, typeof value === 'string' ? value : null);
   const rule = parseViewRuleField(colId);
   return rule && withViewRule(options, rule.scope, rule.targetId, typeof value === 'string' ? value : null);
 }

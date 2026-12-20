@@ -35,6 +35,14 @@
     --success: #16a34a;
     --cyan: #0891b2;
     --warning: #f59e0b;
+    /* Cell colours by their values (column colour rules, services/viewColors.ts). */
+    --cell-red: #fde8e8;
+    --cell-orange: #feeedd;
+    --cell-yellow: #fdf5cf;
+    --cell-green: #e3f4e9;
+    --cell-blue: #e4ecfc;
+    --cell-purple: #efe7fb;
+    --cell-gray: #eceef1;
     --text-positive-bg: #e3f4e9;
     --text-positive: #117e39;
     --text-warning-bg: #f8e7b0;
@@ -92,6 +100,13 @@
       --success: #32ae60;
       --cyan: #34a5c0;
       --warning: #f59e0b;
+      --cell-red: #3d1f22;
+      --cell-orange: #3b2816;
+      --cell-yellow: #363015;
+      --cell-green: #17311f;
+      --cell-blue: #1c2b46;
+      --cell-purple: #2d2244;
+      --cell-gray: #2b2e33;
       --text-positive-bg: #10242d;
       --text-positive: #4bb873;
       --text-warning-bg: #443c22;
@@ -2206,6 +2221,15 @@
     color: var(--text-muted);
   }
 
+  /* A cell coloured by its column's colour rules (the selection's colour wins while it is selected). */
+  td.cell-color-red:not(.cell-selected) { background-color: var(--cell-red); }
+  td.cell-color-orange:not(.cell-selected) { background-color: var(--cell-orange); }
+  td.cell-color-yellow:not(.cell-selected) { background-color: var(--cell-yellow); }
+  td.cell-color-green:not(.cell-selected) { background-color: var(--cell-green); }
+  td.cell-color-blue:not(.cell-selected) { background-color: var(--cell-blue); }
+  td.cell-color-purple:not(.cell-selected) { background-color: var(--cell-purple); }
+  td.cell-color-gray:not(.cell-selected) { background-color: var(--cell-gray); }
+
   /* A formula's cell without a value: why is in its tooltip. */
   .cell-error {
     color: var(--danger);
@@ -2393,6 +2417,81 @@
   .col-rule-badge-failing {
     color: var(--danger);
   }
+
+  /* Colour rules of a column (ColorRulesDialog): a condition, its colour, its place in the order. */
+  .color-rules {
+    list-style: none;
+    margin: 0 0 0.5rem;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    max-height: 50vh;
+    overflow-y: auto;
+  }
+  .color-rule {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+  }
+  .color-rule-line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.375rem;
+  }
+  .color-rule-line input {
+    flex: 1 1 10rem;
+    min-width: 0;
+  }
+  .color-swatches {
+    display: flex;
+    gap: 0.25rem;
+  }
+  .color-swatch {
+    width: 1.25rem;
+    height: 1.25rem;
+    border-radius: 5px;
+    border: 1px solid var(--border-strong);
+    cursor: pointer;
+    padding: 0;
+  }
+  .color-swatch[aria-checked="true"] {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 1px;
+  }
+  .color-rule-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.5rem;
+    height: 1.5rem;
+    border-radius: 5px;
+    border: 1px solid transparent;
+    background: none;
+    color: var(--text-muted);
+    cursor: pointer;
+  }
+  .color-rule-button:hover:not(:disabled) {
+    border-color: var(--border);
+  }
+  .color-rule-button:disabled {
+    opacity: 0.35;
+    cursor: default;
+  }
+  .color-rule-add {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    margin-bottom: 0.75rem;
+  }
+  .cell-swatch-red { background-color: var(--cell-red); }
+  .cell-swatch-orange { background-color: var(--cell-orange); }
+  .cell-swatch-yellow { background-color: var(--cell-yellow); }
+  .cell-swatch-green { background-color: var(--cell-green); }
+  .cell-swatch-blue { background-color: var(--cell-blue); }
+  .cell-swatch-purple { background-color: var(--cell-purple); }
+  .cell-swatch-gray { background-color: var(--cell-gray); }
 
   .rule-reach {
     @apply flex flex-wrap gap-x-4 gap-y-1 text-sm;

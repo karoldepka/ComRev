@@ -64,6 +64,8 @@ export type ViewOptions = {
   summary_titles?: Record<string, string>;
   /** Pivot tables over the view's rows, by pivot id: their setups (see services/pivot.ts). */
   pivots?: Record<string, string>;
+  /** Colors of a column's cells by their values, by column id: its rules as JSON (see services/viewColors.ts). */
+  column_colors?: Record<string, string>;
 } & ViewRules;
 
 export type ApiCustomColumn = {

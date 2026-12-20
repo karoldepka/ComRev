@@ -186,6 +186,8 @@ import { describeFailures, ruleOptions, type RuleScope } from '../services/valid
 import { nodeHasRule, nodeRuleLabel, viewRule } from '../services/viewRules';
 import { cellRuleValue, useCellRules } from './tree-table/useCellRules';
 import ValidationRuleDialog, { type RuleReach } from './ValidationRuleDialog';
+import ColorRulesDialog from './ColorRulesDialog';
+import { cellColor, colorRulesText, type ColorRule } from '../services/viewColors';
 import ColumnRuleBadge from './tree-table/ColumnRuleBadge';
 import RuleOptions from './tree-table/RuleOptions';
 import { cellCopyText, cellEditText, imagePasteKind, parseCellFormula, parseCellText } from './tree-table/cellText';
@@ -293,6 +295,10 @@ type Props = {
   /** The view's validation rules, by column and by row (cells breaking them are marked). */
   viewRules?: ViewRules;
   onViewRuleChange?: (scope: RuleScope, targetId: string, rule: string | null) => void;
+  /** The view's color rules, by column (cells are tinted by the first rule that holds). */
+  columnColors?: ReadonlyMap<string, ColorRule[]>;
+  /** Sets a column's color rules (JSON; null removes them); without it, they can't be edited. */
+  onColumnColorsChange?: (columnId: string, rules: string | null) => void;
   /** The view's summaries over its rows (formulas, shown above the table). */
   summaries?: ViewSummary[];
   /** The view's pivot tables (setups by id). */
@@ -308,6 +314,7 @@ type Props = {
 };
 
 const NO_SUMMARIES: ViewSummary[] = [];
+const NO_COLUMN_COLORS: ReadonlyMap<string, ColorRule[]> = new Map();
 
 type ParsedEditorValue = { ok: true; value: unknown; base?: unknown; formula?: string } | { ok: false };
 
@@ -316,7 +323,7 @@ const CURSOR_WAIT_MS = 2000;
 
 export default function TreeTable({
   tableId, searchTables, onNavigateSearchTarget, onRowClick, onOpenRowAsTable, onOpenClass, searchOpenRequest = 0, childClassIds = [], viewClassIds = [tableId], columnOwnerClasses = [],
-  onChildClassIdsChange, viewTitle, viewRules, onViewRuleChange, summaries = NO_SUMMARIES, pivots, onSummaryChange, columnsSetupForTableId,
+  onChildClassIdsChange, viewTitle, viewRules, onViewRuleChange, columnColors = NO_COLUMN_COLORS, onColumnColorsChange, summaries = NO_SUMMARIES, pivots, onSummaryChange, columnsSetupForTableId,
   onOpenColumnsSetup, onDeleteTable,
 }: Props) {
   const isColumnsSetup = Boolean(columnsSetupForTableId);
@@ -341,6 +348,8 @@ export default function TreeTable({
   /** The latest rule handler (undo steps outlive the render that recorded them). */
   const onViewRuleChangeRef = useRef(onViewRuleChange);
   onViewRuleChangeRef.current = onViewRuleChange;
+  const onColumnColorsChangeRef = useRef(onColumnColorsChange);
+  onColumnColorsChangeRef.current = onColumnColorsChange;
   const undoOrRedo = useCallback((direction: 'undo' | 'redo') => {
     const label = direction === 'undo' ? undoHistory.undo() : undoHistory.redo();
     if (!label) {
@@ -1586,6 +1595,8 @@ export default function TreeTable({
   const summaryResults = useSummaryResults(rows, hiddenRowIds, allLeafColumns, compiledExprs);
   /** Column or row whose validation rule is being edited. */
   const [ruleEditor, setRuleEditor] = useState<{ kind: 'column' | 'node'; targetId: string } | null>(null);
+  /** Column whose color rules are being edited. */
+  const [colorsEditorColumnId, setColorsEditorColumnId] = useState<string | null>(null);
   /** Loaded cells breaking a rule, per column with a rule of its own (shown on its header). */
   const ruleFailureCounts = useMemo(() => {
     const counts = new Map<string, number>();
@@ -4574,7 +4585,7 @@ export default function TreeTable({
     visibleLeafColumns, treeColumnId, cellFlags, cellRemarks, rowClasses, classBadgeById,
     cellRules.hasRules ? cellRules.failureTitle : null,
     frozenLeftByColumn, flashedCells, deletingCols, anyRowHasChildren, showRowNumbers, showAddColumn,
-    isCellEditable, hasAttribute, compiledExprs, referenceLabel, Boolean(onOpenClass), Boolean(onRowClick),
+    isCellEditable, hasAttribute, compiledExprs, referenceLabel, Boolean(onOpenClass), Boolean(onRowClick), columnColors,
   ];
   const bodyRowDeps = (treeRow: TreeRow, rowIndex: number): unknown[] => [
     ...sharedRowDeps,
@@ -4699,6 +4710,8 @@ export default function TreeTable({
             : undefined;
           const ruleTitle = cellRules.failureTitle(treeRow, col);
           const conflict = conflictOfCell(row, col.id);
+          const colorRules = columnColors.get(col.id);
+          const color = colorRules && cellColor(colorRules, cellRuleValue(row, col, compiledExprs), row);
           return (
             <td
               key={bodyKey}
@@ -4712,6 +4725,7 @@ export default function TreeTable({
                 ruleTitle ? 'cell-invalid' : '',
                 hasAttribute(row, col.id) ? '' : 'cell-no-attribute',
                 conflict ? 'cell-conflict' : '',
+                color ? `cell-color-${color}` : '',
                 selectedSet.has(bodyKey)
                   ? 'cell-selected'
                   // The selected columns' tint comes from bodyColumnHighlightCss (rows need not re-render for it).
@@ -5246,6 +5260,12 @@ export default function TreeTable({
                                   onValidationRule={isLeaf && onViewRuleChange ? (colId) => {
                                     menuActionTakesFocusRef.current = true;
                                     setRuleEditor({ kind: 'column', targetId: colId });
+                                    setOpenMenuColumn(null); setMenuAnchor(null);
+                                  } : undefined}
+                                  hasColorRules={columnColors.has(column.id)}
+                                  onColorRules={isLeaf && onColumnColorsChange ? (colId) => {
+                                    menuActionTakesFocusRef.current = true;
+                                    setColorsEditorColumnId(colId);
                                     setOpenMenuColumn(null); setMenuAnchor(null);
                                   } : undefined}
                                   onOpenColumnsSetup={isColumnsSetup ? undefined : onOpenColumnsSetup}
@@ -5850,6 +5870,27 @@ export default function TreeTable({
             });
           }}
           onClose={() => { setRuleEditor(null); focusTableCell(); }}
+        />
+      )}
+      {colorsEditorColumnId && onColumnColorsChange && (
+        <ColorRulesDialog
+          targetLabel={`column "${columnTitleOf(colorsEditorColumnId)}"`}
+          initialRules={columnColors.get(colorsEditorColumnId) ?? []}
+          samples={cellRules.samplesFor('column', colorsEditorColumnId)}
+          onSave={(rules) => {
+            const columnId = colorsEditorColumnId;
+            const before = colorRulesText(columnColors.get(columnId) ?? []);
+            const after = colorRulesText(rules);
+            if (before === after) return;
+            const apply = (text: string | null) => onColumnColorsChangeRef.current?.(columnId, text);
+            apply(after);
+            undoHistory.push({
+              label: `${after ? 'Set' : 'Remove'} the colors of column "${columnTitleOf(columnId)}"`,
+              undo: () => apply(before),
+              redo: () => apply(after),
+            });
+          }}
+          onClose={() => { setColorsEditorColumnId(null); focusTableCell(); }}
         />
       )}
       {itemAttributes.question && (
