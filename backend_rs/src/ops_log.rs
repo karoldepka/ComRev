@@ -239,7 +239,13 @@ pub async fn recover_pending(store: &Arc<dyn DataStore>) {
 
 async fn replay_op(store: &Arc<dyn DataStore>, op: &PendingOp) -> anyhow::Result<()> {
     let p = &op.payload;
-    tracing::info!(op_id = %op.id, op_name = %op.op, "replaying pending op");
+    tracing::info!(
+        op_id = %op.id,
+        op_name = %op.op,
+        made_at = %op.when_created,
+        made_by = op.who_created.as_deref().unwrap_or("signed out"),
+        "replaying pending op"
+    );
 
     match op.op.as_str() {
         "flag.upsert" => {

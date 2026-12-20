@@ -102,7 +102,8 @@ impl Auth {
         });
     }
 
-    /// Test / offline use: verify with these keys instead of fetching the JWKS.
+    /// Tests: verify with these keys instead of fetching the JWKS.
+    #[cfg(test)]
     pub fn set_keys(&self, keys: HashMap<String, DecodingKey>) {
         *self.inner.keys.write().unwrap() = keys;
     }

@@ -3846,6 +3846,7 @@ pub(super) fn validated_sort(sort: Option<&str>) -> String {
     validated_sort_with_types(sort, &std::collections::HashMap::new())
 }
 
+#[cfg(test)]
 pub(super) fn validated_sort_with_types(
     sort: Option<&str>,
     col_types: &std::collections::HashMap<String, Vec<String>>,

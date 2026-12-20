@@ -1,0 +1,117 @@
+//! How the client reaches the server: gRPC-Web with the signed-in user, and REST reads and writes.
+
+use super::*;
+
+// ── gRPC client factory ────────────────────────────────────────────────────────
+
+thread_local! {
+    /// Access token of the signed-in user (set by the app on sign-in / refresh, cleared on sign-out).
+    pub(crate) static AUTH_TOKEN: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+/// `Bearer <token>` while someone is signed in.
+pub(crate) fn auth_header() -> Option<String> {
+    AUTH_TOKEN.with(|token| token.borrow().as_ref().map(|token| format!("Bearer {token}")))
+}
+
+pub(crate) type AddAuth = fn(tonic::Request<()>) -> Result<tonic::Request<()>, tonic::Status>;
+
+/// Every gRPC call carries the current token (read when the call is made, so a refreshed token is used).
+pub(crate) fn add_auth(mut request: tonic::Request<()>) -> Result<tonic::Request<()>, tonic::Status> {
+    if let Some(value) = auth_header().and_then(|header| header.parse().ok()) {
+        request.metadata_mut().insert("authorization", value);
+    }
+    Ok(request)
+}
+
+pub(crate) fn grpc_client(
+    base_url: &str,
+) -> GrpcSyncClient<tonic::service::interceptor::InterceptedService<WasmTransport, AddAuth>> {
+    GrpcSyncClient::with_interceptor(WasmTransport::new(base_url.to_string()), add_auth as AddAuth)
+}
+
+/// REST requests carry the current token too.
+pub(crate) fn with_auth(builder: gloo_net::http::RequestBuilder) -> gloo_net::http::RequestBuilder {
+    match auth_header() {
+        Some(header) => builder.header("Authorization", &header),
+        None => builder,
+    }
+}
+
+// ── REST HTTP helpers (browser fetch via gloo-net) ────────────────────────────
+
+/// Derive the REST base URL from the gRPC base URL.
+/// By convention the REST server runs on port 3001 and gRPC on 3002.
+pub(crate) fn rest_base(grpc_base: &str) -> String {
+    std::env::var("NEXT_PUBLIC_API_URL").unwrap_or_else(|_| grpc_base.replace(":3002", ":3001"))
+}
+
+/// How long a read or a queued change may wait for the server before this attempt is given up (and retried).
+/// Without a deadline one stuck request (e.g. the browser's connections per host all in use) stalls syncing forever.
+pub(crate) const READ_DEADLINE_MS: u32 = 45_000;
+pub(crate) const OP_DEADLINE_MS: u32 = 30_000;
+
+/// `future`'s result, or `None` (logged) when it takes longer than `deadline_ms`.
+pub(crate) async fn within<T>(deadline_ms: u32, what: &str, future: impl std::future::Future<Output = T>) -> Option<T> {
+    let future = std::pin::pin!(future);
+    let timer = std::pin::pin!(TimeoutFuture::new(deadline_ms));
+    match futures_util::future::select(future, timer).await {
+        futures_util::future::Either::Left((value, _)) => Some(value),
+        futures_util::future::Either::Right(_) => {
+            logger::warn("sync_core", &format!("{what}: no answer after {deadline_ms} ms; giving up this attempt"));
+            None
+        }
+    }
+}
+
+pub(crate) fn js_error(error: impl std::fmt::Display) -> JsValue {
+    JsValue::from_str(&error.to_string())
+}
+
+/// One REST request with the current token; aborted (freeing the connection) when it passes the deadline.
+pub(crate) async fn http_send(
+    method: fn(&str) -> gloo_net::http::RequestBuilder,
+    method_name: &str,
+    url: &str,
+    json_body: Option<&str>,
+) -> Result<String, JsValue> {
+    let what = format!("{method_name} {url}");
+    let controller = web_sys::AbortController::new()?;
+    let builder = with_auth(method(url)).abort_signal(Some(&controller.signal()));
+    let request = match json_body {
+        Some(body) => builder.header("Content-Type", "application/json").body(body),
+        None => builder.build(),
+    }
+    .map_err(js_error)?;
+    let exchange = async {
+        let response = request.send().await.map_err(js_error)?;
+        let text = response.text().await.map_err(js_error)?;
+        Ok::<_, JsValue>((response.ok(), response.status(), text))
+    };
+    let Some(result) = within(READ_DEADLINE_MS, &what, exchange).await else {
+        controller.abort();
+        return Err(JsValue::from_str(&format!("{what} — no answer after {} s", READ_DEADLINE_MS / 1000)));
+    };
+    let (ok, status, text) = result?;
+    if !ok {
+        let detail: String = text.chars().take(500).collect();
+        return Err(JsValue::from_str(&format!("{what} — HTTP {status}: {detail}")));
+    }
+    Ok(text)
+}
+
+pub(crate) async fn http_get_text(url: &str) -> Result<JsValue, JsValue> {
+    http_send(gloo_net::http::Request::get, "GET", url, None).await.map(|text| JsValue::from_str(&text))
+}
+
+pub(crate) async fn http_post_json(url: &str, body: &str) -> Result<JsValue, JsValue> {
+    http_send(gloo_net::http::Request::post, "POST", url, Some(body)).await.map(|text| JsValue::from_str(&text))
+}
+
+pub(crate) async fn http_patch_json(url: &str, body: &str) -> Result<JsValue, JsValue> {
+    http_send(gloo_net::http::Request::patch, "PATCH", url, Some(body)).await.map(|text| JsValue::from_str(&text))
+}
+
+pub(crate) async fn http_delete(url: &str) -> Result<JsValue, JsValue> {
+    http_send(gloo_net::http::Request::delete, "DELETE", url, None).await.map(|_| JsValue::UNDEFINED)
+}

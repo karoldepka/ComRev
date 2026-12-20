@@ -221,7 +221,7 @@ pub async fn stream_handler(
                         match crate::ai_fill_classes::brave_search(&http_client, &query, key, search_result_count).await {
                             Ok(results) if !results.is_empty() => {
                                 let items: Vec<String> = results.iter()
-                                    .map(|r| format!("  - {} — {}", r.title, r.description))
+                                    .map(|r| format!("  - {} — {} ({})", r.title, r.description, r.url))
                                     .collect();
                                 Some(format!("\n\nWeb search results for \"{}\":\n{}", query, items.join("\n")))
                             }

@@ -138,6 +138,8 @@ impl MultiStore {
         Err(last_error.unwrap_or_else(|| anyhow::anyhow!("{method}: no stores configured")))
     }
 
+    /// Tests: stores named by their position.
+    #[cfg(test)]
     pub fn new(
         stores: Vec<Arc<dyn DataStore>>,
         event_tx: Option<crate::sync_service::EventTx>,
