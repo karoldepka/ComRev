@@ -34,6 +34,11 @@ const SAVE_EVERY_MS = 250;
 /** Other people's new items are read this long after the last sign of them (several come together). */
 const NEW_ITEMS_READ_DELAY_MS = 400;
 
+/** The element an item is drawn as (its look keeps the element's id; an item made elsewhere may not have one). */
+function elementIdOf(item: Pick<BoardItem, 'id' | 'look'>): string {
+  return typeof item.look['id'] === 'string' ? item.look['id'] : item.id;
+}
+
 /** Which side panels are open (Figma's Layers and Design): this device's choice; on a narrow screen, closed at first. */
 type Panels = { layers: boolean; design: boolean };
 const PANELS_KEY = 'structable.board.panels';
@@ -197,7 +202,7 @@ export default function BoardCanvas({ api, boardId, items, dark, toolsSlot, onRe
     const excalidraw = excalidrawRef.current;
     if (!excalidraw) return;
     const scene = excalidraw.getSceneElementsIncludingDeleted();
-    const elementId = typeof item.look['id'] === 'string' ? item.look['id'] : item.id;
+    const elementId = elementIdOf(item);
     const previous = scene.find((element) => element.id === elementId);
     const next = elementOfItem(item, previous) as ExcalidrawElement;
     remember(item, elementId);
@@ -236,17 +241,25 @@ export default function BoardCanvas({ api, boardId, items, dark, toolsSlot, onRe
   }, [origin, showElements]);
 
   /**
-   * Whether a stored value of an item is older than the draft of it shown here: someone moving an object is seen
-   * moving at once (drafts), while what they stored on the way arrives seconds later; shown, it would pull the object
-   * back along its path. Their last stored value is made after their last draft, so it still shows.
+   * Whether what was stored of an element at `storedAt` (ms) is older than the draft of it shown here: someone moving
+   * an object is seen moving at once (drafts), while what they stored on the way arrives seconds later; shown, it
+   * would pull the object back along its path. Their last stored value is made after their last draft, so it shows.
    */
-  const olderThanDraft = useCallback((nodeId: string, hlc: string | undefined): boolean => {
-    const known = knownRef.current.get(nodeId);
-    const elementId = known && typeof known.look['id'] === 'string' ? known.look['id'] : nodeId;
+  const olderThanDraft = useCallback((elementId: string, storedAt: number | undefined): boolean => {
     const draftedAt = draftedAtRef.current.get(elementId);
-    const editedAt = hlc ? timeOfEdit(hlc)?.getTime() : undefined;
-    return draftedAt !== undefined && editedAt !== undefined && editedAt < draftedAt;
+    return draftedAt !== undefined && storedAt !== undefined && storedAt < draftedAt;
   }, []);
+
+  /** A new item read from the server: drawn as stored, unless a newer draft of it shows (then only known). */
+  const applyNewItem = useCallback((item: BoardItem, storedAt: number | undefined) => {
+    const elementId = elementIdOf(item);
+    if (!olderThanDraft(elementId, storedAt)) {
+      applyItem(item);
+      return;
+    }
+    remember(item, elementId);
+    logger.info({ boardId, nodeId: item.id }, 'board: an item read while someone moves it; their draft stays shown');
+  }, [applyItem, boardId, olderThanDraft, remember]);
 
   const removeItem = useCallback((nodeId: string) => {
     const excalidraw = excalidrawRef.current;
@@ -407,9 +420,9 @@ export default function BoardCanvas({ api, boardId, items, dark, toolsSlot, onRe
       readTimer = null;
       const started = performance.now();
       fetchBoard(api, boardId)
-        .then(({ items: current }) => {
+        .then(({ items: current, storedAt }) => {
           const fresh = current.filter((item) => !knownRef.current.has(item.id));
-          fresh.forEach(applyItem);
+          for (const item of fresh) applyNewItem(item, storedAt.get(item.id));
           followOrder(current.map((item) => item.id));
           if (fresh.length > 0) logger.info({ boardId, items: fresh.length, ms: Math.round(performance.now() - started) }, 'board: others’ new items shown');
         })
@@ -424,7 +437,7 @@ export default function BoardCanvas({ api, boardId, items, dark, toolsSlot, onRe
         const { row_id: rowId, col_id: columnId, value, hlc } = event.cell_value;
         const field = BOARD_COLUMN_FIELD.get(columnId);
         const known = knownRef.current.get(rowId);
-        if (!field || !known || olderThanDraft(rowId, hlc)) return;
+        if (!field || !known || olderThanDraft(elementIdOf({ id: rowId, ...known }), hlc ? timeOfEdit(hlc)?.getTime() : undefined)) return;
         const next = { ...known, [field]: boardItemOfRow({ id: rowId, [columnId]: value })[field] };
         if (Object.keys(changedFields(known, next)).length > 0) applyItem({ id: rowId, ...next });
       } else if ('row_deleted' in event) {
@@ -440,7 +453,7 @@ export default function BoardCanvas({ api, boardId, items, dark, toolsSlot, onRe
       subscription.unsubscribe();
       if (readTimer) clearTimeout(readTimer);
     };
-  }, [api, boardId, applyItem, followOrder, olderThanDraft, removeItem]);
+  }, [api, boardId, applyItem, applyNewItem, followOrder, olderThanDraft, removeItem]);
 
   // An object the server says is deleted (removed elsewhere, while this page drew it from its own copy) is taken off
   // here too: otherwise each move around it sends another change the server refuses. Undo brings it back (restored).

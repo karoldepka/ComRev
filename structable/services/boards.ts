@@ -143,17 +143,25 @@ function cellValue<K extends keyof BoardItemFields>(field: K, value: BoardItemFi
   return value;
 }
 
-export type Board = { board: DataRow | null; items: BoardItem[] };
+/** `storedAt`: when each item was last stored (server clock, ms), where known. */
+export type Board = { board: DataRow | null; items: BoardItem[]; storedAt: Map<string, number> };
 
 /** A board and its items, in their order, from the rows of the Boards table. */
 export function boardOfRows(rows: DataRow[], boardId: string): Board {
   const byId = new Map(rows.map((row) => [String(row['id'] ?? ''), row]));
   const board = byId.get(boardId) ?? null;
-  const items = childIdsOf(board ?? undefined)
+  const itemRows = childIdsOf(board ?? undefined)
     .map((id) => byId.get(id))
-    .filter((row): row is DataRow => Boolean(row) && !row!['when_deleted'])
-    .map(boardItemOfRow);
-  return { board, items };
+    .filter((row): row is DataRow => Boolean(row) && !row!['when_deleted']);
+  return { board, items: itemRows.map(boardItemOfRow), storedAt: storedTimes(itemRows) };
+}
+
+/** When each row was last stored (its `when_last_modified`), where it says. */
+function storedTimes(rows: readonly DataRow[]): Map<string, number> {
+  return new Map(rows.flatMap((row) => {
+    const storedAt = Date.parse(String(row['when_last_modified'] ?? ''));
+    return Number.isNaN(storedAt) ? [] : [[String(row['id'] ?? ''), storedAt] as const];
+  }));
 }
 
 /** Where a board's nodes are: the boards, and the items on them (each of its own class, so in its own table). */
@@ -178,7 +186,7 @@ export async function cachedBoard(api: SyncClient, boardId: string): Promise<Boa
 /** The board from the server (with the changes not sent yet). */
 export async function fetchBoard(api: SyncClient, boardId: string): Promise<Board> {
   const tables = await Promise.all(BOARD_TABLES.map((tableId) => fetchAllRows(api, tableId)));
-  return boardOfTables(tables, boardId) ?? { board: null, items: [] };
+  return boardOfTables(tables, boardId) ?? { board: null, items: [], storedAt: new Map() };
 }
 
 /** A new board (a node of class Board, at the top of the Boards table); its id. */
