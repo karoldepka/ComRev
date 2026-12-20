@@ -2493,6 +2493,35 @@
   .cell-swatch-purple { background-color: var(--cell-purple); }
   .cell-swatch-gray { background-color: var(--cell-gray); }
 
+  /* Number format dialog: its settings side by side (wrapping when narrow), then the column's numbers as shown. */
+  .number-format-options {
+    @apply flex flex-wrap items-end gap-3;
+  }
+
+  .number-format-options .dialog-field input {
+    @apply w-28;
+  }
+
+  .number-format-preview {
+    @apply m-0 grid gap-1 rounded-app p-2 text-sm;
+    grid-template-columns: max-content 1fr;
+    background: var(--surface-soft);
+  }
+
+  .number-format-preview > div {
+    @apply contents;
+  }
+
+  .number-format-preview dt {
+    @apply text-app-muted;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .number-format-preview dd {
+    @apply m-0 text-right;
+    font-variant-numeric: tabular-nums;
+  }
+
   .rule-reach {
     @apply flex flex-wrap gap-x-4 gap-y-1 text-sm;
   }

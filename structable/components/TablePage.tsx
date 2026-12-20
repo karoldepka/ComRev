@@ -13,7 +13,9 @@ import type { ApiTable } from '../types/table';
 import type { RuleScope } from '../services/validation';
 import { withViewRule } from '../services/viewRules';
 import { viewSummaries, withViewSummary, type SummaryPart } from '../services/viewSummaries';
-import { viewColorRules, withViewColors } from '../services/viewColors';
+import { viewColorRules } from '../services/viewColors';
+import { viewNumberFormats } from '../services/viewFormats';
+import { COLUMN_OPTION_WORDS, withColumnOption, type ColumnOptionKey } from '../services/viewColumnOptions';
 import { columnOwnerClasses } from './tree-table/newColumn';
 import { localStore } from '../services/localStore';
 import { FULL_NAME_COL_ID, TABLES_TABLE_PATH } from './tree-table/columns';
@@ -84,16 +86,17 @@ export default function TablePage({ tableId }: Props) {
   }, [tableId]);
 
   const columnColors = useMemo(() => viewColorRules(view?.view_options), [view?.view_options]);
-  /** The color rules of one column of this view (JSON, see services/viewColors.ts); null removes them. Queued like any edit. */
-  const handleColumnColorsChange = useCallback((columnId: string, rules: string | null) => {
+  const numberFormats = useMemo(() => viewNumberFormats(view?.view_options), [view?.view_options]);
+  /** A setting of one column of this view (color rules, number format: services/viewColumnOptions.ts); null removes it. Queued like any edit. */
+  const handleColumnOptionChange = useCallback((key: ColumnOptionKey, columnId: string, text: string | null) => {
     setTables((prev) => prev.map((table) => (table.id === tableId
-      ? { ...table, view_options: withViewColors(table.view_options ?? {}, columnId, rules) }
+      ? { ...table, view_options: withColumnOption(table.view_options ?? {}, key, columnId, text) }
       : table)));
     getSyncClient()
-      .then((c) => c.setViewColumnColors(tableId, columnId, rules))
+      .then((c) => c.setViewColumnOption(tableId, key, columnId, text))
       .catch((err: unknown) => {
-        logger.error({ error: String(err), tableId, columnId }, 'could not queue the colors of the column');
-        showProblem('Could not save the colors of the column', err);
+        logger.error({ error: String(err), tableId, key, columnId }, 'could not queue the setting of the column');
+        showProblem(`Could not save ${COLUMN_OPTION_WORDS[key]} of the column`, err);
       });
   }, [tableId]);
 
@@ -206,7 +209,8 @@ export default function TablePage({ tableId }: Props) {
             viewRules={view?.view_options ?? undefined}
             onViewRuleChange={view ? handleViewRuleChange : undefined}
             columnColors={columnColors}
-            onColumnColorsChange={view ? handleColumnColorsChange : undefined}
+            numberFormats={numberFormats}
+            onColumnOptionChange={view ? handleColumnOptionChange : undefined}
             summaries={summaries}
             pivots={view?.view_options?.pivots}
             onSummaryChange={view ? handleSummaryChange : undefined}

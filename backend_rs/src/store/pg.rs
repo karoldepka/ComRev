@@ -119,8 +119,9 @@ const ROW_POSITION_COL: &str = "position";
 /// Cells of a view's registry row that set one entry of a map in `view_options` (one entry per write): a validation
 /// rule (`column_validation__<column id>`, `row_validation__<row id>`, `subtree_validation__<row id>` = the row and
 /// everything under it), a summary over the view's rows (`summary__<summary id>`, its formula; `summary_title__<summary id>`, its title),
-/// a pivot table (`pivot__<pivot id>`) or a column's colour rules (`column_color__<column id>`, JSON; structable/services/viewColors.ts).
-const VIEW_RULE_PREFIXES: [(&str, &str); 7] = [
+/// a pivot table (`pivot__<pivot id>`), a column's colour rules (`column_color__<column id>`, JSON; structable/services/viewColors.ts)
+/// or a column's number format (`column_format__<column id>`, JSON; structable/services/viewFormats.ts).
+const VIEW_RULE_PREFIXES: [(&str, &str); 8] = [
     ("column_validation__", "column_validations"),
     ("row_validation__", "row_validations"),
     ("subtree_validation__", "subtree_validations"),
@@ -128,6 +129,7 @@ const VIEW_RULE_PREFIXES: [(&str, &str); 7] = [
     ("summary_title__", "summary_titles"),
     ("pivot__", "pivots"),
     ("column_color__", "column_colors"),
+    ("column_format__", "column_formats"),
 ];
 
 /// `(view_options key, column or row id)` when `col_id` sets a validation rule of a view.
@@ -4174,6 +4176,7 @@ mod tests {
         assert_eq!(view_rule_key("summary_title__s1"), Some(("summary_titles", "s1")));
         assert_eq!(view_rule_key("pivot__p1"), Some(("pivots", "p1")));
         assert_eq!(view_rule_key("column_color__stars_diff__7d"), Some(("column_colors", "stars_diff__7d")));
+        assert_eq!(view_rule_key("column_format__price"), Some(("column_formats", "price")));
         assert_eq!(view_rule_key("description"), None);
     }
 

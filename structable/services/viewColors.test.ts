@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { ViewOptions } from '../types/table';
 import {
-  cellColor, colorRuleHolds, colorRulesOf, colorRulesText, parseViewColorField, viewColorField, viewColorRules, withViewColors,
+  cellColor, colorRuleHolds, colorRulesOf, colorRulesText, viewColorRules,
   type ColorRule,
 } from './viewColors';
+import { withColumnOption } from './viewColumnOptions';
 
 const NO_OPTIONS: ViewOptions = {};
 
@@ -46,23 +47,16 @@ describe('colors of cells by their values', () => {
 });
 
 describe('color rules as a view keeps them', () => {
-  it('travel as one field per column', () => {
-    expect(viewColorField('status')).toBe('column_color__status');
-    expect(parseViewColorField('column_color__stars_diff__7d')).toBe('stars_diff__7d');
-    expect(parseViewColorField('column_color__')).toBeUndefined();
-    expect(parseViewColorField('column_validation__status')).toBeUndefined();
-  });
-
   it('are stored as JSON, blank conditions left out, and read back the same', () => {
     const text = colorRulesText([...rules, { when: '  ', color: 'blue' }]);
-    const options = withViewColors(NO_OPTIONS, 'status', text);
+    const options = withColumnOption(NO_OPTIONS, 'column_colors', 'status', text);
     expect(colorRulesOf(options, 'status')).toEqual(rules);
     expect(colorRulesText([{ when: ' ', color: 'red' }])).toBeNull();
   });
 
   it('are removed with null, leaving other columns’ rules', () => {
-    const both = withViewColors(withViewColors(NO_OPTIONS, 'a', colorRulesText(rules)), 'b', colorRulesText(rules));
-    const onlyB = withViewColors(both, 'a', null);
+    const both = withColumnOption(withColumnOption(NO_OPTIONS, 'column_colors', 'a', colorRulesText(rules)), 'column_colors', 'b', colorRulesText(rules));
+    const onlyB = withColumnOption(both, 'column_colors', 'a', null);
     expect(Object.keys(onlyB.column_colors ?? {})).toEqual(['b']);
     expect([...viewColorRules(onlyB).keys()]).toEqual(['b']);
   });

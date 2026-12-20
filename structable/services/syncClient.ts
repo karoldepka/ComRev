@@ -22,7 +22,7 @@ import { fetchLiveNodeSharing, sharingPath, type NodeSharing } from './sharing';
 import type { RuleScope } from './validation';
 import { viewRuleField } from './viewRules';
 import { viewSummaryField, type SummaryPart } from './viewSummaries';
-import { viewColorField } from './viewColors';
+import { columnOptionField, type ColumnOptionKey } from './viewColumnOptions';
 import type { ApiCustomColumn, ApiFlag, ApiHiddenColumn, ApiHiddenRow, ApiRemark, ColumnSetting, PagedResponse } from '../types/table';
 import { COLUMNS_SCOPE, columnSettingValue } from '../types/table';
 import { isVirtualTableId } from './virtualTables';
@@ -622,9 +622,9 @@ export class SyncClient {
   setViewSummary(viewId: string, summaryId: string, part: SummaryPart, value: string | null): Promise<void> {
     return this.upsertCellValue(viewId, viewSummaryField(summaryId, part), value, 'tables');
   }
-  /** A column's color rules in a view (services/viewColors.ts; null removes them); one queued field. */
-  setViewColumnColors(viewId: string, columnId: string, rules: string | null): Promise<void> {
-    return this.upsertCellValue(viewId, viewColorField(columnId), rules, 'tables');
+  /** A view's setting of one column (services/viewColumnOptions.ts: color rules, number format; null removes it); one queued field. */
+  setViewColumnOption(viewId: string, key: ColumnOptionKey, columnId: string, text: string | null): Promise<void> {
+    return this.upsertCellValue(viewId, columnOptionField(key, columnId), text, 'tables');
   }
   /** Creates a table; lists of tables read meanwhile (e.g. by its page, opened at once) already show it. */
   async createTable(payload: { id: string; title: string; tagline?: string | null; description?: string | null }): Promise<void> {

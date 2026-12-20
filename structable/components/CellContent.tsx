@@ -2,6 +2,7 @@
 
 import type { DataRow } from '../types/table';
 import { formatCell } from '../utils/formatting';
+import { formattedNumber, type NumberFormat } from '../services/viewFormats';
 import { rowVal } from '../utils/rowVal';
 import RatingStars, { isRatingColumnType, ratingMaxOf } from './RatingStars';
 import RichText from './RichText';
@@ -16,6 +17,8 @@ type Props = {
   sourcePath?: string[] | null;
   types?: string[];
   formatNumericStrings?: boolean;
+  /** How the view shows the column's numbers (services/viewFormats.ts); other values are shown as they are. */
+  numberFormat?: NumberFormat;
   compiledExpr?: (row: DataRow) => unknown;
   hasNote?: boolean;
   hasComment?: boolean;
@@ -48,8 +51,10 @@ function BooleanCell({ value }: { value: boolean }) {
   );
 }
 
-function renderCellValue(value: unknown, formatNumericStrings?: boolean): React.ReactNode {
+function renderCellValue(value: unknown, formatNumericStrings?: boolean, numberFormat?: NumberFormat): React.ReactNode {
   if (typeof value === 'boolean') return <BooleanCell value={value} />;
+  const formatted = formattedNumber(value, numberFormat);
+  if (formatted !== undefined) return formatted;
   if (typeof value === 'string') return <RichText text={value} formatNumericStrings={formatNumericStrings} />;
   return formatCell(value, { formatNumericStrings });
 }
@@ -60,7 +65,7 @@ function formulaErrorContent(error: unknown): React.ReactNode {
   return <span className="cell-error" title={`The formula has no value here: ${why}`}>#ERR</span>;
 }
 
-export default function CellContent({ row, colId, sourcePath, types, formatNumericStrings, compiledExpr, hasNote, hasComment, referenceNodes }: Props) {
+export default function CellContent({ row, colId, sourcePath, types, formatNumericStrings, numberFormat, compiledExpr, hasNote, hasComment, referenceNodes }: Props) {
   let content: React.ReactNode;
 
   if (referenceNodes !== undefined) {
@@ -85,12 +90,12 @@ export default function CellContent({ row, colId, sourcePath, types, formatNumer
   } else if (compiledExpr) {
     try {
       const v = compiledExpr(row);
-      content = renderCellValue(v, formatNumericStrings);
+      content = renderCellValue(v, formatNumericStrings, numberFormat);
     } catch (error) {
       content = formulaErrorContent(error);
     }
   } else {
-    content = renderCellValue(rowVal(row, colId, sourcePath), formatNumericStrings);
+    content = renderCellValue(rowVal(row, colId, sourcePath), formatNumericStrings, numberFormat);
   }
 
   return (

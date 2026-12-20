@@ -9,7 +9,7 @@ const colorOf = async (cell) => (await cell.getAttribute('class'))?.match(/cell-
 
 await e2e('color rules', async ({ page, check, client, cleanup, waitFor, openPage, synced }) => {
   const cell = page.locator(`[data-key="cell:${row.id}:${COLUMN}"]`);
-  cleanup(() => client('await c.setViewColumnColors(a.t, a.column, null);', { t: TABLE, column: COLUMN }));
+  cleanup(() => client('await c.setViewColumnOption(a.t, "column_colors", a.column, null);', { t: TABLE, column: COLUMN }));
   cleanup(() => client('await c.deleteRow(a.t, a.id);', { t: TABLE, id: row.id }));
   await client('await c.createRow(a.t, a.id, { full_name: a.name });', { t: TABLE, id: row.id, name: row.name });
   await cell.waitFor();
