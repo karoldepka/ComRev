@@ -2206,6 +2206,85 @@
     color: var(--text-muted);
   }
 
+  /* A drawing in a cell's text (DrawingCell): the picture of its board, then its name; a click opens it to draw on. */
+  .board-cell {
+    display: inline-flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.125rem;
+    max-width: 100%;
+    margin: 0 0.125rem;
+    padding: 2px 4px;
+    vertical-align: middle;
+    border: 1px dashed color-mix(in srgb, var(--color-primary) 45%, transparent);
+    border-radius: 5px;
+    background: color-mix(in srgb, var(--color-primary) 5%, transparent);
+    cursor: pointer;
+    transition: background-color 150ms ease, border-color 150ms ease;
+  }
+
+  .board-cell:hover {
+    border-color: var(--color-primary);
+    background: color-mix(in srgb, var(--color-primary) 10%, transparent);
+  }
+
+  .board-cell-picture {
+    display: block;
+    max-width: min(100%, 16rem);
+    max-height: 10rem;
+    object-fit: contain;
+  }
+
+  .board-cell-picture[hidden] {
+    display: none;
+  }
+
+  /* Nothing drawn yet: a place to start drawing, not an empty box. */
+  .board-cell-empty {
+    display: none;
+    padding: 0.5rem 0.75rem;
+    font-size: 0.75rem;
+    color: var(--text-muted);
+  }
+
+  .board-cell-empty::before {
+    content: '\270F\FE0F  Empty drawing: click to draw';
+  }
+
+  .board-cell.is-empty > .board-cell-empty {
+    display: block;
+  }
+
+  .board-cell.is-loading {
+    min-width: 4rem;
+    min-height: 2.5rem;
+  }
+
+  .board-cell-name,
+  .board-cell .embedded-cell-title {
+    font-size: 0.75rem;
+    color: var(--text-muted);
+  }
+
+  /* The drawing opened from a cell: nearly the whole window, the board as on its own page. */
+  .board-dialog {
+    position: relative;
+    width: min(96vw, 1600px);
+    height: 92%;
+    overflow: hidden;
+    border-radius: 5px;
+    box-shadow: var(--shadow-panel, 0 10px 40px rgb(0 0 0 / 0.3));
+  }
+
+  .board-dialog .board-page {
+    height: 100%;
+  }
+
+  .board-dialog .board-header .dialog-close-x {
+    position: static;
+    margin-left: auto;
+  }
+
   /* A web page in a cell's text (UrlPreviewCell): its picture, then its title, as one link. */
   .url-preview-cell {
     display: inline-flex;

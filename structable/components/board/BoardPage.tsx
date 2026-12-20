@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { getSyncClient, peekSyncClient, type SyncClient } from '../../services/syncClient';
-import { BOARD_CLASS_ID, BOARD_ITEM_CLASS_ID, boardColumnTitle, cachedBoard, ensureBoardClasses, fetchBoard, healMissingBoard, peekBoard, type Board } from '../../services/boards';
+import { BOARD_CLASS_ID, BOARD_ITEM_CLASS_ID, boardColumnTitle, boardHref, cachedBoard, ensureBoardClasses, fetchBoard, healMissingBoard, peekBoard, type Board } from '../../services/boards';
 import { itemHref } from '../../services/nodeAddress';
 import { settings$, DEFAULT_SETTINGS } from '../../services/settings';
 import { isDarkColor } from '../../services/themeColors';
@@ -14,6 +14,7 @@ import { rowTitle } from '../tree-table/search';
 import { badgesOfClasses, knownClassBadges$ } from '../tree-table/classBadges';
 import SearchableSelect from '../ui/SearchableSelect';
 import SyncStatus from '../SyncStatus';
+import DialogCloseButton from '../ui/DialogCloseButton';
 import BoardCanvas from './BoardCanvas';
 import { LoadingLabel } from '../Spinner';
 import logger from '../../utils/logger';
@@ -51,8 +52,11 @@ function useBoard(api: SyncClient | null, boardId: string): { board: Board | nul
   return { board, isDownloading };
 }
 
-/** A whiteboard: a Board node drawn on (its items are its child nodes, so it opens as a table too). */
-export default function BoardPage({ boardId }: { boardId: string }) {
+/**
+ * A whiteboard: a Board node drawn on (its items are its child nodes, so it opens as a table too). With `onClose`,
+ * it is a drawing opened from a cell (BoardDialog): the page behind it shows the sync status.
+ */
+export default function BoardPage({ boardId, onClose }: { boardId: string; onClose?: () => void }) {
   const [api, setApi] = useState<SyncClient | null>(() => peekSyncClient() ?? null);
   useEffect(() => {
     if (api) return;
@@ -85,15 +89,17 @@ export default function BoardPage({ boardId }: { boardId: string }) {
         />
         <span className="board-hint">Paste a link of a node or table to place it live.</span>
         <div className="board-header-tools" ref={setToolsSlot} />
+        {onClose && <Link className="board-header-link" href={boardHref(boardId)} title="This drawing on a page of its own">Open as page</Link>}
+        {onClose && <DialogCloseButton onClose={onClose} />}
       </header>
-      <SyncStatus
+      {!onClose && <SyncStatus
         api={api}
         changes={changes}
         isDownloading={isDownloading}
         tableId={BOARD_CLASS_ID}
         badgesFor={(classIds) => badgesOfClasses(classBadges, classIds)}
         names={{ node: (id) => (itemNames.has(id) ? { full_name: itemNames.get(id) || '', classes: [BOARD_ITEM_CLASS_ID] } : undefined), columnLabel: boardColumnTitle }}
-      />
+      />}
       <div className="board-canvas">
         {api && board
           ? <BoardCanvas api={api} boardId={boardId} items={board.items} dark={dark} toolsSlot={toolsSlot} onReady={(place) => { placeRef.current = place; }} />

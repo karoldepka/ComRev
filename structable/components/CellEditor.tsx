@@ -7,7 +7,10 @@ import { toast } from 'sonner';
 import { copiedCellsFromHtml } from '../services/cellClipboard';
 import { clipboardImageSources, clipboardImages } from '../services/fileStore';
 import { settings$ } from '../services/settings';
-import { insertEditorImages, insertUrlPreview, singleUrl } from '../utils/embeddedCells';
+import { insertEditorDrawing, insertEditorImages, insertUrlPreview, singleUrl } from '../utils/embeddedCells';
+import { openClickedBoard } from '../utils/boardCellElements';
+import { boardOfAddress, newDrawing, openBoardInDialog } from '../services/boardCells';
+import { showProblem } from './problemToast';
 import { handleEmbeddedCellClick, handleEmbeddedCellKey, isOnRemoveButton } from '../utils/embeddedCellEditing';
 import { editorValue, fillEditor, insertCellText, insertHtmlWithImages, toggleFormat, type ExtraFormat } from '../utils/richText';
 import { TEXT_STYLES, selectedTextStyle, textStyleShortcut, toggleTextStyle, type TextStyle } from '../utils/textStyles';
@@ -242,6 +245,18 @@ export default function CellEditor({
       toggleTextStyle(style);
       return;
     }
+    if ((event.ctrlKey || event.metaKey) && event.altKey && !event.shiftKey && event.code === 'KeyD') {
+      event.preventDefault();
+      if (imagesRefused) { toast.info(imagesRefused.replace('images', 'drawings')); return; }
+      const editor = event.currentTarget;
+      void newDrawing()
+        .then((boardId) => {
+          insertEditorDrawing(editor, boardId);
+          openBoardInDialog(boardId);
+        })
+        .catch((error: unknown) => showProblem('Could not make a drawing', error));
+      return;
+    }
     const now = nowShortcut(event);
     if (now) {
       // At the caret, as typed (one more edit of the text, undone with it).
@@ -277,6 +292,7 @@ export default function CellEditor({
       // A click in the editor places the caret; it is not a click on what is behind it (a cell would end the edit).
       onClick={(event) => {
         event.stopPropagation();
+        if (openClickedBoard(event.target, event.currentTarget)) return;
         handleEmbeddedCellClick(event.currentTarget, event.target);
       }}
       onMouseDown={(event) => { if (isOnRemoveButton(event.target)) event.preventDefault(); }}
@@ -309,7 +325,15 @@ export default function CellEditor({
         }
         // A web address becomes the page's preview (its title and picture); Ctrl+Shift+V pastes it as typed.
         const url = singleUrl(event.clipboardData.getData('text/plain'));
-        if (!url || plainPasteRef.current || imagesRefused || !settings$.value.urlPreviewOnPaste) return;
+        if (!url || plainPasteRef.current || imagesRefused) return;
+        // A board's address (copied from its page) becomes the drawing itself, as a picture's file does.
+        const boardId = boardOfAddress(url);
+        if (boardId) {
+          event.preventDefault();
+          insertEditorDrawing(event.currentTarget, boardId);
+          return;
+        }
+        if (!settings$.value.urlPreviewOnPaste) return;
         event.preventDefault();
         insertUrlPreview(event.currentTarget, url);
       }}

@@ -3,7 +3,9 @@ import { fileImageLink } from './markdown';
 import { settings$ } from '../services/settings';
 import { looksLikeMarkdown, markdownWords } from './markdown';
 import { COLORED, keepOnlyTextStyles, selectedTexts, storedStyleElement, STYLE_TAG, styleClassesToMarkers } from './textStyles';
-import { showEmbeddedCells, showUrlPreviews, urlLink, urlLinkPattern, withEmbeddedLinks } from './embeddedCells';
+import { replaceLinks, showEmbeddedCells, showUrlPreviews, urlLink, urlLinkPattern, withEmbeddedLinks } from './embeddedCells';
+import { boardCellElement } from './boardCellElements';
+import { boardLinkPattern } from '../services/boardCells';
 import { imageNameAndWidth } from './imageSize';
 import { addImageFromSource, imageLink, imageLinkPattern } from '../services/fileStore';
 
@@ -40,24 +42,8 @@ export function sanitizeFormatting(html: string): string {
 export function sanitizeFormattingWithImages(html: string, interactive = true): string {
   const holder = document.createElement('div');
   holder.innerHTML = sanitizeFormatting(html);
-  const walker = document.createTreeWalker(holder, NodeFilter.SHOW_TEXT);
-  const textNodes: Text[] = [];
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) textNodes.push(node as Text);
-  for (const node of textNodes) {
-    if (node.parentElement?.closest('code')) continue;
-    const matches = [...node.data.matchAll(imageLinkPattern())];
-    if (matches.length === 0) continue;
-    const parts = document.createDocumentFragment();
-    let end = 0;
-    for (const match of matches) {
-      const index = match.index ?? 0;
-      if (index > end) parts.append(node.data.slice(end, index));
-      parts.append(fileImageLink(match[1], match[2], interactive));
-      end = index + match[0].length;
-    }
-    parts.append(node.data.slice(end));
-    node.replaceWith(parts);
-  }
+  replaceLinks(holder, imageLinkPattern, (match) => fileImageLink(match[1], match[2], interactive));
+  replaceLinks(holder, boardLinkPattern, (match) => boardCellElement(match[1], match[2], interactive));
   showUrlPreviews(holder, interactive);
   return holder.innerHTML;
 }

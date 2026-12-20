@@ -69,3 +69,22 @@ export function loadMissingPictures(excalidraw: ExcalidrawImperativeAPI, element
       .finally(() => loading.delete(fileId));
   }
 }
+
+/** The pictures of these elements as Excalidraw files (for a picture of the whole board); one that fails is left out. */
+export async function pictureFilesOf(elements: readonly ExcalidrawElement[]): Promise<BinaryFiles> {
+  const loaded = await Promise.all(elements.filter(isImage).map(async (element) => {
+    const file = storedFileOf(element);
+    if (!file || !element.fileId) return null;
+    try {
+      const response = await fetch(fileUrl(file));
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const dataURL = await dataAddressOf(await response.blob());
+      const mimeType = file.mime_type.startsWith('image/') && file.mime_type !== 'image/*' ? file.mime_type : 'image/png';
+      return [element.fileId, { id: element.fileId, dataURL, mimeType, created: Date.now() }] as const;
+    } catch (error) {
+      logger.warn({ error: String(error), fileId: file.id }, 'board: a picture could not be loaded for the board’s picture');
+      return null;
+    }
+  }));
+  return Object.fromEntries(loaded.filter((entry) => entry !== null)) as BinaryFiles;
+}

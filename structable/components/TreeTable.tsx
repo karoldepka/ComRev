@@ -209,8 +209,9 @@ import {
   ArrowDown, ArrowRight, ArrowUp, ChevronDown, ChevronRight, CircleCheck, ClipboardPaste, Columns3, Copy, CopyPlus, CornerDownRight, EyeOff, FolderInput,
   History, Info, ListPlus, ListTree, MessageSquare, Pin, Plus, Scissors, Shapes, Share2, ShieldCheck, Split, StickyNote,
   Table2, Timer, X, Zap, ZoomIn,
-  Link2,
+  Link2, PenLine,
 } from 'lucide-react';
+import { boardLink, boardLinkPattern, NEW_DRAWING_NAME, newDrawing, openBoardInDialog } from '../services/boardCells';
 import { columnCreateBody, newColumnFromPayload } from './tree-table/newColumn';
 import { formatPx, parseCssLength } from '../utils/cssLength';
 import { addFileNow, addImageFromSource, clipboardImageSources, clipboardImages, fileRefsOf, imageLink, resumePendingUploads, subscribeFileFailures, type FileRef } from '../services/fileStore';
@@ -3883,11 +3884,46 @@ export default function TreeTable({
       saveCellValue(rowIndex, treeRow.rowId, column.id, [...fileRefsOf(current), ...refs]);
       return;
     }
+    saveCellValue(rowIndex, treeRow.rowId, column.id, withEmbedded(current, refs.map((ref) => imageLink(ref.name, ref.id))));
+  };
+  /** A text cell's value with pictures or drawings after its text, each on its own line. */
+  const withEmbedded = (current: unknown, links: string[]): string => {
     const text = current == null ? '' : String(current);
-    // Each image on its own line: a line break in formatted (HTML) text is <br>, a newline would vanish.
+    // A line break in formatted (HTML) text is <br>, a newline would vanish.
     const lineBreak = hasFormatting(text) ? '<br>' : '\n';
-    const embedded = refs.map((ref) => imageLink(ref.name, ref.id)).join(lineBreak);
-    saveCellValue(rowIndex, treeRow.rowId, column.id, text.trim() ? `${text}${lineBreak}${embedded}` : embedded);
+    const embedded = links.join(lineBreak);
+    return text.trim() ? `${text}${lineBreak}${embedded}` : embedded;
+  };
+  /**
+   * The cell menu's drawings (DrawingCell): a new one after a text cell's text, opened at once to draw on; and each
+   * drawing already in the cell, opened (with the keyboard or a finger, not only by clicking its picture).
+   */
+  const drawingActions = (rowId: string, columnId: string) => {
+    const rowIndex = treeRows.findIndex((treeRow) => treeRow.rowId === rowId);
+    const treeRow = treeRows[rowIndex];
+    const column = allLeafColumns.find((candidate) => candidate.id === columnId);
+    if (!treeRow || !column || imagePasteKind(column) !== 'text') return [];
+    const current = rowVal(treeRow.row, column.id, column.sourcePath);
+    const opens = [...String(current ?? '').matchAll(boardLinkPattern())].map(([, name, boardId]) => ({
+      id: `open-drawing-${boardId}`,
+      icon: PenLine,
+      label: `Draw on “${name || NEW_DRAWING_NAME}”`,
+      run: () => openBoardInDialog(boardId),
+    }));
+    if (!isCellEditable(column.id, rowId)) return opens;
+    return [...opens, {
+      id: 'insert-drawing',
+      icon: PenLine,
+      label: 'Insert a drawing',
+      run: () => {
+        void newDrawing()
+          .then((boardId) => {
+            saveCellValue(rowIndex, rowId, column.id, withEmbedded(current, [boardLink(NEW_DRAWING_NAME, boardId)]));
+            openBoardInDialog(boardId);
+          })
+          .catch((error: unknown) => showProblem('Could not make a drawing', error));
+      },
+    }];
   };
   const pasteFromClipboard = (event: React.ClipboardEvent) => {
     event.preventDefault();
@@ -5921,6 +5957,7 @@ export default function TreeTable({
               run: () => runObjectAction(action, cellMenu.targets[0].rowId),
             })),
             ...boardActions(cellMenu.targets[0].rowId),
+            ...(cellMenu.targets.length === 1 ? drawingActions(cellMenu.targets[0].rowId, cellMenu.targets[0].colId) : []),
           ]}
           endActions={[
             ...(conflictsIn(rows, { rowId: cellMenu.targets[0].rowId, columnId: cellMenu.targets[0].colId }).length > 0 ? [{

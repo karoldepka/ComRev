@@ -7,6 +7,7 @@ import ImageResizing from '../components/ImageResizing';
 import TextStyleMotion from '../components/TextStyleMotion';
 import ThemedToaster from '../components/ThemedToaster';
 import NewVersionNotice from '../components/NewVersionNotice';
+import BoardDialog from '../components/board/BoardDialog';
 import { THEME_BOOT_SCRIPT } from '../services/themeBoot';
 import 'yet-another-react-lightbox/styles.css';
 import './globals.css';
@@ -39,6 +40,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         </AuthGate>
         <ThemedToaster />
         <NewVersionNotice />
+        <BoardDialog />
         <ServiceWorkerRegistrar />
         <VisibleViewportVars />
         <TextStyleMotion />
