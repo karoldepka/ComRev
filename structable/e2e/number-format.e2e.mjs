@@ -49,7 +49,14 @@ await e2e('number format', async ({ page, check, client, cleanup, waitFor, openP
   const typeInto = async (text) => {
     await cellOn(page).click();
     await page.keyboard.press('F2');
+    // The editor takes the keys once it has the focus (it opens a moment after F2).
+    await page.waitForFunction(() => {
+      const focused = document.activeElement;
+      return focused instanceof HTMLElement && (focused.isContentEditable || focused.tagName === 'INPUT' || focused.tagName === 'TEXTAREA');
+    });
     await page.keyboard.press('Control+KeyA');
+    // Cleared first: with the close-brackets setting, "(" typed over a selection puts it in parentheses.
+    await page.keyboard.press('Delete');
     await page.keyboard.type(text);
     await page.keyboard.press('Enter');
   };
