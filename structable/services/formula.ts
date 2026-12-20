@@ -111,6 +111,8 @@ function fieldReadOf(node: AstNode, isSubject: (subject: AstNode | undefined) =>
 /** The field a node of the tree reads from the row (`_.id`, `_["id"]`), if it is such a read. */
 export const rowFieldOf = (node: AstNode): string | undefined => fieldReadOf(node, isRowName);
 
+const LOGICAL_NAMES: Record<string, boolean | undefined> = { TRUE: true, FALSE: false };
+
 export type ParsedFormula = {
   expression: ReturnType<Engine['compile']>;
   ast: AstNode;
@@ -134,6 +136,13 @@ export function parseFormula(engine: Engine, functionNames: readonly string[], t
     for (const name of extraNames) {
       const namedField = fieldReadOf(node, (subject) => subject?.type === 'Identifier' && !subject.from && subject.value === name);
       if (namedField !== undefined && !(namedFieldIds[name] ??= []).includes(namedField)) namedFieldIds[name].push(namedField);
+    }
+    // TRUE and FALSE as Sheets writes them (any case): the logical values, as jexl's true and false.
+    const logical = node.type === 'Identifier' && !node.from && !node.relative ? LOGICAL_NAMES[String(node.value).toUpperCase()] : undefined;
+    if (logical !== undefined) {
+      node.type = 'Literal'; // the tree is the one evaluated
+      node.value = logical;
+      continue;
     }
     if (node.type === 'Identifier' && !node.from && !node.relative) {
       const name = String(node.value);

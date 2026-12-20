@@ -1,0 +1,62 @@
+// What every browser check shares: a signed-out Chrome on the site, named PASS/FAIL checks with timings, the
+// page's sync client, and cleanup that runs (and waits until synced) even when a check throws.
+// Site: E2E_SITE (default the develop deployment). Table: E2E_TABLE, a test table that must exist on that site.
+// Everything a check makes is named __Test_Claude_… and removed at the end.
+import { chromium } from 'playwright';
+
+export const SITE = process.env.E2E_SITE ?? 'https://structable-develop.vercel.app';
+export const TABLE = process.env.E2E_TABLE ?? '__Test_Claude_mxrinib6';
+const CLEANUP_SYNC_MS = 120_000;
+
+/** A short id unique to this run, for test ids and names. */
+export const runStamp = () => Date.now().toString(36);
+
+/**
+ * Runs `body` with a fresh signed-out browser page on `TABLE`; sets the process's exit code when a check fails.
+ * `body` gets { page, check, client, cleanup, waitFor }:
+ * - check(name, ok, detail): one named result;
+ * - client(code, arg): runs `code` in the page with `c` = the sync client and `a` = arg (JSON);
+ * - cleanup(fn): runs at the end, last registered first;
+ * - waitFor(read, expected): polls `read()` until it gives `expected` (or times out); true when it did.
+ */
+export async function e2e(title, body) {
+  const startedAt = performance.now();
+  const ms = () => Math.round(performance.now() - startedAt);
+  let failed = 0;
+  const check = (name, ok, detail = '') => {
+    if (!ok) failed += 1;
+    console.log(`${ok ? 'PASS' : 'FAIL'} ${name} ${detail} [${ms()} ms]`);
+  };
+  const browser = await chromium.launch({ channel: 'chrome' });
+  const context = await browser.newContext({ viewport: { width: 1600, height: 900 }, permissions: ['clipboard-read', 'clipboard-write'] });
+  await context.addInitScript(() => { try { localStorage.setItem('structable.skipSignIn', '1'); } catch { /* storage off: signs in anyway */ } });
+  const page = await context.newPage();
+  page.setDefaultTimeout(60_000);
+  page.on('pageerror', (error) => { failed += 1; console.log('PAGE ERROR', error.message); });
+  const client = (code, arg) => page.evaluate(`(async (a) => { const c = globalThis.__structableSyncClient.client; ${code} })(${JSON.stringify(arg)})`);
+  const cleanups = [];
+  const cleanup = (fn) => { cleanups.push(fn); };
+  const waitFor = async (read, expected, { tries = 40, stepMs = 250 } = {}) => {
+    for (let attempt = 0; attempt < tries; attempt += 1) {
+      if ((await read()) === expected) return true;
+      await page.waitForTimeout(stepMs);
+    }
+    return false;
+  };
+  console.log(`── ${title} (${SITE}/t/${TABLE})`);
+  try {
+    await page.goto(`${SITE}/t/${TABLE}`, { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => globalThis.__structableSyncClient?.client);
+    await body({ page, check, client, cleanup, waitFor });
+  } catch (error) {
+    failed += 1;
+    console.log('ERROR', error.message);
+  } finally {
+    for (const fn of cleanups.reverse()) await fn().catch((error) => console.log('cleanup:', error.message));
+    await page.waitForFunction(() => globalThis.__structableSyncClient.client.queueLength === 0, null, { timeout: CLEANUP_SYNC_MS })
+      .catch(() => console.log('cleanup: not synced yet'));
+    await browser.close();
+    console.log(`${failed === 0 ? 'ALL PASSED' : `${failed} FAILED`} in ${ms()} ms`);
+    if (failed > 0) process.exitCode = 1;
+  }
+}
