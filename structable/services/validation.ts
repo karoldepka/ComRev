@@ -29,7 +29,11 @@ export type RuleContext = {
 type Clause = { test: (value: unknown, context: RuleContext) => boolean; checksEmpty: boolean };
 
 export type CompiledRule =
-  | { ok: true; source: string; message?: string; check: (value: unknown, context: RuleContext) => boolean }
+  | {
+    ok: true; source: string; message?: string; check: (value: unknown, context: RuleContext) => boolean;
+    /** Some clause judges empty cells (`required`, `empty`); without one, an empty cell passes, unjudged. */
+    judgesEmpty: boolean;
+  }
   | { ok: false; source: string; error: string };
 
 export function isEmptyValue(value: unknown): boolean {
@@ -90,13 +94,17 @@ function resolveOperand(operand: string): string {
   return `${day.getFullYear()}-${pad(day.getMonth() + 1)}-${pad(day.getDate())}`;
 }
 
-/** -1 / 0 / 1, comparing as numbers, then as ISO dates, then as text (case-insensitive). */
+/**
+ * -1 / 0 / 1, comparing as numbers, then as ISO dates, then as text (case-insensitive). NaN when the operand is a
+ * number or a date and the value is neither (text is not "greater than 100"): every comparison but != fails.
+ */
 function compare(value: unknown, rawOperand: string): number {
   const operand = resolveOperand(rawOperand);
   const [a, b] = [numberOf(value), numberOf(operand)];
   if (a !== null && b !== null) return Math.sign(a - b);
   const [da, db] = [dateOf(value), dateOf(operand)];
   if (da !== null && db !== null) return Math.sign(da - db);
+  if (b !== null || db !== null) return Number.NaN;
   return Math.sign(textOf(value).toLowerCase().localeCompare(operand.toLowerCase()));
 }
 
@@ -309,6 +317,7 @@ export function compileRule(source: string): CompiledRule {
       source,
       message,
       check: (value, context) => alternatives.some((clauses) => clauses.every((clause) => applies(clause, value, context))),
+      judgesEmpty: alternatives.some((clauses) => clauses.some((clause) => clause.checksEmpty)),
     };
   } catch (err) {
     compiled = { ok: false, source, error: err instanceof Error ? err.message : String(err) };
