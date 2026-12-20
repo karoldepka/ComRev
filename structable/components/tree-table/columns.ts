@@ -9,11 +9,16 @@ import type { ApiCustomColumn, DataRow } from '../../types/table';
 import type { StoredSort } from '../../services/localStore';
 import { parseTypedNumber } from '../../services/numberInput';
 
-/** `sort` query param for the rows API: `col:dir[:type]`. */
-export function sortParam(sort: StoredSort, customColumns: ApiCustomColumn[]): string {
+/** One sort level as the rows API reads it: `col:dir[:type]`. */
+function sortLevelParam(sort: StoredSort, customColumns: ApiCustomColumn[]): string {
   const sortColumn = customColumns.find((cc) => cc.id === sort.col);
   const sortType = sortColumn?.data_types?.[0] ?? sort.colType ?? sortColumn?.types?.[0];
   return sortType ? `${sort.col}:${sort.dir}:${sortType}` : `${sort.col}:${sort.dir}`;
+}
+
+/** `sort` query param for the rows API: the levels, first first, comma-separated (services/sortLevels.ts). */
+export function sortParam(sort: StoredSort, customColumns: ApiCustomColumn[], thenBy: readonly StoredSort[] = []): string {
+  return [sort, ...thenBy].map((level) => sortLevelParam(level, customColumns)).join(',');
 }
 
 // ── Constants ──────────────────────────────────────────────────────────────────

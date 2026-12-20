@@ -71,6 +71,12 @@ export type HeaderMenuProps = BaseProps & {
   setDraftText: (v: string) => void;
   onSetMode:    (m: 'menu' | 'flag' | 'note' | 'comment') => void;
   onSort:       (col: string, dir: 'asc' | 'desc') => void;
+  /** The sort's further levels ("then by", services/sortLevels.ts). */
+  thenBy?: readonly { col: string; dir: 'asc' | 'desc' }[];
+  /** Sorts also by the column where the levels before tie; undefined in manual order (nothing to break ties of). */
+  onThenBy?: (col: string, dir: 'asc' | 'desc') => void;
+  /** Stops sorting by the column (the next level becomes the first). */
+  onRemoveSort?: (col: string) => void;
   onApplyFilter:(colId: string) => void;
   onClearFilter:(colId: string) => void;
   onHide:             (ids: string[]) => void;
@@ -190,7 +196,7 @@ export default function ContextMenu(props: ContextMenuProps) {
       column, mode, isLeaf, isGroup, allColsToHide,
       sort, filters, filterDraft, setFilterDraft,
       draftText, setDraftText,
-      onSetMode, onSort, onApplyFilter, onClearFilter,
+      onSetMode, onSort, thenBy = [], onThenBy, onRemoveSort, onApplyFilter, onClearFilter,
       onHide, onMoveToLeftEdge, onAddColClick, onToggleFrozen, onDeleteCol, onProperties, onValidationRule, onColumnOption, hasColorRules, hasNumberFormat, onOpenColumnsSetup,
       onChooseFilterNodes, filterNodesSummary,
     } = props;
@@ -247,6 +253,26 @@ export default function ContextMenu(props: ContextMenuProps) {
             >
               <MenuIcon icon={ArrowDownWideNarrow} />Descending
             </button>
+            {onThenBy && sort.col !== column.id && (['asc', 'desc'] as const).map((dir) => {
+              const active = thenBy.some((level) => level.col === column.id && level.dir === dir);
+              return (
+                <button
+                  key={dir}
+                  type="button"
+                  data-rare={thenBy.some((level) => level.col === column.id) ? undefined : 'true'}
+                  className={active ? 'menu-active' : ''}
+                  title="Sort by this column where the columns sorted by before have equal values"
+                  onClick={(e) => { e.stopPropagation(); onThenBy(column.id, dir); }}
+                >
+                  <MenuIcon icon={dir === 'asc' ? ArrowUpNarrowWide : ArrowDownWideNarrow} />Then by {dir === 'asc' ? 'ascending' : 'descending'}
+                </button>
+              );
+            })}
+            {onRemoveSort && (sort.col === column.id || thenBy.some((level) => level.col === column.id)) && (
+              <button type="button" onClick={(e) => { e.stopPropagation(); onRemoveSort(column.id); }}>
+                <MenuIcon icon={X} />Remove from sort
+              </button>
+            )}
             {isLeaf && colFilterParam(column) && (
               <>
                 <div className="menu-divider" />

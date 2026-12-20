@@ -63,21 +63,38 @@ export function filterRowsLocally(rows: DataRow[], params: URLSearchParams, colu
   return rows.filter((row) => tests.every((test) => test(row)));
 }
 
-/** `rows` in the order of `params`' sort, and the page it asks for. */
+type SortLevel = { col: string; dir: 1 | -1 };
+
+/** The levels of a `sort` param, first first: `col:dir[:type]`, comma-separated (as backend_rs reads it). */
+export function sortLevelsOf(param: string | null): SortLevel[] {
+  const levels = (param ?? '').split(',').flatMap((part): SortLevel[] => {
+    const [col, dir] = part.trim().split(':');
+    return col ? [{ col, dir: dir === 'asc' ? 1 : -1 }] : [];
+  });
+  return levels.length > 0 ? levels : [{ col: POSITION_FIELD, dir: 1 }];
+}
+
+/** Two values of a column in ascending order; empty ones last whatever the direction (NULLS LAST, as on the server). */
+function compareValues(av: unknown, bv: unknown, dir: 1 | -1): number {
+  if (av == null && bv == null) return 0;
+  if (av == null) return 1;
+  if (bv == null) return -1;
+  if (typeof av === 'number' && typeof bv === 'number') return (av - bv) * dir;
+  if (typeof av === 'boolean' && typeof bv === 'boolean') return (Number(av) - Number(bv)) * dir;
+  return String(av).localeCompare(String(bv), undefined, { numeric: true }) * dir;
+}
+
+/** `rows` in the order of `params`' sort (each level breaking the ties of the one before), and the page it asks for. */
 export function pageRowsLocally(rows: DataRow[], params: URLSearchParams): PagedResponse {
-  const [sortCol = POSITION_FIELD, sortDir = 'asc'] = (params.get('sort') ?? `${POSITION_FIELD}:asc`).split(':');
-  const dir = sortDir === 'desc' ? -1 : 1;
-  const sorted = sortCol === POSITION_FIELD && dir === 1
+  const levels = sortLevelsOf(params.get('sort'));
+  const sorted = levels.length === 1 && levels[0].col === POSITION_FIELD && levels[0].dir === 1
     ? sortByPosition(rows)
     : [...rows].sort((a, b) => {
-        const av = a[sortCol];
-        const bv = b[sortCol];
-        if (av == null && bv == null) return 0;
-        if (av == null) return 1;
-        if (bv == null) return -1;
-        if (typeof av === 'number' && typeof bv === 'number') return (av - bv) * dir;
-        if (typeof av === 'boolean' && typeof bv === 'boolean') return (Number(av) - Number(bv)) * dir;
-        return String(av).localeCompare(String(bv), undefined, { numeric: true }) * dir;
+        for (const { col, dir } of levels) {
+          const order = compareValues(a[col], b[col], dir);
+          if (order !== 0) return order;
+        }
+        return 0;
       });
   const page = Math.max(1, Number(params.get('page') ?? 1) || 1);
   const perPage = Math.max(1, Number(params.get('per_page') ?? 50) || 50);

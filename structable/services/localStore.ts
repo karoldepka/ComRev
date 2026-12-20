@@ -67,6 +67,9 @@ export const localStore = {
 
   getSort: (tableId: string): StoredSort | null => parse(tableKey(tableId, 'sort'), null),
   setSort: (tableId: string, v: StoredSort) => store(tableKey(tableId, 'sort'), v),
+  /** The sort's "then by" levels (services/sortLevels.ts), after the first. */
+  getThenBy: (tableId: string): StoredSort[] => parse(tableKey(tableId, 'then_by'), []),
+  setThenBy: (tableId: string, v: StoredSort[]) => store(tableKey(tableId, 'then_by'), v),
 
   getFilters: (tableId: string): Record<string, string> => parse(tableKey(tableId, 'filters'), {}),
   setFilters: (tableId: string, v: Record<string, string>) => store(tableKey(tableId, 'filters'), v),

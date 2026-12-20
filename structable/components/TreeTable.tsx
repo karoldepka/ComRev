@@ -24,7 +24,9 @@ import { useColumnVisibility } from './tree-table/useColumnVisibility';
 import {
   appClipboard$, clipboardFromHtml, clipboardTitles, sameClipboardText,
 } from '../services/appClipboard';
-import { localStore } from '../services/localStore';
+import { localStore, type StoredSort } from '../services/localStore';
+import { sortLevelOf, thenByUnder, withoutSortColumn, withThenBy, type SortDirection } from '../services/sortLevels';
+import SortIndicator from './tree-table/SortIndicator';
 import { cellKeyRowId, useTableSelection } from '../hooks/useTableSelection';
 import { editorValue, hasFormatting, plainText, sanitizeFormatting } from '../utils/richText';
 import CellEditor from './CellEditor';
@@ -318,6 +320,7 @@ type Props = {
 };
 
 const NO_SUMMARIES: ViewSummary[] = [];
+const NO_SORT_LEVELS: StoredSort[] = [];
 const NO_COLUMN_COLORS: ReadonlyMap<string, ColorRule[]> = new Map();
 const NO_NUMBER_FORMATS: ReadonlyMap<string, NumberFormat> = new Map();
 
@@ -780,6 +783,14 @@ export default function TreeTable({
   const [maxCellLines, setMaxCellLines] = useState(() => localStore.getMaxCellLines(tableId) ?? DEFAULT_MAX_CELL_LINES);
 
   const isManualOrder = sort.col === MANUAL_ORDER_SORT.col && sort.dir === MANUAL_ORDER_SORT.dir;
+  /** The sort's further levels ("then by", services/sortLevels.ts); none in manual order. */
+  const [storedThenBy, setThenBy] = useState<StoredSort[]>(() => localStore.getThenBy(tableId));
+  const thenBy = useMemo(() => (isManualOrder ? NO_SORT_LEVELS : thenByUnder(sort, storedThenBy, () => true)), [isManualOrder, sort, storedThenBy]);
+  /** The levels as the loading effect follows them (a new array each time would reload). */
+  const thenByKey = thenBy.map((level) => `${level.col}:${level.dir}`).join(',');
+  useEffect(() => { localStore.setThenBy(tableId, storedThenBy); }, [tableId, storedThenBy]);
+  // Back to manual order: the levels go too (a later sort starts afresh).
+  useEffect(() => { if (isManualOrder) setThenBy((prev) => (prev.length > 0 ? [] : prev)); }, [isManualOrder]);
   const isManualOrderRef = useRef(isManualOrder);
   isManualOrderRef.current = isManualOrder;
   const appSettings = useBehaviorSubject(settings$, DEFAULT_SETTINGS);
@@ -885,7 +896,7 @@ export default function TreeTable({
   };
   /** Sort and filters of the paged view, as query params. */
   const pageQuery = (columns: ApiCustomColumn[]) => {
-    const params = new URLSearchParams({ sort: sortParam(sort, columns) });
+    const params = new URLSearchParams({ sort: sortParam(sort, columns, thenBy) });
     Object.entries(filters).forEach(([k, v]) => params.set(k, v));
     return params;
   };
@@ -1069,7 +1080,7 @@ export default function TreeTable({
       aborter.abort();
       if (fetchRetryTimerRef.current !== null) { clearTimeout(fetchRetryTimerRef.current); fetchRetryTimerRef.current = null; }
     };
-  }, [page, perPage, sort, filters, api, tableId, retryKey, zoomRowId, wholeOutline]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [page, perPage, sort, thenByKey, filters, api, tableId, retryKey, zoomRowId, wholeOutline]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Fetch row classes ──────────────────────────────────────────────────────
   useLayoutEffect(() => {
@@ -1222,6 +1233,14 @@ export default function TreeTable({
     if (allLeafColumns.some((col) => col.id === sort.col)) return;
     logger.info({ tableId, sortCol: sort.col }, 'sort column not in this table; manual order instead');
     setSort({ ...MANUAL_ORDER_SORT });
+  }, [allLeafColumns]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Likewise a "then by" level on a column this table does not have: dropped.
+  useEffect(() => {
+    if (!liveColumnsShownRef.current) return;
+    const kept = thenByUnder(sort, storedThenBy, (col) => allLeafColumns.some((column) => column.id === col));
+    if (kept.length === storedThenBy.length) return;
+    logger.info({ tableId, dropped: storedThenBy.length - kept.length }, 'then-by sort column not in this table; dropped');
+    setThenBy(kept);
   }, [allLeafColumns]); // eslint-disable-line react-hooks/exhaustive-deps
   /** Fields a formula can read: this table's columns (not matrix cells, which are per node), by name. */
   const formulaFields = useMemo<FormulaFieldChoice[]>(
@@ -3066,6 +3085,33 @@ export default function TreeTable({
     const column = allLeafColumns.find((c) => c.id === col);
     const colType = column?.filterType ?? column?.types?.[0];
     setSort({ col, dir, colType });
+    setThenBy((prev) => prev.filter((level) => level.col !== col));
+    setPage(1);
+    setOpenMenuColumn(null);
+    setMenuAnchor(null);
+  };
+  /** The sort button's tooltip: how the column sorts the rows, and what a click does. */
+  const sortButtonTitle = (column: Column): string => {
+    const level = sortLevelOf(sort, thenBy, column.id);
+    if (level === 0) return `Sort ${column.label} ascending`;
+    const how = (level === 1 ? sort.dir : thenBy[level - 2]?.dir) === 'asc' ? 'ascending' : 'descending';
+    return level === 1
+      ? `Sorted ${how}${thenBy.length > 0 ? ' first' : ''}; click to reverse`
+      : `Then sorted ${how} (sort level ${level}); click to reverse`;
+  };
+  /** Sorts also by `col` where the levels before tie ("then by"), or changes its direction there. */
+  const handleThenBy = (col: string, dir: SortDirection) => {
+    const column = allLeafColumns.find((c) => c.id === col);
+    setThenBy((prev) => withThenBy(sort, prev, { col, dir, colType: column?.filterType ?? column?.types?.[0] }));
+    setPage(1);
+    setOpenMenuColumn(null);
+    setMenuAnchor(null);
+  };
+  /** Stops sorting by `col`: the next level becomes the first; with none left, manual order. */
+  const removeFromSort = (col: string) => {
+    const left = withoutSortColumn(sort, thenBy, col);
+    setSort(left ? left.primary : { ...MANUAL_ORDER_SORT });
+    setThenBy(left ? left.thenBy : []);
     setPage(1);
     setOpenMenuColumn(null);
     setMenuAnchor(null);
@@ -5200,18 +5246,16 @@ export default function TreeTable({
                               className="column-sort-button"
                               aria-label={column.label}
                               aria-describedby={`sort-description-${column.id}`}
-                              title={sort.col === column.id
-                                ? `Sorted ${sort.dir === 'asc' ? 'ascending' : 'descending'}; click to reverse`
-                                : `Sort ${column.label} ascending`}
+                              title={sortButtonTitle(column)}
                               onClick={(event) => {
                                 event.stopPropagation();
-                                handleSort(column.id, sort.col === column.id && sort.dir === 'asc' ? 'desc' : 'asc');
+                                const level = thenBy.find((candidate) => candidate.col === column.id);
+                                if (level) handleThenBy(column.id, level.dir === 'asc' ? 'desc' : 'asc');
+                                else handleSort(column.id, sort.col === column.id && sort.dir === 'asc' ? 'desc' : 'asc');
                               }}
                             >
                               <span id={`sort-description-${column.id}`} className="sr-only">Sortable</span>
-                              <span className="sort-indicator" aria-hidden="true">
-                                {sort.col === column.id ? (sort.dir === 'asc' ? '↑' : '↓') : '↕'}
-                              </span>
+                              <SortIndicator level={sortLevelOf(sort, thenBy, column.id)} dir={sort.col === column.id ? sort.dir : thenBy.find((level) => level.col === column.id)?.dir} levels={thenBy.length + 1} />
                             </button>
                           )}
                           {showMenu && (
@@ -5255,6 +5299,9 @@ export default function TreeTable({
                                   setDraftText={setDraftText}
                                   onSetMode={setHeaderMenuMode}
                                   onSort={handleSort}
+                                  thenBy={thenBy}
+                                  onThenBy={isManualOrder ? undefined : handleThenBy}
+                                  onRemoveSort={isManualOrder ? undefined : removeFromSort}
                                   onApplyFilter={applyFilter}
                                   onClearFilter={clearColFilter}
                                   onChooseFilterNodes={(colId, anchor) => { setOpenMenuColumn(null); setMenuAnchor(null); setReferenceFilter({ colId, anchor }); }}
@@ -5922,7 +5969,7 @@ export default function TreeTable({
           tableId={tableId}
           jobActions={jobActions}
           onClose={() => setShowAiFillClasses(false)}
-          sort={sortParam(sort, customColumns)}
+          sort={sortParam(sort, customColumns, thenBy)}
         />
       )}
       {classEditorState && (

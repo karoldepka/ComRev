@@ -966,6 +966,11 @@
     @apply text-[0.64rem];
   }
 
+  /* A column's place among several sort levels ("then by"), beside its arrow. */
+  .sort-level {
+    @apply ml-px text-[0.6rem] leading-none;
+  }
+
   .header-actions {
     @apply relative inline-flex gap-1.5;
   }
@@ -981,7 +986,7 @@
   }
 
   .column-sort-button {
-    @apply inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-app border border-transparent bg-transparent text-app-muted;
+    @apply inline-flex h-6 min-w-6 shrink-0 cursor-pointer items-center justify-center rounded-app border border-transparent bg-transparent text-app-muted;
   }
 
   .column-sort-button:hover,
