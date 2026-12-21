@@ -2074,8 +2074,19 @@
     }
   }
 
+  /* One row: the table's bar (breadcrumb, totals) sits in it (.table-bar-slot), wrapping below only when the row is too
+     narrow (a phone); room on the right for the sync indicator floating over it. */
   .table-toolbar {
-    @apply sticky top-0 z-20 flex items-center gap-1.5 border-b border-app-border bg-app-surface px-2.5 py-1.5;
+    @apply sticky top-0 z-20 flex flex-wrap items-center gap-x-1.5 gap-y-1 border-b border-app-border bg-app-surface py-1 pl-2.5 pr-12;
+  }
+
+  .table-bar-slot {
+    @apply flex min-w-0 items-center;
+    flex: 1 1 16rem;
+  }
+
+  .table-bar-slot:empty {
+    @apply hidden;
   }
 
   .table-hamburger {
@@ -4775,6 +4786,19 @@ html.no-animations *::after {
   flex: 1 1 auto;
   min-width: 0;
   border-bottom: none;
+}
+
+/* In the page's top bar: part of it (no band of its own). */
+.table-bar-slot > .table-bar,
+.table-bar-slot .node-breadcrumb {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: none;
+  background: transparent;
+}
+
+.table-bar-slot .node-breadcrumb {
+  padding-block: 0;
 }
 
 .summary-bar {

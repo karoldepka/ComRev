@@ -9,6 +9,7 @@ import NukeDbDialog from './NukeDbDialog';
 import SettingsDialog from './SettingsDialog';
 import ThemeDialog from './ThemeDialog';
 import AboutDialog from './AboutDialog';
+import { TABLE_BAR_SLOT_ID } from './tableBarSlot';
 import ToolbarPins from './ToolbarPins';
 import { useMenuFilter } from './MenuFilter';
 import { useAppCommands } from '../hooks/useAppCommands';
@@ -329,6 +330,7 @@ export default function TableToolbar({
           💬
         </button>
       )}
+      <div id={TABLE_BAR_SLOT_ID} className="table-bar-slot" />
       <ToolbarPins />
     </div>
     {nukeUserDataOpen && onNukeUserData && (

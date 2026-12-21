@@ -1,6 +1,7 @@
 'use client';
 
 import React, { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { InSlot, TABLE_BAR_SLOT_ID } from './tableBarSlot';
 import { uniqueRows } from './tree-table/uniqueRows';
 import { useUnloadWarning } from '../hooks/useUnloadWarning';
 import { useFrozenColumnAxisLock } from './tree-table/useFrozenColumnAxisLock';
@@ -385,6 +386,9 @@ export default function TreeTable({
   const cellEditorRef = useRef<HTMLDivElement | null>(null);
   /** Laid out for touch (a phone): the cell editor floats over everything. */
   const touchLayout = useTouchLayout();
+  /** The page's top bar's place for this table's bar (breadcrumb, totals): one row instead of two; none when embedded. */
+  const [tableBarSlot, setTableBarSlot] = useState<HTMLElement | null>(null);
+  useEffect(() => setTableBarSlot(document.getElementById(TABLE_BAR_SLOT_ID)), []);
 
   // ── Global search ──────────────────────────────────────────────────────────
   const [isGlobalSearchOpen, setIsGlobalSearchOpen] = useState(false);
@@ -5102,6 +5106,7 @@ export default function TreeTable({
           continueTyping={searchOpenedByTyping}
         />
       )}
+      <InSlot slot={tableBarSlot}>
       <div className="table-bar">
         <NodeBreadcrumb
           zoomPath={zoomRowId ? zoomPath : null}
@@ -5129,6 +5134,7 @@ export default function TreeTable({
           </div>
         )}
       </div>
+      </InSlot>
       {rows.length === 0 && columns.length === 0 ? (
         loading
           ? <div className="table-loading-state">{loadingLabel}</div>
