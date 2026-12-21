@@ -15,7 +15,7 @@ import { backendFetch, HAS_BACKEND, REST_BASE } from './apiBase';
 import { cachedRead, peekRead, readThrough, type ReadCopy } from './offlineReads';
 import { supabase } from './auth';
 import { reloadIfStreamLeaked, startSharedServerEvents } from './sharedEventStream';
-import { CREATE_TABLE_KIND, existenceEditedBy, olderThanQueued, overlayColumns, relationEditedBy, overlayFlags, overlayGrants, overlayHiddenColumns, overlayHiddenRows, overlayRemarks, overlayRows, overlayTables } from './queuedOverlay';
+import { CREATE_TABLE_KIND, supersededByOwnChanges, overlayColumns, overlayFlags, overlayGrants, overlayHiddenColumns, overlayHiddenRows, overlayRemarks, overlayRows, overlayTables } from './queuedOverlay';
 import { withOwnEmail, type HistoryEntry, type HistoryPage, type HistoryReader, type HistoryScope } from './history';
 import { askForPersistentStorage } from './persistentStorage';
 import { fetchLiveNodeSharing, sharingPath, type NodeSharing } from './sharing';
@@ -392,18 +392,9 @@ export class SyncClient {
     return known === 'seen' || (known === 'own' && 'row_deleted' in event);
   }
 
-  /**
-   * Whether this device changed what a server event shows since: a queued edit of the same cell, or an edit of the
-   * same relation list, or a deletion / restore of the same node, queued or sent moments ago (our own earlier step
-   * coming back after the next one, e.g. indent then outdent at once, or a node made and deleted at once).
-   * Showing it would undo the newer step on screen until the next echo.
-   */
+  /** Whether this device changed what a server event shows since (see supersededByOwnChanges). */
   private supersedes(event: ServerEvent): boolean {
-    if (olderThanQueued(event, this.lastQueue)) return true;
-    const since = Date.now() - OWN_ECHO_WINDOW_MS;
-    const justSent = this.sent.filter((entry) => entry.sentAt >= since).map((entry) => entry.change);
-    const changes = [...justSent, ...this.lastQueue];
-    return relationEditedBy(event, changes) || existenceEditedBy(event, changes);
+    return supersededByOwnChanges(event, this.sent, Date.now() - OWN_ECHO_WINDOW_MS, this.lastQueue);
   }
 
   /** Changes that left the queue since it was last seen were sent, except the refused ones. */

@@ -6,7 +6,7 @@ import { parseColumnOptionField, withColumnOption } from './viewColumnOptions';
 import { withDirectGrant, type AccessLevel, type NodeSharing } from './sharing';
 import { nodeScope } from './nodeScope';
 import { moveRowInList, POSITION_FIELD } from './rowOrder';
-import type { QueuedChange, ServerEvent } from './syncClient';
+import type { QueuedChange, SentChange, ServerEvent } from './syncClient';
 
 /**
  * Reads + the device's queued (not yet synced) changes. A queued change is newer than anything the server
@@ -115,6 +115,18 @@ export function existenceEditedBy(event: ServerEvent, changes: QueuedChange[]): 
     && inScopeOf(change.data?.['table_id'], row.table_id)
     && text(change.data?.['row_id']) === row.row_id).at(-1);
   return last?.kind === (created ? 'delete_row' : 'restore_row');
+}
+
+/**
+ * Whether a server event is this device's own earlier state coming back after a newer change of the same thing:
+ * one still queued, or one sent since `sentSince` (ms; the event stream lags the replies). Showing it would undo
+ * the newer change on screen, e.g. quick toggles of a checkbox, the echo of the one before arriving after the next
+ * one was already answered (it showed the older value, and kept it); an indent then an outdent at once; a node
+ * made and deleted at once.
+ */
+export function supersededByOwnChanges(event: ServerEvent, sent: SentChange[], sentSince: number, queue: QueuedChange[]): boolean {
+  const changes = [...sent.filter((entry) => entry.sentAt >= sentSince).map((entry) => entry.change), ...queue];
+  return olderThanQueued(event, changes) || relationEditedBy(event, changes) || existenceEditedBy(event, changes);
 }
 
 /** A row created on this device and not yet synced, as a read would return it. */

@@ -58,11 +58,22 @@ export type SlideshowPrefs = {
   shuffle: boolean;
   /** The node's other cells (the columns shown in the table) under its name. */
   details: boolean;
+  /** Where the node is: its ancestors (up to its parent, not itself), as a breadcrumb above its name. */
+  path: boolean;
   /** A picture made from each node's name behind it (services/slidePictures.ts: its words are sent to Pollinations.ai). */
   pictures: boolean;
 };
 
-export const DEFAULT_SLIDESHOW_PREFS: SlideshowPrefs = { seconds: 10, shuffle: false, details: true, pictures: false };
+export const DEFAULT_SLIDESHOW_PREFS: SlideshowPrefs = { seconds: 10, shuffle: false, details: true, path: true, pictures: false };
+
+/** Only the node's full name on a slide: no breadcrumb above it, no other cells under it. */
+export const showsNameOnly = (prefs: SlideshowPrefs): boolean => !prefs.details && !prefs.path;
+
+/** "Name only" toggled: everything hidden but the name, or (from there) the breadcrumb and the other cells back. */
+export const nameOnlyToggled = (prefs: SlideshowPrefs): Pick<SlideshowPrefs, 'details' | 'path'> => {
+  const show = showsNameOnly(prefs);
+  return { details: show, path: show };
+};
 
 /** A small seeded random generator (mulberry32): the same seed, the same order. */
 function randomFrom(seed: number): () => number {
@@ -107,7 +118,9 @@ export function currentIndex(order: readonly string[], currentId: string | null,
   return Math.min(Math.max(lastIndex, 0), Math.max(order.length - 1, 0));
 }
 
-export type SlideAction = 'next' | 'previous' | 'first' | 'last' | 'edit' | 'close' | 'play' | 'shuffle' | 'details' | 'fullScreen' | 'pictures';
+export type SlideAction =
+  | 'next' | 'previous' | 'first' | 'last' | 'edit' | 'close'
+  | 'play' | 'shuffle' | 'details' | 'path' | 'nameOnly' | 'fullScreen' | 'pictures';
 
 type KeyLike = Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey'>;
 
@@ -117,7 +130,7 @@ const PLAIN_KEYS: Record<string, SlideAction> = {
   Home: 'first', End: 'last',
   Enter: 'edit', F2: 'edit',
   Escape: 'close',
-  p: 'play', s: 'shuffle', d: 'details', f: 'fullScreen', i: 'pictures',
+  p: 'play', s: 'shuffle', d: 'details', b: 'path', n: 'nameOnly', f: 'fullScreen', i: 'pictures',
 };
 
 /** What a key does in the show (not while editing); undefined: nothing. Shift+Space goes back, as in a browser. */

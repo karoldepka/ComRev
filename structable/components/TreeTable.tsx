@@ -4891,7 +4891,13 @@ export default function TreeTable({
         return;
       }
       if (explainLocked(col.id, rowId)) return;
-      if (isRatingColumn(col) || isFileColumn(col) || isBooleanColumn(col)) return;
+      // A yes/no cell toggles on a double-click (a double tap), as on Enter; never on a single press.
+      if (isBooleanColumn(col)) {
+        e.stopPropagation();
+        saveCellValue(rowIndex, rowId, col.id, nextBooleanValue(col, rowVal(row, col.id, col.sourcePath)));
+        return;
+      }
+      if (isRatingColumn(col) || isFileColumn(col)) return;
       e.stopPropagation();
       if (isReferenceColumn(col)) {
         openReferenceEditor(rowIndex, rowId, col.id, { top: e.clientY, left: e.clientX });
@@ -5138,7 +5144,6 @@ export default function TreeTable({
                       triState={isTriStateColumn(col)}
                       label={col.label}
                       lockedReason={hasAttribute(row, col.id) ? whyNotEditable(col.id, rowId) : null}
-                      onChange={() => rowEvents.current.explainLocked(col.id, rowId) || rowEvents.current.saveCellValue(rowIndex, rowId, col.id, nextBooleanValue(col, rowVal(row, col.id, col.sourcePath)))}
                     />
                   </span>
                 ) : isTriangularTypes(col.types) ? (
@@ -6224,11 +6229,13 @@ export default function TreeTable({
       )}
       {slideshow && slideshowView && (
         <Slideshow
+          tableId={tableId}
           slides={slideshowView.slides}
           startId={slideshow.startId}
           nameColumn={slideshowView.nameColumn}
           fields={visibleLeafColumns.filter((column) => !NOT_TOTALLED_COLUMNS.has(column.id) && !column.matrix)}
           renderValue={renderCellValue}
+          badgesOf={rowClassBadges}
           hasValue={(row, column) => !isEmptyValue(rowVal(row, column.id, column.sourcePath))}
           editsAsText={editsAsTextInSlide}
           editTextOf={(row, column) => formulaOfCell(row, column.id) ?? cellEditText(column, rowVal(row, column.id, column.sourcePath))}

@@ -73,11 +73,26 @@ export const DEFAULT_SETTINGS: Settings = {
 
 const STORAGE_KEY = 'structable.settings';
 
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+
+/**
+ * Saved settings over the defaults; a group of settings (the slideshow's) one by one too, so one added later
+ * gets its default instead of "unset".
+ */
+export function settingsFrom(saved: unknown): Settings {
+  if (!isPlainObject(saved)) return DEFAULT_SETTINGS;
+  const merged: Record<string, unknown> = { ...DEFAULT_SETTINGS, ...saved };
+  for (const [key, fallback] of Object.entries(DEFAULT_SETTINGS)) {
+    if (isPlainObject(fallback) && isPlainObject(saved[key])) merged[key] = { ...fallback, ...saved[key] };
+  }
+  return merged as Settings;
+}
+
 function load(): Settings {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
-    const saved: unknown = raw ? JSON.parse(raw) : {};
-    return { ...DEFAULT_SETTINGS, ...(saved && typeof saved === 'object' ? saved as Partial<Settings> : {}) };
+    return settingsFrom(raw ? JSON.parse(raw) : {});
   } catch (error) {
     logger.warn({ error: String(error) }, 'settings: could not read the saved settings; using the defaults');
     return DEFAULT_SETTINGS;

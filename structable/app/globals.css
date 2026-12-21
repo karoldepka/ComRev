@@ -2263,8 +2263,17 @@
     to { opacity: 1; transform: none; }
   }
 
-  .slideshow-path {
-    @apply text-sm text-app-muted;
+  /* The breadcrumb above a slide's name: the table's row path, bigger, centred, wrapping on a phone. */
+  .row-ancestor-path.slideshow-path {
+    justify-content: center;
+    flex-wrap: wrap;
+    white-space: normal;
+    font-size: 0.875rem;
+    line-height: 1.4;
+  }
+
+  .row-ancestor-path.slideshow-path .row-ancestor-link {
+    max-width: 20em;
   }
 
   .slideshow-name {

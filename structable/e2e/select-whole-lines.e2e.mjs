@@ -5,6 +5,8 @@ import { e2e, runStamp, TABLE } from './harness.mjs';
 const stamp = runStamp();
 const rows = ['a', 'b', 'c'].map((letter) => ({ id: `__Test_Claude_sl${letter}${stamp}`, name: `__Test_Claude_sl_${letter}_${stamp}` }));
 const ROW_NUMBER = '__row_num__';
+// The empty column at the end that adds a column: no cell of a node, never selected.
+const realCell = '[data-key^="cell:"]:not([data-key$=":__add-col__"])';
 
 await e2e('select whole columns and rows', async ({ page, check, client, cleanup }) => {
   cleanup(() => client('for (const id of a.ids) await c.deleteRow(a.t, id);', { t: TABLE, ids: rows.map((row) => row.id) }));
@@ -13,7 +15,7 @@ await e2e('select whole columns and rows', async ({ page, check, client, cleanup
 
   const selected = () => page.evaluate(() => [...document.querySelectorAll('.cell-selected')].map((cell) => cell.getAttribute('data-key')));
   const shownRows = await page.locator('tbody tr[data-path-key]').count();
-  const shownColumns = await page.locator(`tr[data-path-key="${rows[0].id}"] td[data-key^="cell:"]`).count();
+  const shownColumns = await page.locator(`tr[data-path-key="${rows[0].id}"] td${realCell}`).count();
 
   await page.locator('th[data-key^="header:full_name:"] .col-label').first().click();
   const column = await selected();
@@ -27,8 +29,10 @@ await e2e('select whole columns and rows', async ({ page, check, client, cleanup
 
   await page.locator(`[data-key="cell:${rows[0].id}:${ROW_NUMBER}"]`).click();
   const row = await selected();
+  const rowCells = await page.evaluate(({ id, cells }) => [...document.querySelectorAll(`tr[data-path-key="${id}"] td${cells}`)]
+    .map((cell) => cell.getAttribute('data-key')), { id: rows[0].id, cells: realCell });
   check('a # cell click selects every cell of its row', row.length === shownColumns && row.every((key) => key.startsWith(`cell:${rows[0].id}:`)),
-    `${row.length} of ${shownColumns}`);
+    `${row.length} of ${shownColumns}; not selected: ${rowCells.filter((key) => !row.includes(key)).join(', ')}`);
 
   await page.locator(`[data-key="cell:${rows[2].id}:${ROW_NUMBER}"]`).click({ modifiers: ['Shift'] });
   const threeRows = await selected();

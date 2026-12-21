@@ -1,19 +1,26 @@
 // The slideshow of nodes (components/tree-table/Slideshow.tsx): opens at the cursor's node, steps with the keys,
 // shows only the selected nodes when several are, edits the shown node's name in place (saved to the server),
 // pictures (the picture service is answered here, nothing goes out), full screen, and the bottom bar's
-// "N / M nodes selected". Unit tests: tree-table/slideshowModel.test.ts, services/slidePictures.test.ts.
+// "N / M nodes selected", the path above a child's name (its ancestors, not itself), toggled by B and by "Name only" (N).
+// Unit tests: tree-table/slideshowModel.test.ts, services/slidePictures.test.ts.
 import { e2e, runStamp, TABLE } from './harness.mjs';
 
 const stamp = runStamp();
 const rows = ['a', 'b', 'c'].map((letter) => ({ id: `__Test_Claude_ss${letter}${stamp}`, name: `__Test_Claude_ss_${letter}_${stamp}` }));
 const renamed = `__Test_Claude_ss_renamed_${stamp}`;
+// A child of the second node: its slide comes after its parent's, with the parent's name above its own.
+const child = { id: `__Test_Claude_ssd${stamp}`, name: `__Test_Claude_ss_d_${stamp}` };
 const ROW_NUMBER = '__row_num__';
 // A 1×1 PNG: the picture service's answer.
 const PIXEL = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64');
 
 await e2e('slideshow', async ({ page, check, client, cleanup, waitFor }) => {
-  cleanup(() => client('for (const id of a.ids) await c.deleteRow(a.t, id);', { t: TABLE, ids: rows.map((row) => row.id) }));
+  cleanup(() => client('for (const id of a.ids) await c.deleteRow(a.t, id);', { t: TABLE, ids: [child, ...rows].map((row) => row.id) }));
   for (const row of rows) await client('await c.createRow(a.t, a.id, { full_name: a.name });', { t: TABLE, id: row.id, name: row.name });
+  await client(`
+    await c.createRow(a.t, a.id, { full_name: a.name });
+    await c.placeRelationItem(a.t, a.parent, 'parent_child', a.id, '', '');
+  `, { t: TABLE, id: child.id, name: child.name, parent: rows[1].id });
   let pictureAsked = '';
   await page.route('https://image.pollinations.ai/**', (route) => {
     pictureAsked = route.request().url();
@@ -59,6 +66,28 @@ await e2e('slideshow', async ({ page, check, client, cleanup, waitFor }) => {
   check('F goes full screen', await waitFor(fullScreen, true));
   await page.keyboard.press('f');
   check('…and F again leaves it', await waitFor(fullScreen, false));
+
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowRight');
+  check('a child’s slide follows its parent’s', await showing(child.name), await shownName());
+  const path = page.locator('.slideshow .slideshow-path');
+  const pathText = async () => ((await path.innerText().catch(() => '')) || '').trim();
+  check('…with the path above its name: its parent, not itself',
+    await waitFor(async () => (await pathText()).includes(rows[1].name), true) && !(await pathText()).includes(child.name), await pathText());
+  await page.keyboard.press('b');
+  check('B hides the path', await waitFor(async () => (await path.count()) === 0, true));
+  await page.keyboard.press('b');
+  check('…and B again shows it', await waitFor(async () => (await path.count()) === 1, true));
+  const nameOnly = page.getByRole('button', { name: 'Name only' });
+  await page.keyboard.press('n');
+  check('N shows only the name: no path, no other cells',
+    await waitFor(async () => (await nameOnly.getAttribute('aria-pressed')) === 'true' && (await path.count()) === 0
+      && (await page.locator('.slideshow .slideshow-fields').count()) === 0, true));
+  await nameOnly.click();
+  check('…and "Name only" again brings the path back', await waitFor(async () => (await path.count()) === 1, true));
+  await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press('ArrowLeft');
+  await showing(rows[0].name);
 
   await page.keyboard.press('Escape');
   check('Escape closes the slideshow', await waitFor(async () => (await show.count()) === 0, true));

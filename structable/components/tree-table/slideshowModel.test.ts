@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { currentIndex, shuffled, slideActionOf, slideOrder, slidesOf, steppedIndex, swipeAction } from './slideshowModel';
+import { DEFAULT_SLIDESHOW_PREFS, currentIndex, nameOnlyToggled, showsNameOnly, shuffled, slideActionOf, slideOrder, slidesOf, steppedIndex, swipeAction } from './slideshowModel';
 import type { TreeRow } from './columns';
 import type { DataRow } from '../../types/table';
 
@@ -83,5 +83,20 @@ describe('the slides of a view', () => {
     const shown = [treeRow('b', 'b'), treeRow('c', 'c')];
     const above = (id: string) => (id === 'b' ? [rowById.get('a') ?? {}] : []);
     expect(names(slidesOf(shown, rowById, above, new Set(['b'])))).toEqual(['a>b']);
+  });
+});
+
+describe('what a slide shows', () => {
+  it('"Name only" hides the path and the other cells, and brings both back', () => {
+    expect(showsNameOnly(DEFAULT_SLIDESHOW_PREFS)).toBe(false);
+    const nameOnly = { ...DEFAULT_SLIDESHOW_PREFS, ...nameOnlyToggled(DEFAULT_SLIDESHOW_PREFS) };
+    expect(nameOnly).toMatchObject({ details: false, path: false });
+    expect(showsNameOnly(nameOnly)).toBe(true);
+    expect(nameOnlyToggled(nameOnly)).toEqual({ details: true, path: true });
+  });
+
+  it('takes N (name only) and B (the breadcrumb path) as keys', () => {
+    expect(slideActionOf(key('n'))).toBe('nameOnly');
+    expect(slideActionOf(key('B', { shiftKey: true }))).toBe('path');
   });
 });

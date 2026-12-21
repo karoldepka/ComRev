@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { createPortal } from 'react-dom';
 import { toast } from 'sonner';
 import {
-  ChevronLeft, ChevronRight, Expand, ImageIcon, List, Pause, Pencil, Play, RefreshCw, Shrink, Shuffle, X,
+  ChevronLeft, ChevronRight, Expand, ImageIcon, List, Pause, Pencil, Play, RefreshCw, Route, Shrink, Shuffle, Type, X,
 } from 'lucide-react';
 import type { DataRow } from '../../types/table';
 import { useBehaviorSubject } from '../../hooks/useBehaviorSubject';
@@ -17,8 +17,10 @@ import ValueNote from '../ValueNote';
 import { valueNoteOf } from '../../services/valueNote';
 import type { Column } from './columns';
 import { rowTitle } from './search';
+import type { ClassBadge } from './classBadges';
+import RowAncestorPath from './RowAncestorPath';
 import {
-  SLIDE_SECONDS, currentIndex, slideActionOf, slideOrder, steppedIndex, swipeAction,
+  SLIDE_SECONDS, currentIndex, nameOnlyToggled, showsNameOnly, slideActionOf, slideOrder, steppedIndex, swipeAction,
   type Slide, type SlideAction, type SlideshowPrefs,
 } from './slideshowModel';
 
@@ -28,6 +30,7 @@ export type { Slide };
 export type SlideSave = { ok: false } | { ok: true; stored: unknown };
 
 type Props = {
+  tableId: string;
   /** The nodes to show, in the table's order (the shown rows, or the selected ones). */
   slides: Slide[];
   /** The node to start at (the cursor's); the first when unset. */
@@ -36,6 +39,8 @@ type Props = {
   nameColumn: Column;
   fields: Column[];
   renderValue: (row: DataRow, column: Column) => ReactNode;
+  /** A node's class icons (in the breadcrumb). */
+  badgesOf: (row: DataRow) => ClassBadge[];
   hasValue: (row: DataRow, column: Column) => boolean;
   /** Whether a cell is edited as text here (names, texts, numbers, dates; not files, links or yes/no). */
   editsAsText: (rowId: string, column: Column) => boolean;
@@ -124,6 +129,8 @@ export default function Slideshow(props: Props) {
         updatePrefs({ shuffle: !prefs.shuffle });
       },
       details: () => updatePrefs({ details: !prefs.details }),
+      path: () => updatePrefs({ path: !prefs.path }),
+      nameOnly: () => updatePrefs(nameOnlyToggled(prefs)),
       fullScreen: fullScreen.toggle,
       pictures: () => {
         if (!prefs.pictures) toast.info('Pictures are made by Pollinations.ai from each node’s name (its words are sent there).');
@@ -191,6 +198,8 @@ export default function Slideshow(props: Props) {
             slide={slide}
             props={props}
             details={prefs.details}
+            path={prefs.path}
+            onNavigate={close}
             editing={editing?.rowId === slide.rowId ? editing : null}
             editorRef={editorRef}
             onEdit={startEditing}
@@ -223,11 +232,16 @@ export default function Slideshow(props: Props) {
   );
 }
 
-/** The shown node: where it is (its ancestors), its name, big, and (details) its other cells; each editable here. */
-function SlideContent({ slide, props, details, editing, editorRef, onEdit, onCommit, onSave, onCancel }: {
+/**
+ * The shown node: (path) where it is, its ancestors up to its parent as links (following one closes the show),
+ * its name, big, and (details) its other cells; each editable here.
+ */
+function SlideContent({ slide, props, details, path, onNavigate, editing, editorRef, onEdit, onCommit, onSave, onCancel }: {
   slide: Slide;
   props: Props;
   details: boolean;
+  path: boolean;
+  onNavigate: () => void;
   editing: Editing | null;
   editorRef: React.MutableRefObject<HTMLDivElement | null>;
   onEdit: (column: Column) => void;
@@ -262,7 +276,16 @@ function SlideContent({ slide, props, details, editing, editorRef, onEdit, onCom
   ));
   return (
     <div className={`slideshow-slide${motionAllowed() ? ' slideshow-slide-enter' : ''}`}>
-      {ancestors.length > 0 && <p className="slideshow-path">{ancestors.map(rowTitle).join(' › ')}</p>}
+      {path && ancestors.length > 0 && (
+        <RowAncestorPath
+          tableId={props.tableId}
+          path={ancestors}
+          badgesOf={props.badgesOf}
+          maxShown={4}
+          className="slideshow-path"
+          onNavigate={onNavigate}
+        />
+      )}
       {cell(props.nameColumn, 'slideshow-name')}
       {fields.length > 0 && (
         <dl className="slideshow-fields">
@@ -340,6 +363,12 @@ function SlideshowControls({ position, count, playing, prefs, fullScreen, canEdi
       </label>
       <button type="button" onClick={() => onAction('shuffle')} aria-pressed={prefs.shuffle} title="Shuffle the order (S)">
         <Shuffle size={16} aria-hidden /><span className="slideshow-control-label">Shuffle</span>
+      </button>
+      <button type="button" onClick={() => onAction('nameOnly')} aria-pressed={showsNameOnly(prefs)} title="Only the full name: no path, no other cells (N)">
+        <Type size={16} aria-hidden /><span className="slideshow-control-label">Name only</span>
+      </button>
+      <button type="button" onClick={() => onAction('path')} aria-pressed={prefs.path} title="Show where the node is: its ancestors, up to its parent (B)">
+        <Route size={16} aria-hidden /><span className="slideshow-control-label">Path</span>
       </button>
       <button type="button" onClick={() => onAction('details')} aria-pressed={prefs.details} title="Show the node’s other cells (D)">
         <List size={16} aria-hidden /><span className="slideshow-control-label">Details</span>
