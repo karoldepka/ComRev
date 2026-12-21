@@ -29,6 +29,8 @@ await e2e('slideshow', async ({ page, check, client, cleanup, waitFor }) => {
     return route.fulfill({ status: 200, contentType: 'image/png', body: PIXEL });
   });
   const cell = (row, column = 'full_name') => page.locator(`[data-key="cell:${row.id}:${column}"]`).first();
+  // The child placed through the client (not the table) shows under its parent once the page reads the table again.
+  await page.reload();
   await cell(rows[2]).waitFor();
   const show = page.locator('.slideshow');
   const shownName = async () => ((await page.locator('.slideshow .slideshow-name').first().innerText().catch(() => '')) || '').trim();
@@ -75,7 +77,8 @@ await e2e('slideshow', async ({ page, check, client, cleanup, waitFor }) => {
   await page.keyboard.press('ArrowRight');
   check('a child’s slide follows its parent’s', await showing(child.name), await shownName());
   const path = page.locator('.slideshow .slideshow-path');
-  const pathText = async () => ((await path.innerText().catch(() => '')) || '').trim();
+  // None shown: '' at once (innerText would wait for one).
+  const pathText = async () => ((await path.count()) ? (await path.first().innerText()).trim() : '');
   check('…with the path above its name: its parent, not itself',
     await waitFor(async () => (await pathText()).includes(rows[1].name), true) && !(await pathText()).includes(child.name), await pathText());
   await page.keyboard.press('b');
@@ -99,6 +102,10 @@ await e2e('slideshow', async ({ page, check, client, cleanup, waitFor }) => {
   await page.keyboard.press('h');
   await page.locator('.slideshow .slideshow-name').first().click();
   check('…and so does a tap on the slide', await waitFor(async () => (await controls.count()) === 1, true));
+  // The Focus button goes with the controls: the keys must stay with the slideshow.
+  await controls.getByRole('button', { name: 'Focus' }).click();
+  await page.keyboard.press('Escape');
+  check('after the Focus button, Esc brings the controls back too', await waitFor(async () => (await controls.count()) === 1, true) && (await show.count()) === 1);
   await page.keyboard.press('ArrowLeft');
   await page.keyboard.press('ArrowLeft');
   await showing(rows[0].name);

@@ -119,6 +119,12 @@ export default function Slideshow(props: Props) {
     onClose(slide?.rowId ?? null);
   };
 
+  /** Focus mode on or off, the keys staying with the slideshow (the control pressed may be gone with the controls). */
+  const showFocus = (on: boolean) => {
+    setFocus(on);
+    overlayRef.current?.focus({ preventScroll: true });
+  };
+
   const run = (action: SlideAction) => {
     const actions: Record<SlideAction, () => void> = {
       next: () => goTo(steppedIndex(index, 1, order.length)),
@@ -126,8 +132,8 @@ export default function Slideshow(props: Props) {
       first: () => goTo(0),
       last: () => goTo(order.length - 1),
       edit: () => startEditing(props.nameColumn),
-      close: () => (focus ? setFocus(false) : close()),
-      focus: () => setFocus((was) => !was),
+      close: () => (focus ? showFocus(false) : close()),
+      focus: () => showFocus(!focus),
       play: () => setPlaying((was) => !was),
       shuffle: () => {
         setSeed(prefs.shuffle ? null : Date.now());
@@ -194,7 +200,7 @@ export default function Slideshow(props: Props) {
       onKeyDown={onKeyDown}
       onTouchStart={(event) => { const touch = event.touches[0]; touchStart.current = touch ? { x: touch.clientX, y: touch.clientY } : null; }}
       onTouchEnd={onTouchEnd}
-      onClick={focus ? () => setFocus(false) : undefined}
+      onClick={focus ? () => showFocus(false) : undefined}
     >
       {prefs.pictures && slide && <SlidePicture text={rowTitle(slide.row)} rowId={slide.rowId} variant={pictureVariant} />}
       {focus ? (
