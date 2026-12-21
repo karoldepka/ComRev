@@ -2,6 +2,7 @@ import { BehaviorSubject } from 'rxjs';
 import logger from '../utils/logger';
 import { STAT_KINDS, type StatKind } from '../components/tree-table/selectionStats';
 import { SYSTEM_THEME_ID, type Theme } from './themes';
+import { DEFAULT_SLIDESHOW_PREFS, type SlideshowPrefs } from '../components/tree-table/slideshowModel';
 
 /**
  * Preferences for behaviour that helps some people and distracts others. Kept on this device (each device
@@ -46,6 +47,8 @@ export type Settings = {
   themeId: string;
   /** Themes the user made, newest first. */
   customThemes: Theme[];
+  /** The slideshow of nodes: seconds per slide when playing, shuffled or not, with the nodes' other cells or not. */
+  slideshow: SlideshowPrefs;
 };
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -65,6 +68,7 @@ export const DEFAULT_SETTINGS: Settings = {
   selectionStats: [...STAT_KINDS],
   themeId: SYSTEM_THEME_ID,
   customThemes: [],
+  slideshow: DEFAULT_SLIDESHOW_PREFS,
 };
 
 const STORAGE_KEY = 'structable.settings';

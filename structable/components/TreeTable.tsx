@@ -49,6 +49,8 @@ import AiFillDialog from './AiFillDialog';
 import AiFillClassesDialog from './AiFillClassesDialog';
 import { useJobs } from '../hooks/useJobs';
 import CellContent, { type ReferenceNode } from './CellContent';
+import Slideshow, { type SlideSave } from './tree-table/Slideshow';
+import { slidesOf } from './tree-table/slideshowModel';
 import { filtersOfSearch, keepFilterParams, showFiltersInAddress } from '../services/filterAddress';
 import NodeRemarkDot from './tree-table/NodeRemarkDot';
 import RatingStars, { DEFAULT_RATING_MAX, ratingMaxOf } from './RatingStars';
@@ -191,7 +193,7 @@ import { DEFAULT_SETTINGS, settings$, updateSetting } from '../services/settings
 import { createUndoHistory } from '../services/undoHistory';
 import { placeAsIn } from '../services/childPlace';
 import { copiedCellsFromHtml } from '../services/cellClipboard';
-import { describeFailures, ruleOptions, type RuleScope } from '../services/validation';
+import { describeFailures, isEmptyValue, ruleOptions, type RuleScope } from '../services/validation';
 import { nodeHasRule, nodeRuleLabel, viewRule } from '../services/viewRules';
 import { cellRuleValue, useCellRules } from './tree-table/useCellRules';
 import ValidationRuleDialog, { type RuleReach } from './ValidationRuleDialog';
@@ -219,7 +221,7 @@ import MenuIcon from './MenuIcon';
 import {
   ArrowDown, ArrowRight, ArrowUp, ChevronDown, ChevronRight, CircleCheck, ClipboardPaste, Columns3, Copy, CopyPlus, CornerDownRight, EyeOff, FolderInput,
   History, Info, ListPlus, ListTree, MessageSquare, Pin, Plus, Scissors, Shapes, Share2, ShieldCheck, Split, StickyNote,
-  Table2, Timer, X, Zap, ZoomIn,
+  Presentation, Table2, Timer, X, Zap, ZoomIn,
   Link2, PenLine,
 } from 'lucide-react';
 import { boardLink, boardLinkPattern, NEW_DRAWING_NAME, newDrawing, openBoardInDialog } from '../services/boardCells';
@@ -335,6 +337,10 @@ type ParsedEditorValue = { ok: true; value: unknown; base?: unknown; formula?: s
 
 /** How long the cursor waits for a node it follows to show (a parent unfolding, rows arriving). */
 const CURSOR_WAIT_MS = 2000;
+
+/** Whether an editor's text is the cell's as it was (nothing typed: no change made, nothing queued or sent). */
+const unchangedEdit = (committed: string, startText: string): boolean =>
+  committed === (hasFormatting(startText) ? sanitizeFormatting(startText) : startText);
 
 /** How long column events are gathered before the view's columns are read again (one read for a burst). */
 const COLUMNS_REFRESH_DELAY_MS = 300;
@@ -728,6 +734,8 @@ export default function TreeTable({
   const [shortcutsHelpOpen, setShortcutsHelpOpen] = useState(false);
   const [findReplaceOpen, setFindReplaceOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
+  /** The slideshow open: from which node, of which nodes (null: all shown). */
+  const [slideshow, setSlideshow] = useState<{ startId: string | null; rowIds: string[] | null } | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   /**
    * The node picker (searchable, whole table): `move` the nodes `rowIds` into the picked node, or `add-child`:
@@ -2153,6 +2161,12 @@ export default function TreeTable({
     const column = allLeafColumns.find((candidate) => candidate.id === columnId);
     const row = { ...rows.find((candidate) => String(candidate['id'] ?? '') === rowId), [columnId]: value } as DataRow;
     if (!column) return String(value);
+    return renderCellValue(row, column);
+  };
+
+  /** A cell's value as the table shows it (outside the table: conflicts, the slideshow). */
+  const renderCellValue = (row: DataRow, column: Column): React.ReactNode => {
+    const columnId = column.id;
     return (
       <CellContent
         row={row}
@@ -2350,6 +2364,7 @@ export default function TreeTable({
     if (command === 'export') { setExportOpen(true); return; }
     if (command === 'import') { if (!isColumnsSetup) setImportOpen(true); return; }
     if (command === 'recycleBin') { deletion.openBin(); return; }
+    if (command === 'slideshow') { openSlideshow(); return; }
     const treeRow = cursorPos ? treeRows[cursorPos.row] : undefined;
     const columnId = cursorPos ? selectableColumns[cursorPos.col]?.id : undefined;
     if (command === 'columnMenu') {
@@ -2360,7 +2375,7 @@ export default function TreeTable({
     if (!treeRow) { toast.info('Put the cursor on a node first.'); return; }
     const { rowId } = treeRow;
     const ofNode = !columnId || columnId === ROW_NUM_COL_ID || columnId === ADD_COL_VIRTUAL_ID;
-    const run: Record<Exclude<TableCommand, 'export' | 'import' | 'recycleBin' | 'columnMenu'>, () => void> = {
+    const run: Record<Exclude<TableCommand, 'export' | 'import' | 'recycleBin' | 'columnMenu' | 'slideshow'>, () => void> = {
       properties: () => setPropertiesRowId(rowId),
       classes: () => { if (tableId !== TABLES_TABLE_ID && !isColumnsSetup) setClassEditorState({ rowId, anchor: belowCursor() }); },
       copyLink: () => void copyLink(ofNode || columnId === treeColumnId ? sharedLink(tableId, [rowId], window.location) : window.location.href),
@@ -2943,7 +2958,7 @@ export default function TreeTable({
     const { rowIndex, rowId, colId, value, stored } = editingCell;
     const committed = cellEditorRef.current ? editorValue(cellEditorRef.current) : value;
     // Nothing typed: leave the cell as it was (no local change, nothing queued or sent).
-    if (committed === (hasFormatting(value) ? sanitizeFormatting(value) : value)) {
+    if (unchangedEdit(committed, value)) {
       setEditingCell(null);
       restoreEditCursor(rowIndex, colId);
       return true;
@@ -2960,7 +2975,7 @@ export default function TreeTable({
     if (!editingCell || closedEditRef.current === editingCell) return true;
     const { rowIndex, rowId, colId, value, stored } = editingCell;
     const committed = cellEditorRef.current ? editorValue(cellEditorRef.current) : value;
-    if (committed === (hasFormatting(value) ? sanitizeFormatting(value) : value)) {
+    if (unchangedEdit(committed, value)) {
       setEditorTyped(false);
       return true;
     }
@@ -2974,6 +2989,44 @@ export default function TreeTable({
     setEditorTyped(false);
     return true;
   }, [editingCell, parseEditorValue, persistCellValue, warnIfRuleBroken]);
+
+  /** The slideshow from the cursor's node: of the selected nodes when several are, else of all the view's. */
+  const openSlideshow = () => {
+    const selected = selectedTreeRowIds();
+    const startId = cursorPos ? treeRows[cursorPos.row]?.rowId ?? null : null;
+    setSlideshow({ startId, rowIds: selected.length > 1 ? selected : null });
+  };
+
+  /** What the open slideshow shows: its nodes (with where they are) and the name column (even when hidden). */
+  const slideshowView = useMemo(() => {
+    if (!slideshow) return null;
+    const nameColumn = allLeafColumns.find((column) => column.id === FULL_NAME_COL_ID);
+    if (!nameColumn) return null;
+    const rowById = new Map(rows.map((row) => [String(row['id'] ?? ''), row]));
+    const wanted = slideshow.rowIds && new Set(slideshow.rowIds);
+    return { nameColumn, slides: slidesOf(treeRows, rowById, (rowId) => ancestorPathOf.get(rowId) ?? [], wanted) };
+  }, [slideshow, allLeafColumns, rows, treeRows, ancestorPathOf]);
+
+  /** Back from the slideshow: the cursor on the node shown last, when the view shows it. */
+  const closeSlideshow = (rowId: string | null) => {
+    setSlideshow(null);
+    if (rowId && treeRowsRef.current.some((treeRow) => treeRow.rowId === rowId)) putCursorOnRow(rowId);
+    else wrapperRef.current?.focus({ preventScroll: true });
+  };
+
+  /** Cells the slideshow edits as text: as the table's editor would (not files, links, yes/no or stars). */
+  const editsAsTextInSlide = (rowId: string, column: Column): boolean =>
+    isCellEditable(column.id, rowId) && column.id !== CLASSES_COL_ID
+    && !isRatingColumn(column) && !isFileColumn(column) && !isBooleanColumn(column) && !isReferenceColumn(column);
+
+  /** A slideshow's edit of a cell, saved as the table's editor saves it. */
+  const saveSlideText = (rowId: string, column: Column, text: string, startText: string, stored: unknown): SlideSave => {
+    if (unchangedEdit(text, startText)) return { ok: true, stored };
+    const parsed = parseEditorValue(column.id, text, startText);
+    if (!parsed.ok) return { ok: false };
+    persistCellValue(rowId, column.id, parsed.value, stored, parsed.formula);
+    return { ok: true, stored: parsed.value };
+  };
 
   const cancelEdit = useCallback(() => {
     if (!editingCell) return;
@@ -3917,7 +3970,7 @@ export default function TreeTable({
           return texts.length > 0 ? `${col.label}: ${texts.join(' · ')}` : null;
         })
         .filter((line): line is string => line !== null);
-      const lines = [...(shown.includes('count') ? [`${nodes.length} nodes`] : []), ...columnLines];
+      const lines = [...(shown.includes('count') ? [`${nodes.length.toLocaleString()} / ${treeRows.length.toLocaleString()} nodes selected`] : []), ...columnLines];
       return lines.length > 0 || shown.length < STAT_KINDS.length ? { text: lines.join(' · '), lines } : null;
     }
     const values = block.rowIndexes.flatMap((rowIndex) => block.columns.map((col) => cellRuleValue(treeRows[rowIndex].row, col, compiledExprs)));
@@ -5115,6 +5168,11 @@ export default function TreeTable({
           onNavigate={(rowId) => rowId !== zoomRowId && zoomTo(rowId)}
           onNodeMenu={(rowId, at) => openRowMenuAt(rowId, at)}
         />
+        {!isColumnsSetup && (
+          <button type="button" className="summary-add" title={`Slideshow: the nodes one at a time (${commandHint('slideshow')})`} aria-label="Slideshow" onClick={openSlideshow}>
+            <Presentation size={16} aria-hidden />
+          </button>
+        )}
         {onSummaryChange && !isColumnsSetup && (
           <div className="table-bar-totals">
             {conflicts.length > 0 && (
@@ -6097,6 +6155,20 @@ export default function TreeTable({
             handleClassEditorConfirm(classEditorState.rowId, selectedIds, newClasses)
           }
           onClose={() => setClassEditorState(null)}
+        />
+      )}
+      {slideshow && slideshowView && (
+        <Slideshow
+          slides={slideshowView.slides}
+          startId={slideshow.startId}
+          nameColumn={slideshowView.nameColumn}
+          fields={visibleLeafColumns.filter((column) => !NOT_TOTALLED_COLUMNS.has(column.id) && !column.matrix)}
+          renderValue={renderCellValue}
+          hasValue={(row, column) => !isEmptyValue(rowVal(row, column.id, column.sourcePath))}
+          editsAsText={editsAsTextInSlide}
+          editTextOf={(row, column) => formulaOfCell(row, column.id) ?? cellEditText(column, rowVal(row, column.id, column.sourcePath))}
+          saveText={saveSlideText}
+          onClose={closeSlideshow}
         />
       )}
       {importOpen && (

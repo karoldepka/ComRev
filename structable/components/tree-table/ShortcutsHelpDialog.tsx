@@ -93,6 +93,15 @@ export const SHORTCUT_SECTIONS: Section[] = [
     ],
   },
   {
+    title: 'Slideshow',
+    shortcuts: [
+      commandHelp('slideshow'),
+      { keys: '→ / ← or Space / Shift+Space', action: 'In the slideshow: next / previous (or swipe)' },
+      { keys: 'Enter or F2', action: 'In the slideshow: edit the name (double-click any cell to edit it)' },
+      { keys: 'P / S / D / I / F', action: 'In the slideshow: play, shuffle, details, pictures, full screen' },
+    ],
+  },
+  {
     title: 'More',
     shortcuts: (['comment', 'note', 'copyLink', 'pin', 'history', 'hideNodes', 'hideColumns', 'export', 'import', 'recycleBin', 'chat', 'settings'] as const).map(commandHelp),
   },

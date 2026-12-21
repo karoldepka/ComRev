@@ -2207,6 +2207,156 @@
     @apply text-[0.65rem] text-app-muted;
   }
 
+  /* The slideshow of nodes (tree-table/Slideshow.tsx): over the whole app, under the editor's own prompts (950). */
+  .slideshow {
+    @apply fixed inset-0 z-[800] flex items-center justify-center overflow-hidden bg-app-surface text-app-fg outline-none;
+    padding: max(1rem, env(safe-area-inset-top)) 1rem max(5rem, calc(env(safe-area-inset-bottom) + 4.5rem));
+  }
+
+  .slideshow-picture {
+    @apply pointer-events-none absolute inset-0 h-full w-full object-cover opacity-0 transition-opacity duration-700;
+  }
+
+  .slideshow-picture[data-shown='true'] {
+    opacity: 1;
+  }
+
+  /* The words stay readable on any picture: a veil of the page's own colour over it. */
+  .slideshow:has(.slideshow-picture[data-shown='true'])::before {
+    content: '';
+    @apply pointer-events-none absolute inset-0;
+    background: color-mix(in srgb, var(--surface) 55%, transparent);
+  }
+
+  .slideshow-picture-state {
+    @apply absolute left-4 top-4 text-xs text-app-muted;
+  }
+
+  .slideshow-stage {
+    @apply relative z-[1] flex max-h-full w-full max-w-4xl flex-col items-center overflow-y-auto overscroll-contain px-12;
+  }
+
+  .slideshow-slide {
+    @apply flex w-full flex-col items-center gap-6 text-center;
+  }
+
+  .slideshow-slide-enter {
+    animation: slideshow-fade-in 300ms ease-out;
+  }
+
+  @keyframes slideshow-fade-in {
+    from { opacity: 0; transform: translateY(0.25rem); }
+    to { opacity: 1; transform: none; }
+  }
+
+  .slideshow-path {
+    @apply text-sm text-app-muted;
+  }
+
+  .slideshow-name {
+    @apply w-full font-semibold leading-snug;
+    font-size: clamp(1.6rem, 3.5vw + 0.6rem, 3.5rem);
+    overflow-wrap: anywhere;
+  }
+
+  .slideshow-editable {
+    @apply cursor-text rounded-app;
+  }
+
+  .slideshow-editable:hover {
+    background: color-mix(in srgb, var(--color-primary) 6%, transparent);
+  }
+
+  /* The cell editor in a slide: in the flow, as big as the text it edits. */
+  .cell-editor.slideshow-editor {
+    position: relative;
+    inset: auto;
+    z-index: auto;
+    text-align: left;
+  }
+
+  .slideshow-fields {
+    @apply grid w-full max-w-2xl gap-2 text-left text-base;
+  }
+
+  .slideshow-field {
+    @apply grid grid-cols-[minmax(6rem,12rem)_1fr] gap-3 border-t border-app-border pt-2;
+  }
+
+  .slideshow-field dt {
+    @apply text-sm text-app-muted;
+  }
+
+  .slideshow-field dd {
+    @apply min-w-0;
+    overflow-wrap: anywhere;
+  }
+
+  .slideshow-empty {
+    @apply text-app-muted;
+  }
+
+  .slideshow-close {
+    @apply absolute right-3 z-[2] rounded-app p-2 text-app-muted hover:bg-app-soft hover:text-app-fg;
+    top: max(0.75rem, env(safe-area-inset-top));
+  }
+
+  .slideshow-side {
+    @apply absolute top-1/2 z-[2] -translate-y-1/2 rounded-app p-2 text-app-muted hover:bg-app-soft hover:text-app-fg disabled:opacity-30;
+  }
+
+  .slideshow-side-previous {
+    @apply left-1;
+  }
+
+  .slideshow-side-next {
+    @apply right-1;
+  }
+
+  .slideshow-controls {
+    @apply absolute left-1/2 z-[2] flex max-w-[calc(100%-1rem)] -translate-x-1/2 flex-wrap items-center justify-center gap-1 rounded-app border border-app-border bg-app-raised px-2 py-1 text-sm shadow-popover;
+    bottom: max(0.75rem, env(safe-area-inset-bottom));
+  }
+
+  .slideshow-controls button {
+    @apply flex items-center gap-1 rounded-app px-2 py-1 text-app-fg hover:bg-app-soft disabled:opacity-40;
+  }
+
+  .slideshow-controls button[aria-pressed='true'] {
+    @apply text-app-primary;
+    background: color-mix(in srgb, var(--color-primary) 12%, transparent);
+  }
+
+  .slideshow-controls select {
+    @apply cursor-pointer rounded border border-app-border bg-app-surface px-1 py-0.5 text-app-fg;
+  }
+
+  .slideshow-position {
+    @apply px-2 tabular-nums text-app-muted;
+  }
+
+  /* Phones: icons only, so the controls take one or two lines. */
+  @media (max-width: 767px) {
+    .slideshow-control-label {
+      @apply sr-only;
+    }
+
+    .slideshow-stage {
+      @apply px-6;
+    }
+  }
+
+  /* Time left on the slide while playing. */
+  .slideshow-progress {
+    @apply absolute bottom-0 left-0 z-[2] h-0.5 w-full origin-left bg-app-primary;
+    animation: slideshow-progress linear forwards;
+  }
+
+  @keyframes slideshow-progress {
+    from { transform: scaleX(0); }
+    to { transform: scaleX(1); }
+  }
+
   .selection-toolbar {
     @apply fixed z-[950] flex gap-1 rounded-app border border-app-border bg-app-raised p-1 shadow-popover;
   }

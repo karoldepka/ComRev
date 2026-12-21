@@ -5,6 +5,8 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({
   test: {
     environment: 'node',
+    // Threads share one process; the default forks start a process per file and took 3-21 s instead of ~2 s.
+    pool: 'threads',
     include: ['**/*.test.ts'],
     exclude: ['node_modules/**', '.next/**', 'e2e/**'],
     // Formula errors are logged as warnings; the tests check them themselves.
