@@ -1,6 +1,6 @@
 // Escape in a cell editor with changes asks first (components/DiscardChangesPrompt.tsx): Esc again discards, Enter
 // saves, typing goes on editing; without changes Escape just closes the editor.
-import { e2e, runStamp, TABLE } from './harness.mjs';
+import { e2e, runStamp, spokenText, TABLE } from './harness.mjs';
 
 const stamp = runStamp();
 const row = { id: `__Test_Claude_de${stamp}`, name: `__Test_Claude_de_${stamp}` };
@@ -12,7 +12,8 @@ await e2e('discard edit prompt', async ({ page, check, client, cleanup, waitFor 
   await cell.waitFor();
   const editor = page.locator('.cell-editor');
   const prompt = page.locator('.discard-changes-prompt');
-  const shown = async () => (await cell.innerText()).trim();
+  // The name, not the class badge beside it.
+  const shown = () => spokenText(cell);
   /** Enter on the cell, then wait until its editor has the focus (keys typed before would go elsewhere). */
   const startEditing = async () => {
     await page.keyboard.press('Enter');

@@ -312,8 +312,13 @@
 
   /* This device syncs with the tests' own backend (services/apiBase.ts BACKEND_OVERRIDE): never taken for the real data. */
   .sync-test-backend {
-    @apply rounded-full border border-app-border bg-app-raised px-2 text-[11px] text-app-muted shadow-sticky;
+    @apply pointer-events-none rounded-full border border-app-border bg-app-raised px-2 text-[11px] text-app-muted shadow-sticky;
     line-height: 1.6;
+  }
+
+  /* A sign, not a control: it neither takes clicks nor covers a slideshow's own controls. */
+  body:has(.slideshow) .sync-test-backend {
+    display: none;
   }
 
   .sync-indicator {

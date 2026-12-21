@@ -1,7 +1,7 @@
 // On a phone the cell editor floats over everything (components/tree-table/cellEditorPlacement.ts, floatOverCell):
 // on <body>, over its cell, never under a toolbar or the + button, never cut off by the table's scrolling.
 // Unit tests of where it goes: components/tree-table/cellEditorPlacement.test.ts.
-import { e2e, runStamp, SITE, TABLE } from './harness.mjs';
+import { e2e, newDevice, runStamp, SITE, TABLE } from './harness.mjs';
 
 const stamp = runStamp();
 const rows = Array.from({ length: 14 }, (_, index) => ({ id: `__Test_Claude_mo${index}x${stamp}`, name: `__Test_Claude_mobile ${index} with a longer name ${stamp}` }));
@@ -10,9 +10,8 @@ await e2e('mobile cell editor', async ({ page, check, client, cleanup }) => {
   cleanup(() => client('for (const id of a.ids) await c.deleteRow(a.t, id);', { t: TABLE, ids: rows.map((row) => row.id) }));
   for (const row of rows) await client('await c.createRow(a.t, a.id, { full_name: a.name });', { t: TABLE, id: row.id, name: row.name });
 
-  const phone = await page.context().browser().newContext({ viewport: { width: 390, height: 760 }, isMobile: true, hasTouch: true, serviceWorkers: 'block' });
+  const phone = await newDevice(page.context().browser(), { viewport: { width: 390, height: 760 }, isMobile: true, hasTouch: true });
   cleanup(() => phone.close());
-  await phone.addInitScript(() => { try { localStorage.setItem('structable.skipSignIn', '1'); } catch { /* signs in anyway */ } });
   const mobile = await phone.newPage();
   await mobile.goto(`${SITE}/t/${TABLE}`, { waitUntil: 'domcontentloaded' });
   const last = mobile.locator(`[data-key="cell:${rows.at(-1).id}:full_name"]`).first();

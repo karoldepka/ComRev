@@ -18,6 +18,28 @@ const CLEANUP_SYNC_MS = 120_000;
 /** Where a check that throws leaves a screenshot of its page. */
 const SCREENSHOTS = join(tmpdir(), 'structable-e2e');
 
+/**
+ * A browser context like a new device: signed out, its pages on the tests' backend (BACKEND), no service worker (what
+ * a page sends can be held or cut per page, page.route, as on a bad connection). Every page of a check comes from one.
+ */
+export async function newDevice(browser, options = {}) {
+  const context = await browser.newContext({ serviceWorkers: 'block', ...options });
+  await context.addInitScript((backend) => {
+    try {
+      localStorage.setItem('structable.skipSignIn', '1');
+      if (backend) localStorage.setItem('structable.backend', backend);
+    } catch { /* storage off: signs in anyway, on the site's backend */ }
+  }, BACKEND);
+  return context;
+}
+
+/** What an element says, as a screen reader reads it: without its aria-hidden parts (a class badge's initial, icons). */
+export const spokenText = (locator) => locator.evaluate((element) => {
+  const copy = element.cloneNode(true);
+  copy.querySelectorAll('[aria-hidden="true"]').forEach((hidden) => hidden.remove());
+  return (copy.textContent ?? '').replace(/\s+/g, ' ').trim();
+});
+
 /** A short id unique to this run, for test ids and names. */
 export const runStamp = () => Date.now().toString(36);
 
@@ -42,14 +64,7 @@ export async function e2e(title, body) {
   };
   const browser = await chromium.launch({ channel: 'chrome' });
   const newPage = async () => {
-    // No service worker: what a page sends can be held or cut per page (page.route), as on a bad connection.
-    const context = await browser.newContext({ viewport: { width: 1600, height: 900 }, permissions: ['clipboard-read', 'clipboard-write'], serviceWorkers: 'block' });
-    await context.addInitScript((backend) => {
-      try {
-        localStorage.setItem('structable.skipSignIn', '1');
-        if (backend) localStorage.setItem('structable.backend', backend);
-      } catch { /* storage off: signs in anyway, on the site's backend */ }
-    }, BACKEND);
+    const context = await newDevice(browser, { viewport: { width: 1600, height: 900 }, permissions: ['clipboard-read', 'clipboard-write'] });
     return watched(await context.newPage());
   };
   const watched = (opened) => {

@@ -174,7 +174,7 @@ export default function SyncIndicator({
         )}
       </button>
       {backendOverride && (
-        <span className="sync-test-backend" title={`This device syncs with the tests' backend, not the real one: ${backendOverride}`}>
+        <span className="sync-test-backend" data-backend={backendOverride}>
           Tests’ backend
         </span>
       )}
