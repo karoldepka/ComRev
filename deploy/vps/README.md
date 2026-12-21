@@ -40,6 +40,18 @@ It prints the backend URL, `https://<ip-with-dashes>.sslip.io`. Use it for both
 `NEXT_PUBLIC_API_URL` and `NEXT_PUBLIC_GRPC_URL`. To use your own domain, point an A record at the
 VM and pass `DOMAIN=api.example.com`.
 
+## The tests' backend and database
+
+The same deploy runs a second backend, `backend_test`, on `https://test.<ip-with-dashes>.sslip.io`
+(`TEST_DOMAIN`), with its own Postgres (`postgres_test`: two databases, as the real setup has two),
+reachable only on the server's internal network. The browser checks (`structable/e2e`) use it, so they
+never touch the real data. Its password is made on the server once (`/opt/structable/test-db.password`)
+and never leaves it. To try a backend on the tests' one first:
+
+```bash
+SERVICES="backend_test postgres_test" VPS_HOST=ubuntu@<public-ip> deploy/vps/deploy.sh
+```
+
 ## Operate
 
 ```bash

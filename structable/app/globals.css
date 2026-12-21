@@ -310,6 +310,12 @@
     @apply fixed right-1.5 top-1.5 z-[10000] flex flex-col items-end gap-1.5;
   }
 
+  /* This device syncs with the tests' own backend (services/apiBase.ts BACKEND_OVERRIDE): never taken for the real data. */
+  .sync-test-backend {
+    @apply rounded-full border border-app-border bg-app-raised px-2 text-[11px] text-app-muted shadow-sticky;
+    line-height: 1.6;
+  }
+
   .sync-indicator {
     @apply inline-flex h-7 cursor-pointer select-none items-center gap-1 rounded-full border border-app-border bg-app-raised pl-2 pr-2.5 text-xs text-app-muted shadow-sticky backdrop-blur-md;
     line-height: 1.4;

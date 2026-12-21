@@ -1,7 +1,9 @@
 // What every browser check shares: a signed-out Chrome on the site, named PASS/FAIL checks with timings, the
 // page's sync client, and cleanup that runs (and waits until synced) even when a check throws.
-// Site: E2E_SITE (default the develop deployment). Table: E2E_TABLE, a test table that must exist on that site.
-// Everything a check makes is named __Test_Claude_… and removed at the end.
+// Site: E2E_SITE (default the develop deployment). Backend: E2E_BACKEND, by default the tests' own one with its own
+// databases (deploy/vps: backend_test), so the checks never touch the real data; E2E_BACKEND=site: the site's own.
+// Table: E2E_TABLE, made on that backend when it has none. Everything a check makes is named __Test_Claude_… and
+// removed at the end.
 import { mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,6 +11,9 @@ import { chromium } from 'playwright';
 
 export const SITE = process.env.E2E_SITE ?? 'https://structable-develop.vercel.app';
 export const TABLE = process.env.E2E_TABLE ?? '__Test_Claude_mxrinib6';
+const backendSetting = process.env.E2E_BACKEND ?? 'https://test.158-101-20-214.sslip.io';
+/** The backend the pages use (services/apiBase.ts BACKEND_OVERRIDE_KEY); null: the site's own. */
+export const BACKEND = backendSetting === 'site' ? null : backendSetting;
 const CLEANUP_SYNC_MS = 120_000;
 /** Where a check that throws leaves a screenshot of its page. */
 const SCREENSHOTS = join(tmpdir(), 'structable-e2e');
@@ -39,7 +44,12 @@ export async function e2e(title, body) {
   const newPage = async () => {
     // No service worker: what a page sends can be held or cut per page (page.route), as on a bad connection.
     const context = await browser.newContext({ viewport: { width: 1600, height: 900 }, permissions: ['clipboard-read', 'clipboard-write'], serviceWorkers: 'block' });
-    await context.addInitScript(() => { try { localStorage.setItem('structable.skipSignIn', '1'); } catch { /* storage off: signs in anyway */ } });
+    await context.addInitScript((backend) => {
+      try {
+        localStorage.setItem('structable.skipSignIn', '1');
+        if (backend) localStorage.setItem('structable.backend', backend);
+      } catch { /* storage off: signs in anyway, on the site's backend */ }
+    }, BACKEND);
     return watched(await context.newPage());
   };
   const watched = (opened) => {
@@ -50,7 +60,22 @@ export async function e2e(title, body) {
   const openTable = async (onPage) => {
     await onPage.goto(`${SITE}/t/${TABLE}`, { waitUntil: 'domcontentloaded' });
     await onPage.waitForFunction(() => globalThis.__structableSyncClient?.client);
+    if (await madeTable(onPage)) return openTable(onPage);
     return onPage;
+  };
+  /** Makes TABLE on a backend without it (a new tests' database), once per run; true when it did. */
+  let tableChecked = false;
+  const madeTable = async (onPage) => {
+    if (tableChecked) return false;
+    tableChecked = true;
+    const made = await onPage.evaluate(async (table) => {
+      const c = globalThis.__structableSyncClient.client;
+      if ((await c.fetchTables()).some((each) => each.id === table)) return false;
+      await c.createTable({ id: table, title: table });
+      return true;
+    }, TABLE);
+    if (made) console.log(`(made the test table ${TABLE} on ${BACKEND ?? 'the site’s backend'})`);
+    return made;
   };
   const page = await newPage();
   const openPage = async () => openTable(await newPage());
@@ -68,7 +93,7 @@ export async function e2e(title, body) {
     }
     return false;
   };
-  console.log(`── ${title} (${SITE}/t/${TABLE})`);
+  console.log(`── ${title} (${SITE}/t/${TABLE}, backend ${BACKEND ?? 'the site’s'})`);
   try {
     await openTable(page);
     await body({ page, check, client, cleanup, waitFor, openPage, openTab, synced });

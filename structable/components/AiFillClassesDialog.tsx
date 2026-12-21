@@ -2,12 +2,11 @@
 
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { backendFetch } from '../services/apiBase';
+import { backendFetch, REST_BASE } from '../services/apiBase';
 import logger from '../utils/logger';
 import type { JobActions, RowLogEntry } from '../hooks/useJobs';
 import { Spinner } from './Spinner';
 
-const BACKEND_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
 
 const DEFAULT_SOURCE_FIELDS = [
   { id: 'full_name',   label: 'Full Name' },
@@ -97,7 +96,7 @@ export default function AiFillClassesDialog({ tableId, jobActions, onClose, sort
     onClose(); // close dialog; job tracks in toolbar
 
     try {
-      const res = await backendFetch(`${BACKEND_URL}/tables/${tableId}/ai-fill-classes-stream`, {
+      const res = await backendFetch(`${REST_BASE}/tables/${tableId}/ai-fill-classes-stream`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

@@ -1,0 +1,23 @@
+# The tests' own databases (backend_test in docker-compose.yml), apart from the real data: two, as the real setup
+# has (every write fans out to both, reads are merged), in one Postgres on the server's internal network.
+# The password (the same for both) comes from the server's test-db.password, see deploy.sh.
+
+[[database]]
+id       = "postgres_test_a"
+driver   = "postgres"
+host     = "postgres_test"
+port     = 5432
+dbname   = "structable_test_a"
+username = "postgres"
+options  = "sslmode=disable"
+max_connections = 5
+
+[[database]]
+id       = "postgres_test_b"
+driver   = "postgres"
+host     = "postgres_test"
+port     = 5432
+dbname   = "structable_test_b"
+username = "postgres"
+options  = "sslmode=disable"
+max_connections = 5

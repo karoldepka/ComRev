@@ -11,7 +11,7 @@
 import { BehaviorSubject, NEVER, Observable, Subject } from 'rxjs';
 import { filter, first, share, takeUntil } from 'rxjs/operators';
 import logger from '../utils/logger';
-import { backendFetch, HAS_BACKEND, REST_BASE } from './apiBase';
+import { backendFetch, GRPC_BASE, HAS_BACKEND, REST_BASE } from './apiBase';
 import { cachedRead, peekRead, readThrough, type ReadCopy } from './offlineReads';
 import { supabase } from './auth';
 import { reloadIfStreamLeaked, startSharedServerEvents } from './sharedEventStream';
@@ -190,7 +190,6 @@ interface WasmModule {
 
 // ── Singleton plumbing ─────────────────────────────────────────────────────────
 
-const GRPC_BASE = process.env.NEXT_PUBLIC_GRPC_URL ?? 'http://localhost:3002';
 /** The relation of the column tree (docs/columns-as-nodes.md). */
 const PARENT_CHILD_FIELD = 'parent_child';
 const WASM_ASSET_VERSION = String(Date.now());

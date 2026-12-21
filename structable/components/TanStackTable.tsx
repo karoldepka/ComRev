@@ -10,13 +10,12 @@ import {
   type SortingState,
 } from '@tanstack/react-table';
 import type { DataRow } from '../types/table';
-import { backendFetch } from '../services/apiBase';
+import { backendFetch, REST_BASE } from '../services/apiBase';
 import { formatCell } from '../utils/formatting';
 import TableToolbar from './TableToolbar';
 import { labelFor } from './tree-table/columns';
 import { LoadingLabel } from './Spinner';
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
 
 const helper = createColumnHelper<DataRow>();
 
@@ -38,7 +37,7 @@ export default function TanStackTable() {
       per_page: String(perPage),
       sort: s ? `${s.id}:${s.desc ? 'desc' : 'asc'}` : 'when_created:desc',
     });
-    backendFetch(`${API_BASE}/data-rows?${params}`)
+    backendFetch(`${REST_BASE}/data-rows?${params}`)
       .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); })
       .then((payload) => { setData(payload.data); setTotal(payload.total); setLoading(false); })
       .catch((err: Error) => { setError(err.message); setLoading(false); });

@@ -1,7 +1,7 @@
 'use client';
 import { Check, ChevronRight, CloudOff } from 'lucide-react';
-import { createContext, useContext, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
-import { HAS_BACKEND } from '../services/apiBase';
+import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
+import { BACKEND_OVERRIDE, HAS_BACKEND } from '../services/apiBase';
 import { useOnline } from '../hooks/useOnline';
 import { shownChangeText, type ChangeDetail, type ShownChange, type TextEdit } from '../services/pendingChanges';
 import { changeBetween } from '../utils/textChange';
@@ -97,6 +97,10 @@ function refusalReason(change: RefusedChange): string {
   return change.reason;
 }
 
+const neverChanges = () => () => {};
+/** The tests' backend this device was pointed at (none on the server's render: the page hydrates as rendered). */
+const useBackendOverride = () => useSyncExternalStore(neverChanges, () => BACKEND_OVERRIDE, () => null);
+
 export default function SyncIndicator({
   isDownloading, tableId, badgesFor, pendingChanges = [], syncedChanges = [], refusedChanges = [], onRetryRefused, onDiscardRefused, onRestoreRefused,
 }: Props) {
@@ -142,6 +146,7 @@ export default function SyncIndicator({
     iconOnly && pendingUploads > 0 && 'sync-indicator--has-pending',
   ].filter(Boolean).join(' ');
 
+  const backendOverride = useBackendOverride();
   return (
     <div className="sync-indicator-wrapper" ref={wrapperRef}>
       <button
@@ -168,6 +173,11 @@ export default function SyncIndicator({
           <span className="sync-count">{pendingUploads}</span>
         )}
       </button>
+      {backendOverride && (
+        <span className="sync-test-backend" title={`This device syncs with the tests' backend, not the real one: ${backendOverride}`}>
+          Tests’ backend
+        </span>
+      )}
 
       {isOpen && (
         <NodeLinksContext value={nodeLinks}>
