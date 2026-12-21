@@ -2,6 +2,8 @@
 
 import { useRef, useState } from 'react';
 import SearchField from '../SearchField';
+import NodeLabel from '../NodeLabel';
+import type { PickerItem } from '../ItemPicker';
 import type { Column } from './columns';
 import { attributeInputKind, attributeMatches, attributePlaceholder, yesNoChoices } from './newNodeAttributes';
 
@@ -12,19 +14,26 @@ type Props = {
   /** Why a typed text can't be the value, by column id (shown under its box). */
   errors: Readonly<Record<string, string>>;
   onChange: (columnId: string, text: string) => void;
+  /** Nodes picked for the reference attributes, by column id. */
+  picked: Readonly<Record<string, PickerItem[]>>;
+  /** Opens the reference attribute's node picker under its button. */
+  onChooseNodes: (columnId: string, anchor: { top: number; left: number }) => void;
+  onRemoveNode: (columnId: string, nodeId: string) => void;
   /** Enter in a box: add the node. */
   onSubmit: () => void;
   /** Escape with nothing to clear: close the dialog. */
   onEscape: () => void;
 };
 
-const FIELD_SELECTOR = 'input:not([type="search"]), select';
+const FIELD_SELECTOR = '.new-node-attribute-input';
 
 /**
  * Every attribute of the new node, each with its box, under a search by their names (Enter goes to the first
  * match's box). Blank boxes leave their cells empty.
  */
-export default function NewNodeAttributeFields({ attributes, texts, errors, onChange, onSubmit, onEscape }: Props) {
+export default function NewNodeAttributeFields({
+  attributes, texts, errors, onChange, picked, onChooseNodes, onRemoveNode, onSubmit, onEscape,
+}: Props) {
   const [query, setQuery] = useState('');
   const listRef = useRef<HTMLDivElement>(null);
   if (attributes.length === 0) return null;
@@ -45,7 +54,15 @@ export default function NewNodeAttributeFields({ attributes, texts, errors, onCh
         onEscape={onEscape}
       />
       <div ref={listRef} className="new-node-attribute-list">
-        {shown.map((column) => (
+        {shown.map((column) => (attributeInputKind(column) === 'reference' ? (
+          <ReferenceField
+            key={column.id}
+            column={column}
+            nodes={picked[column.id] ?? []}
+            onChoose={(anchor) => onChooseNodes(column.id, anchor)}
+            onRemove={(nodeId) => onRemoveNode(column.id, nodeId)}
+          />
+        ) : (
           <AttributeField
             key={column.id}
             column={column}
@@ -54,7 +71,7 @@ export default function NewNodeAttributeFields({ attributes, texts, errors, onCh
             onChange={(text) => onChange(column.id, text)}
             onSubmit={onSubmit}
           />
-        ))}
+        )))}
         {shown.length === 0 && <p className="dialog-hint">No attribute matches “{query.trim()}”.</p>}
       </div>
     </section>
@@ -78,12 +95,13 @@ function AttributeField({ column, text, error, onChange, onSubmit }: {
     <label className="new-node-attribute">
       <span className="new-node-attribute-name">{column.label}</span>
       {attributeInputKind(column) === 'yes-no' ? (
-        <select {...common} value={text} onChange={(e) => onChange(e.target.value)}>
+        <select {...common} className="new-node-attribute-input" value={text} onChange={(e) => onChange(e.target.value)}>
           {yesNoChoices(column).map((choice) => <option key={choice.text} value={choice.text}>{choice.label}</option>)}
         </select>
       ) : (
         <input
           {...common}
+          className="new-node-attribute-input"
           value={text}
           placeholder={attributePlaceholder(column)}
           onChange={(e) => onChange(e.target.value)}
@@ -92,5 +110,41 @@ function AttributeField({ column, text, error, onChange, onSubmit }: {
       )}
       {error && <span id={errorId} className="new-node-attribute-error" role="alert">{error}</span>}
     </label>
+  );
+}
+
+/** A reference attribute: the picked nodes as chips (× removes one), and the button opening the column's picker. */
+function ReferenceField({ column, nodes, onChoose, onRemove }: {
+  column: Column;
+  nodes: PickerItem[];
+  onChoose: (anchor: { top: number; left: number }) => void;
+  onRemove: (nodeId: string) => void;
+}) {
+  return (
+    <div className="new-node-attribute">
+      <span className="new-node-attribute-name">{column.label}</span>
+      <div className="dialog-class-chips">
+        {nodes.map((node) => (
+          <span key={node.id} className="row-class-chip new-node-reference-chip">
+            <NodeLabel title={node.label} richTitle={node.node?.richLabel} badges={node.node?.badges} />
+            <button type="button" className="dialog-class-chip-remove" aria-label={`Remove ${node.label}`} onClick={() => onRemove(node.id)}>
+              ×
+            </button>
+          </span>
+        ))}
+        <button
+          type="button"
+          className="dialog-btn-secondary dialog-class-choose new-node-attribute-input"
+          aria-label={column.label}
+          title={`Choose ${column.label}`}
+          onClick={(e) => {
+            const rect = e.currentTarget.getBoundingClientRect();
+            onChoose({ top: rect.bottom + 4, left: rect.left });
+          }}
+        >
+          {nodes.length > 0 ? 'Change…' : 'Choose…'}
+        </button>
+      </div>
+    </div>
   );
 }

@@ -61,6 +61,9 @@ type Props = {
   subject?: React.ReactNode;
 };
 
+/** What a reference column's picker offers: the same for its cells and wherever else its nodes are picked. */
+export type ReferencePickerSetup = Pick<Props, 'single' | 'title' | 'items' | 'createFromSearch'>;
+
 /** A shown row: an item at a place in the tree (`key`: its path there; an item may show more than once). */
 type PickerRow = { item: PickerItem; depth: number; key: string; open: boolean; isMatch?: boolean };
 type PickerRowContext = {

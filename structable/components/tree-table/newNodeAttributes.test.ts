@@ -24,11 +24,17 @@ const rules: AttributeRules = {
 
 describe('newNodeAttributes', () => {
   it('lists the value columns a new node of the classes has, in the table order', () => {
-    expect(newNodeAttributes(columns, ['task'], rules).map((column) => column.id)).toEqual(['stars_7d', 'notes', 'done', 'due']);
+    expect(newNodeAttributes(columns, ['task'], rules).map((column) => column.id)).toEqual(['stars_7d', 'notes', 'done', 'due', 'owner']);
   });
 
   it('leaves out the attributes of other classes', () => {
-    expect(newNodeAttributes(columns, ['project'], rules).map((column) => column.id)).toEqual(['stars_7d', 'done', 'due']);
+    expect(newNodeAttributes(columns, ['project'], rules).map((column) => column.id)).toEqual(['stars_7d', 'done', 'due', 'owner']);
+  });
+
+  it('leaves out the node\'s classes and children, though they hold node links too', () => {
+    const classes: Column = { id: CLASSES_COL_ID, label: 'Classes', types: ['reference'], refTableId: 'classes' };
+    const children: Column = { id: 'parent_child', label: 'Children', types: ['reference'], refTableId: 'items' };
+    expect(newNodeAttributes([classes, children, owner], [], rules).map((column) => column.id)).toEqual(['owner']);
   });
 
   it('asks about a node holding just the chosen classes', () => {
@@ -53,6 +59,13 @@ describe('attributeValues', () => {
     const { values, errors } = attributeValues([stars, notes, done], { stars_7d: '1234.5', notes: 'hello', done: 'yes' });
     expect(values).toEqual({ stars_7d: 1234.5, notes: 'hello', done: true });
     expect(errors).toEqual({});
+  });
+
+  it('keeps picked nodes: the one picked, or a list where the column holds several', () => {
+    const team: Column = { ...owner, id: 'team', label: 'Team' };
+    const { values } = attributeValues([owner, team, stars], {}, { owner: ['p1'], team: ['p1', 'p2'] }, (column) => column.id === 'team');
+    expect(values).toEqual({ owner: 'p1', team: ['p1', 'p2'] });
+    expect(attributeValues([owner], {}, { owner: [] }).values).toEqual({});
   });
 
   it('leaves blank ones out', () => {

@@ -2,7 +2,10 @@ import type { DataRow } from '../../types/table';
 import { NOT_COPIED_FIELDS } from '../../services/rowTree';
 import { wordsOf } from '../actionKeywords';
 import { parseCellText } from './cellText';
-import { CLASSES_COL_ID, FULL_NAME_COL_ID, isBooleanColumn, isNumberColumn, isRatingColumn, isTimestampColumn, isTriStateColumn, type Column } from './columns';
+import {
+  CLASSES_COL_ID, FULL_NAME_COL_ID, isBooleanColumn, isNumberColumn, isRatingColumn, isReferenceColumn, isTimestampColumn, isTriStateColumn,
+  PARENT_CHILD_FIELD_ID, type Column,
+} from './columns';
 
 /** What decides which columns a new node can be given values in: whether they can be written, and are its attributes. */
 export type AttributeRules = {
@@ -14,14 +17,15 @@ export type AttributeRules = {
 
 /**
  * The attributes a new node of `classIds` can be given in the Add dialog, in the table's order: every value column
- * typed in as text (not the name, the app's own fields, links, files, groups, formulas, parts of nested values or
- * matrix cells) that its classes have.
+ * typed in as text or picked as nodes (not the name, its classes or children, the app's own fields, files, groups,
+ * formulas, parts of nested values or matrix cells) that its classes have.
  */
 export function newNodeAttributes(columns: readonly Column[], classIds: readonly string[], rules: AttributeRules): Column[] {
   const newNode: DataRow = { id: '', [CLASSES_COL_ID]: [...classIds] };
-  return columns.filter((column) => column.id !== FULL_NAME_COL_ID && !NOT_COPIED_FIELDS.has(column.id) && !column.readOnly
+  const structure = new Set([FULL_NAME_COL_ID, CLASSES_COL_ID, PARENT_CHILD_FIELD_ID, ...NOT_COPIED_FIELDS]);
+  return columns.filter((column) => !structure.has(column.id) && !column.readOnly
     && !column.isGroup && !column.formula && !column.matrix && !column.sourcePath?.length
-    && parseCellText(column, '').ok && rules.isEditable(column.id) && rules.hasAttribute(newNode, column.id));
+    && (isReferenceColumn(column) || parseCellText(column, '').ok) && rules.isEditable(column.id) && rules.hasAttribute(newNode, column.id));
 }
 
 /** Every typed word starts a word of the attribute's name ("st 7" finds "Stars 7d"); nothing typed: all. */
@@ -30,8 +34,9 @@ export function attributeMatches(column: Column, query: string): boolean {
   return wordsOf(query).every((term) => words.some((word) => word.startsWith(term)));
 }
 
-/** How an attribute's value is typed in: yes / no picked, everything else typed as text. */
-export function attributeInputKind(column: Column): 'yes-no' | 'text' {
+/** How an attribute's value is given: nodes picked (a reference), yes / no picked, everything else typed as text. */
+export function attributeInputKind(column: Column): 'reference' | 'yes-no' | 'text' {
+  if (isReferenceColumn(column)) return 'reference';
   return isBooleanColumn(column) ? 'yes-no' : 'text';
 }
 
@@ -49,16 +54,27 @@ export function yesNoChoices(column: Column): { text: string; label: string }[] 
 }
 
 /**
- * The typed texts as the new node's values, read as if typed into its cells; a blank one is left out (the cell stays
- * empty). A text that can't be read is an error of its attribute, never a value.
+ * The typed texts and picked nodes as the new node's values, read as if typed into its cells; a blank one is left out
+ * (the cell stays empty). A text that can't be read is an error of its attribute, never a value. Picked nodes are
+ * kept as a list where the column holds several (`isMultiple`), else as the one picked.
  */
-export function attributeValues(columns: readonly Column[], texts: Readonly<Record<string, string>>): {
+export function attributeValues(
+  columns: readonly Column[],
+  texts: Readonly<Record<string, string>>,
+  picked: Readonly<Record<string, readonly string[]>> = {},
+  isMultiple: (column: Column) => boolean = () => false,
+): {
   values: Record<string, unknown>;
   errors: Record<string, string>;
 } {
   const values: Record<string, unknown> = {};
   const errors: Record<string, string> = {};
   for (const column of columns) {
+    if (isReferenceColumn(column)) {
+      const ids = picked[column.id] ?? [];
+      if (ids.length > 0) values[column.id] = isMultiple(column) ? [...ids] : ids[0];
+      continue;
+    }
     const text = texts[column.id] ?? '';
     if (text.trim() === '') continue;
     const parsed = parseCellText(column, text);

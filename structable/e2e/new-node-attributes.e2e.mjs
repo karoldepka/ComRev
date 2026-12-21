@@ -1,16 +1,23 @@
 // Adding a node (components/AddRowDialog.tsx, tree-table/NewNodeAttributeFields.tsx): the dialog lists every attribute
 // of the new node, searchable by name; a value that can't be read keeps the dialog open with its box marked; the values
-// typed land in the new node's cells.
+// typed land in the new node's cells. A reference attribute (like Person) is picked with the picker its cells use.
 import { e2e, runStamp, TABLE } from './harness.mjs';
 
 const stamp = runStamp();
 const amount = `__Test_Claude_attr_${stamp}`;
 const name = `__Test_Claude_na_${stamp}`;
+const person = `__Test_Claude_person_${stamp}`;
+const target = { id: `__Test_Claude_nat${stamp}`, name: `__Test_Claude_nat_${stamp}` };
 
 await e2e('new node attributes', async ({ page, check, client, cleanup, waitFor }) => {
   cleanup(() => client('await c.deleteCustomColumn(a);', amount));
   await client('await c.createCustomColumn(a.t, { title: a.amount, types: ["numeric"] }, a.amount);', { t: TABLE, amount });
+  cleanup(() => client('await c.deleteCustomColumn(a);', person));
+  await client('await c.createCustomColumn(a.t, { title: a.person, types: ["reference"], ref_table_id: a.t }, a.person);', { t: TABLE, person });
+  cleanup(() => client('await c.deleteRow(a.t, a.id);', { t: TABLE, id: target.id }));
+  await client('await c.createRow(a.t, a.id, { full_name: a.name });', { t: TABLE, id: target.id, name: target.name });
   await page.locator(`[data-key^="header:${amount}:"]`).first().waitFor();
+  await page.locator(`[data-key="cell:${target.id}:full_name"]`).waitFor();
 
   await page.getByRole('button', { name: /^Add node under/ }).click();
   const dialog = page.getByRole('dialog', { name: 'Add row' });
@@ -33,6 +40,12 @@ await e2e('new node attributes', async ({ page, check, client, cleanup, waitFor 
   check('…and says why under its box', await dialog.getByRole('alert').filter({ hasText: 'not a number' }).isVisible());
   check('…with the cursor in that box', await waitFor(() => field.evaluate((input) => input === document.activeElement), true));
 
+  await dialog.getByRole('button', { name: person, exact: true }).click();
+  const picker = page.locator('.item-picker');
+  await picker.getByPlaceholder('Search…').fill(target.name);
+  await picker.getByText(target.name, { exact: true }).first().click();
+  check('the picked node shows in the dialog', await waitFor(() => dialog.getByRole('button', { name: `Remove ${target.name}` }).isVisible(), true));
+
   await field.fill('1234.5');
   await field.press('Enter');
   check('Enter adds the node', await waitFor(() => dialog.isVisible(), false));
@@ -43,4 +56,6 @@ await e2e('new node attributes', async ({ page, check, client, cleanup, waitFor 
   const amountCell = page.locator(`[data-key="cell:${rowId}:${amount}"]`);
   const digits = () => amountCell.innerText().then((text) => text.replace(/\D/g, ''), () => '');
   check('the new node has the typed value', await waitFor(digits, '12345'));
+  const personCell = page.locator(`[data-key="cell:${rowId}:${person}"]`);
+  check('…and refers to the picked node', await waitFor(() => personCell.innerText().then((text) => text.includes(target.name), () => false), true));
 });

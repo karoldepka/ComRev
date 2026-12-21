@@ -63,7 +63,7 @@ import { cellMaxHeightStyle, DEFAULT_MAX_CELL_LINES } from './tree-table/cellLin
 import { changeRowsAnimated } from './tree-table/rowMotion';
 import TableFooter from './tree-table/TableFooter';
 import RowClassEditor from './RowClassEditor';
-import ItemPicker, { type PickerItem } from './ItemPicker';
+import ItemPicker, { type PickerItem, type ReferencePickerSetup } from './ItemPicker';
 import type { ClassChoice } from './CreateFromSearch';
 import NodeLabel from './NodeLabel';
 import { remarkQuoteOn, useRemarkQuoteHighlights } from './tree-table/remarkQuotes';
@@ -1748,6 +1748,16 @@ export default function TreeTable({
   /** The nodes a reference column can refer to, as a searchable list: one for its cells' editor and its filter alike. */
   const referencePickerItems = (col: Column & { refTableId: string }): PickerItem[] =>
     referenceChoices(col).map((target) => ({ id: String(target['id'] ?? ''), label: rowTitle(target), node: nodePickerLook(target) }));
+  /** A reference column's picker: one for its cells and the Add dialog alike (new nodes can be made from the search). */
+  const referencePickerSetup = (col: Column & { refTableId: string }): ReferencePickerSetup => ({
+    single: !(isMultiReferenceColumn(col) || (tableId === CLASSES_TABLE_ID && CLASS_INHERITANCE_FIELDS.has(col.id))),
+    title: col.label,
+    items: referencePickerItems(col),
+    createFromSearch: {
+      classChoices: newReferenceClasses(col),
+      createItem: (name, classId) => ({ id: newId(), label: name, newClassId: classId, node: nodePickerLook({ [FULL_NAME_COL_ID]: name, [CLASSES_COL_ID]: [classId] }) }),
+    },
+  });
   /** The names of the nodes a reference filter keeps ("Anna or Bartek"); undefined: not a reference column. */
   const referenceFilterNames = (colId: string, value: string | undefined): string | undefined => {
     const col = allLeafColumns.find((candidate) => candidate.id === colId);
@@ -5907,6 +5917,8 @@ export default function TreeTable({
           api={api}
           tableId={tableId}
           onConfirm={(payload) => {
+            // Nodes made in an attribute's picker exist before the new node refers to them.
+            payload.newReferencedItems?.forEach(({ refTableId, item }) => createReferencedRow(refTableId, item));
             const relation = handleAddRowConfirm(payload);
             if (payload.goToLocationAfterCreating !== false) {
               outliner.focusAfterRender(payload.id, relation?.parentIds[0] ?? zoomRowId ?? null, FULL_NAME_COL_ID);
@@ -5916,6 +5928,7 @@ export default function TreeTable({
           classChoices={tableId === TABLES_TABLE_ID ? undefined : treePickerItems}
           defaultClassIds={newNodeClassIds}
           attributesFor={isColumnsSetup ? undefined : newNodeAttributesFor}
+          referencePicker={referencePickerSetup}
           badgesOf={rowClassBadges}
           onClose={() => { setShowAddRowDialog(false); setAddRowRelation(null); setAddRowChoosesParent(false); focusTableCell(); }}
         />
@@ -6173,20 +6186,14 @@ export default function TreeTable({
         const col = allLeafColumns.find((candidate) => candidate.id === referenceEditor.colId);
         if (!col || !isReferenceColumn(col)) return null;
         const row = rows.find((candidate) => String(candidate['id'] ?? '') === referenceEditor.rowId);
-        const multiple = isMultiReferenceColumn(col)
-          || (tableId === CLASSES_TABLE_ID && CLASS_INHERITANCE_FIELDS.has(col.id));
+        const setup = referencePickerSetup(col);
+        const multiple = !setup.single;
         const close = () => { setReferenceEditor(null); wrapperRef.current?.focus({ preventScroll: true }); };
         return (
           <ItemPicker
-            single={!multiple}
-            title={col.label}
-            items={referencePickerItems(col)}
+            {...setup}
             selectedIds={row ? referenceIds(rowVal(row, col.id, col.sourcePath)) : []}
             anchor={referenceEditor.anchor}
-            createFromSearch={{
-              classChoices: newReferenceClasses(col),
-              createItem: (name, classId) => ({ id: newId(), label: name, newClassId: classId, node: nodePickerLook({ [FULL_NAME_COL_ID]: name, [CLASSES_COL_ID]: [classId] }) }),
-            }}
             onConfirm={(pickedIds, newItems) => {
               // Made before the cell refers to them; those made and then unticked are not.
               newItems.filter((item) => pickedIds.includes(item.id)).forEach((item) => createReferencedRow(col.refTableId, item));

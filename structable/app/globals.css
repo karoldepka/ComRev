@@ -1875,6 +1875,10 @@
     @apply truncate text-sm;
   }
 
+  .new-node-reference-chip {
+    @apply max-w-full gap-1 bg-app-soft font-normal;
+  }
+
   .new-node-attribute-error {
     @apply col-start-2 text-xs text-red-600 dark:text-red-400;
   }
