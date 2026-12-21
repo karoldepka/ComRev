@@ -1861,6 +1861,24 @@
     @apply text-xs font-normal opacity-70;
   }
 
+  /* The Add dialog's attributes: each name beside its box, the list scrolling on its own under the search. */
+  .new-node-attribute-list {
+    @apply flex max-h-[40vh] flex-col gap-1.5 overflow-y-auto;
+  }
+
+  .new-node-attribute {
+    @apply grid items-center gap-x-2 gap-y-0.5;
+    grid-template-columns: minmax(6rem, 2fr) 3fr;
+  }
+
+  .new-node-attribute-name {
+    @apply truncate text-sm;
+  }
+
+  .new-node-attribute-error {
+    @apply col-start-2 text-xs text-red-600 dark:text-red-400;
+  }
+
   .dialog-error {
     @apply mt-0.5 text-xs text-app-danger;
   }

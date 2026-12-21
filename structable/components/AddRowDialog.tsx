@@ -3,7 +3,7 @@
 import CellEditor from './CellEditor';
 import { plainText } from '../utils/richText';
 import DialogCloseButton from './ui/DialogCloseButton';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { newId } from '../utils/ids';
 import { useSimilarRows } from '../hooks/useSimilarRows';
@@ -15,6 +15,9 @@ import ClassChips from './ClassChips';
 import ItemLink from './ItemLink';
 import type { ClassBadge } from './tree-table/classBadges';
 import { rowTitle } from './tree-table/search';
+import type { Column } from './tree-table/columns';
+import NewNodeAttributeFields from './tree-table/NewNodeAttributeFields';
+import { attributeValues } from './tree-table/newNodeAttributes';
 
 export type AddRowPayload = {
   id: string;
@@ -23,6 +26,8 @@ export type AddRowPayload = {
   parentId?: string | null;
   /** Classes the new node gets (chosen in the dialog); absent when the dialog offers no class choice. */
   classIds?: string[];
+  /** Values typed for its attributes, by column id (blank ones left out). */
+  values?: Record<string, unknown>;
   /** Whether to focus and scroll to the new node after creation. */
   goToLocationAfterCreating?: boolean;
 };
@@ -45,6 +50,8 @@ type Props = {
   defaultClassIds?: (isChild: boolean) => string[];
   /** Class icons of an existing row (shown on the links to similar rows). */
   badgesOf?: (row: DataRow) => ClassBadge[];
+  /** The attributes a new node of these classes has (their values can be typed in here); absent: none asked. */
+  attributesFor?: (classIds: string[]) => Column[];
 };
 
 function titleToId(t: string): string {
@@ -52,11 +59,13 @@ function titleToId(t: string): string {
 }
 
 export default function AddRowDialog({
-  onConfirm, onClose, parentRows = [], parentChoices, api, tableId, classChoices, defaultClassIds, badgesOf,
+  onConfirm, onClose, parentRows = [], parentChoices, api, tableId, classChoices, defaultClassIds, badgesOf, attributesFor,
 }: Props) {
   const [parentChoiceIndex, setParentChoiceIndex] = useState(0);
   const [title, setTitle]         = useState('');
-  useUnloadWarning(plainText(title).trim() !== '');
+  const [attributeTexts, setAttributeTexts] = useState<Record<string, string>>({});
+  const [attributeErrors, setAttributeErrors] = useState<Record<string, string>>({});
+  useUnloadWarning(plainText(title).trim() !== '' || Object.values(attributeTexts).some((text) => text.trim() !== ''));
   const similarRows = useSimilarRows(api, tableId, plainText(title));
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [customId, setCustomId]   = useState('');
@@ -71,6 +80,10 @@ export default function AddRowDialog({
   // Untouched (null), the classes follow the default for where the node goes (top level or child).
   const [chosenClassIds, setChosenClassIds] = useState<string[] | null>(null);
   const classIds = chosenClassIds ?? defaultClassIds?.(isChild) ?? [];
+  const classKey = classIds.join('|');
+  // Keyed by the classes' ids: `classIds` is a new array each render.
+  const attributes = useMemo(() => attributesFor?.(classKey ? classKey.split('|') : []) ?? [], [attributesFor, classKey]);
+  const dialogRef = useRef<HTMLDivElement>(null);
   // A top-level node without any of the table's classes is not listed here: say so before it "disappears".
   const viewClassIds = defaultClassIds?.(false) ?? [];
   const hiddenFromView = !isChild && viewClassIds.length > 0 && !viewClassIds.some((id) => classIds.includes(id));
@@ -97,11 +110,24 @@ export default function AddRowDialog({
     setIdEdited(true);
   };
 
+  const handleAttributeChange = (columnId: string, text: string) => {
+    setAttributeTexts((previous) => ({ ...previous, [columnId]: text }));
+    setAttributeErrors(({ [columnId]: _fixed, ...others }) => others);
+  };
+
   const handleSubmit = () => {
     if (!canSubmit) return;
+    // A value that can't be read keeps the dialog open, its box marked (nothing typed is dropped silently).
+    const { values, errors } = attributeValues(attributes, attributeTexts);
+    if (Object.keys(errors).length > 0) {
+      setAttributeErrors(errors);
+      window.setTimeout(() => dialogRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus(), 0);
+      return;
+    }
     onConfirm({
       id: customId.trim() || newId(),
       title: title.trim(),
+      ...(Object.keys(values).length > 0 ? { values } : {}),
       ...(chosenParent ? { parentId: chosenParent.id } : {}),
       ...(classChoices ? { classIds } : {}),
       goToLocationAfterCreating,
@@ -121,6 +147,7 @@ export default function AddRowDialog({
   return createPortal(
     <div className="dialog-backdrop" onMouseDown={onClose}>
       <div
+        ref={dialogRef}
         className="dialog"
         role="dialog"
         aria-modal="true"
@@ -170,6 +197,15 @@ export default function AddRowDialog({
         {classChoices && hiddenFromView && (
           <p className="dialog-hint" role="status">Without one of this table&apos;s classes, the new node won&apos;t be listed in this table.</p>
         )}
+
+        <NewNodeAttributeFields
+          attributes={attributes}
+          texts={attributeTexts}
+          errors={attributeErrors}
+          onChange={handleAttributeChange}
+          onSubmit={handleSubmit}
+          onEscape={onClose}
+        />
 
         {similarRows.length > 0 && (
           <div className="dialog-similar-rows" role="status">

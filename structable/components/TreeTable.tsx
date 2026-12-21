@@ -36,6 +36,7 @@ import AnchoredMenu from './AnchoredMenu';
 import ContextMenu from './ContextMenu';
 import AddColumnDialog, { type AddColumnPayload, type ColumnOwnerChoice } from './AddColumnDialog';
 import AddRowDialog from './AddRowDialog';
+import { newNodeAttributes } from './tree-table/newNodeAttributes';
 import type { AddRowPayload, ParentChoice } from './AddRowDialog';
 import ColumnDeleteConfirmDialog from './ColumnDeleteConfirmDialog';
 import RowDeleteConfirmDialog from './RowDeleteConfirmDialog';
@@ -4386,6 +4387,12 @@ export default function TreeTable({
     return isChild ? childClassIds.slice(0, 1) : viewClassIds;
   }, [tableId, childClassIds, viewClassIds]);
 
+  /** The attributes a new node of these classes has, offered in the Add dialog (all, hidden ones too). */
+  const newNodeAttributesFor = useCallback(
+    (classIds: string[]) => newNodeAttributes(allLeafColumns, classIds, { isEditable: (columnId) => isCellEditable(columnId), hasAttribute }),
+    [allLeafColumns, isCellEditable, hasAttribute],
+  );
+
   /** Create a row locally + on the server, attached under `relation` (null = root, appended). */
   const insertRow = useCallback((payload: AddRowPayload, relation: RowRelation | null) => {
     if (!api) return;
@@ -4398,6 +4405,7 @@ export default function TreeTable({
     const now = new Date().toISOString();
     const classIds = payload.classIds ?? newNodeClassIds(Boolean(relation?.parentIds.length));
     const newRowValues = {
+      ...payload.values,
       [FULL_NAME_COL_ID]: payload.title, when_created: now, when_last_modified: now,
       ...(tableId === TABLES_TABLE_ID ? {} : { [CLASSES_COL_ID]: classIds }),
     };
@@ -5907,6 +5915,7 @@ export default function TreeTable({
           parentChoices={addRowChoosesParent ? viewRootParentChoices : undefined}
           classChoices={tableId === TABLES_TABLE_ID ? undefined : treePickerItems}
           defaultClassIds={newNodeClassIds}
+          attributesFor={isColumnsSetup ? undefined : newNodeAttributesFor}
           badgesOf={rowClassBadges}
           onClose={() => { setShowAddRowDialog(false); setAddRowRelation(null); setAddRowChoosesParent(false); focusTableCell(); }}
         />
