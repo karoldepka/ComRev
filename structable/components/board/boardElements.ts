@@ -107,6 +107,8 @@ export function elementOfItem(item: BoardItem, previous?: ExcalidrawElement): El
 function lookWithName(item: BoardItem): Record<string, unknown> {
   const type = item.look['type'];
   if (!item.name || type === 'text') return item.look;
+  // Its own name already (an unnamed rectangle is "Rectangle"): the look stays as stored, so showing it changes nothing.
+  if (typeof type === 'string' && elementName(item.look as unknown as ExcalidrawElement) === item.name) return item.look;
   if (type === 'frame' || type === 'magicframe') return { ...item.look, name: item.name };
   return { ...item.look, customData: { ...(item.look['customData'] as object | undefined), name: item.name } };
 }

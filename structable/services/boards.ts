@@ -304,13 +304,25 @@ export function restoreBoardItem(api: SyncClient, itemId: string): Promise<void>
   return api.restoreRow(BOARD_CLASS_ID, itemId);
 }
 
+/** JSON text of a value with its objects' keys sorted: the same content gives the same text, in whatever order it was built. */
+function canonicalJson(value: unknown): string {
+  return JSON.stringify(value, (_key, inner: unknown) => (inner && typeof inner === 'object' && !Array.isArray(inner)
+    ? Object.fromEntries(Object.entries(inner as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+    : inner));
+}
+
+/** Whether two values hold the same content (a look rebuilt with its keys in another order is no change). */
+export function sameJson(a: unknown, b: unknown): boolean {
+  return canonicalJson(a) === canonicalJson(b);
+}
+
 /** The fields of `next` that differ from `known` (what to save). */
 export function changedFields(known: BoardItemFields | undefined, next: BoardItemFields): Partial<BoardItemFields> {
   const changes: Partial<BoardItemFields> = {};
   for (const field of Object.keys(FIELD_COLUMNS) as (keyof BoardItemFields)[]) {
     const before = known?.[field];
     const after = next[field];
-    const same = field === 'look' ? JSON.stringify(before) === JSON.stringify(after)
+    const same = field === 'look' ? sameJson(before, after)
       : typeof after === 'number' ? Math.round(Number(before)) === Math.round(after) : before === after;
     if (!same) (changes as Record<string, unknown>)[field] = after;
   }

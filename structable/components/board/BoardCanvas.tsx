@@ -478,8 +478,15 @@ export default function BoardCanvas({ api, boardId, items, dark, toolsSlot, onRe
     });
     orderRef.current = items.map((item) => item.id);
     firstShownIdsRef.current = new Set(items.map((item) => item.id));
-    return restoreElements(withBorder(elements), null, { repairBindings: true });
-  }, [items, remember, withBorder]);
+    const restored = restoreElements(withBorder(elements), null, { repairBindings: true });
+    // What is drawn is the baseline (as for others' changes): Excalidraw makes each look whole as it draws it (empty
+    // lists, defaults), and that is no edit to save; saved, an untouched board would show changes pending on opening.
+    for (const element of restored) {
+      const nodeId = nodeOfElementRef.current.get(element.id);
+      if (nodeId && knownRef.current.has(nodeId)) knownRef.current.set(nodeId, fieldsOfElement(element, origin));
+    }
+    return restored;
+  }, [items, origin, remember, withBorder]);
 
   // The first items read after the copy drawn at first (the server's, with this device's unsent changes): what that copy
   // had and they lack was removed elsewhere, so it goes here too (else each change around it would be refused).
