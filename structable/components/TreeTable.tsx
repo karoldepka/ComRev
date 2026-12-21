@@ -154,6 +154,7 @@ import { useNodeZoom } from './tree-table/useNodeZoom';
 import { cellFormulaField, formulaOfCell } from '../services/cellFormula';
 import { cellConflictField, conflictOfCell, conflictsIn, type CellConflict } from '../services/cellConflict';
 import { nodeAddress, slideOfSearch } from '../services/nodeAddress';
+import { useNodeTouch } from '../hooks/useNodeTouch';
 import NodeBreadcrumb from './tree-table/NodeBreadcrumb';
 import PivotButton from './tree-table/PivotButton';
 import AddNodeButton from './tree-table/AddNodeButton';
@@ -776,6 +777,10 @@ export default function TreeTable({
   const [addColumnMenu, setAddColumnMenu] = useState<MenuAnchor | null>(null);
   /** Node whose Properties dialog is open. */
   const [propertiesRowId, setPropertiesRowId] = useState<string | null>(null);
+  // Opening a node is touching it (When Last Touched, the recently used): zoomed into, its properties, a cell of it edited.
+  useNodeTouch(tableId, zoomRowId);
+  useNodeTouch(tableId, propertiesRowId);
+  useNodeTouch(tableId, editingCell?.rowId);
   /** The Add-row dialog lets the user pick the parent (view root or an ancestor) instead of a fixed relation. */
   const [addRowChoosesParent, setAddRowChoosesParent] = useState(false);
   /** The name the Add-row dialog starts with (what was searched for). */

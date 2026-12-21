@@ -2498,6 +2498,48 @@ async fn integration_place_row_orders_top_level_with_one_key() {
     assert_eq!(order().await, "c,b,a,d");
 }
 
+/// When Last Touched: opening a node stamps it and is no edit; an edit stamps it too; the later touch stays.
+#[tokio::test]
+async fn integration_opening_a_node_touches_it_without_modifying_it() {
+    let store = setup!();
+    let table_id = "touched_rows";
+    store.create_table(table_id, "Touched", None, None, None).await.unwrap();
+    store.create_row(table_id, "t1", Some("T1"), None).await.unwrap();
+    let times = || {
+        let store = store.clone();
+        async move {
+            let row = fetch_row(&*store, table_id, "t1").await.expect("t1");
+            let at = |field: &str| {
+                let text = row[field].as_str().unwrap_or_else(|| panic!("{field} missing: {row}"));
+                chrono::DateTime::parse_from_rfc3339(text).unwrap_or_else(|e| panic!("{field} {text}: {e}"))
+            };
+            (at("when_last_modified"), at("when_last_touched"))
+        }
+    };
+    let (modified, touched) = times().await;
+    assert!(touched >= modified, "a new node is touched when made");
+
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    let stored = store.touch_row(table_id, "t1", &chrono::Utc::now().to_rfc3339()).await.unwrap();
+    let (modified_after, touched_after) = times().await;
+    assert_eq!(modified_after, modified, "opening is no edit");
+    assert!(touched_after > touched, "opening stamps it");
+    assert_eq!(chrono::DateTime::parse_from_rfc3339(&stored).unwrap(), touched_after, "the stored time comes back");
+
+    store.touch_row(table_id, "t1", "2020-01-01T00:00:00Z").await.unwrap();
+    assert_eq!(times().await.1, touched_after, "an earlier touch arriving late keeps the later one");
+    store.touch_row(table_id, "t1", "2999-01-01T00:00:00Z").await.unwrap();
+    assert!(times().await.1 <= chrono::Utc::now() + chrono::Duration::seconds(5), "a clock running ahead stamps now at most");
+
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    store.patch_cell_at(table_id, "t1", "full_name", serde_json::json!("T1 renamed"), None, "1796640000000-00000-dev1").await.unwrap();
+    let (modified_edited, touched_edited) = times().await;
+    assert!(modified_edited > modified, "the edit is an edit");
+    assert!(touched_edited >= modified_edited, "and a touch");
+
+    assert_eq!(store.touch_row(table_id, "missing", "2026-01-01T00:00:00Z").await.unwrap(), "", "no such node: nothing stamped, nothing refused");
+}
+
 #[tokio::test]
 async fn integration_recycle_bin_lists_deleted_rows_and_restore_brings_them_back() {
     let store = setup!();

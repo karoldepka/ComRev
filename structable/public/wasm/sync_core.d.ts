@@ -169,6 +169,11 @@ export class SyncClient {
      * Returns a `() => void` unsubscribe function.
      */
     subscribe(on_event: Function): Function;
+    /**
+     * The row was opened (or worked in) at `when` (RFC 3339): its When Last Touched; queued, a later touch of the
+     * same row replacing one still waiting.
+     */
+    touch_row(table_id: string, row_id: string, when: string): Promise<any>;
     trigger_flush(): void;
     /**
      * Write one cell; queued (repeated edits of the same cell collapse to the latest value). `base_json`: the
@@ -242,6 +247,7 @@ export interface InitOutput {
     readonly syncclient_set_on_queue_change: (a: number, b: any) => void;
     readonly syncclient_set_signed_in: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly syncclient_subscribe: (a: number, b: any) => any;
+    readonly syncclient_touch_row: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => any;
     readonly syncclient_trigger_flush: (a: number) => void;
     readonly syncclient_upsert_cell_value: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => any;
     readonly syncclient_upsert_flag: (a: number, b: number, c: number, d: number, e: number) => any;

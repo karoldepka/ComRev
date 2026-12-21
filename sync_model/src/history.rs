@@ -57,8 +57,8 @@ pub enum HistoryScope<'a> {
     Everything,
 }
 
-/// Operations that are bookkeeping, not someone's edit (store repairs, sign-in records).
-pub const NOT_EDITS: &[&str] = &["rows.batch_reconcile", "user.upsert"];
+/// Operations that are bookkeeping, not someone's edit (store repairs, sign-in records, opening a node).
+pub const NOT_EDITS: &[&str] = &["rows.batch_reconcile", "user.upsert", "row.touch"];
 
 /// Most entries one page holds.
 pub const MAX_PAGE_SIZE: i64 = 500;
@@ -197,6 +197,7 @@ fn logged_as(kind: &str, data: &Value) -> Option<(&'static str, Value)> {
         "move_relation_item" => return Some(("many_to_many.move", with_renamed(data, "row_id", "to_row_id"))),
         "delete_row" => "row.delete",
         "restore_row" => "row.restore",
+        "touch_row" => "row.touch",
         "place_row" => "row.place",
         "patch_cell" => "row.patch",
         "set_matrix_cell" => "matrix_cell.set",
@@ -399,6 +400,14 @@ mod tests {
         let moved = waiting("move_relation_item", json!({"table_id": "t1", "field_id": "parent_child", "item_id": "a", "from_row_id": "c", "row_id": "b"}));
         assert_eq!((moved.op.as_str(), moved.payload["to_row_id"].as_str()), ("many_to_many.move", Some("b")));
         assert_eq!(moved.node_ids, vec!["a", "c", "b"]);
+    }
+
+    #[test]
+    fn opening_a_node_is_no_edit_in_its_history() {
+        let touched = waiting("touch_row", json!({"table_id": "t1", "row_id": "n1", "when": MADE_AT}));
+        assert_eq!((touched.op.as_str(), touched.node_ids.clone()), ("row.touch", vec!["n1".to_string()]));
+        let of_node = HistoryQuery { row_id: Some("n1".into()), ..Default::default() };
+        assert!(of_node.all([touched]).is_empty());
     }
 
     #[test]

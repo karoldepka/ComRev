@@ -1473,6 +1473,15 @@ impl DataStore for MultiStore {
         )
     }
 
+    async fn touch_row(&self, table_id: &str, row_id: &str, when: &str) -> Result<String> {
+        fan_out!(
+            self,
+            "row.touch",
+            serde_json::json!({"table_id": table_id, "row_id": row_id, "when": when}),
+            touch_row(table_id, row_id, when)
+        )
+    }
+
     async fn patch_cell_at(
         &self,
         table_id: &str,
@@ -2127,6 +2136,11 @@ mod tests {
         async fn restore_row(&self, _table_id: &str, _row_id: &str) -> Result<()> {
             self.record("restore_row");
             self.fail()
+        }
+        async fn touch_row(&self, _table_id: &str, _row_id: &str, when: &str) -> Result<String> {
+            self.record("touch_row");
+            self.fail()?;
+            Ok(when.to_string())
         }
         async fn place_row(&self, _table_id: &str, _row_id: &str, _after_id: &str, _before_id: &str) -> Result<String> {
             self.record("place_row");

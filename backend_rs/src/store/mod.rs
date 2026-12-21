@@ -73,6 +73,21 @@ pub fn audit_columns() -> Vec<CustomColumn> {
     AUDIT_COLUMNS.iter().map(|(id, title, ty)| builtin_column(id, title, ty)).collect()
 }
 
+/// When a node was last opened or edited (nodes only: tables have none).
+pub const WHEN_LAST_TOUCHED: &str = "when_last_touched";
+
+/// A node's audit columns: the common ones, with When Last Touched after When Last Modified.
+pub fn row_audit_columns() -> Vec<CustomColumn> {
+    let mut columns = audit_columns();
+    let touched = CustomColumn {
+        description: Some("When it was last opened or edited: newest first, the recently used.".to_string()),
+        ..builtin_column(WHEN_LAST_TOUCHED, "When Last Touched", "timestamptz")
+    };
+    let after_modified = columns.iter().position(|column| column.id == "when_last_modified").map_or(columns.len(), |at| at + 1);
+    columns.insert(after_modified, touched);
+    columns
+}
+
 /// When the thing a row is about really happened (a payment, a meeting), which may differ from When Created.
 pub const WHEN_HAPPENED: &str = "when_happened";
 
@@ -110,7 +125,7 @@ pub fn builtin_row_column(id: &str) -> Option<CustomColumn> {
         .into_iter()
         .chain(row_event_columns())
         .chain(derived_columns())
-        .chain(audit_columns())
+        .chain(row_audit_columns())
         .find(|column| column.id == id)
 }
 
@@ -478,6 +493,11 @@ pub trait DataStore: Send + Sync {
 
     /// Undo a soft delete (the row comes back where it was: parents still list it). Idempotent.
     async fn restore_row(&self, table_id: &str, row_id: &str) -> Result<()>;
+
+    /// The row was opened (or worked in) at `when` (RFC 3339): its `when_last_touched` becomes that time unless a
+    /// later one is stored (never later than now). No edit: `when_last_modified` stays. Returns the stored time
+    /// (empty: no such node, nothing stamped).
+    async fn touch_row(&self, table_id: &str, row_id: &str, when: &str) -> Result<String>;
 
     /// Updates a single column value for a row without touching other columns.
     /// Implementations must ensure concurrent edits to different columns do not overwrite each other.

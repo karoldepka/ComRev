@@ -122,8 +122,8 @@ export function subtreeRows(rows: DataRow[], rootIds: string[]): { nodes: DataRo
 
 /** A node's own identity, history and place: not copied with its content, nor typed in for a new node. */
 export const NOT_COPIED_FIELDS = new Set([
-  'id', 'table_id', 'when_created', 'who_created', 'when_last_modified', 'who_last_modified', 'modify_count',
-  'position', 'user_ids_can_read', 'when_deleted', 'effective_classes',
+  'id', 'table_id', 'when_created', 'who_created', 'when_last_modified', 'when_last_touched', 'who_last_modified',
+  'modify_count', 'position', 'user_ids_can_read', 'when_deleted', 'effective_classes',
 ]);
 
 /**

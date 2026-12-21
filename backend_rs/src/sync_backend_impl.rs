@@ -166,6 +166,11 @@ impl SyncBackend for AppState {
         self.store.create_row_at(table_id, row_id, None, None, None).await
     }
 
+    async fn touch_row(&self, table_id: &str, row_id: &str, when: &str) -> anyhow::Result<String> {
+        // A node deleted for good (or never stored) is a "no", kept as refused, not a failure retried for ever.
+        self.store.touch_row(table_id, row_id, when).await.map_err(refusal_of)
+    }
+
     async fn access_level(&self, principals: &[String], table_id: &str, row_id: Option<&str>) -> anyhow::Result<AccessLevel> {
         Ok(AccessLevel::from_rank(self.store.access_rank(principals, table_id, row_id).await?))
     }

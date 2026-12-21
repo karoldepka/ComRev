@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import type { DataRow } from '../../types/table';
 import { useBehaviorSubject } from '../../hooks/useBehaviorSubject';
+import { useNodeTouch } from '../../hooks/useNodeTouch';
 import { DEFAULT_SETTINGS, motionAllowed, settings$, updateSetting } from '../../services/settings';
 import { pictureSizeFor, slidePictureUrl } from '../../services/slidePictures';
 import { editorValue } from '../../utils/richText';
@@ -72,6 +73,7 @@ export default function Slideshow(props: Props) {
   const index = currentIndex(order, currentId, lastIndexRef.current);
   lastIndexRef.current = index;
   const slide = slideById.get(order[index] ?? '');
+  useNodeTouch(props.tableId, slide?.rowId); // a slide shown is a node opened (When Last Touched)
   const [playing, setPlaying] = useState(false);
   const [editing, setEditingState] = useState<Editing | null>(null);
   // The edit open now, at once (a blur and a click can both save in one moment: only the first does).

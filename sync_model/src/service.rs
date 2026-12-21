@@ -85,6 +85,9 @@ pub trait SyncBackend: Send + std::marker::Sync + 'static {
     async fn place_row(&self, op: PlaceRowOp) -> anyhow::Result<String>;
     /// Undo a soft delete; returns the restored row as JSON.
     async fn restore_row(&self, table_id: &str, row_id: &str) -> anyhow::Result<serde_json::Value>;
+    /// The row was opened (or worked in) at `when`: its when_last_touched becomes that time unless a later one is
+    /// stored. Returns the stored time (empty: no such node).
+    async fn touch_row(&self, table_id: &str, row_id: &str, when: &str) -> anyhow::Result<String>;
     /// Writes one cell unless a later edit of it (by `hlc`) is stored already; with a base (the value the edit
     /// started from) a text cell edited meanwhile elsewhere gets both edits merged.
     async fn patch_cell(&self, op: PatchCellOp, hlc: &str) -> anyhow::Result<CellWriteResult>;
@@ -650,6 +653,14 @@ impl<B: SyncBackend> SyncServiceImpl<B> {
                 let resp = serde_json::to_vec(&row)?;
                 Ok((vec![row_created_event(table_id, p.row_id, row.to_string())], resp))
             }
+            OpPayload::TouchRow(p) => {
+                let table_id = require_table_id(p.table_id, "TouchRow").map_err(refused_status)?;
+                let stored = self.backend.touch_row(&table_id, &p.row_id, &p.when).await?;
+                let value_json = serde_json::to_string(&stored)?;
+                // No such node: nothing stamped, nothing to tell anyone.
+                let events = if stored.is_empty() { vec![] } else { vec![cell_value_event(table_id, p.row_id, "when_last_touched", value_json.clone())] };
+                Ok((events, value_json.into_bytes()))
+            }
             OpPayload::SetMatrixCell(p) => {
                 require_table_id(p.table_id.clone(), "SetMatrixCell").map_err(refused_status)?;
                 let event = matrix_cell_event(&p);
@@ -727,6 +738,8 @@ pub fn access_needs(payload: &OpPayload) -> Vec<AccessNeed> {
         OpPayload::SetManyToMany(p) => vec![need(&p.table_id, Some(&p.row_id), Edit)],
         OpPayload::DeleteRow(p) => vec![need(&p.table_id, Some(&p.row_id), Edit)],
         OpPayload::RestoreRow(p) => vec![need(&p.table_id, Some(&p.row_id), Edit)],
+        // Opening a node is reading it: whoever may see it may touch it.
+        OpPayload::TouchRow(p) => vec![need(&p.table_id, Some(&p.row_id), AccessLevel::View)],
         OpPayload::PlaceRow(p) => vec![need(&p.table_id, Some(&p.row_id), Edit)],
         OpPayload::PatchCell(p) => vec![need(&p.table_id, Some(&p.row_id), Edit)],
         OpPayload::SetMatrixCell(p) => vec![need(&p.table_id, Some(&p.row_id), Edit)],
@@ -1003,6 +1016,7 @@ mod tests {
         async fn restore_row(&self, _: &str, row_id: &str) -> anyhow::Result<serde_json::Value> {
             Ok(serde_json::json!({ "id": row_id }))
         }
+        async fn touch_row(&self, _: &str, _: &str, when: &str) -> anyhow::Result<String> { Ok(when.to_string()) }
         async fn patch_cell(&self, _: PatchCellOp, _: &str) -> anyhow::Result<CellWriteResult> { Ok(CellWriteResult::Written) }
         async fn move_relation_item(&self, _: MoveRelationItemOp, _: &str) -> anyhow::Result<(bool, Vec<ManyToManyValue>)> { Ok((true, vec![])) }
         async fn set_matrix_cell(&self, _: SetMatrixCellOp) -> anyhow::Result<()> { Ok(()) }

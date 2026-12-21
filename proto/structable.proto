@@ -91,6 +91,7 @@ message ClientOp {
     RestoreRowOp         restore_row         = 75;
     PlaceRowOp           place_row           = 76;
     SetMatrixCellOp      set_matrix_cell     = 77;
+    TouchRowOp           touch_row           = 78;
     SetNodeGrantOp       set_node_grant      = 80;
     MoveRelationItemOp   move_relation_item  = 81;
   }
@@ -116,6 +117,9 @@ message CreateRowOp          { string table_id = 1; string row_id = 2; string va
 message DeleteRowOp          { string table_id = 1; string row_id = 2; }
 // Undo of a soft delete: the row comes back where it was.
 message RestoreRowOp         { string table_id = 1; string row_id = 2; }
+// Someone opened the node (or worked in it) at `when` (RFC 3339): its when_last_touched becomes that time unless a
+// later one is stored. No edit (History leaves it out); edits stamp when_last_touched on the server themselves.
+message TouchRowOp           { string table_id = 1; string row_id = 2; string when = 3; }
 // A row's place in the table's manual order (top level): after after_id (if gone: before before_id).
 // The server computes the position key, so a move is always one small op.
 message PlaceRowOp           { string table_id = 1; string row_id = 2; string after_id = 3; string before_id = 4; }

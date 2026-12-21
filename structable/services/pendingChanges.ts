@@ -106,6 +106,8 @@ function describeQueuedChange(change: QueuedChange, names: ChangeNames): string 
     }
     case 'restore_row':
       return `Restore ${nodeMention(rowId)}`;
+    case 'touch_row':
+      return `Opened ${nodeMention(rowId)} (when it was last touched)`;
     case 'place_row':
       return `Reorder ${nodeMention(rowId)}`;
     case 'place_relation_item': {

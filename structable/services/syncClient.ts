@@ -176,6 +176,7 @@ interface WasmSyncClient {
   create_row(tableId: string, rowId: string, valuesJson: string): Promise<void>;
   delete_row(tableId: string, rowId: string): Promise<void>;
   restore_row(tableId: string, rowId: string): Promise<void>;
+  touch_row(tableId: string, rowId: string, when: string): Promise<void>;
   place_row(tableId: string, rowId: string, afterId: string, beforeId: string): Promise<void>;
   upsert_cell_value(tableId: string, rowId: string, colId: string, valueJson: string, baseJson?: string): Promise<void>;
   set_matrix_cell(tableId: string, rowId: string, colId: string, instanceId: string, valueJson: string): Promise<void>;
@@ -661,6 +662,10 @@ export class SyncClient {
   }
   deleteRow(tableId: string, rowId: string): Promise<void> {
     return refuseVirtualTable(tableId, 'delete rows of') ?? this.inner.delete_row(tableId, rowId);
+  }
+  /** The node was opened at `when` (ISO): its When Last Touched (queued; see services/nodeTouches.ts). */
+  touchRow(tableId: string, rowId: string, when: string): Promise<void> {
+    return refuseVirtualTable(tableId, 'touch rows of') ?? this.inner.touch_row(tableId, rowId, when);
   }
   /**
    * One cell; queued. `base`: the cell's value when the user started editing it: a text edited meanwhile on

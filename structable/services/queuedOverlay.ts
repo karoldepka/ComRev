@@ -6,6 +6,7 @@ import { parseColumnOptionField, withColumnOption } from './viewColumnOptions';
 import { withDirectGrant, type AccessLevel, type NodeSharing } from './sharing';
 import { nodeScope } from './nodeScope';
 import { moveRowInList, POSITION_FIELD } from './rowOrder';
+import { laterTime, WHEN_LAST_TOUCHED } from './lastTouched';
 import type { QueuedChange, SentChange, ServerEvent } from './syncClient';
 
 /**
@@ -64,6 +65,8 @@ function applyToRow(row: DataRow, change: QueuedChange): DataRow {
       const field = text(data['field_id']);
       return { ...row, [field]: listOf(row[field]).filter((id) => id !== text(data['item_id'])) };
     }
+    case 'touch_row':
+      return { ...row, [WHEN_LAST_TOUCHED]: laterTime(row[WHEN_LAST_TOUCHED], data['when']) };
     default:
       return row;
   }

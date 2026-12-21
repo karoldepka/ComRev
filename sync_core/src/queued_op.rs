@@ -67,6 +67,7 @@ pub(crate) fn describe_op(kind: &str, data: &serde_json::Value) -> String {
         }
         "delete_row" => format!("Delete row {}", s("row_id")),
         "restore_row" => format!("Restore row {}", s("row_id")),
+        "touch_row" => format!("Opened row {}", s("row_id")),
         "place_row" => format!("Reorder row {}", s("row_id")),
         "patch_cell" => format!("Edit cell [{}] of row {}", s("col_id"), s("row_id")),
         "set_matrix_cell" => format!("Edit [{}] of row {} at {}", s("col_id"), s("row_id"), s("instance_id")),
@@ -280,6 +281,11 @@ impl QueuedOp {
             "restore_row" => Some(OpPayload::RestoreRow(RestoreRowOp {
                 table_id: self.data["table_id"].as_str().unwrap_or("").to_string(),
                 row_id: self.data["row_id"].as_str().unwrap_or("").to_string(),
+            })),
+            "touch_row" => Some(OpPayload::TouchRow(TouchRowOp {
+                table_id: self.data["table_id"].as_str().unwrap_or("").to_string(),
+                row_id: self.data["row_id"].as_str().unwrap_or("").to_string(),
+                when: self.data["when"].as_str().unwrap_or("").to_string(),
             })),
             "set_node_grant" => Some(OpPayload::SetNodeGrant(SetNodeGrantOp {
                 table_id: self.data["table_id"].as_str().unwrap_or("").to_string(),

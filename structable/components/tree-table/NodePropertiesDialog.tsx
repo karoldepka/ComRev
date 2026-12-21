@@ -157,6 +157,7 @@ export default function NodePropertiesDialog(props: Props) {
           <dt className="properties-section">History</dt><dd className="properties-section" />
           <Field label="Created">{formatWhen(row['when_created'])}{text(row['who_created']) ? ` by ${text(row['who_created'])}` : ''}</Field>
           <Field label="Last modified">{formatWhen(row['when_last_modified'])}{text(row['who_last_modified']) ? ` by ${text(row['who_last_modified'])}` : ''}</Field>
+          <Field label="Last touched">{formatWhen(row['when_last_touched'])} (opened or edited)</Field>
 
           <dt className="properties-section">Time tracking</dt><dd className="properties-section" />
           <Field label="Tracked">{tracked ?? '—'}{timerRunning ? ' (timer running)' : ''}</Field>

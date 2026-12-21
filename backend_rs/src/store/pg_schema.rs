@@ -19,11 +19,16 @@ pub const POSTGRES_SCHEMA: &[&str] = &[
     BEGIN
       -- Rows (nodes): any change to their data stamps when_last_modified, unless the UPDATE sets it itself
       -- (sync repair keeps the other store's time). Updates touching only creation metadata, or nothing, don't.
-      -- Effective classes are worked out (a class gaining a superclass is no edit of its instances).
+      -- Effective classes are worked out (a class gaining a superclass is no edit of its instances), and opening a
+      -- node (when_last_touched alone) is no edit either.
       IF NEW.when_last_modified IS NOT DISTINCT FROM OLD.when_last_modified
-         AND (to_jsonb(NEW) - 'when_last_modified' - 'when_created' - 'who_created' - 'modify_count' - 'effective_classes')
-             IS DISTINCT FROM (to_jsonb(OLD) - 'when_last_modified' - 'when_created' - 'who_created' - 'modify_count' - 'effective_classes') THEN
+         AND (to_jsonb(NEW) - 'when_last_modified' - 'when_last_touched' - 'when_created' - 'who_created' - 'modify_count' - 'effective_classes')
+             IS DISTINCT FROM (to_jsonb(OLD) - 'when_last_modified' - 'when_last_touched' - 'when_created' - 'who_created' - 'modify_count' - 'effective_classes') THEN
         NEW.when_last_modified := NOW();
+      END IF;
+      -- An edit is a touch: when_last_touched (opened or edited) is never before when_last_modified.
+      IF NEW.when_last_modified IS DISTINCT FROM OLD.when_last_modified AND to_jsonb(NEW) ? 'when_last_touched' THEN
+        NEW.when_last_touched := GREATEST(NEW.when_last_touched, NEW.when_last_modified);
       END IF;
       RETURN NEW;
     END;

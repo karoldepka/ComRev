@@ -52,6 +52,7 @@ export const syncclient_set_on_error: (a: number, b: any) => void;
 export const syncclient_set_on_queue_change: (a: number, b: any) => void;
 export const syncclient_set_signed_in: (a: number, b: number, c: number, d: number, e: number) => void;
 export const syncclient_subscribe: (a: number, b: any) => any;
+export const syncclient_touch_row: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => any;
 export const syncclient_trigger_flush: (a: number) => void;
 export const syncclient_upsert_cell_value: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => any;
 export const syncclient_upsert_flag: (a: number, b: number, c: number, d: number, e: number) => any;

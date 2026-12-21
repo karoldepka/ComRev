@@ -144,7 +144,7 @@ fn view_rule_key(col_id: &str) -> Option<(&'static str, &str)> {
 /// real value, e.g. a stale `position` hid a row's place in the manual order).
 pub(super) const BUILT_IN_FIELDS_SQL: &str = concat!(
     "ARRAY['id', 'table_id', 'full_name', 'classes', 'parent_child', 'position', ",
-    "'who_created', 'when_created', 'who_last_modified', 'when_last_modified', 'modify_count', ",
+    "'who_created', 'when_created', 'who_last_modified', 'when_last_modified', 'when_last_touched', 'modify_count', ",
     "'user_ids_can_read', 'when_deleted', 'cell_hlc', 'effective_classes']::text[]"
 );
 
@@ -154,6 +154,7 @@ const PAGE_ROW_BUILT_IN_FIELDS: &[(&str, &str)] = &[
     ("when_created", "when_created"),
     ("who_created", "who_created"),
     ("when_last_modified", "when_last_modified"),
+    ("when_last_touched", "when_last_touched"),
     ("who_last_modified", "who_last_modified"),
     ("user_ids_can_read", "user_ids_can_read"),
     ("classes", "COALESCE(classes, '[]'::jsonb)"),
@@ -761,6 +762,26 @@ impl PgStore {
                 .map_err(|e| anyhow::anyhow!("ensure_user_table when_last_modified {what}({table_id}): {e}"))?;
         }
 
+        // When the node was last touched: opened (touch_row) or edited (the trigger above), for "recently used".
+        for (what, sql) in [
+            ("column", format!("ALTER TABLE {tname} ADD COLUMN IF NOT EXISTS when_last_touched TIMESTAMPTZ")),
+            ("backfill", format!("UPDATE {tname} SET when_last_touched = when_last_modified WHERE when_last_touched IS NULL")),
+            ("default", format!("ALTER TABLE {tname} ALTER COLUMN when_last_touched SET DEFAULT NOW()")),
+            ("not null", format!("ALTER TABLE {tname} ALTER COLUMN when_last_touched SET NOT NULL")),
+            (
+                "index",
+                format!(
+                    "CREATE INDEX IF NOT EXISTS \"idx_t_{}_when_last_touched\" ON {tname} (when_last_touched)",
+                    table_id.replace('"', "")
+                ),
+            ),
+        ] {
+            sqlx::query(&sql)
+                .execute(&self.pool)
+                .await
+                .map_err(|e| anyhow::anyhow!("ensure_user_table when_last_touched {what}({table_id}): {e}"))?;
+        }
+
         for (what, sql) in [
             (
                 "column",
@@ -1164,6 +1185,7 @@ impl PgStore {
             "who_created",
             "when_created",
             "when_last_modified",
+            "when_last_touched",
             "modify_count",
             "who_last_modified",
             "user_ids_can_read",
@@ -2147,7 +2169,7 @@ impl DataStore for PgStore {
             super::row_event_columns()
                 .into_iter()
                 .chain(super::derived_columns())
-                .chain(super::audit_columns())
+                .chain(super::row_audit_columns())
                 .filter(|column| !listed.contains(&column.id)),
         );
         Ok(columns)
@@ -2775,6 +2797,7 @@ impl DataStore for PgStore {
                'who_created', who_created, \
                'when_created', when_created, \
                'when_last_modified', when_last_modified, \
+               'when_last_touched', when_last_touched, \
                'modify_count', modify_count, \
                'user_ids_can_read', user_ids_can_read, \
                'classes', COALESCE(classes, '[]'::jsonb), \
@@ -2918,6 +2941,26 @@ impl DataStore for PgStore {
         .execute(&self.pool)
         .await?;
         Ok(())
+    }
+
+    async fn touch_row(&self, table_id: &str, row_id: &str, when: &str) -> Result<String> {
+        self.ensure_user_table(table_id).await?;
+        let tname = user_table_ident(table_id);
+        // Never later than now (a device's clock may run ahead), never earlier than a touch stored already.
+        let stored: Option<String> = sqlx::query_scalar(&format!(
+            "UPDATE {tname} SET when_last_touched = GREATEST(when_last_touched, LEAST($2::timestamptz, NOW())) \
+             WHERE id = $1 \
+             RETURNING to_jsonb(when_last_touched) #>> '{{}}'"
+        ))
+        .bind(row_id)
+        .bind(when)
+        .fetch_optional(&self.pool)
+        .await?;
+        // A node gone for good (or never stored) was opened all the same: nothing to stamp, nothing to refuse.
+        if stored.is_none() {
+            tracing::info!(table_id, row_id, "touch_row: no such node, nothing stamped");
+        }
+        Ok(stored.unwrap_or_default())
     }
 
     async fn edit_history(&self, query: &sync_model::history::HistoryQuery) -> Result<crate::store::HistoryPage> {
@@ -3826,7 +3869,7 @@ fn col_to_sort_expr(col: &str, col_type: Option<&str>) -> Option<String> {
         return None;
     }
     let base = match col {
-        "id" | "when_created" | "who_created" | "when_last_modified" | "who_last_modified" => {
+        "id" | "when_created" | "who_created" | "when_last_modified" | "when_last_touched" | "who_last_modified" => {
             return Some(col.to_string());
         }
         "full_name" => return Some(format!("full_name COLLATE {TEXT_SORT_COLLATION}")),

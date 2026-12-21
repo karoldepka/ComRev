@@ -819,6 +819,16 @@ impl SyncClient {
         })
     }
 
+    /// The row was opened (or worked in) at `when` (RFC 3339): its When Last Touched; queued, a later touch of the
+    /// same row replacing one still waiting.
+    pub fn touch_row(&self, table_id: String, row_id: String, when: String) -> js_sys::Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            enqueue(inner, "touch_row", serde_json::json!({ "table_id": table_id, "row_id": row_id, "when": when })).await;
+            Ok(JsValue::UNDEFINED)
+        })
+    }
+
     /// Share a node (table_id "tables" + row_id = a whole table) with a principal at a level; an empty
     /// level stops sharing. Queued, so it works offline; the server refuses it without admin access.
     pub fn set_node_grant(&self, table_id: String, row_id: String, principal: String, level: String) -> js_sys::Promise {
