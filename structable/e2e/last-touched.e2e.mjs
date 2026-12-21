@@ -26,6 +26,7 @@ await e2e('last touched', async ({ page, check, client, cleanup, waitFor }) => {
 
   await page.waitForTimeout(1_100); // a touch a clear moment after the creation
   await page.goto(`${SITE}/t/${TABLE}/${id}`);
+  await page.waitForFunction(() => globalThis.__structableSyncClient?.client); // the new page's, for reading the server
   const after = async () => onServer();
   check('zooming into the node touches it on the server',
     await waitFor(async () => Date.parse((await after())?.touched ?? '') > Date.parse(before.touched), true, { tries: 30, stepMs: 1000 }),
