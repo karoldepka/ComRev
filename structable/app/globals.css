@@ -1879,6 +1879,28 @@
     @apply max-w-full gap-1 bg-app-soft font-normal;
   }
 
+  /* The node about to be deleted: its attributes to read, each name beside its value, scrolling when many. */
+  .deleted-node-attributes {
+    @apply mt-2 flex flex-col gap-1;
+  }
+
+  .deleted-node-attribute-list {
+    @apply m-0 flex max-h-[40vh] flex-col gap-1 overflow-y-auto rounded-app bg-app-soft p-2 text-sm;
+  }
+
+  .deleted-node-attribute {
+    @apply grid gap-x-2;
+    grid-template-columns: minmax(6rem, 2fr) 3fr;
+  }
+
+  .deleted-node-attribute dt {
+    @apply truncate opacity-70;
+  }
+
+  .deleted-node-attribute dd {
+    @apply m-0 whitespace-pre-wrap break-words;
+  }
+
   .sync-panel-discard-all {
     @apply ml-auto shrink-0;
   }

@@ -36,6 +36,8 @@ import AnchoredMenu from './AnchoredMenu';
 import ContextMenu from './ContextMenu';
 import AddColumnDialog, { type AddColumnPayload, type ColumnOwnerChoice } from './AddColumnDialog';
 import AddRowDialog from './AddRowDialog';
+import DeletedNodeAttributes from './tree-table/DeletedNodeAttributes';
+import { nodeAttributeValues } from './tree-table/nodeAttributeValues';
 import { newNodeAttributes } from './tree-table/newNodeAttributes';
 import type { AddRowPayload, ParentChoice } from './AddRowDialog';
 import ColumnDeleteConfirmDialog from './ColumnDeleteConfirmDialog';
@@ -332,6 +334,9 @@ type ParsedEditorValue = { ok: true; value: unknown; base?: unknown; formula?: s
 /** How long the cursor waits for a node it follows to show (a parent unfolding, rows arriving). */
 const CURSOR_WAIT_MS = 2000;
 
+/** How long column events are gathered before the view's columns are read again (one read for a burst). */
+const COLUMNS_REFRESH_DELAY_MS = 300;
+
 export default function TreeTable({
   tableId, searchTables, onNavigateSearchTarget, onRowClick, onOpenRowAsTable, onOpenClass, searchOpenRequest = 0, childClassIds = [], viewClassIds = [tableId], columnOwnerClasses = [],
   onChildClassIdsChange, viewTitle, viewRules, onViewRuleChange, columnColors = NO_COLUMN_COLORS, numberFormats = NO_NUMBER_FORMATS, onColumnOptionChange, summaries = NO_SUMMARIES, pivots, onSummaryChange, columnsSetupForTableId,
@@ -481,7 +486,17 @@ export default function TreeTable({
     /** The event is about a row of this table, or about a node shown here that was changed in another view of it. */
     const isAboutRowHere = (changedTableId: string, rowId: string) => changedTableId === tableId
       || (nodeScope(changedTableId) === nodeScope(tableId) && rowsRef.current.some((row) => String(row['id'] ?? '') === rowId));
+    /** Columns made, changed or deleted elsewhere: the view's columns read again, once for a burst of them. */
+    let columnsRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+    const refreshColumnsSoon = () => {
+      if (columnsRefreshTimer !== null) return;
+      columnsRefreshTimer = setTimeout(() => {
+        columnsRefreshTimer = null;
+        setCustomColsRetryKey((key) => key + 1);
+      }, COLUMNS_REFRESH_DELAY_MS);
+    };
     const sub = api.events$.subscribe((ev) => {
+      if ('custom_col' in ev) refreshColumnsSoon();
       // A row created on another device (or tab) of this table, or an item of its classes (or their subclasses) made
       // in another one: show it unless it is already here.
       if ('row_created' in ev && ev.row_created.row
@@ -576,6 +591,7 @@ export default function TreeTable({
     return () => {
       sub.unsubscribe();
       rejectionsSub.unsubscribe();
+      if (columnsRefreshTimer !== null) clearTimeout(columnsRefreshTimer);
     };
   }, [api, tableId, flashCell, removeLocalRow]);
 
@@ -4404,6 +4420,16 @@ export default function TreeTable({
     return isChild ? childClassIds.slice(0, 1) : viewClassIds;
   }, [tableId, childClassIds, viewClassIds]);
 
+  /** One node about to be deleted: what it holds, shown in the confirmation (read only) so nothing goes unseen. */
+  const deletedNode = deletion.pending?.rootIds.length === 1
+    ? rows.find((row) => String(row['id'] ?? '') === deletion.pending?.rootIds[0])
+    : undefined;
+  const deletedNodeValues = deletedNode && !isColumnsSetup ? nodeAttributeValues(allLeafColumns, deletedNode, {
+    hasAttribute,
+    valueOf: (row, col) => (isReferenceColumn(col) ? referenceLabel(row, col) : cellRuleValue(row, col, compiledExprs)),
+    nameOfNode,
+  }) : undefined;
+
   /** The attributes a new node of these classes has, offered in the Add dialog (all, hidden ones too). */
   const newNodeAttributesFor = useCallback(
     (classIds: string[]) => newNodeAttributes(allLeafColumns, classIds, { isEditable: (columnId) => isCellEditable(columnId), hasAttribute }),
@@ -5908,6 +5934,7 @@ export default function TreeTable({
           onCancel={() => { deletion.cancel(); focusTableCell(); }}
         >
           <DeletionSummary pending={deletion.pending} label={deletion.nodesLabel(deletion.pending.titles)}>
+            {deletedNodeValues && <DeletedNodeAttributes {...deletedNodeValues} />}
             {tableId === CLASSES_TABLE_ID && (
               <ClassInstancesSummary
                 api={api}
