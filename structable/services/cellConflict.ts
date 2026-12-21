@@ -5,6 +5,7 @@
  */
 import type { DataRow } from '../types/table';
 import { columnOfFormulaField } from './cellFormula';
+import { columnOfValueNoteField } from './valueNote';
 
 const CONFLICT_SUFFIX = '__conflict';
 
@@ -22,10 +23,12 @@ export function columnOfConflictField(fieldId: string): string | undefined {
   return fieldId.endsWith(CONFLICT_SUFFIX) ? fieldId.slice(0, -CONFLICT_SUFFIX.length) : undefined;
 }
 
-/** What a field kept beside a cell is called ("the formula in Price"), if it is one. */
+/** What a field kept beside a cell is called ("the formula in Price", "the note on Done"), if it is one. */
 export function companionFieldName(fieldId: string, columnName: (columnId: string) => string): string | undefined {
   const calculated = columnOfFormulaField(fieldId);
   if (calculated) return `the formula in ${columnName(calculated)}`;
+  const noted = columnOfValueNoteField(fieldId);
+  if (noted) return `the note on ${columnName(noted)}`;
   const conflicting = columnOfConflictField(fieldId);
   return conflicting ? `the conflict in ${columnName(conflicting)}` : undefined;
 }

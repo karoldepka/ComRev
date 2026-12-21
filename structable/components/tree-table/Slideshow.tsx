@@ -13,6 +13,8 @@ import { pictureSizeFor, slidePictureUrl } from '../../services/slidePictures';
 import { editorValue } from '../../utils/richText';
 import logger from '../../utils/logger';
 import CellEditor from '../CellEditor';
+import ValueNote from '../ValueNote';
+import { valueNoteOf } from '../../services/valueNote';
 import type { Column } from './columns';
 import { rowTitle } from './search';
 import {
@@ -234,7 +236,9 @@ function SlideContent({ slide, props, details, editing, editorRef, onEdit, onCom
   onCancel: () => void;
 }) {
   const { row, rowId, ancestors } = slide;
-  const fields = details ? props.fields.filter((column) => props.hasValue(row, column) || editing?.column.id === column.id) : [];
+  const fields = details
+    ? props.fields.filter((column) => props.hasValue(row, column) || valueNoteOf(row, column.id) || editing?.column.id === column.id)
+    : [];
   const cell = (column: Column, className: string) => (editing?.column.id === column.id ? (
     <CellEditor
       value={editing.startText}
@@ -265,7 +269,7 @@ function SlideContent({ slide, props, details, editing, editorRef, onEdit, onCom
           {fields.map((column) => (
             <div key={column.id} className="slideshow-field">
               <dt>{column.label}</dt>
-              <dd>{cell(column, 'slideshow-field-value')}</dd>
+              <dd>{cell(column, 'slideshow-field-value')}<ValueNote note={valueNoteOf(row, column.id)} /></dd>
             </div>
           ))}
         </dl>

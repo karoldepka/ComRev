@@ -1193,8 +1193,8 @@ impl PgStore {
         let mut root_indices: Vec<usize> = Vec::new();
 
         for (field, value) in obj {
-            // `<column>__formula` and `<column>__conflict` belong to a cell of that column: no columns of their own.
-            if SKIP.contains(&field.as_str()) || sync_model::conflict::accompanies_a_cell(field) || value.is_null() {
+            // `<column>__formula`, `__conflict` and `__value_note` belong to a cell of that column: no columns of their own.
+            if SKIP.contains(&field.as_str()) || sync_model::conflict::belongs_to_a_cell(field) || value.is_null() {
                 continue;
             }
             if let Some(sub_obj) = value.as_object() {

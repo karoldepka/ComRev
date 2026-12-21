@@ -9,8 +9,9 @@ import {
   childRelation,
   outlinerAvailability,
   outlinerCommand,
-  planIndent,
-  planOutdent,
+  planGroupIndent,
+  planGroupOutdent,
+  selectedSiblingGroup,
   ROOT_RELATION,
   relationBelow,
   siblingRelation,
@@ -20,7 +21,7 @@ import {
 } from './outliner';
 import type { OutlinerToolbarAction } from './OutlinerToolbar';
 import type { AddRowPayload } from '../AddRowDialog';
-import { applyMove } from '../../services/rowTree';
+import { applyChildEdits, childEditsForItem } from '../../services/rowTree';
 import type { MoveDelta } from '../../services/rowOrder';
 import type { SyncClient } from '../../services/syncClient';
 import type { DataRow } from '../../types/table';
@@ -40,6 +41,8 @@ type Deps = {
   setRows: Dispatch<SetStateAction<DataRow[]>>;
   /** Undo step for a move of `itemId`: back as in `before` (its parents' children lists then), again as in `after`. */
   pushMoveUndo: (label: string, itemId: string, before: Map<string, string[]>, after: Map<string, string[]>) => void;
+  /** The undo steps pushed in `push` undone / redone as one (Ctrl+Z once for a move of several nodes). */
+  groupUndo: (label: string, push: () => void) => void;
   undoOrRedo: (direction: 'undo' | 'redo') => void;
   expandRows: (rowIds: string[]) => void;
   /** Applies a change to the rows at once, then slides the moved rows from where they were (rowMotion.ts). */
@@ -71,7 +74,14 @@ type Deps = {
  * Where the cursor goes once the tree re-renders: the row (under that parent; rowId null = the first row),
  * optionally reopening its editor.
  */
-type PendingFocus = { rowId: string | null; parentId: string | null; colId: string | null; editValue: string | null };
+type PendingFocus = {
+  rowId: string | null;
+  parentId: string | null;
+  colId: string | null;
+  editValue: string | null;
+  /** Nodes moved with it, still selected (another Tab moves them all again). */
+  alsoSelectedIds?: string[];
+};
 
 /**
  * Outliner commands (add child/sibling, indent, outdent, move) from the keyboard and the touch toolbar.
@@ -100,7 +110,11 @@ export function useOutliner(deps: Deps) {
     const colIndex = Math.max(0, visibleLeafColumns.findIndex((col) => col.id === pending.colId));
     const colId = visibleLeafColumns[colIndex]?.id;
     if (!colId) return;
-    deps.setSelectedKeys([`cell:${treeRows[rowIndex].pathKey}:${colId}`]);
+    const others = new Set(pending.alsoSelectedIds ?? []);
+    const otherKeys = treeRows
+      .filter((treeRow) => others.has(treeRow.rowId) && treeRow.parentId === treeRows[rowIndex].parentId && treeRow.rowId !== pending.rowId)
+      .map((treeRow) => `cell:${treeRow.pathKey}:${colId}`);
+    deps.setSelectedKeys([`cell:${treeRows[rowIndex].pathKey}:${colId}`, ...otherKeys]);
     deps.setCursorPos({ row: rowIndex, col: colIndex });
     const rowId = treeRows[rowIndex].rowId;
     if (pending.editValue !== null && colId === pending.colId && deps.isCellEditable(colId, rowId)) {
@@ -124,6 +138,11 @@ export function useOutliner(deps: Deps) {
   const childIdsOf = (rowId: string) =>
     relationshipIds(deps.rows.find((row) => String(row['id'] ?? '') === rowId), PARENT_CHILD_FIELD_ID);
 
+  /** Where the selected nodes show (the first place of a node shown in two). */
+  const selectedIndexes = () => deps.selectedTreeRowIds()
+    .map((rowId) => treeRows.findIndex((treeRow) => treeRow.rowId === rowId))
+    .filter((index) => index >= 0);
+
   const addNode = (relation: RowRelation, viaDialog: boolean) => {
     if (viaDialog) {
       deps.openAddRowDialog(relation);
@@ -134,34 +153,57 @@ export function useOutliner(deps: Deps) {
     deps.insertRow({ id, title: '' }, relation);
   };
 
-  const applyTreeEdit = (edit: TreeEdit, description: string, focus: PendingFocus) => {
+  /**
+   * Moves nodes as `edits` say, one after another (several selected nodes indented together: one step each, each
+   * against the children lists the one before left). Shown at once, sent in order, undone as one.
+   */
+  const applyTreeEdits = (edits: TreeEdit[], description: string, focus: PendingFocus) => {
     const { api, tableId } = deps;
     if (deps.applyTreeEditInstead) {
       pendingFocusRef.current = focus;
-      deps.applyTreeEditInstead(edit, description);
+      for (const edit of edits) deps.applyTreeEditInstead(edit, description);
       return;
     }
-    if (!api) return;
-    const updateRows = () => deps.setRows((prev) => placeAfterParent(prev.map((row) => {
-      const id = String(row['id'] ?? '');
-      const childIds = edit.childLists.get(id);
-      const withChildren = childIds ? { ...row, [PARENT_CHILD_FIELD_ID]: childIds } : row;
-      return withChildren;
-    }), edit));
+    if (!api || edits.length === 0) return;
+    // Each step's lists before it: the lists as the steps before it left them.
+    const working = new Map<string, string[]>();
+    const listBefore = (parentId: string) => working.get(parentId) ?? childIdsOf(parentId);
+    const steps = edits.map((edit) => {
+      const before = new Map([...edit.childLists.keys()].map((parentId) => [parentId, listBefore(parentId)]));
+      edit.childLists.forEach((ids, parentId) => working.set(parentId, ids));
+      return { edit, before };
+    });
+    const updateRows = () => deps.setRows((prev) => [...edits].reverse().reduce(
+      // Out to the top level: each right after the former parent, the last first, so they keep their order.
+      (rowList, edit) => placeAfterParent(rowList, edit),
+      prev.map((row) => {
+        const childIds = working.get(String(row['id'] ?? ''));
+        return childIds ? { ...row, [PARENT_CHILD_FIELD_ID]: childIds } : row;
+      }),
+    ));
+    const newParentId = edits[0].newParentId;
     // Shown in the same frame as the key press (the new parent opened), then animated into place.
     deps.animateRows(() => {
       updateRows();
-      if (edit.newParentId) deps.expandRows([edit.newParentId]);
+      if (newParentId) deps.expandRows([newParentId]);
     });
-    const movedRow = deps.rows.find((row) => String(row['id'] ?? '') === edit.rowId);
-    const title = movedRow ? rowTitle(movedRow) : NO_NAME;
-    const before = new Map([...edit.childLists.keys()].map((parentId) => [parentId, childIdsOf(parentId)]));
-    deps.pushMoveUndo(`${description.replace(/ row$/, '')} "${title}"`, edit.rowId, before, edit.childLists);
+    const titleOf = (rowId: string) => {
+      const row = deps.rows.find((candidate) => String(candidate['id'] ?? '') === rowId);
+      return `"${row ? rowTitle(row) : NO_NAME}"`;
+    };
+    const label = `${description.replace(/ row$/, '')} ${edits.length === 1 ? titleOf(edits[0].rowId) : `${edits.length} nodes`}`;
+    deps.groupUndo(label, () => {
+      for (const { edit, before } of steps) deps.pushMoveUndo(label, edit.rowId, before, edit.childLists);
+    });
     pendingFocusRef.current = focus;
-    applyMove(api, tableId, edit.rowId, edit.childLists, deps.rows)
-      .catch((err: unknown) => showProblem(`Could not ${description.toLowerCase()}`, err));
-    if (edit.topLevelPlacement) {
-      deps.placeTopLevelRow(edit.rowId, edit.topLevelPlacement.afterId, edit.topLevelPlacement.beforeId);
+    // One node after another, each against the lists as they were just before it (keeps their order).
+    steps.reduce(
+      (previous, { edit, before }) => previous.then(() => applyChildEdits(api, tableId,
+        childEditsForItem(edit.rowId, edit.childLists, (parentId) => before.get(parentId) ?? childIdsOf(parentId)))),
+      Promise.resolve(),
+    ).catch((err: unknown) => showProblem(`Could not ${description.toLowerCase()}`, err));
+    for (const { topLevelPlacement, rowId } of edits) {
+      if (topLevelPlacement) deps.placeTopLevelRow(rowId, topLevelPlacement.afterId, topLevelPlacement.beforeId);
     }
   };
 
@@ -183,15 +225,19 @@ export function useOutliner(deps: Deps) {
       return true;
     }
     if (!treeRow) return false;
-    const edit = command.type === 'indent'
-      ? planIndent(treeRows, rowIndex, deps.rows, childIdsOf)
-      : planOutdent(treeRows, rowIndex, childIdsOf);
-    if (!edit) {
+    // Several nodes selected (not typing in one): they all move, together.
+    const group = fromEditor ? [] : selectedSiblingGroup(treeRows, selectedIndexes(), rowIndex);
+    const indexes = group.length > 1 ? group : [rowIndex];
+    const edits = command.type === 'indent'
+      ? planGroupIndent(treeRows, indexes, deps.rows, childIdsOf)
+      : planGroupOutdent(treeRows, indexes, childIdsOf);
+    if (!edits) {
       toast.info(command.type === 'indent' ? 'Nothing above to indent under.' : 'Already at the top of this view.');
       return false;
     }
-    const focus = { rowId: edit.rowId, parentId: edit.newParentId, colId, editValue };
-    applyTreeEdit(edit, command.type === 'indent' ? 'Indent row' : 'Outdent row', focus);
+    const [first] = edits;
+    const focus = { rowId: first.rowId, parentId: first.newParentId, colId, editValue, alsoSelectedIds: edits.map((edit) => edit.rowId) };
+    applyTreeEdits(edits, command.type === 'indent' ? 'Indent row' : 'Outdent row', focus);
     return true;
   };
 

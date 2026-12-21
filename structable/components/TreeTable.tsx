@@ -50,6 +50,8 @@ import AiFillClassesDialog from './AiFillClassesDialog';
 import { useJobs } from '../hooks/useJobs';
 import CellContent, { type ReferenceNode } from './CellContent';
 import Slideshow, { type SlideSave } from './tree-table/Slideshow';
+import ValueNote from './ValueNote';
+import { columnOfValueNoteField, storedValueNote, valueNoteField, valueNoteOf } from '../services/valueNote';
 import { slidesOf } from './tree-table/slideshowModel';
 import { filtersOfSearch, keepFilterParams, showFiltersInAddress } from '../services/filterAddress';
 import NodeRemarkDot from './tree-table/NodeRemarkDot';
@@ -221,7 +223,7 @@ import MenuIcon from './MenuIcon';
 import {
   ArrowDown, ArrowRight, ArrowUp, ChevronDown, ChevronRight, CircleCheck, ClipboardPaste, Columns3, Copy, CopyPlus, CornerDownRight, EyeOff, FolderInput,
   History, Info, ListPlus, ListTree, MessageSquare, Pin, Plus, Scissors, Shapes, Share2, ShieldCheck, Split, StickyNote,
-  Presentation, Table2, Timer, X, Zap, ZoomIn,
+  NotebookPen, Presentation, Table2, Timer, X, Zap, ZoomIn,
   Link2, PenLine,
 } from 'lucide-react';
 import { boardLink, boardLinkPattern, NEW_DRAWING_NAME, newDrawing, openBoardInDialog } from '../services/boardCells';
@@ -1733,6 +1735,20 @@ export default function TreeTable({
 
   const isCellEditable = useCallback((colId: string, rowId?: string): boolean => whyNotEditable(colId, rowId) === null, [whyNotEditable]);
 
+  /** Whether a column's values take notes (services/valueNote.ts): every column but the node's own (name, id…). */
+  const takesValueNotes = (col: Column | undefined): col is Column =>
+    Boolean(col) && !isColumnsSetup && tableId !== TABLES_TABLE_ID && !NOT_TOTALLED_COLUMNS.has(col!.id) && !col!.matrix;
+
+  /** The note on a cell's value, edited over the cell like the value (Alt+N, or the cell's menu). */
+  const openValueNoteEditor = (rowIndex: number, rowId: string, row: DataRow, col: Column) => {
+    if (!takesValueNotes(col)) {
+      toast.info('Notes are for the values of the other columns (the node itself takes comments and notes: Alt+Enter).');
+      return;
+    }
+    const field = valueNoteField(col.id);
+    setEditingCell({ rowIndex, rowId, colId: field, value: valueNoteOf(row, col.id) ?? '', stored: row[field] ?? null });
+  };
+
   const openCellEditor = (rowIndex: number, rowId: string, row: DataRow, col: Column) =>
     setEditingCell({ rowIndex, rowId, colId: col.id, value: formulaOfCell(row, col.id) ?? cellEditText(col, rowVal(row, col.id, col.sourcePath)), stored: row[col.id] ?? null });
 
@@ -2383,6 +2399,10 @@ export default function TreeTable({
       comment: () => remarkFromKeyboard('comment'),
       note: () => remarkFromKeyboard('note'),
       history: () => openHistory(rowId, ofNode ? undefined : columnId),
+      valueNote: () => {
+        const column = allLeafColumns.find((candidate) => candidate.id === columnId);
+        if (cursorPos && column) openValueNoteEditor(cursorPos.row, rowId, treeRow.row, column);
+      },
       hideNodes: () => hideRows(selectedTreeRowIds()),
       hideColumns: hideSelectedColumns,
       moveFirst: () => moveRowTo(treeRow.pathKey, 0),
@@ -2760,7 +2780,9 @@ export default function TreeTable({
     e.stopPropagation();
   }, []);
 
-  const restoreEditCursor = useCallback((rowIndex: number, colId: string) => {
+  const restoreEditCursor = useCallback((rowIndex: number, editedId: string) => {
+    // A value's note is edited over its cell: the cursor goes back to that cell.
+    const colId = columnOfValueNoteField(editedId) ?? editedId;
     const key = cellKey(rowIndex, colId);
     setSelectedKeys([key]);
     const colIdx = selectableColumns.findIndex((c) => c.id === colId);
@@ -2794,9 +2816,10 @@ export default function TreeTable({
     const formulaBefore = formulaOfCell(row, colId);
     if (JSON.stringify(before ?? null) === JSON.stringify(after ?? null) && formulaBefore === formula) return;
     const title = row ? `"${rowTitle(row)}"` : 'a node';
-    const column = allLeafColumns.find((candidate) => candidate.id === colId)?.label ?? 'a cell';
+    const notedColumnId = columnOfValueNoteField(colId);
+    const column = allLeafColumns.find((candidate) => candidate.id === (notedColumnId ?? colId))?.label ?? 'a cell';
     undoHistory.push({
-      label: colId === FULL_NAME_COL_ID ? `Rename ${title}` : `Edit ${column} of ${title}`,
+      label: colId === FULL_NAME_COL_ID ? `Rename ${title}` : `Edit ${notedColumnId ? 'the note on ' : ''}${column} of ${title}`,
       undo: () => persistCellValueRef.current(rowId, colId, before ?? null, after, formulaBefore),
       redo: () => persistCellValueRef.current(rowId, colId, after, before ?? null, formula),
     });
@@ -2917,6 +2940,8 @@ export default function TreeTable({
   const editDraftRef = useRef<{ edit: EditingCell; text: string } | null>(null);
 
   const parseEditorValue = useCallback((colId: string, text: string, base: string): ParsedEditorValue => {
+    // A value's note: rich text whatever the value's type (an emptied one: none), merged with edits made meanwhile.
+    if (columnOfValueNoteField(colId)) return { ok: true, value: storedValueNote(text), base };
     const col = allLeafColumns.find((candidate) => candidate.id === colId);
     const calculated = col ? parseCellFormula(col, text) : null;
     if (calculated) {
@@ -3489,10 +3514,13 @@ export default function TreeTable({
     const rowsNow = rowsRef.current;
     const listOf = (parentId: string) => relationshipIds(rowsNow.find((row) => String(row['id'] ?? '') === parentId), PARENT_CHILD_FIELD_ID);
     const lists = placeAsIn(itemId, target, listOf);
-    setRows((prev) => prev.map((row) => {
+    const withLists = (rowList: DataRow[]) => rowList.map((row) => {
       const childIds = lists.get(String(row['id'] ?? ''));
       return childIds ? { ...row, [PARENT_CHILD_FIELD_ID]: childIds } : row;
-    }));
+    });
+    // At once too: the next node of the same undo (several moved together) is placed in these lists, not the old.
+    rowsRef.current = withLists(rowsRef.current);
+    setRows(withLists);
     const parentId = [...lists].find(([, childIds]) => childIds.includes(itemId))?.[0];
     if (parentId) setCollapsedRowIds((prev) => { const next = new Set(prev); next.delete(parentId); return next; });
     // Said in full: the item goes where `lists` has it and leaves the other parents involved, whatever this
@@ -3840,6 +3868,20 @@ export default function TreeTable({
    * The cell menu's drawings (DrawingCell): a new one after a text cell's text, opened at once to draw on; and each
    * drawing already in the cell, opened (with the keyboard or a finger, not only by clicking its picture).
    */
+  /** The cell menu's "Note on the value" (Alt+N). */
+  const valueNoteActions = (rowId: string, columnId: string) => {
+    const rowIndex = treeRows.findIndex((treeRow) => treeRow.rowId === rowId);
+    const column = allLeafColumns.find((candidate) => candidate.id === columnId);
+    if (rowIndex < 0 || !takesValueNotes(column)) return [];
+    const { row } = treeRows[rowIndex];
+    return [{
+      id: 'value-note',
+      icon: NotebookPen,
+      label: `${valueNoteOf(row, column.id) ? 'Edit the' : 'Add a'} note on the value (${commandHint('valueNote')})`,
+      run: () => openValueNoteEditor(rowIndex, rowId, row, column),
+    }];
+  };
+
   const drawingActions = (rowId: string, columnId: string) => {
     const rowIndex = treeRows.findIndex((treeRow) => treeRow.rowId === rowId);
     const treeRow = treeRows[rowIndex];
@@ -4604,6 +4646,7 @@ export default function TreeTable({
     rows,
     setRows,
     pushMoveUndo,
+    groupUndo: undoHistory.group,
     undoOrRedo,
     expandRows: (rowIds) => setCollapsedRowIds((prev) => {
       const next = new Set(prev);
@@ -5024,7 +5067,7 @@ export default function TreeTable({
                       );
                     })}
                   </div>
-                ) : editingCell && rowIndex === editingRowIndex && editingCell.colId === col.id ? (
+                ) : editingCell && rowIndex === editingRowIndex && (editingCell.colId === col.id || editingCell.colId === valueNoteField(col.id)) ? (
                   <>
                   <CellEditor
                     key={`editor:${editingCell.rowId}:${editingCell.colId}`}
@@ -5040,8 +5083,10 @@ export default function TreeTable({
                       if (td) placeCellEditor(el, td);
                       if (touchLayout) floatOverCell(el, cellOf);
                     }}
-                    imagesRefused={imagePasteKind(col) === 'text' ? undefined : `${col.label} can't hold images.`}
-                    timestamp={isTimestampColumn(col)}
+                    imagesRefused={editingCell.colId !== col.id || imagePasteKind(col) === 'text' ? undefined : `${col.label} can't hold images.`}
+                    timestamp={editingCell.colId === col.id && isTimestampColumn(col)}
+                    placeholder={editingCell.colId === col.id ? undefined : `Note on the ${col.label} value`}
+                    aria-label={editingCell.colId === col.id ? undefined : `Note on the ${col.label} value`}
                     onInput={(text) => { editDraftRef.current = { edit: editingCell, text }; }}
                     onBlur={commitEdit}
                     onSave={saveEditInPlace}
@@ -5103,6 +5148,7 @@ export default function TreeTable({
                     />
                   </span>
                 )}
+                {!(editingCell && rowIndex === editingRowIndex) && takesValueNotes(col) && <ValueNote note={valueNoteOf(row, col.id)} />}
               </span>
               </div>
               <div
@@ -5697,6 +5743,7 @@ export default function TreeTable({
             })),
             ...boardActions(cellMenu.targets[0].rowId),
             ...(cellMenu.targets.length === 1 ? drawingActions(cellMenu.targets[0].rowId, cellMenu.targets[0].colId) : []),
+            ...(cellMenu.targets.length === 1 ? valueNoteActions(cellMenu.targets[0].rowId, cellMenu.targets[0].colId) : []),
           ]}
           endActions={[
             ...(conflictsIn(rows, { rowId: cellMenu.targets[0].rowId, columnId: cellMenu.targets[0].colId }).length > 0 ? [{

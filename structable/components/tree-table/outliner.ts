@@ -185,6 +185,60 @@ function topLevelPlacementAfter(treeRows: TreeRow[], index: number): { afterId: 
   return { afterId: treeRows[index].rowId, beforeId: nextTopLevel?.rowId ?? '' };
 }
 
+/**
+ * The selected nodes an indent / outdent moves together (as Workflowy's): those whose parent shows no selected
+ * ancestor of theirs, among the siblings of the cursor's node (of the first such node when the cursor is on none),
+ * in display order. Each brings its children along.
+ */
+export function selectedSiblingGroup(treeRows: TreeRow[], selectedIndexes: number[], cursorIndex: number): number[] {
+  const selectedPaths = new Set(selectedIndexes.map((index) => treeRows[index]?.pathKey).filter((key): key is string => key !== undefined));
+  const underSelected = (pathKey: string) => {
+    for (let parent = parentPathOf(pathKey); parent; parent = parentPathOf(parent)) if (selectedPaths.has(parent)) return true;
+    return false;
+  };
+  const roots = [...new Set(selectedIndexes)].filter((index) => treeRows[index] && !underSelected(treeRows[index].pathKey)).sort((a, b) => a - b);
+  const anchor = roots.includes(cursorIndex) ? cursorIndex : roots[0];
+  if (anchor === undefined) return [];
+  const parentPath = parentPathOf(treeRows[anchor].pathKey);
+  return roots.filter((index) => parentPathOf(treeRows[index].pathKey) === parentPath);
+}
+
+/**
+ * The first node's move, then each of `followerIds` in turn right after the one before it (same new parent, same
+ * old parent): one step per node, each against the children lists as the steps before it left them.
+ */
+function withFollowers(first: TreeEdit, oldParentId: string | null, followerIds: string[], childIdsOf: ChildIdsOf): TreeEdit[] {
+  const working = new Map(first.childLists);
+  const listOf = (parentId: string) => working.get(parentId) ?? childIdsOf(parentId);
+  const steps = [first];
+  let previousId = first.rowId;
+  for (const rowId of followerIds) {
+    // The new parent's list first, as in every move (a half-done move never orphans the node).
+    const childLists = new Map<string, string[]>();
+    if (first.newParentId) childLists.set(first.newParentId, insertIdAfter(listOf(first.newParentId), previousId, rowId));
+    if (oldParentId) childLists.set(oldParentId, listOf(oldParentId).filter((id) => id !== rowId));
+    childLists.forEach((ids, parentId) => working.set(parentId, ids));
+    const topLevelPlacement = first.topLevelPlacement && { afterId: previousId, beforeId: first.topLevelPlacement.beforeId };
+    steps.push({ rowId, newParentId: first.newParentId, childLists, topLevelPlacement });
+    previousId = rowId;
+  }
+  return steps;
+}
+
+/** Sibling nodes (`indexes`, in order) indented together: the last children, in order, of the first one's previous sibling. */
+export function planGroupIndent(treeRows: TreeRow[], indexes: number[], rows: DataRow[], childIdsOf: ChildIdsOf): TreeEdit[] | null {
+  const first = planIndent(treeRows, indexes[0], rows, childIdsOf);
+  if (!first) return null;
+  return withFollowers(first, treeRows[indexes[0]].parentId, indexes.slice(1).map((index) => treeRows[index].rowId), childIdsOf);
+}
+
+/** Sibling nodes (`indexes`, in order) outdented together: right after their parent, in order. */
+export function planGroupOutdent(treeRows: TreeRow[], indexes: number[], childIdsOf: ChildIdsOf): TreeEdit[] | null {
+  const first = planOutdent(treeRows, indexes[0], childIdsOf);
+  if (!first) return null;
+  return withFollowers(first, treeRows[indexes[0]].parentId, indexes.slice(1).map((index) => treeRows[index].rowId), childIdsOf);
+}
+
 /** Make the row the last child of its previous sibling. Null when there is no previous sibling. */
 export function planIndent(treeRows: TreeRow[], index: number, rows: DataRow[], childIdsOf: ChildIdsOf): TreeEdit | null {
   const treeRow = treeRows[index];

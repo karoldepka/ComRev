@@ -17,6 +17,7 @@ const TABLE_COMMANDS = {
   comment: { keys: { code: 'KeyM', ctrl: true, alt: true }, action: 'Comment on the selected cells (on #: on the nodes)' },
   note: { keys: { code: 'F2', shift: true }, action: 'Note on the selected cells (on #: on the nodes)' },
   history: { keys: { code: 'KeyH', alt: true, shift: true }, action: 'History of the cell (on #: of the node)' },
+  valueNote: { keys: { code: 'KeyN', alt: true }, action: 'Note on the cell’s value, of any type (true, a number, a date…), shown with it' },
   columnMenu: { keys: { code: 'KeyM', alt: true }, action: 'The column’s menu (sort, filter…)' },
   hideNodes: { keys: { code: 'Digit9', ctrl: true, alt: true }, action: 'Hide the selected nodes (Ctrl+Z shows them again)' },
   hideColumns: { keys: { code: 'Digit0', ctrl: true, alt: true }, action: 'Hide the selected columns (Ctrl+Z shows them again)' },

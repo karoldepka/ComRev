@@ -2207,6 +2207,20 @@
     @apply text-[0.65rem] text-app-muted;
   }
 
+  /* A note on a cell's value (services/valueNote.ts): after the value, quieter, any type (✓ because…). */
+  .value-note {
+    @apply ml-1.5 text-[0.9em] text-app-muted;
+    overflow-wrap: anywhere;
+  }
+
+  .value-note::before {
+    content: '— ';
+  }
+
+  .slideshow-field dd > div {
+    display: inline;
+  }
+
   /* The slideshow of nodes (tree-table/Slideshow.tsx): over the whole app, under the editor's own prompts (950). */
   .slideshow {
     @apply fixed inset-0 z-[800] flex items-center justify-center overflow-hidden bg-app-surface text-app-fg outline-none;
@@ -2296,8 +2310,9 @@
     @apply text-app-muted;
   }
 
+  /* Left of the sync status (top-right, always shown: over everything, the slideshow too). */
   .slideshow-close {
-    @apply absolute right-3 z-[2] rounded-app p-2 text-app-muted hover:bg-app-soft hover:text-app-fg;
+    @apply absolute right-14 z-[2] rounded-app p-2 text-app-muted hover:bg-app-soft hover:text-app-fg;
     top: max(0.75rem, env(safe-area-inset-top));
   }
 

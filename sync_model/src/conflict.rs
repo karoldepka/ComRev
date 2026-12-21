@@ -22,6 +22,19 @@ pub fn accompanies_a_cell(field_id: &str) -> bool {
     field_id.ends_with(CONFLICT_SUFFIX) || field_id.ends_with("__formula")
 }
 
+const VALUE_NOTE_SUFFIX: &str = "__value_note";
+
+/// The field holding the notes on the values of this column (rich text beside any value: "yes, because …").
+pub fn value_note_field(column_id: &str) -> String {
+    format!("{column_id}{VALUE_NOTE_SUFFIX}")
+}
+
+/// Whether a field is kept with a cell of another column (its conflict, formula or value note): never a column of its
+/// own. A value note is text, merged as any text is (unlike the conflict and the formula).
+pub fn belongs_to_a_cell(field_id: &str) -> bool {
+    accompanies_a_cell(field_id) || field_id.ends_with(VALUE_NOTE_SUFFIX)
+}
+
 /// One of the values in conflict. `hlc`: the edit it comes from (its log entry says who made it); empty: unknown.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ConflictValue {
@@ -160,5 +173,7 @@ mod tests {
     fn a_cells_companions_are_no_columns() {
         assert_eq!(conflict_field("price"), "price__conflict");
         assert!(accompanies_a_cell("price__conflict") && accompanies_a_cell("price__formula") && !accompanies_a_cell("stars__7d"));
+        assert_eq!(value_note_field("done"), "done__value_note");
+        assert!(belongs_to_a_cell("done__value_note") && !accompanies_a_cell("done__value_note") && belongs_to_a_cell("price__formula"));
     }
 }

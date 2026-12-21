@@ -70,7 +70,8 @@ await e2e('slideshow', async ({ page, check, client, cleanup, waitFor }) => {
   check('the bottom bar says how many of the nodes shown are selected', await waitFor(async () => /2 \/ [\d,]+ nodes selected/.test(await summary.innerText()), true),
     (await summary.innerText()).replace(/\s+/g, ' ').slice(0, 160));
   await page.keyboard.press('Alt+Shift+S');
-  check('with several nodes selected, the slideshow shows only them', await waitFor(position, '1 / 2'), await position());
+  // It starts at the cursor's node: the last one clicked, the second of the two.
+  check('with several nodes selected, the slideshow shows only them', await waitFor(position, '2 / 2'), await position());
   await page.locator('.slideshow-close').click();
   check('the ✕ closes it', await waitFor(async () => (await show.count()) === 0, true));
 });

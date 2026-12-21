@@ -103,7 +103,7 @@ export const SHORTCUT_SECTIONS: Section[] = [
   },
   {
     title: 'More',
-    shortcuts: (['comment', 'note', 'copyLink', 'pin', 'history', 'hideNodes', 'hideColumns', 'export', 'import', 'recycleBin', 'chat', 'settings'] as const).map(commandHelp),
+    shortcuts: (['comment', 'note', 'valueNote', 'copyLink', 'pin', 'history', 'hideNodes', 'hideColumns', 'export', 'import', 'recycleBin', 'chat', 'settings'] as const).map(commandHelp),
   },
 ];
 
