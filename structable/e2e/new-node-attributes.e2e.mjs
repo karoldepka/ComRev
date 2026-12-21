@@ -9,13 +9,15 @@ const name = `__Test_Claude_na_${stamp}`;
 const person = `__Test_Claude_person_${stamp}`;
 const target = { id: `__Test_Claude_nat${stamp}`, name: `__Test_Claude_nat_${stamp}` };
 
-await e2e('new node attributes', async ({ page, check, client, cleanup, waitFor }) => {
+await e2e('new node attributes', async ({ page, check, client, cleanup, waitFor, synced }) => {
+  // The node to pick exists on the server before the column that links to it (its picker reads them then).
+  cleanup(() => client('await c.deleteRow(a.t, a.id);', { t: TABLE, id: target.id }));
+  await client('await c.createRow(a.t, a.id, { full_name: a.name });', { t: TABLE, id: target.id, name: target.name });
+  await synced();
   cleanup(() => client('await c.deleteCustomColumn(a);', amount));
   await client('await c.createCustomColumn(a.t, { title: a.amount, types: ["numeric"] }, a.amount);', { t: TABLE, amount });
   cleanup(() => client('await c.deleteCustomColumn(a);', person));
   await client('await c.createCustomColumn(a.t, { title: a.person, types: ["reference"], ref_table_id: a.t }, a.person);', { t: TABLE, person });
-  cleanup(() => client('await c.deleteRow(a.t, a.id);', { t: TABLE, id: target.id }));
-  await client('await c.createRow(a.t, a.id, { full_name: a.name });', { t: TABLE, id: target.id, name: target.name });
   await page.locator(`[data-key^="header:${amount}:"]`).first().waitFor();
   await page.locator(`[data-key^="header:${person}:"]`).first().waitFor();
   await page.locator(`[data-key="cell:${target.id}:full_name"]`).waitFor();
