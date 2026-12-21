@@ -10,6 +10,8 @@ const addressWithSlide = (rowId: string | null): string => {
   const { pathname, search, hash } = window.location;
   return `${pathname}${searchWithSlide(search, rowId)}${hash}`;
 };
+/** How long closing waits for the browser to have gone back. */
+const BACK_TIMEOUT_MS = 500;
 const openedHere = (): boolean => Boolean((window.history.state as Record<string, unknown> | null)?.[OPENED_HERE]);
 
 type Options = {
@@ -59,10 +61,25 @@ export function useSlideshowAddress({ tableId, ready, isOpen, open, close }: Opt
         window.history.replaceState(window.history.state, '', address);
       }
     },
-    /** Closed by the user: back over the entry it added, else the address without it. */
-    closed: () => {
-      if (openedHere()) window.history.back();
-      else window.history.replaceState(window.history.state, '', addressWithSlide(null));
-    },
+    /**
+     * Closed by the user: back over the entry it added, else the address without it. Resolves once the address is
+     * back (going back is not at once): an entry added before that would be the one Back takes away.
+     */
+    closed: () => new Promise<void>((resolve) => {
+      if (!openedHere()) {
+        window.history.replaceState(window.history.state, '', addressWithSlide(null));
+        resolve();
+        return;
+      }
+      const done = () => {
+        window.removeEventListener('popstate', done);
+        window.clearTimeout(timer);
+        resolve();
+      };
+      // A browser that never says it went back: on anyway.
+      const timer = window.setTimeout(done, BACK_TIMEOUT_MS);
+      window.addEventListener('popstate', done);
+      window.history.back();
+    }),
   };
 }

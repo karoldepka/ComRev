@@ -743,6 +743,9 @@ export default function TreeTable({
   const [exportOpen, setExportOpen] = useState(false);
   /** The slideshow open: from which node, of which nodes (null: all shown). */
   const [slideshow, setSlideshow] = useState<{ startId: string | null; rowIds: string[] | null } | null>(null);
+  /** The slideshow owns the address while open (its ?slide=): the cursor's cell does not write it then. */
+  const slideshowOpenRef = useRef(false);
+  slideshowOpenRef.current = slideshow !== null;
   const [importOpen, setImportOpen] = useState(false);
   /**
    * The node picker (searchable, whole table): `move` the nodes `rowIds` into the picked node, or `add-child`:
@@ -3062,9 +3065,11 @@ export default function TreeTable({
   /** Back from the slideshow: the cursor on the node shown last, when the view shows it. */
   const closeSlideshow = (rowId: string | null) => {
     setSlideshow(null);
-    slideshowAddress.closed();
-    if (rowId && treeRowsRef.current.some((treeRow) => treeRow.rowId === rowId)) putCursorOnRow(rowId);
-    else wrapperRef.current?.focus({ preventScroll: true });
+    // Once the address is back where it was before the slideshow: the cursor's cell then adds its own entry after it.
+    void slideshowAddress.closed().then(() => {
+      if (rowId && treeRowsRef.current.some((treeRow) => treeRow.rowId === rowId)) putCursorOnRow(rowId);
+      else wrapperRef.current?.focus({ preventScroll: true });
+    });
   };
 
   /** Cells the slideshow edits as text: as the table's editor would (not files, links, yes/no or stars). */
@@ -3178,7 +3183,7 @@ export default function TreeTable({
       }
     }
     // Update URL hash: #rowId--colId (skip for virtual columns)
-    if (key.startsWith('cell:')) {
+    if (key.startsWith('cell:') && !slideshowOpenRef.current) {
       const parts = key.split(':');
       const ri = rowIndexOfKey(key);
       const colId = parts.slice(2).join(':');
