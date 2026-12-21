@@ -19,18 +19,22 @@ await e2e('last touched', async ({ page, check, client, cleanup, waitFor }) => {
   await client('await c.createRow(a.t, a.id, { full_name: a.name });', { t: TABLE, id, name });
   check('a new node has a When Last Touched', await waitFor(async () => Boolean((await onServer())?.touched), true, { tries: 30, stepMs: 1000 }));
   const before = await onServer();
-  check('…no earlier than its When Last Modified', Date.parse(before.touched) >= Date.parse(before.modified), before);
+  check('…about when it was made, as its When Last Modified', Math.abs(Date.parse(before.touched) - Date.parse(before.modified)) < 2_000,
+    JSON.stringify(before));
 
   await page.reload();
   check('the table has the column', await waitFor(async () => (await page.locator('[data-key^="header:when_last_touched:"]').count()) > 0, true));
 
   await page.waitForTimeout(1_100); // a touch a clear moment after the creation
+  const openedAt = Date.now();
   await page.goto(`${SITE}/t/${TABLE}/${id}`);
   await page.waitForFunction(() => globalThis.__structableSyncClient?.client); // the new page's, for reading the server
   const after = async () => onServer();
   check('zooming into the node touches it on the server',
     await waitFor(async () => Date.parse((await after())?.touched ?? '') > Date.parse(before.touched), true, { tries: 30, stepMs: 1000 }),
-    await after());
+    JSON.stringify(await after()));
   const now = await after();
-  check('…and is no edit (When Last Modified stays)', now.modified === before.modified, { before, now });
+  // Each of the tests' two databases stamps its own times (ms apart) and either may answer: compare with the opening.
+  check('…and is no edit (When Last Modified stays before the opening)', Date.parse(now.modified) < openedAt,
+    JSON.stringify({ before, now, openedAt: new Date(openedAt).toISOString() }));
 });
