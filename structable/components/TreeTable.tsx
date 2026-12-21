@@ -1615,11 +1615,15 @@ export default function TreeTable({
   }, [columnFormulas, api, tableId, rows]);
   const compiledExprs = useMemo(() => columnFormulaEvaluators(columnFormulas, formulaRows), [columnFormulas, formulaRows]);
 
+  const itemAttributes = useItemAttributes({
+    api: isColumnsSetup ? null : api, viewId: tableId, viewClassIds, classRows: classDataRows, customColumns, setCustomColumns, rowsRef, undoHistory,
+  });
+  const { hasAttribute, lacksAttribute } = itemAttributes;
   const ruleRowTitle = useCallback((rowId: string) => {
     const found = treeRows.find((treeRow) => treeRow.rowId === rowId);
     return found ? rowTitle(found.row) : rowId;
   }, [treeRows]);
-  const cellRules = useCellRules(viewRules, compiledExprs, treeRows, visibleLeafColumns, ruleRowTitle);
+  const cellRules = useCellRules(viewRules, compiledExprs, treeRows, visibleLeafColumns, ruleRowTitle, hasAttribute);
   const summaryResults = useSummaryResults(rows, hiddenRowIds, allLeafColumns, compiledExprs);
   /** Column or row whose validation rule is being edited. */
   const [ruleEditor, setRuleEditor] = useState<{ kind: 'column' | 'node'; targetId: string } | null>(null);
@@ -1638,7 +1642,7 @@ export default function TreeTable({
   const ruleFailureCounts = useMemo(() => {
     const counts = new Map<string, number>();
     for (const col of visibleLeafColumns) {
-      if (!viewRule(viewRules, 'column', col.id)) continue;
+      if (!viewRule(viewRules, 'column', col.id) && !col.required) continue;
       counts.set(col.id, treeRows.filter((treeRow) => cellRules.failuresOf(treeRow, col).length > 0).length);
     }
     return counts;
@@ -1668,10 +1672,6 @@ export default function TreeTable({
   const itemClassIds = useMemo(() => classesWithSubclasses(viewClassIds, classDataRows), [viewClassIds, classDataRows]);
   isItemHereRef.current = (madeInTableId, row) => !isColumnsSetup && nodeScope(madeInTableId) === nodeScope(tableId)
     && rowClassIds(row).some((classId) => itemClassIds.has(classId));
-  const itemAttributes = useItemAttributes({
-    api: isColumnsSetup ? null : api, viewId: tableId, viewClassIds, classRows: classDataRows, customColumns, setCustomColumns, rowsRef, undoHistory,
-  });
-  const { hasAttribute, lacksAttribute } = itemAttributes;
 
   /** Why a cell can't be edited, in words for the user; null: it can. */
   const whyNotEditable = useCallback((colId: string, rowId?: string): string | null => {
@@ -4013,6 +4013,11 @@ export default function TreeTable({
       .catch((err: unknown) => logger.error({ err }, 'add column: failed to load tables for reference picker'));
   }, [addColAfter, api]);
 
+  /** A new column made required: its setting queued right after the column itself. */
+  const queueRequired = useCallback((columnId: string, required: boolean | undefined) => (
+    required ? api?.setColumnSetting(columnId, 'required', true) : undefined
+  ), [api]);
+
   const handleDialogConfirm = useCallback((afterColId: string, payload: AddColumnPayload) => {
     if (!api) return;
     setAddColAfter(null);
@@ -4032,6 +4037,7 @@ export default function TreeTable({
     pendingFocusColRef.current = id;
     const columnsBefore = customColumns;
     api.createCustomColumn(payload.ownerId, { ...columnCreateBody(col), view_id: tableId }, id)
+      .then(() => queueRequired(id, payload.required))
       .then(() => moveColumnsIntoNewGroup(tableId, columnsBefore, id, payload.groupColumnIds))
       .catch((err: unknown) => {
         logger.error({ err, columnId: id }, 'create column failed');
@@ -4042,7 +4048,7 @@ export default function TreeTable({
             ? columnsBefore.find((old) => old.id === candidate.id) ?? candidate
             : candidate)));
       });
-  }, [api, customColumns, tableId, insertColumnAfter]);
+  }, [api, customColumns, tableId, insertColumnAfter, queueRequired]);
 
   /** Columns setup: the new column goes into the table being set up (after its last column); the list reloads. */
   /**
@@ -4068,6 +4074,7 @@ export default function TreeTable({
       showViewRows(setupView(setupDataWithColumns(columnsSetupForTableId, setup, shown)));
     }
     api.createCustomColumn(payload.ownerId, { ...columnCreateBody(col), view_id: columnsSetupForTableId }, id)
+      .then(() => queueRequired(id, payload.required))
       .then(() => moveColumnsIntoNewGroup(columnsSetupForTableId, targetColumns, id, payload.groupColumnIds))
       .catch((err: unknown) => {
         logger.error({ err, columnId: id, tableId: columnsSetupForTableId }, 'columns setup: create column failed');

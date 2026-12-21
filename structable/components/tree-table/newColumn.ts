@@ -25,6 +25,7 @@ export function newColumnFromPayload(id: string, positionAfter: string | null, p
     data_types: typeMetadata.data_types,
     ref_table_id: payload.refTableId,
     ref_class_ids: payload.refClassIds,
+    ...(payload.required ? { required: true } : {}),
   };
 }
 

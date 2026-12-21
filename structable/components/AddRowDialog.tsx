@@ -138,6 +138,7 @@ export default function AddRowDialog({
   const handleNodesPicked = (columnId: string, pickedIds: string[], newItems: PickerItem[], offered: PickerItem[]) => {
     const known = new Map([...(pickedNodes[columnId] ?? []), ...offered, ...newItems].map((item) => [item.id, item]));
     setPickedNodes((previous) => ({ ...previous, [columnId]: pickedIds.flatMap((id) => known.get(id) ?? []) }));
+    setAttributeErrors(({ [columnId]: _answered, ...others }) => others);
   };
 
   /** The nodes made in the pickers that the new node refers to (made first, so the links point somewhere). */

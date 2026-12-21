@@ -1737,6 +1737,7 @@ mod tests {
                 tree_parent_id: None,
                 owner_ids: vec![],
                 class_distance: 0,
+                required: false,
             })
         }
 
@@ -1988,6 +1989,7 @@ mod tests {
                 tree_parent_id: None,
                 owner_ids: vec![],
                 class_distance: 0,
+                required: false,
             })
         }
         async fn delete_custom_column(&self, _id: &str) -> Result<()> {
@@ -2021,6 +2023,7 @@ mod tests {
                 tree_parent_id: None,
                 owner_ids: vec![],
                 class_distance: 0,
+                required: false,
             })
         }
 

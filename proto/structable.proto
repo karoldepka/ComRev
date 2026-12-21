@@ -238,6 +238,7 @@ message CustomCol {
   string tree_parent_id = 18; // what it sits under in the column tree: its group column, or its class / view ("" = none)
   repeated string owner_ids = 19; // every class / view it belongs to, at the top of the column tree: an item has the attribute when its class is, or inherits from, one of them
   int32 class_distance = 20; // how far the view's class is from the column's: 0 its own, N > 0 a superclass N levels up, -N a subclass N levels down
+  bool required = 21; // every node with this attribute should have a value in it (an empty cell is marked, never refused)
 }
 
 // ── Read responses ─────────────────────────────────────────────────────────────

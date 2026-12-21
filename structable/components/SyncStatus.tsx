@@ -3,7 +3,7 @@
 import SyncIndicator from './SyncIndicator';
 import type { SyncClient } from '../services/syncClient';
 import type { SyncChanges } from '../hooks/useSyncChanges';
-import { shownQueuedChange, shownRefusedChange, shownSyncedChange, shownUpload, type ChangeNames } from '../services/pendingChanges';
+import { deletedNodeOf, shownQueuedChange, shownRefusedChange, shownSyncedChange, shownUpload, type ChangeNames } from '../services/pendingChanges';
 import type { ClassBadge } from './tree-table/classBadges';
 import { showProblem } from './problemToast';
 
@@ -29,6 +29,19 @@ export default function SyncStatus({ api, changes, isDownloading, tableId, badge
     (action === 'retry' ? api.retryRejected(id) : api.discardRejected(id))
       .catch((err: unknown) => showProblem(`Could not ${action} the refused change`, err));
   };
+  /** The node back from the recycle bin, then every change refused for its deletion sent again. */
+  const handleRestore = (id: string) => {
+    const refused = changes.refused.find((change) => change.id === id);
+    const node = refused && deletedNodeOf(refused);
+    if (!api || !node) return;
+    const waiting = changes.refused.filter((change) => {
+      const other = deletedNodeOf(change);
+      return other?.rowId === node.rowId && other.tableId === node.tableId;
+    });
+    api.restoreRow(node.tableId, node.rowId)
+      .then(() => Promise.all(waiting.map((change) => api.retryRejected(change.id))))
+      .catch((err: unknown) => showProblem('Could not restore the node for the refused change', err));
+  };
   return (
     <SyncIndicator
       isDownloading={isDownloading}
@@ -39,6 +52,7 @@ export default function SyncStatus({ api, changes, isDownloading, tableId, badge
       refusedChanges={changes.refused.map((change) => shownRefusedChange(change, names))}
       onRetryRefused={handleRefused('retry')}
       onDiscardRefused={handleRefused('discard')}
+      onRestoreRefused={handleRestore}
     />
   );
 }

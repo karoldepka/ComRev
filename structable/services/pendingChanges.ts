@@ -329,8 +329,18 @@ export const shownQueuedChange = (change: QueuedChange, names: ChangeNames): Sho
 export const shownSyncedChange = ({ change, sentAt }: SentChange, names: ChangeNames): ShownChange =>
   ({ ...shown(change, names, `On the server since ${new Date(sentAt).toLocaleString()}`), timestamp: sentAt });
 
-export const shownRefusedChange = (change: RejectedChange, names: ChangeNames): ShownChange & { reason: string } =>
-  ({ ...shown(change, names, 'Refused by the server'), timestamp: change.rejected_at, reason: readableReason(change, names) });
+/** A node in the recycle bin that a refused change needs back (restored, the change applies). */
+export type DeletedNode = { tableId: string; rowId: string };
+
+/** The node whose deletion the server refused the change for ("node X was deleted…"); undefined for other refusals. */
+export function deletedNodeOf(change: RejectedChange): DeletedNode | undefined {
+  const rowId = /\bnode '?([A-Za-z0-9_-]+)'? was deleted\b/.exec(change.reason)?.[1];
+  const tableId = text(change.data?.['table_id']);
+  return rowId && tableId ? { tableId, rowId } : undefined;
+}
+
+export const shownRefusedChange = (change: RejectedChange, names: ChangeNames): ShownChange & { reason: string; deletedNode?: DeletedNode } =>
+  ({ ...shown(change, names, 'Refused by the server'), timestamp: change.rejected_at, reason: readableReason(change, names), deletedNode: deletedNodeOf(change) });
 
 /** The server's reason with the change's nodes by name, not id: 'This node was deleted…', '"Plan" does not exist'. */
 function readableReason(change: RejectedChange, names: ChangeNames): string {

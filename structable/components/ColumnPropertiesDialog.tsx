@@ -1,6 +1,7 @@
 'use client';
 
 import CellEditor from './CellEditor';
+import RequiredCheckbox from './RequiredCheckbox';
 import { plainText } from '../utils/richText';
 import DialogCloseButton from './ui/DialogCloseButton';
 import { useEffect, useState } from 'react';
@@ -35,6 +36,8 @@ export type ColumnPropertiesPayload = {
   refClassIds?: string[];
   /** The classes it is an attribute of (undefined: unchanged); their nodes (and their subclasses') have it. */
   ownerClassIds?: string[];
+  /** Whether every node with it should have a value (undefined: unchanged). */
+  required?: boolean;
 };
 
 type Props = {
@@ -95,6 +98,8 @@ export default function ColumnPropertiesDialog({ column, formulaFields, classes,
   const [ownerClassIds, setOwnerClassIds] = useState<string[]>(savedOwnerIds);
   const ownersChanged = JSON.stringify([...ownerClassIds].sort()) !== JSON.stringify([...savedOwnerIds].sort());
   const ownersOk = savedOwnerIds.length === 0 || ownerClassIds.length > 0;
+  const savedRequired = Boolean(column.required);
+  const [required, setRequired] = useState(savedRequired);
   const [matrixValueType, setMatrixValueType] = useState<MatrixValueType>(() => (column.types ?? []).find((t) => ['text','numeric','boolean','rating'].includes(t) && t !== 'matrix') as MatrixValueType ?? 'text');
 
   useEffect(() => {
@@ -116,13 +121,14 @@ export default function ColumnPropertiesDialog({ column, formulaFields, classes,
       freeformType: columnType === 'freeform' && freeformType.trim() ? freeformType.trim() : undefined,
       refClassIds: classesChanged ? refClassIds : undefined,
       ownerClassIds: ownersChanged ? ownerClassIds : undefined,
+      required: required !== savedRequired ? required : undefined,
     });
     onClose();
   };
 
   const currentPath = pathToString(column.source_path);
   const formulaOk = !isFormula || (formula.trim().length > 0 && !columnFormulaError(formula));
-  const isDirty = (titleStr !== (column.title ?? '') || description.trim() !== savedDescription.trim() || pathStr !== currentPath || formula.trim() !== savedFormula || columnType !== initialType || (columnType === 'freeform' && freeformType !== (column.types?.[0] ?? '')) || classesChanged || ownersChanged) && formulaOk && ownersOk;
+  const isDirty = (titleStr !== (column.title ?? '') || description.trim() !== savedDescription.trim() || pathStr !== currentPath || formula.trim() !== savedFormula || columnType !== initialType || (columnType === 'freeform' && freeformType !== (column.types?.[0] ?? '')) || classesChanged || ownersChanged || required !== savedRequired) && formulaOk && ownersOk;
 
   return createPortal(
     <div className="dialog-backdrop" onMouseDown={onClose}>
@@ -196,6 +202,8 @@ export default function ColumnPropertiesDialog({ column, formulaFields, classes,
             rows={2}
           />
         </label>
+
+        {!isFormula && columnType !== 'group' && <RequiredCheckbox checked={required} onChange={setRequired} />}
 
         <button type="button" className="dialog-advanced-toggle" onClick={() => setShowAdvanced((shown) => !shown)}>
           {showAdvanced ? '▾' : '▸'} Advanced

@@ -41,6 +41,10 @@ pub struct CustomColumn {
     #[sqlx(default)]
     #[serde(default)]
     pub class_distance: i32,
+    /// Every node with this attribute should have a value in it: an empty cell is marked (never refused).
+    #[sqlx(default)]
+    #[serde(default)]
+    pub required: bool,
 }
 
 /// Full mutable spec for a custom column. Used both in the store trait and as the HTTP wire type.

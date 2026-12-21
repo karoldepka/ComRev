@@ -75,6 +75,8 @@ export type Column = {
   formula?: string;
   /** Header-only column that groups its sub-columns and has no value cells. */
   isGroup?: boolean;
+  /** Every node with this attribute should have a value in it (an empty cell is marked, never refused). */
+  required?: boolean;
   subColumns?: Column[];
 };
 
@@ -338,6 +340,7 @@ export function columnsFromMetadata(customColumns: ApiCustomColumn[]): Column[] 
       refTableId: cc.ref_table_id ?? null,
       refClassIds: cc.ref_class_ids ?? [],
       formula: cc.expression?.trim() || undefined,
+      ...(cc.required ? { required: true } : {}),
     });
   }
 

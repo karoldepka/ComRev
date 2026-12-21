@@ -58,6 +58,7 @@ export default function NewNodeAttributeFields({
           <ReferenceField
             key={column.id}
             column={column}
+            error={errors[column.id]}
             nodes={picked[column.id] ?? []}
             onChoose={(anchor) => onChooseNodes(column.id, anchor)}
             onRemove={(nodeId) => onRemoveNode(column.id, nodeId)}
@@ -78,6 +79,31 @@ export default function NewNodeAttributeFields({
   );
 }
 
+/** The attribute's name, marked when it is required. */
+function AttributeName({ column }: { column: Column }) {
+  return (
+    <span className="new-node-attribute-name">
+      {column.label}
+      {column.required && <span className="new-node-attribute-required" title="Required" aria-label="(required)"> *</span>}
+    </span>
+  );
+}
+
+/** Says why the attribute's value can't be taken, under its box. */
+function AttributeError({ id, error }: { id: string; error?: string }) {
+  return error ? <span id={id} className="new-node-attribute-error" role="alert">{error}</span> : null;
+}
+
+const errorIdOf = (column: Column) => `new-node-attribute-error-${column.id}`;
+
+/** What a box says to assistive tech: its name, whether it is required (a text box or list), and its error. */
+const boxAria = (column: Column, error?: string, isButton = false) => ({
+  'aria-label': column.label,
+  'aria-required': column.required && !isButton ? true : undefined,
+  'aria-invalid': error ? true : undefined,
+  'aria-describedby': error ? errorIdOf(column) : undefined,
+});
+
 function AttributeField({ column, text, error, onChange, onSubmit }: {
   column: Column;
   text: string;
@@ -85,15 +111,10 @@ function AttributeField({ column, text, error, onChange, onSubmit }: {
   onChange: (text: string) => void;
   onSubmit: () => void;
 }) {
-  const errorId = `new-node-attribute-error-${column.id}`;
-  const common = {
-    'aria-label': column.label,
-    'aria-invalid': error ? true : undefined,
-    'aria-describedby': error ? errorId : undefined,
-  };
+  const common = boxAria(column, error);
   return (
     <label className="new-node-attribute">
-      <span className="new-node-attribute-name">{column.label}</span>
+      <AttributeName column={column} />
       {attributeInputKind(column) === 'yes-no' ? (
         <select {...common} className="new-node-attribute-input" value={text} onChange={(e) => onChange(e.target.value)}>
           {yesNoChoices(column).map((choice) => <option key={choice.text} value={choice.text}>{choice.label}</option>)}
@@ -108,21 +129,22 @@ function AttributeField({ column, text, error, onChange, onSubmit }: {
           onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); onSubmit(); } }}
         />
       )}
-      {error && <span id={errorId} className="new-node-attribute-error" role="alert">{error}</span>}
+      <AttributeError id={errorIdOf(column)} error={error} />
     </label>
   );
 }
 
 /** A reference attribute: the picked nodes as chips (× removes one), and the button opening the column's picker. */
-function ReferenceField({ column, nodes, onChoose, onRemove }: {
+function ReferenceField({ column, error, nodes, onChoose, onRemove }: {
   column: Column;
+  error?: string;
   nodes: PickerItem[];
   onChoose: (anchor: { top: number; left: number }) => void;
   onRemove: (nodeId: string) => void;
 }) {
   return (
     <div className="new-node-attribute">
-      <span className="new-node-attribute-name">{column.label}</span>
+      <AttributeName column={column} />
       <div className="dialog-class-chips">
         {nodes.map((node) => (
           <span key={node.id} className="row-class-chip new-node-reference-chip">
@@ -135,7 +157,7 @@ function ReferenceField({ column, nodes, onChoose, onRemove }: {
         <button
           type="button"
           className="dialog-btn-secondary dialog-class-choose new-node-attribute-input"
-          aria-label={column.label}
+          {...boxAria(column, error, true)}
           title={`Choose ${column.label}`}
           onClick={(e) => {
             const rect = e.currentTarget.getBoundingClientRect();
@@ -145,6 +167,7 @@ function ReferenceField({ column, nodes, onChoose, onRemove }: {
           {nodes.length > 0 ? 'Change…' : 'Choose…'}
         </button>
       </div>
+      <AttributeError id={errorIdOf(column)} error={error} />
     </div>
   );
 }

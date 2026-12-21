@@ -1,6 +1,7 @@
 'use client';
 
 import CellEditor from './CellEditor';
+import RequiredCheckbox from './RequiredCheckbox';
 import { plainText } from '../utils/richText';
 import DialogCloseButton from './ui/DialogCloseButton';
 import { DEFAULT_RATING_MAX, MAX_RATING_MAX } from './RatingStars';
@@ -44,6 +45,8 @@ export type AddColumnPayload = {
   ratingMax: number;
   /** Where the column belongs: a class (an attribute, shown in every view of it) or only this view. */
   ownerId: string;
+  /** Every node with it should have a value (empty cells are marked). */
+  required?: boolean;
 };
 
 /** A place a new column can belong to: a class of the view, or the view alone. */
@@ -115,6 +118,7 @@ export default function AddColumnDialog({ afterColId, existingNames, existingCol
   const [refClassIds, setRefClassIds] = useState<string[]>([]);
   const [matrixValueType, setMatrixValueType] = useState<MatrixValueType>('text');
   const [description, setDescription] = useState('');
+  const [required, setRequired] = useState(false);
   const [expression, setExpression] = useState('');
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [customId, setCustomId]     = useState('');
@@ -161,6 +165,7 @@ export default function AddColumnDialog({ afterColId, existingNames, existingCol
     ...(tables.some((table) => table.id === currentTableId) ? [] : [{ value: currentTableId, label: 'This table' }]),
     ...tables.map((table) => ({ value: table.id, label: `${table.title || table.id}${table.id === currentTableId ? ' (this table)' : ''}` })),
   ];
+  const canBeRequired = !isGroup && !isFormula;
   const canSubmit = label.trim().length > 0 && !idError && (!isReference || !!refTableId) && formulaOk && (columnType !== 'rating' || ratingMaxOk);
 
   const handleSubmit = () => {
@@ -178,6 +183,7 @@ export default function AddColumnDialog({ afterColId, existingNames, existingCol
       parentGroupId: parentGroupId || null,
       ratingMax: ratingMaxOk ? ratingMaxValue : DEFAULT_RATING_MAX,
       ownerId,
+      required: canBeRequired && required,
     });
   };
 
@@ -330,6 +336,7 @@ export default function AddColumnDialog({ afterColId, existingNames, existingCol
           />
         </label>
 
+        {canBeRequired && <RequiredCheckbox checked={required} onChange={setRequired} />}
 
         <button
           type="button"

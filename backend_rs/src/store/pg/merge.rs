@@ -350,8 +350,8 @@ impl PgStore {
             "source_path" if !value.is_null() => {
                 column_setting_texts(col_id, value)?;
             }
-            "is_group" if !value.is_boolean() => {
-                return Err(crate::store::Refusal("column setting is_group must be true or false".to_string()).into());
+            "is_group" | "required" if !value.is_boolean() => {
+                return Err(crate::store::Refusal(format!("column setting {col_id} must be true or false")).into());
             }
             _ => {}
         }

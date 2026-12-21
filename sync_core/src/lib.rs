@@ -1165,6 +1165,7 @@ mod tests {
             tree_parent_id: String::new(),
             owner_ids: vec![],
             class_distance: 0,
+            required: false,
         };
         let json = serde_json::to_value(&col).unwrap();
         assert_eq!(json["title"], serde_json::Value::Null);

@@ -17,6 +17,7 @@ await e2e('new node attributes', async ({ page, check, client, cleanup, waitFor 
   cleanup(() => client('await c.deleteRow(a.t, a.id);', { t: TABLE, id: target.id }));
   await client('await c.createRow(a.t, a.id, { full_name: a.name });', { t: TABLE, id: target.id, name: target.name });
   await page.locator(`[data-key^="header:${amount}:"]`).first().waitFor();
+  await page.locator(`[data-key^="header:${person}:"]`).first().waitFor();
   await page.locator(`[data-key="cell:${target.id}:full_name"]`).waitFor();
 
   await page.getByRole('button', { name: /^Add node under/ }).click();
@@ -40,6 +41,7 @@ await e2e('new node attributes', async ({ page, check, client, cleanup, waitFor 
   check('…and says why under its box', await dialog.getByRole('alert').filter({ hasText: 'not a number' }).isVisible());
   check('…with the cursor in that box', await waitFor(() => field.evaluate((input) => input === document.activeElement), true));
 
+  await search.fill('');
   await dialog.getByRole('button', { name: person, exact: true }).click();
   const picker = page.locator('.item-picker');
   await picker.getByPlaceholder('Search…').fill(target.name);

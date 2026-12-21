@@ -27,6 +27,11 @@ describe('newNodeAttributes', () => {
     expect(newNodeAttributes(columns, ['task'], rules).map((column) => column.id)).toEqual(['stars_7d', 'notes', 'done', 'due', 'owner']);
   });
 
+  it('lists the required ones first', () => {
+    const ordered = newNodeAttributes([stars, notes, { ...due, required: true }], ['task'], rules).map((column) => column.id);
+    expect(ordered).toEqual(['due', 'stars_7d', 'notes']);
+  });
+
   it('leaves out the attributes of other classes', () => {
     expect(newNodeAttributes(columns, ['project'], rules).map((column) => column.id)).toEqual(['stars_7d', 'done', 'due', 'owner']);
   });
@@ -66,6 +71,13 @@ describe('attributeValues', () => {
     const { values } = attributeValues([owner, team, stars], {}, { owner: ['p1'], team: ['p1', 'p2'] }, (column) => column.id === 'team');
     expect(values).toEqual({ owner: 'p1', team: ['p1', 'p2'] });
     expect(attributeValues([owner], {}, { owner: [] }).values).toEqual({});
+  });
+
+  it('asks for a required attribute left empty, typed or picked', () => {
+    const { values, errors } = attributeValues([{ ...stars, required: true }, { ...owner, required: true }, notes], { stars_7d: ' ' }, {});
+    expect(values).toEqual({});
+    expect(Object.keys(errors)).toEqual(['stars_7d', 'owner']);
+    expect(errors.stars_7d).toMatch(/^Required/);
   });
 
   it('leaves blank ones out', () => {

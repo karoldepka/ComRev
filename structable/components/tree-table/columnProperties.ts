@@ -20,5 +20,6 @@ export function columnPropertyChanges(current: ApiCustomColumn | undefined, payl
   const typeChanged = chosen && !(same(chosen.types, current?.types ?? ['text']) && same(chosen.data_types, current?.data_types ?? ['text']));
   if (typeChanged) changes.push(['types', chosen.types], ['data_types', chosen.data_types]);
   if (payload.refClassIds && !same(payload.refClassIds, current?.ref_class_ids ?? [])) changes.push(['ref_class_ids', payload.refClassIds]);
+  if (payload.required !== undefined && payload.required !== Boolean(current?.required)) changes.push(['required', payload.required]);
   return changes;
 }

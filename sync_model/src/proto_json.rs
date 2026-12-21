@@ -93,6 +93,7 @@ impl serde::Serialize for CustomCol {
         st.serialize_field("tree_parent_id", &tree_parent_id)?;
         st.serialize_field("owner_ids", &self.owner_ids)?;
         st.serialize_field("class_distance", &self.class_distance)?;
+        st.serialize_field("required", &self.required)?;
         st.end()
     }
 }

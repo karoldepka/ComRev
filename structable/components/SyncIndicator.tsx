@@ -10,7 +10,7 @@ import { Spinner } from './Spinner';
 import type { ClassBadge } from './tree-table/classBadges';
 
 /** A change the server refused, kept on this device: the user retries or discards it. */
-type RefusedChange = ShownChange & { reason: string };
+type RefusedChange = ShownChange & { reason: string; deletedNode?: unknown };
 
 /** How the nodes in the panel's changes are shown, and what following one does. */
 type NodeLinks = { tableId: string; badgesFor: (classIds: string[]) => ClassBadge[]; onNavigate?: () => void };
@@ -29,6 +29,8 @@ type Props = {
   refusedChanges?: RefusedChange[];
   onRetryRefused?: (id: string) => void;
   onDiscardRefused?: (id: string) => void;
+  /** Brings back the deleted node a refused change is about, then sends the change (and the others about it) again. */
+  onRestoreRefused?: (id: string) => void;
 };
 
 /** 'local': this build has no backend (see HAS_BACKEND), so nothing ever syncs. 'attention': a change was refused. */
@@ -96,7 +98,7 @@ function refusalReason(change: RefusedChange): string {
 }
 
 export default function SyncIndicator({
-  isDownloading, tableId, badgesFor, pendingChanges = [], syncedChanges = [], refusedChanges = [], onRetryRefused, onDiscardRefused,
+  isDownloading, tableId, badgesFor, pendingChanges = [], syncedChanges = [], refusedChanges = [], onRetryRefused, onDiscardRefused, onRestoreRefused,
 }: Props) {
   const pendingUploads = pendingChanges.length;
   const isOffline = !useOnline();
@@ -171,7 +173,7 @@ export default function SyncIndicator({
         <NodeLinksContext value={nodeLinks}>
         <div className="sync-panel" role="dialog" aria-label="Pending changes">
           {refusedChanges.length > 0 && (
-            <RefusedList changes={refusedChanges} onRetry={onRetryRefused} onDiscard={onDiscardRefused} />
+            <RefusedList changes={refusedChanges} onRetry={onRetryRefused} onDiscard={onDiscardRefused} onRestore={onRestoreRefused} />
           )}
           <div className="sync-panel-header">
             <span>{panelHeading(state, pendingUploads, label)}</span>
@@ -205,11 +207,14 @@ export default function SyncIndicator({
 }
 
 /** Changes the server refused, with why, kept here until the user sends them again or lets them go. */
-function RefusedList({ changes, onRetry, onDiscard }: {
+function RefusedList({ changes, onRetry, onDiscard, onRestore }: {
   changes: RefusedChange[];
   onRetry?: (id: string) => void;
   onDiscard?: (id: string) => void;
+  onRestore?: (id: string) => void;
 }) {
+  // Discarding all asks once more first (it can't be undone); copying them before is offered by each one.
+  const [confirmingDiscardAll, setConfirmingDiscardAll] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [copyError, setCopyError] = useState<string | null>(null);
 
@@ -234,6 +239,15 @@ function RefusedList({ changes, onRetry, onDiscard }: {
     <div className="sync-panel-refused">
       <div className="sync-panel-header">
         <span>The server refused {changes.length === 1 ? 'this change' : `${changes.length} changes`}; kept on this device:</span>
+        {onDiscard && changes.length > 1 && (confirmingDiscardAll ? (
+          <span className="sync-panel-refused-actions">
+            <span>Discard all {changes.length}? They can&apos;t be brought back.</span>
+            <button type="button" onClick={() => { setConfirmingDiscardAll(false); changes.forEach((change) => onDiscard(change.id)); }}>Discard all</button>
+            <button type="button" onClick={() => setConfirmingDiscardAll(false)}>Keep</button>
+          </span>
+        ) : (
+          <button type="button" className="sync-panel-discard-all" onClick={() => setConfirmingDiscardAll(true)}>Discard all…</button>
+        ))}
       </div>
       {copyError && <div className="sync-panel-reason" role="alert">Could not copy: {copyError}</div>}
       {changes.map((change) => (
@@ -246,7 +260,12 @@ function RefusedList({ changes, onRetry, onDiscard }: {
           <div className="sync-panel-refused-actions">
             <span className="sync-panel-age">{formatAge(change.timestamp)}</span>
             <button type="button" onClick={() => void copyChange(change)}>{copiedId === change.id ? 'Copied' : 'Copy'}</button>
-            {canRetry(change) && onRetry && <button type="button" onClick={() => onRetry(change.id)}>Retry</button>}
+            {change.deletedNode !== undefined && onRestore && (
+              <button type="button" title="Bring the node back from the recycle bin, then apply this change" onClick={() => onRestore(change.id)}>
+                Restore it and apply
+              </button>
+            )}
+            {canRetry(change) && onRetry && change.deletedNode === undefined && <button type="button" onClick={() => onRetry(change.id)}>Retry</button>}
             {onDiscard && <button type="button" onClick={() => onDiscard(change.id)}>Discard</button>}
           </div>
         </div>

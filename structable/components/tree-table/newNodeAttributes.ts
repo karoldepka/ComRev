@@ -16,17 +16,22 @@ export type AttributeRules = {
 };
 
 /**
- * The attributes a new node of `classIds` can be given in the Add dialog, in the table's order: every value column
+ * The attributes a new node of `classIds` can be given in the Add dialog, required ones first, else in the table's
+ * order: every value column
  * typed in as text or picked as nodes (not the name, its classes or children, the app's own fields, files, groups,
  * formulas, parts of nested values or matrix cells) that its classes have.
  */
 export function newNodeAttributes(columns: readonly Column[], classIds: readonly string[], rules: AttributeRules): Column[] {
   const newNode: DataRow = { id: '', [CLASSES_COL_ID]: [...classIds] };
   const structure = new Set([FULL_NAME_COL_ID, CLASSES_COL_ID, PARENT_CHILD_FIELD_ID, ...NOT_COPIED_FIELDS]);
-  return columns.filter((column) => !structure.has(column.id) && !column.readOnly
+  const attributes = columns.filter((column) => !structure.has(column.id) && !column.readOnly
     && !column.isGroup && !column.formula && !column.matrix && !column.sourcePath?.length
     && (isReferenceColumn(column) || parseCellText(column, '').ok) && rules.isEditable(column.id) && rules.hasAttribute(newNode, column.id));
+  return [...attributes.filter((column) => column.required), ...attributes.filter((column) => !column.required)];
 }
+
+/** What a required attribute left empty says under its box. */
+export const REQUIRED_MESSAGE = 'Required: give it a value';
 
 /** Every typed word starts a word of the attribute's name ("st 7" finds "Stars 7d"); nothing typed: all. */
 export function attributeMatches(column: Column, query: string): boolean {
@@ -55,7 +60,8 @@ export function yesNoChoices(column: Column): { text: string; label: string }[] 
 
 /**
  * The typed texts and picked nodes as the new node's values, read as if typed into its cells; a blank one is left out
- * (the cell stays empty). A text that can't be read is an error of its attribute, never a value. Picked nodes are
+ * (the cell stays empty), unless the attribute is required: then it is an error, as is a text that can't be read
+ * (never a value). Picked nodes are
  * kept as a list where the column holds several (`isMultiple`), else as the one picked.
  */
 export function attributeValues(
@@ -73,10 +79,14 @@ export function attributeValues(
     if (isReferenceColumn(column)) {
       const ids = picked[column.id] ?? [];
       if (ids.length > 0) values[column.id] = isMultiple(column) ? [...ids] : ids[0];
+      else if (column.required) errors[column.id] = REQUIRED_MESSAGE;
       continue;
     }
     const text = texts[column.id] ?? '';
-    if (text.trim() === '') continue;
+    if (text.trim() === '') {
+      if (column.required) errors[column.id] = REQUIRED_MESSAGE;
+      continue;
+    }
     const parsed = parseCellText(column, text);
     if (parsed.ok) values[column.id] = parsed.value;
     else errors[column.id] = parsed.reason;

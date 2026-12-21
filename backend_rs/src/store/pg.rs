@@ -228,7 +228,8 @@ fn column_projection(c: &str, parent: &str, frozen: &str) -> String {
          NULLIF({c}.custom_vals->>'ref_table_id', '') AS ref_table_id,
          jsonb_text_array({c}.custom_vals->'ref_class_ids') AS ref_class_ids,
          ({parent}) AS tree_parent_id,
-         column_owners({c}.id) AS owner_ids"
+         column_owners({c}.id) AS owner_ids,
+         COALESCE(({c}.custom_vals->>'required')::boolean, false) AS required"
     )
 }
 
@@ -323,7 +324,7 @@ fn validate_column_types(types: &[String], data_types: &[String]) -> Result<()> 
 
 /// A column's settings that are written as its cells (docs/columns-as-nodes.md, phase 3): `full_name` is its
 /// name, the others are kept in its `custom_vals`. Its place in the tree is moved, never written as a cell.
-const COLUMN_SETTING_CELLS: [&str; 8] = ["full_name", "description", "expression", "types", "data_types", "source_path", "is_group", "ref_class_ids"];
+const COLUMN_SETTING_CELLS: [&str; 9] = ["full_name", "description", "expression", "types", "data_types", "source_path", "is_group", "ref_class_ids", "required"];
 
 /// Strings of a list cell value, or a refusal naming the setting.
 fn column_setting_texts(col_id: &str, value: &serde_json::Value) -> Result<Vec<String>> {

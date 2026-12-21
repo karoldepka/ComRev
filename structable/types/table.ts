@@ -95,6 +95,8 @@ export type ApiCustomColumn = {
   ref_table_id?: string | null;
   /** Reference columns: only rows of these classes (or their subclasses) can be picked; empty = any row. */
   ref_class_ids?: string[] | null;
+  /** Every node with this attribute should have a value in it: an empty cell is marked, the Add dialog asks for it. */
+  required?: boolean;
   /** Backward compatibility for older API responses. Prefer read_only. */
   is_editable?: boolean;
 };
@@ -111,6 +113,7 @@ export const COLUMN_SETTING_FIELDS = {
   data_types: 'data_types',
   source_path: 'source_path',
   is_group: 'is_group',
+  required: 'required',
   ref_class_ids: 'ref_class_ids',
 } as const satisfies Record<string, keyof ApiCustomColumn>;
 export type ColumnSetting = keyof typeof COLUMN_SETTING_FIELDS;
@@ -121,6 +124,7 @@ export function columnSettingValue(setting: ColumnSetting, value: unknown): unkn
     return typeof value === 'string' ? value.trim() || null : null;
   }
   if (setting === 'source_path') return Array.isArray(value) && value.length > 0 ? value : null;
+  if (setting === 'required') return value === true;
   return value;
 }
 

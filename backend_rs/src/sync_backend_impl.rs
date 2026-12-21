@@ -391,6 +391,7 @@ fn custom_col_to_proto(c: &crate::custom_column::CustomColumn) -> CustomCol {
         tree_parent_id: c.tree_parent_id.clone().unwrap_or_default(),
         owner_ids: c.owner_ids.clone(),
         class_distance: c.class_distance,
+        required: c.required,
     }
 }
 

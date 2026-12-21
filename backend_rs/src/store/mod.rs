@@ -52,6 +52,7 @@ fn builtin_column(id: &str, title: &str, ty: &str) -> CustomColumn {
         tree_parent_id: None,
         owner_ids: vec![],
         class_distance: 0,
+        required: false,
     }
 }
 
