@@ -217,8 +217,8 @@ function AiMenu({ onAiFill, onAiFillClasses, onActionSelected }: Pick<Props, 'on
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Content side="top" align="start" sideOffset={6} collisionPadding={16} className="ai-menu-popover" role="menu">
-          <button type="button" role="menuitem" onClick={run(onAiFill)} title="Fill columns using AI">
-            AI Fill columns
+          <button type="button" role="menuitem" onClick={run(onAiFill)} title={`A local model looks things up and fills cells (each with a note), adds columns or rows (${commandHint('aiFill')})`}>
+            AI fill: cells, columns, rows
           </button>
           <button type="button" role="menuitem" onClick={run(onAiFillClasses)} title="Auto-assign Classes using local Ollama">
             AI Fill Classes

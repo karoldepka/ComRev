@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { createPortal } from 'react-dom';
 import { toast } from 'sonner';
 import {
-  ChevronLeft, ChevronRight, Expand, ImageIcon, List, Pause, Pencil, Play, RefreshCw, Route, Shrink, Shuffle, Type, X,
+  ChevronLeft, ChevronRight, Expand, Focus, ImageIcon, List, Pause, Pencil, Play, RefreshCw, Route, Shrink, Shuffle, Type, X,
 } from 'lucide-react';
 import type { DataRow } from '../../types/table';
 import { useBehaviorSubject } from '../../hooks/useBehaviorSubject';
@@ -47,6 +47,8 @@ type Props = {
   editTextOf: (row: DataRow, column: Column) => string;
   /** `startText`: what the editor started with; `stored`: the value then (the base of the edit). */
   saveText: (rowId: string, column: Column, text: string, startText: string, stored: unknown) => SlideSave;
+  /** Now showing this node (the page's address follows it). */
+  onShow: (rowId: string) => void;
   /** Closed, at the node shown last (the table puts its cursor there). */
   onClose: (rowId: string | null) => void;
 };
@@ -76,6 +78,8 @@ export default function Slideshow(props: Props) {
   const editingRef = useRef<Editing | null>(null);
   const setEditing = (next: Editing | null) => { editingRef.current = next; setEditingState(next); };
   const [pictureVariant, setPictureVariant] = useState(0);
+  // Focus: only the slide, no controls; Esc or a tap brings them back (the keys and swipes still work).
+  const [focus, setFocus] = useState(false);
   const fullScreen = useFullScreen();
   const overlayRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<HTMLDivElement | null>(null);
@@ -122,7 +126,8 @@ export default function Slideshow(props: Props) {
       first: () => goTo(0),
       last: () => goTo(order.length - 1),
       edit: () => startEditing(props.nameColumn),
-      close,
+      close: () => (focus ? setFocus(false) : close()),
+      focus: () => setFocus((was) => !was),
       play: () => setPlaying((was) => !was),
       shuffle: () => {
         setSeed(prefs.shuffle ? null : Date.now());
@@ -152,6 +157,11 @@ export default function Slideshow(props: Props) {
     logger.info({ slides: slides.length }, 'slideshow opened');
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const shownId = slide?.rowId;
+  const onShowRef = useRef(props.onShow);
+  onShowRef.current = props.onShow;
+  useEffect(() => { if (shownId) onShowRef.current(shownId); }, [shownId]);
+
   const onKeyDown = (event: React.KeyboardEvent) => {
     // The table under it must not act on the keys (they reach it through the portal).
     event.stopPropagation();
@@ -176,6 +186,7 @@ export default function Slideshow(props: Props) {
     <div
       ref={overlayRef}
       className="slideshow"
+      data-focus={focus}
       role="dialog"
       aria-modal="true"
       aria-label="Slideshow"
@@ -183,14 +194,21 @@ export default function Slideshow(props: Props) {
       onKeyDown={onKeyDown}
       onTouchStart={(event) => { const touch = event.touches[0]; touchStart.current = touch ? { x: touch.clientX, y: touch.clientY } : null; }}
       onTouchEnd={onTouchEnd}
+      onClick={focus ? () => setFocus(false) : undefined}
     >
       {prefs.pictures && slide && <SlidePicture text={rowTitle(slide.row)} rowId={slide.rowId} variant={pictureVariant} />}
-      <button type="button" className="slideshow-close" title="Close (Esc)" aria-label="Close the slideshow" onClick={close}>
-        <X size={20} aria-hidden />
-      </button>
-      <button type="button" className="slideshow-side slideshow-side-previous" aria-label="Previous (←)" title="Previous (←)" onClick={() => run('previous')} disabled={order.length < 2}>
-        <ChevronLeft size={32} aria-hidden />
-      </button>
+      {focus ? (
+        <p className="slideshow-focus-hint" aria-live="polite">Esc or a tap shows the controls</p>
+      ) : (
+        <>
+          <button type="button" className="slideshow-close" title="Close (Esc)" aria-label="Close the slideshow" onClick={close}>
+            <X size={20} aria-hidden />
+          </button>
+          <button type="button" className="slideshow-side slideshow-side-previous" aria-label="Previous (←)" title="Previous (←)" onClick={() => run('previous')} disabled={order.length < 2}>
+            <ChevronLeft size={32} aria-hidden />
+          </button>
+        </>
+      )}
       <main className="slideshow-stage">
         {slide ? (
           <SlideContent
@@ -211,20 +229,24 @@ export default function Slideshow(props: Props) {
           <p className="slideshow-empty">No nodes to show.</p>
         )}
       </main>
-      <button type="button" className="slideshow-side slideshow-side-next" aria-label="Next (→)" title="Next (→, Space)" onClick={() => run('next')} disabled={order.length < 2}>
-        <ChevronRight size={32} aria-hidden />
-      </button>
-      <SlideshowControls
-        position={order.length > 0 ? index + 1 : 0}
-        count={order.length}
-        playing={playing}
-        prefs={prefs}
-        fullScreen={fullScreen.active}
-        canEdit={Boolean(slide && props.editsAsText(slide.rowId, props.nameColumn)) && !editing}
-        onAction={run}
-        onAnotherPicture={() => setPictureVariant((variant) => variant + 1)}
-      />
-      {playing && !editing && prefs.seconds > 0 && order.length > 1 && (
+      {!focus && (
+        <>
+          <button type="button" className="slideshow-side slideshow-side-next" aria-label="Next (→)" title="Next (→, Space)" onClick={() => run('next')} disabled={order.length < 2}>
+            <ChevronRight size={32} aria-hidden />
+          </button>
+          <SlideshowControls
+            position={order.length > 0 ? index + 1 : 0}
+            count={order.length}
+            playing={playing}
+            prefs={prefs}
+            fullScreen={fullScreen.active}
+            canEdit={Boolean(slide && props.editsAsText(slide.rowId, props.nameColumn)) && !editing}
+            onAction={run}
+            onAnotherPicture={() => setPictureVariant((variant) => variant + 1)}
+          />
+        </>
+      )}
+      {!focus && playing && !editing && prefs.seconds > 0 && order.length > 1 && (
         <div key={`${index}:${prefs.seconds}`} className="slideshow-progress" style={{ animationDuration: `${prefs.seconds}s` }} aria-hidden />
       )}
     </div>,
@@ -383,6 +405,9 @@ function SlideshowControls({ position, count, playing, prefs, fullScreen, canEdi
       )}
       <button type="button" onClick={() => onAction('edit')} disabled={!canEdit} title="Edit the name (Enter); double-click any cell to edit it">
         <Pencil size={16} aria-hidden /><span className="slideshow-control-label">Edit</span>
+      </button>
+      <button type="button" onClick={() => onAction('focus')} title="Focus: only the slide, no controls (H); Esc or a tap brings them back">
+        <Focus size={16} aria-hidden /><span className="slideshow-control-label">Focus</span>
       </button>
       <button type="button" onClick={() => onAction('fullScreen')} aria-pressed={fullScreen} title={fullScreen ? 'Leave full screen (F)' : 'Full screen (F)'}>
         {fullScreen ? <Shrink size={16} aria-hidden /> : <Expand size={16} aria-hidden />}

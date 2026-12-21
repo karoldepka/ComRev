@@ -307,6 +307,9 @@ importers:
       next:
         specifier: ^16.2.9
         version: 16.2.10(@opentelemetry/api@1.9.1)(babel-plugin-react-compiler@1.0.0)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)(sass@1.51.0)
+      ollama:
+        specifier: 0.6.4
+        version: 0.6.4
       openai:
         specifier: ^5.12.0
         version: 5.23.2(ws@8.20.1)(zod@3.25.76)
@@ -8972,6 +8975,9 @@ packages:
   obs-websocket-js@5.0.8:
     resolution: {integrity: sha512-QDnQJMr5wuCoYugK02ggZ1/cvESs4KJDEK+UhGg0Ry35jnY8tK1Xr3KoPjKyoD6sd8G+WdtIdzuY+yUyPtogQQ==}
     engines: {node: '>16.0'}
+
+  ollama@0.6.4:
+    resolution: {integrity: sha512-KzM6b5Sq0TgipeMTdImuELr/V4eNqrTf37PRzUTHCPPieFmboYw6qPn+pX7+lg0nSP1jsKwy4AFkiQFXhqHeZA==}
 
   on-exit-leak-free@2.1.2:
     resolution: {integrity: sha512-0eJJY6hXLGf1udHwfNftBqH+g73EU4B504nZeKpz1sYRKafAghwxEJunB2O7rDZkL4PGfsMVnTXZ2EjibbqcsA==}
@@ -22324,6 +22330,10 @@ snapshots:
       - bufferutil
       - supports-color
       - utf-8-validate
+
+  ollama@0.6.4:
+    dependencies:
+      whatwg-fetch: 3.6.20
 
   on-exit-leak-free@2.1.2: {}
 

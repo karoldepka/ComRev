@@ -28,6 +28,7 @@ const TABLE_COMMANDS = {
   import: { keys: { code: 'KeyI', alt: true, shift: true }, action: 'Import a file (CSV, TSV, OPML, Markdown, text)' },
   recycleBin: { keys: { code: 'KeyR', alt: true, shift: true }, action: 'Recycle bin' },
   slideshow: { keys: { code: 'KeyS', alt: true, shift: true }, action: 'Slideshow of the nodes shown (or the selected ones), one at a time' },
+  aiFill: { keys: { code: 'KeyF', alt: true, shift: true }, action: 'AI fill: a local model looks things up and fills cells (each with a note), adds columns or rows' },
 } satisfies Record<string, Shortcut>;
 
 export type TableCommand = keyof typeof TABLE_COMMANDS;

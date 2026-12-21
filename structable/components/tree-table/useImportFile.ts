@@ -1,14 +1,11 @@
 import { useCallback } from 'react';
 import { toast } from 'sonner';
-import type { ApiCustomColumn } from '../../types/table';
 import type { NodeClipboard } from '../../services/appClipboard';
 import { rowsClipboard, type ImportTarget } from '../../services/importFile';
-import { newId } from '../../utils/ids';
 import logger from '../../utils/logger';
-import { showProblem } from '../problemToast';
 import { parseCellText } from './cellText';
 import { CLASSES_COL_ID, isFileColumn, isReferenceColumn, type Column } from './columns';
-import { columnCreateBody, newColumnFromPayload } from './newColumn';
+import { useMakeColumn, type ColumnMakerOptions } from './useMakeColumn';
 
 /** What the import dialog asks for: spreadsheet rows into columns, or an outline's nodes. */
 export type ImportPlan =
@@ -21,16 +18,10 @@ export function importableColumns(columns: readonly Column[]): Column[] {
     && !isReferenceColumn(column) && !isFileColumn(column));
 }
 
-type Options = {
-  api: { createCustomColumn: (ownerId: string, body: ReturnType<typeof columnCreateBody> & { view_id: string }, id: string) => Promise<unknown> } | null;
-  tableId: string;
-  /** Where new columns belong (a class: an attribute; or the view). */
-  ownerId: string;
+type Options = ColumnMakerOptions & {
   allLeafColumns: readonly Column[];
   /** The node the view is zoomed into (imported nodes go inside it), or null. */
   zoomRowId: string | null;
-  setCustomColumns: (update: (previous: ApiCustomColumn[]) => ApiCustomColumn[]) => void;
-  insertColumnAfter: (id: string, afterId: string | null) => void;
   importNodes: (clipboard: NodeClipboard, parentId: string | null, label: string) => void;
 };
 
@@ -38,21 +29,10 @@ const plural = (count: number, word: string) => `${count} ${word}${count === 1 ?
 
 /** Runs an import: new columns first (queued before the nodes that fill them), then the nodes, one undoable step. */
 export function useImportFile({ api, tableId, ownerId, allLeafColumns, zoomRowId, setCustomColumns, insertColumnAfter, importNodes }: Options) {
+  const makeColumn = useMakeColumn({ api, tableId, ownerId, setCustomColumns, insertColumnAfter });
   /** A new column for a file column (a number column when all its cells are numbers), shown at once, then queued. */
-  const createColumn = useCallback((title: string, isNumber: boolean, afterId: string | null): Column => {
-    const id = newId();
-    const column = newColumnFromPayload(id, afterId, {
-      title, columnType: isNumber ? 'number' : 'text', customId: id, description: null, expression: null, refTableId: null,
-      refClassIds: [], matrixValueType: 'boolean', groupColumnIds: [], parentGroupId: null, ratingMax: 5, ownerId,
-    });
-    setCustomColumns((previous) => [...previous, column]);
-    insertColumnAfter(id, afterId);
-    api?.createCustomColumn(ownerId, { ...columnCreateBody(column), view_id: tableId }, id).catch((error: unknown) => {
-      logger.error({ error: String(error), columnId: id }, 'import: could not create a column');
-      showProblem(`Could not create column "${title}"`, error);
-    });
-    return { id, label: title, types: column.types };
-  }, [api, tableId, ownerId, setCustomColumns, insertColumnAfter]);
+  const createColumn = useCallback((title: string, isNumber: boolean, afterId: string | null): Column =>
+    makeColumn(title, isNumber ? 'number' : 'text', afterId, null, 'import'), [makeColumn]);
 
   return useCallback((plan: ImportPlan) => {
     const startedAt = performance.now();

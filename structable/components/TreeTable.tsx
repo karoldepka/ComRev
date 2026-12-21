@@ -188,6 +188,9 @@ import { TagClickContext } from './TaggedText';
 import ExportDialog from './tree-table/ExportDialog';
 import ImportDialog from './tree-table/ImportDialog';
 import { importableColumns, useImportFile } from './tree-table/useImportFile';
+import { useMakeColumn } from './tree-table/useMakeColumn';
+import { useAiFill } from './tree-table/useAiFill';
+import { useSlideshowAddress } from './tree-table/useSlideshowAddress';
 import FillHandle from './tree-table/FillHandle';
 import { useValueCells } from './tree-table/useValueCells';
 import type { ExportInput } from '../services/exportOutline';
@@ -2383,6 +2386,7 @@ export default function TreeTable({
     if (command === 'import') { if (!isColumnsSetup) setImportOpen(true); return; }
     if (command === 'recycleBin') { deletion.openBin(); return; }
     if (command === 'slideshow') { openSlideshow(); return; }
+    if (command === 'aiFill') { if (!isColumnsSetup) setShowAiFill(true); return; }
     const treeRow = cursorPos ? treeRows[cursorPos.row] : undefined;
     const columnId = cursorPos ? selectableColumns[cursorPos.col]?.id : undefined;
     if (command === 'columnMenu') {
@@ -2393,7 +2397,7 @@ export default function TreeTable({
     if (!treeRow) { toast.info('Put the cursor on a node first.'); return; }
     const { rowId } = treeRow;
     const ofNode = !columnId || columnId === ROW_NUM_COL_ID || columnId === ADD_COL_VIRTUAL_ID;
-    const run: Record<Exclude<TableCommand, 'export' | 'import' | 'recycleBin' | 'columnMenu' | 'slideshow'>, () => void> = {
+    const run: Record<Exclude<TableCommand, 'export' | 'import' | 'recycleBin' | 'columnMenu' | 'slideshow' | 'aiFill'>, () => void> = {
       properties: () => setPropertiesRowId(rowId),
       classes: () => { if (tableId !== TABLES_TABLE_ID && !isColumnsSetup) setClassEditorState({ rowId, anchor: belowCursor() }); },
       copyLink: () => void copyLink(ofNode || columnId === treeColumnId ? sharedLink(tableId, [rowId], window.location) : window.location.href),
@@ -3018,10 +3022,16 @@ export default function TreeTable({
   }, [editingCell, parseEditorValue, persistCellValue, warnIfRuleBroken]);
 
   /** The slideshow from the cursor's node: of the selected nodes when several are, else of all the view's. */
+  const slideshowAddress = useSlideshowAddress({
+    tableId, ready: treeRows.length > 0 && !isColumnsSetup, isOpen: slideshow !== null,
+    open: (rowId) => setSlideshow({ startId: rowId, rowIds: null }),
+    close: () => setSlideshow(null),
+  });
   const openSlideshow = () => {
     const selected = selectedTreeRowIds();
     const startId = cursorPos ? treeRows[cursorPos.row]?.rowId ?? null : null;
     setSlideshow({ startId, rowIds: selected.length > 1 ? selected : null });
+    slideshowAddress.opened(startId);
   };
 
   /** What the open slideshow shows: its nodes (with where they are) and the name column (even when hidden). */
@@ -3031,12 +3041,14 @@ export default function TreeTable({
     if (!nameColumn) return null;
     const rowById = new Map(rows.map((row) => [String(row['id'] ?? ''), row]));
     const wanted = slideshow.rowIds && new Set(slideshow.rowIds);
-    return { nameColumn, slides: slidesOf(treeRows, rowById, (rowId) => ancestorPathOf.get(rowId) ?? [], wanted) };
-  }, [slideshow, allLeafColumns, rows, treeRows, ancestorPathOf]);
+    // Above the view's top level: where a match sits, or (zoomed) the zoomed node and its ancestors.
+    return { nameColumn, slides: slidesOf(treeRows, rowById, (rowId) => ancestorPathOf.get(rowId) ?? zoomPath, wanted) };
+  }, [slideshow, allLeafColumns, rows, treeRows, ancestorPathOf, zoomPath]);
 
   /** Back from the slideshow: the cursor on the node shown last, when the view shows it. */
   const closeSlideshow = (rowId: string | null) => {
     setSlideshow(null);
+    slideshowAddress.closed();
     if (rowId && treeRowsRef.current.some((treeRow) => treeRow.rowId === rowId)) putCursorOnRow(rowId);
     else wrapperRef.current?.focus({ preventScroll: true });
   };
@@ -4238,10 +4250,17 @@ export default function TreeTable({
     return [...classChoices, ...viewOnly];
   }, [childClassIds, classDataRows, columnOwnerClasses, columnsSetupForTableId, rowClasses, tableId, treePickerItems, viewClassIds]);
 
-  /** A file brought in (Import): new columns belong where Add column puts them first (the class, else the view). */
+  /** Where columns made without the Add column dialog belong (an import's, the AI fill's): its first choice (the class, else the view). */
+  const newColumnOwnerId = (columnOwnerChoices.find((choice) => choice.isClass) ?? columnOwnerChoices[0])?.id ?? tableId;
   const runImport = useImportFile({
-    api, tableId, allLeafColumns, zoomRowId, setCustomColumns, insertColumnAfter, importNodes,
-    ownerId: (columnOwnerChoices.find((choice) => choice.isClass) ?? columnOwnerChoices[0])?.id ?? tableId,
+    api, tableId, allLeafColumns, zoomRowId, setCustomColumns, insertColumnAfter, importNodes, ownerId: newColumnOwnerId,
+  });
+  const makeColumn = useMakeColumn({ api, tableId, setCustomColumns, insertColumnAfter, ownerId: newColumnOwnerId });
+  const aiFill = useAiFill({
+    tableId, tableName: viewTitle || 'the table', treeRows, selectedKeys, columns: visibleLeafColumns,
+    descriptionOf: (columnId) => customColByColumnId.get(columnId)?.description ?? undefined,
+    rowsRef, ancestorsOf: (rowId) => ancestorPathOf.get(rowId) ?? [], zoomedNode, makeColumn, importNodes, persistCellValue,
+    groupUndo: undoHistory.group,
   });
   /** Columns a file column can go into, the name first. */
   const importColumnChoices = useMemo(() => {
@@ -6201,11 +6220,7 @@ export default function TreeTable({
         />
       )}
       {showAiFill && (
-        <AiFillDialog
-          tableId={tableId}
-          columns={customColumns}
-          onClose={() => setShowAiFill(false)}
-        />
+        <AiFillDialog scope={aiFill.scopeText} place={aiFill.place} start={aiFill.start} onClose={() => setShowAiFill(false)} />
       )}
       {showAiFillClasses && (
         <AiFillClassesDialog
@@ -6240,6 +6255,7 @@ export default function TreeTable({
           editsAsText={editsAsTextInSlide}
           editTextOf={(row, column) => formulaOfCell(row, column.id) ?? cellEditText(column, rowVal(row, column.id, column.sourcePath))}
           saveText={saveSlideText}
+          onShow={slideshowAddress.shown}
           onClose={closeSlideshow}
         />
       )}

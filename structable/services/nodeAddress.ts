@@ -45,3 +45,17 @@ export const tablePath = (tableId: string): string => `/t/${encodeURIComponent(t
 
 /** Address of an item: its table, zoomed into it. */
 export const itemHref = (tableId: string, rowId: string): string => nodeAddress(tablePath(tableId), rowId);
+
+/** The slideshow's node (`?slide=<id>`): the page opens the slideshow there (a reload, a bookmark, a shared link). */
+export const SLIDE_PARAM = 'slide';
+
+export const slideOfSearch = (search: string): string | null => new URLSearchParams(search).get(SLIDE_PARAM) || null;
+
+/** `search` with the slideshow at `rowId` (null: none), the rest of it kept. */
+export function searchWithSlide(search: string, rowId: string | null): string {
+  const params = new URLSearchParams(search);
+  if (rowId) params.set(SLIDE_PARAM, rowId);
+  else params.delete(SLIDE_PARAM);
+  const query = params.toString();
+  return query ? `?${query}` : '';
+}

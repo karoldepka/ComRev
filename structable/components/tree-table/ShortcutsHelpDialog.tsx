@@ -99,12 +99,13 @@ export const SHORTCUT_SECTIONS: Section[] = [
       { keys: '→ / ← or Space / Shift+Space', action: 'In the slideshow: next / previous (or swipe)' },
       { keys: 'Enter or F2', action: 'In the slideshow: edit the name (double-click any cell to edit it)' },
       { keys: 'P / S / I / F', action: 'In the slideshow: play, shuffle, pictures, full screen' },
+      { keys: 'H', action: 'In the slideshow: focus, only the slide (Esc or a tap brings the controls back)' },
       { keys: 'N / B / D', action: 'In the slideshow: name only, path (the ancestors), details (the other cells)' },
     ],
   },
   {
     title: 'More',
-    shortcuts: (['comment', 'note', 'valueNote', 'copyLink', 'pin', 'history', 'hideNodes', 'hideColumns', 'export', 'import', 'recycleBin', 'chat', 'settings'] as const).map(commandHelp),
+    shortcuts: (['comment', 'note', 'valueNote', 'copyLink', 'pin', 'history', 'hideNodes', 'hideColumns', 'export', 'import', 'recycleBin', 'aiFill', 'chat', 'settings'] as const).map(commandHelp),
   },
 ];
 

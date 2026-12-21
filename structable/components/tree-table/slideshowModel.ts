@@ -120,7 +120,7 @@ export function currentIndex(order: readonly string[], currentId: string | null,
 
 export type SlideAction =
   | 'next' | 'previous' | 'first' | 'last' | 'edit' | 'close'
-  | 'play' | 'shuffle' | 'details' | 'path' | 'nameOnly' | 'fullScreen' | 'pictures';
+  | 'play' | 'shuffle' | 'details' | 'path' | 'nameOnly' | 'fullScreen' | 'pictures' | 'focus';
 
 type KeyLike = Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey'>;
 
@@ -130,7 +130,7 @@ const PLAIN_KEYS: Record<string, SlideAction> = {
   Home: 'first', End: 'last',
   Enter: 'edit', F2: 'edit',
   Escape: 'close',
-  p: 'play', s: 'shuffle', d: 'details', b: 'path', n: 'nameOnly', f: 'fullScreen', i: 'pictures',
+  p: 'play', s: 'shuffle', d: 'details', b: 'path', n: 'nameOnly', f: 'fullScreen', i: 'pictures', h: 'focus',
 };
 
 /** What a key does in the show (not while editing); undefined: nothing. Shift+Space goes back, as in a browser. */

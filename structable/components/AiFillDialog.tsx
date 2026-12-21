@@ -1,266 +1,279 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { backendFetch } from '../services/apiBase';
-import type { ApiCustomColumn } from '../types/table';
+import { useBehaviorSubject } from '../hooks/useBehaviorSubject';
+import { DEFAULT_SETTINGS, settings$, updateSetting } from '../services/settings';
+import { RECOMMENDED_MODEL, RECOMMENDED_MODEL_SIZE, type AiFillPrefs } from '../services/aiFill/prefs';
+import {
+  modelCapabilities, ollamaChatModel, ollamaSetupHelp, ollamaStatus, type ChatModel, type OllamaStatus,
+} from '../services/aiFill/chatModel';
+import { serverWebAccess, type WebAccess } from '../services/aiFill/webTools';
+import type { AiFillEvent, AiFillOptions, AiFillSummary } from '../services/aiFill/run';
+import { formatDuration } from '../services/timeTracking';
+import logger from '../utils/logger';
 import { Spinner } from './Spinner';
+import DialogCloseButton from './ui/DialogCloseButton';
 
-const BACKEND_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
-
-const MODELS = [
-  { id: 'claude-haiku-4-5-20251001', label: 'Claude Haiku 4.5 (fast)' },
-  { id: 'claude-sonnet-4-6',         label: 'Claude Sonnet 4.6 (balanced)' },
-  { id: 'claude-opus-4-8',           label: 'Claude Opus 4.8 (powerful)' },
-  { id: 'ollama',                     label: 'Ollama (local)' },
-];
-
-interface AiFillResult {
-  rows_processed: number;
-  cells_filled: number;
-  errors: string[];
-}
+/** The table's side of a run: which nodes and columns, and writing what the model finds. */
+export type AiFillStart = (
+  options: AiFillOptions,
+  setup: { model: ChatModel; web: WebAccess | null; onEvent: (event: AiFillEvent) => void; signal: AbortSignal },
+) => Promise<AiFillSummary>;
 
 type Props = {
-  tableId: string;
-  columns: ApiCustomColumn[];
+  /** What "Fill cells" covers, in words ("the 12 selected nodes, in Stars, License"). */
+  scope: string;
+  /** Where new nodes go, in words. */
+  place: string;
+  start: AiFillStart;
   onClose: () => void;
 };
 
-type PickableColumn = { id: string; label: string };
+type LogLine = Extract<AiFillEvent, { kind: 'log' }>;
+type Phase = { kind: 'setup' } | { kind: 'running'; startedAt: number } | { kind: 'finished'; summary: AiFillSummary };
 
-function pickableCols(columns: ApiCustomColumn[]): PickableColumn[] {
-  return columns
-    .filter((cc) => !!cc.id)
-    .map((cc) => {
-      const title = cc.title?.trim();
-      return { id: cc.id, label: title && title.length > 0 ? title : cc.id };
-    });
-}
+const updatePrefs = (change: Partial<AiFillPrefs>) => updateSetting('aiFill', { ...settings$.value.aiFill, ...change });
+const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
+const gigabytes = (bytes: number) => `${(bytes / 1e9).toFixed(1)} GB`;
 
-function ColPickerList({
-  title,
-  cols,
-  selected,
-  onChange,
-}: {
-  title: string;
-  cols: PickableColumn[];
-  selected: Set<string>;
-  onChange: (next: Set<string>) => void;
-}) {
-  function toggle(id: string) {
-    const next = new Set(selected);
-    next.has(id) ? next.delete(id) : next.add(id);
-    onChange(next);
-  }
-
-  return (
-    <div className="ai-fill-picker">
-      <p className="ai-fill-picker-title">{title}</p>
-      <div className="ai-fill-picker-list">
-        {cols.length === 0 && <p className="ai-fill-picker-empty">No columns</p>}
-        {cols.map((c) => (
-          <label key={c.id} className="ai-fill-picker-row">
-            <input type="checkbox" checked={selected.has(c.id)} onChange={() => toggle(c.id)} />
-            <span className="ai-fill-picker-label" title={c.id}>{c.label}</span>
-          </label>
-        ))}
-      </div>
-      <p className="ai-fill-picker-count">{selected.size} selected</p>
-    </div>
-  );
-}
-
-export default function AiFillDialog({ tableId, columns, onClose }: Props) {
-  const cols = pickableCols(columns);
-
-  const [sourceCols, setSourceCols]     = useState<Set<string>>(new Set());
-  const [targetCols, setTargetCols]     = useState<Set<string>>(new Set());
+/**
+ * AI fill: a local model (Ollama, on this computer) looks things up on the web and fills the table's cells, each
+ * value with a note saying where it comes from; it can also add columns and nodes. Changes are the user's own
+ * (stored on the device first, synced, undoable).
+ */
+export default function AiFillDialog({ scope, place, start, onClose }: Props) {
+  const prefs = useBehaviorSubject(settings$, DEFAULT_SETTINGS).aiFill;
   const [instructions, setInstructions] = useState('');
-  const [provider, setProvider]         = useState(MODELS[0].id);
-  const [ollamaModel, setOllamaModel]   = useState('llama3.2');
-  const [apiKey, setApiKey]             = useState('');
-  const [onlyEmpty, setOnlyEmpty]       = useState(true);
-  const [loading, setLoading]           = useState(false);
-  const [result, setResult]             = useState<AiFillResult | null>(null);
-  const [requestError, setRequestError] = useState<string | null>(null);
+  const [phase, setPhase] = useState<Phase>({ kind: 'setup' });
+  const [activity, setActivity] = useState('');
+  const [log, setLog] = useState<LogLine[]>([]);
+  const [failure, setFailure] = useState<string | null>(null);
+  const status = useOllamaStatus(prefs.endpoint);
+  const stopRef = useRef<AbortController | null>(null);
+  const running = phase.kind === 'running';
 
-  const isOllama = provider === 'ollama';
-
-  useEffect(() => {
-    const saved = localStorage.getItem('ai_fill_api_key');
-    if (saved) setApiKey(saved);
-  }, []);
-
-  function handleApiKeyChange(val: string) {
-    setApiKey(val);
-    localStorage.setItem('ai_fill_api_key', val);
-  }
+  const stop = () => stopRef.current?.abort();
+  const close = () => {
+    stop();
+    onClose();
+  };
 
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      if (stopRef.current && !stopRef.current.signal.aborted) stop();
+      else onClose();
+    };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
+  useEffect(() => () => stopRef.current?.abort(), []);
 
-  async function submit(e: React.FormEvent) {
-    e.preventDefault();
-    setResult(null);
-    setRequestError(null);
-
-    if (sourceCols.size === 0) { setRequestError('Select at least one source column.'); return; }
-    if (targetCols.size === 0) { setRequestError('Select at least one target column.'); return; }
-
-    setLoading(true);
+  const run = async () => {
+    const controller = new AbortController();
+    stopRef.current = controller;
+    setFailure(null);
+    setLog([]);
+    setPhase({ kind: 'running', startedAt: Date.now() });
+    const onEvent = (event: AiFillEvent) => (event.kind === 'activity' ? setActivity(event.text) : setLog((lines) => [...lines, event]));
     try {
-      const res = await backendFetch(`${BACKEND_URL}/tables/${tableId}/ai-fill`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          source_column_ids: Array.from(sourceCols),
-          target_column_ids: Array.from(targetCols),
-          instructions: instructions || null,
-          api_key: isOllama ? null : (apiKey || null),
-          model: isOllama ? null : provider,
-          ollama_model: isOllama ? ollamaModel : null,
-          only_empty: onlyEmpty,
-        }),
-      });
-
-      if (!res.ok) {
-        const text = await res.text();
-        setRequestError(`Server error ${res.status}: ${text}`);
-        return;
-      }
-
-      setResult(await res.json() as AiFillResult);
-    } catch (err) {
-      setRequestError(err instanceof Error ? err.message : String(err));
+      const capabilities = await modelCapabilities(prefs.endpoint, prefs.model);
+      const canUseTools = capabilities.length === 0 || capabilities.includes('tools');
+      if (prefs.webSearch && !canUseTools) onEvent({ kind: 'log', text: `${prefs.model} cannot use tools: it answers from what it knows, without searching`, tone: 'problem' });
+      const model = ollamaChatModel(prefs.endpoint, prefs.model, capabilities.includes('thinking') ? prefs.think : undefined);
+      const summary = await start(
+        { ...prefs, instructions },
+        { model, web: prefs.webSearch && canUseTools ? serverWebAccess : null, onEvent, signal: controller.signal },
+      );
+      setPhase({ kind: 'finished', summary });
+    } catch (error) {
+      logger.error({ error: String(error) }, 'ai fill: the run failed');
+      setFailure(error instanceof Error ? error.message : String(error));
+      setPhase({ kind: 'setup' });
     } finally {
-      setLoading(false);
+      setActivity('');
     }
-  }
+  };
 
-  const canSubmit = !loading && sourceCols.size > 0 && targetCols.size > 0;
+  const nothingChosen = !prefs.fillCells && !prefs.addColumns && !prefs.addRows;
+  const canStart = status?.ok === true && !nothingChosen && status.models.some((model) => model.name === prefs.model);
 
   const dialog = (
-    <div className="dialog-backdrop" onClick={onClose}>
-      <div className="dialog ai-fill-dialog" onClick={(e) => e.stopPropagation()}>
-        <div className="ai-fill-dialog-header">
-          <h2 className="dialog-title">✦ AI Fill columns</h2>
-          <button type="button" className="ai-fill-close-btn" onClick={onClose} aria-label="Close">✕</button>
-        </div>
-
-        {!result ? (
-          <form onSubmit={submit} className="ai-fill-form">
-            {/* Column pickers */}
-            <div className="ai-fill-pickers">
-              <ColPickerList title="Source columns (AI reads)" cols={cols} selected={sourceCols} onChange={setSourceCols} />
-              <ColPickerList title="Target columns (AI fills)" cols={cols} selected={targetCols} onChange={setTargetCols} />
-            </div>
-
-            {/* Instructions */}
+    <div className="dialog-backdrop" onClick={running ? undefined : close}>
+      <div className="dialog ai-fill-dialog" role="dialog" aria-modal="true" aria-label="AI fill" onClick={(event) => event.stopPropagation()}>
+        <DialogCloseButton onClose={close} />
+        <h2 className="dialog-title">✦ AI fill</h2>
+        {phase.kind === 'setup' && (
+          <form className="ai-fill-form" onSubmit={(event) => { event.preventDefault(); if (canStart) void run(); }}>
+            <WhatToDo prefs={prefs} scope={scope} place={place} />
             <div className="dialog-field">
-              <label className="dialog-label">
-                Instructions <span className="dialog-hint">(optional)</span>
-              </label>
+              <label className="dialog-label" htmlFor="ai-fill-instructions">Instructions <span className="dialog-hint">(optional)</span></label>
               <textarea
+                id="ai-fill-instructions"
                 value={instructions}
-                onChange={(e) => setInstructions(e.target.value)}
+                onChange={(event) => setInstructions(event.target.value)}
                 rows={2}
                 className="ai-fill-textarea"
-                placeholder="e.g. Answer in one short sentence. Use N/A when unknown."
+                placeholder="e.g. Stars as on GitHub; the license as its SPDX id"
               />
             </div>
-
-            {/* Provider + only_empty */}
-            <div className="ai-fill-options-row">
-              <div className="dialog-field" style={{ flex: 1 }}>
-                <label className="dialog-label">Provider / model</label>
-                <select value={provider} onChange={(e) => setProvider(e.target.value)} className="ai-fill-select">
-                  {MODELS.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
-                </select>
-              </div>
-              <label className="ai-fill-only-empty-label">
-                <input type="checkbox" checked={onlyEmpty} onChange={(e) => setOnlyEmpty(e.target.checked)} />
-                Only fill empty cells
-              </label>
-            </div>
-
-            {/* Ollama model name */}
-            {isOllama && (
-              <div className="dialog-field">
-                <label className="dialog-label">
-                  Ollama model <span className="dialog-hint">(must be running at localhost:11434)</span>
-                </label>
-                <input
-                  type="text"
-                  value={ollamaModel}
-                  onChange={(e) => setOllamaModel(e.target.value)}
-                  placeholder="llama3.2"
-                />
-              </div>
-            )}
-
-            {/* Anthropic API key (hidden for Ollama) */}
-            {!isOllama && (
-              <div className="dialog-field">
-                <label className="dialog-label">
-                  Anthropic API key <span className="dialog-hint">(leave blank to use server ANTHROPIC_API_KEY)</span>
-                </label>
-                <input
-                  type="password"
-                  value={apiKey}
-                  onChange={(e) => handleApiKeyChange(e.target.value)}
-                  placeholder="sk-ant-..."
-                  autoComplete="off"
-                  style={{ fontFamily: 'monospace' }}
-                />
-              </div>
-            )}
-
-            {requestError && <p className="dialog-error">{requestError}</p>}
-
+            <label className="ai-fill-check">
+              <input type="checkbox" checked={prefs.webSearch} onChange={(event) => updatePrefs({ webSearch: event.target.checked })} />
+              <span>Search the web <span className="dialog-hint">— searches and pages read go through Structable’s server (DuckDuckGo, Wikipedia)</span></span>
+            </label>
+            <ModelSection prefs={prefs} status={status} />
+            {failure && <p className="dialog-error" role="alert">{failure}</p>}
             <div className="dialog-actions">
-              <button type="button" className="dialog-btn-secondary" onClick={onClose}>Cancel</button>
-              <button type="submit" className="dialog-btn-primary ai-fill-submit" disabled={!canSubmit}>
-                {loading && <Spinner />}
-                {loading ? 'Filling…' : 'Run AI Fill'}
-              </button>
+              <button type="button" className="dialog-btn-secondary" onClick={close}>Cancel</button>
+              <button type="submit" className="dialog-btn-primary" disabled={!canStart} title={nothingChosen ? 'Choose what to do' : undefined}>Start</button>
             </div>
           </form>
-        ) : (
+        )}
+        {phase.kind !== 'setup' && (
           <div className="ai-fill-result">
-            <div className="ai-fill-stats">
-              <div className="ai-fill-stat">
-                <span className="ai-fill-stat-value">{result.rows_processed}</span>
-                <span className="ai-fill-stat-label">Rows processed</span>
-              </div>
-              <div className="ai-fill-stat">
-                <span className="ai-fill-stat-value">{result.cells_filled}</span>
-                <span className="ai-fill-stat-label">Cells filled</span>
-              </div>
-            </div>
-
-            {result.errors.length > 0 && (
-              <div className="ai-fill-errors">
-                <p className="ai-fill-errors-title">Errors ({result.errors.length})</p>
-                <ul className="ai-fill-errors-list">
-                  {result.errors.map((err, i) => <li key={i}>{err}</li>)}
-                </ul>
-              </div>
-            )}
-
+            {phase.kind === 'running' && <RunningLine activity={activity} startedAt={phase.startedAt} />}
+            {phase.kind === 'finished' && <p className="ai-fill-summary" role="status">{summaryText(phase.summary)}</p>}
+            <ul className="ai-fill-log" aria-label="What the AI did">
+              {log.map((line, index) => <li key={index} data-tone={line.tone}>{line.text}</li>)}
+            </ul>
             <div className="dialog-actions">
-              <button type="button" className="dialog-btn-secondary" onClick={() => setResult(null)}>Run again</button>
-              <button type="button" className="dialog-btn-primary" onClick={onClose}>Done</button>
+              {running
+                ? <button type="button" className="dialog-btn-secondary" onClick={stop}>Stop</button>
+                : <button type="button" className="dialog-btn-primary" onClick={onClose}>Close</button>}
             </div>
           </div>
         )}
       </div>
     </div>
   );
-
   return typeof window !== 'undefined' ? createPortal(dialog, document.body) : null;
+}
+
+function summaryText(summary: AiFillSummary): string {
+  const parts = [
+    plural(summary.cellsFilled, 'cell') + ' filled',
+    summary.columnsAdded ? `${plural(summary.columnsAdded, 'column')} added` : '',
+    summary.nodesAdded ? `${plural(summary.nodesAdded, 'node')} added` : '',
+    summary.problems ? plural(summary.problems, 'problem') : '',
+  ].filter(Boolean);
+  const how = `${summary.stopped ? 'Stopped' : 'Done'} after ${formatDuration(summary.ms / 1000)}: ${parts.join(', ')}.`;
+  return summary.cellsFilled > 0 ? `${how} Each value’s note says where it comes from; Ctrl+Z undoes a node at a time.` : how;
+}
+
+function WhatToDo({ prefs, scope, place }: { prefs: AiFillPrefs; scope: string; place: string }) {
+  const count = (key: 'newColumns' | 'newRows', label: string) => (
+    <input
+      type="number"
+      min={1}
+      max={20}
+      className="ai-fill-count"
+      aria-label={label}
+      value={prefs[key]}
+      onChange={(event) => updatePrefs({ [key]: Math.min(20, Math.max(1, Number(event.target.value) || 1)) })}
+    />
+  );
+  return (
+    <fieldset className="ai-fill-what">
+      <legend className="dialog-label">What to do</legend>
+      <label className="ai-fill-check">
+        <input type="checkbox" checked={prefs.fillCells} onChange={(event) => updatePrefs({ fillCells: event.target.checked })} />
+        <span>Fill cells <span className="dialog-hint">— {scope}</span></span>
+      </label>
+      {prefs.fillCells && (
+        <label className="ai-fill-check ai-fill-sub">
+          <input type="checkbox" checked={prefs.onlyEmpty} onChange={(event) => updatePrefs({ onlyEmpty: event.target.checked })} />
+          <span>Only empty cells <span className="dialog-hint">(else filled ones are looked up again and replaced)</span></span>
+        </label>
+      )}
+      <div className="ai-fill-check">
+        <input id="ai-fill-add-columns" type="checkbox" checked={prefs.addColumns} onChange={(event) => updatePrefs({ addColumns: event.target.checked })} />
+        <label htmlFor="ai-fill-add-columns">Add columns</label>
+        {prefs.addColumns && count('newColumns', 'How many columns')}
+        <span className="dialog-hint">— facts that tell these nodes apart</span>
+      </div>
+      <div className="ai-fill-check">
+        <input id="ai-fill-add-rows" type="checkbox" checked={prefs.addRows} onChange={(event) => updatePrefs({ addRows: event.target.checked })} />
+        <label htmlFor="ai-fill-add-rows">Add rows</label>
+        {prefs.addRows && count('newRows', 'How many rows')}
+        <span className="dialog-hint">— more nodes like these, {place}</span>
+      </div>
+    </fieldset>
+  );
+}
+
+/** Whether Ollama answers at `endpoint` (asked again when it changes); null while asking. */
+function useOllamaStatus(endpoint: string): OllamaStatus | null {
+  const [status, setStatus] = useState<OllamaStatus | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    setStatus(null);
+    const timer = window.setTimeout(() => {
+      void ollamaStatus(endpoint, controller.signal).then((answer) => { if (!controller.signal.aborted) setStatus(answer); });
+    }, 300);
+    return () => { window.clearTimeout(timer); controller.abort(); };
+  }, [endpoint]);
+  return status;
+}
+
+function ModelSection({ prefs, status }: { prefs: AiFillPrefs; status: OllamaStatus | null }) {
+  const installed = status?.ok ? status.models : [];
+  const names = [...new Set([...installed.map((model) => model.name), prefs.model, RECOMMENDED_MODEL])];
+  const sizeOf = (name: string) => installed.find((model) => model.name === name)?.sizeBytes;
+  const missing = status?.ok === true && !installed.some((model) => model.name === prefs.model);
+  return (
+    <details className="ai-fill-model" open={status?.ok === false || missing}>
+      <summary>
+        Model: <b>{prefs.model}</b> on this computer{' '}
+        <span className="ai-fill-model-status" data-ok={status?.ok === true && !missing}>
+          {status === null ? 'checking…' : !status.ok ? 'Ollama does not answer' : missing ? 'not installed' : 'ready'}
+        </span>
+      </summary>
+      <div className="ai-fill-model-fields">
+        <label className="dialog-field">
+          <span className="dialog-label">Ollama’s address</span>
+          <input type="url" value={prefs.endpoint} onChange={(event) => updatePrefs({ endpoint: event.target.value.trim() })} />
+        </label>
+        <label className="dialog-field">
+          <span className="dialog-label">Model</span>
+          <select className="ai-fill-select" value={prefs.model} onChange={(event) => updatePrefs({ model: event.target.value })}>
+            {names.map((name) => (
+              <option key={name} value={name}>
+                {name}{sizeOf(name) ? ` (${gigabytes(sizeOf(name) ?? 0)})` : ' (not installed)'}{name === RECOMMENDED_MODEL ? ' — recommended for 8 GB' : ''}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="ai-fill-check">
+          <input type="checkbox" checked={prefs.think} onChange={(event) => updatePrefs({ think: event.target.checked })} />
+          <span>Think before answering <span className="dialog-hint">(models that can: better, slower)</span></span>
+        </label>
+      </div>
+      {status?.ok === false && (
+        <ol className="ai-fill-help">
+          {ollamaSetupHelp(window.location.origin).map((step) => <li key={step}>{step}</li>)}
+        </ol>
+      )}
+      {missing && (
+        <p className="ai-fill-help">
+          Install it in a terminal: <code>ollama pull {prefs.model}</code>
+          {prefs.model === RECOMMENDED_MODEL ? ` (${RECOMMENDED_MODEL_SIZE})` : ''}, then open this dialog again.
+        </p>
+      )}
+    </details>
+  );
+}
+
+function RunningLine({ activity, startedAt }: { activity: string; startedAt: number }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  return (
+    <p className="ai-fill-activity" role="status">
+      <Spinner /> <span>{activity || 'Starting…'}</span> <span className="dialog-hint">{formatDuration((now - startedAt) / 1000)}</span>
+    </p>
+  );
 }

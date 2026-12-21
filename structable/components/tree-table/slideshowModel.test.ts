@@ -98,5 +98,6 @@ describe('what a slide shows', () => {
   it('takes N (name only) and B (the breadcrumb path) as keys', () => {
     expect(slideActionOf(key('n'))).toBe('nameOnly');
     expect(slideActionOf(key('B', { shiftKey: true }))).toBe('path');
+    expect(slideActionOf(key('h'))).toBe('focus');
   });
 });

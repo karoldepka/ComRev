@@ -2254,13 +2254,34 @@
     @apply flex w-full flex-col items-center gap-6 text-center;
   }
 
+  /* A fade only: a slide moved while it comes in would overflow the stage (as tall as the slide) and flash a scrollbar. */
   .slideshow-slide-enter {
     animation: slideshow-fade-in 300ms ease-out;
   }
 
   @keyframes slideshow-fade-in {
-    from { opacity: 0; transform: translateY(0.25rem); }
-    to { opacity: 1; transform: none; }
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+
+  /* Focus: only the slide. The hint fades away; a tap anywhere brings the controls back. */
+  .slideshow[data-focus='true'] {
+    @apply cursor-pointer;
+  }
+
+  .slideshow[data-focus='true'] .slideshow-picture-state {
+    @apply hidden;
+  }
+
+  .slideshow-focus-hint {
+    @apply pointer-events-none absolute left-1/2 z-[2] m-0 -translate-x-1/2 rounded-app bg-app-raised px-3 py-1 text-sm text-app-muted shadow-popover;
+    bottom: max(0.75rem, env(safe-area-inset-bottom));
+    animation: slideshow-hint 3s ease-in forwards;
+  }
+
+  @keyframes slideshow-hint {
+    0%, 70% { opacity: 1; }
+    100% { opacity: 0; }
   }
 
   /* The breadcrumb above a slide's name: the table's row path, bigger, centred, wrapping on a phone. */
@@ -3532,8 +3553,7 @@
     @apply flex flex-col gap-3;
   }
 
-  .ai-fill-pickers,
-  .ai-fill-stats {
+  .ai-fill-pickers {
     @apply grid grid-cols-2 gap-3;
   }
 
@@ -3570,8 +3590,7 @@
     @apply px-2.5 py-2 text-xs text-app-subtle;
   }
 
-  .ai-fill-picker-count,
-  .ai-fill-stat-label {
+  .ai-fill-picker-count {
     @apply text-xs text-app-subtle;
   }
 
@@ -3588,12 +3607,95 @@
     @apply cursor-pointer whitespace-nowrap pb-0.5 text-sm;
   }
 
-  .ai-fill-stat {
-    @apply flex flex-col items-center rounded-lg border border-app-border px-4 py-3;
+  /* AI fill (AiFillDialog): what to do, the local model, then what the model does, line by line. */
+  .ai-fill-what {
+    @apply m-0 flex flex-col gap-1.5 border-0 p-0;
   }
 
-  .ai-fill-stat-value {
-    @apply text-3xl font-bold leading-none text-app-primary;
+  .ai-fill-check {
+    @apply flex cursor-pointer flex-wrap items-center gap-x-2 gap-y-1 text-sm;
+  }
+
+  .ai-fill-sub {
+    @apply pl-6;
+  }
+
+  .ai-fill-count {
+    @apply w-16 rounded-app border border-app-border-strong bg-app-surface px-1.5 py-0.5 text-sm text-app-fg;
+  }
+
+  .ai-fill-model {
+    @apply rounded-app border border-app-border px-3 py-2 text-sm;
+  }
+
+  .ai-fill-model > summary {
+    @apply cursor-pointer;
+  }
+
+  .ai-fill-model-status {
+    @apply ml-1 rounded-app px-1.5 py-0.5 text-xs;
+    background: color-mix(in srgb, var(--danger) 10%, var(--surface));
+    color: var(--danger-hover);
+  }
+
+  .ai-fill-model-status[data-ok='true'] {
+    background: color-mix(in srgb, var(--color-secondary) 10%, var(--surface));
+    color: var(--color-secondary-text);
+  }
+
+  .ai-fill-model-fields {
+    @apply mt-2 flex flex-col gap-2;
+  }
+
+  .ai-fill-help {
+    @apply mb-0 mt-2 pl-5 text-xs text-app-muted;
+  }
+
+  p.ai-fill-help {
+    @apply pl-0;
+  }
+
+  .ai-fill-activity,
+  .ai-fill-summary {
+    @apply m-0 flex items-center gap-2 text-sm;
+  }
+
+  .ai-fill-activity > span:nth-of-type(1) {
+    @apply min-w-0 flex-1 truncate;
+  }
+
+  .ai-fill-log {
+    @apply m-0 max-h-[50vh] min-h-12 list-none overflow-y-auto rounded-app border border-app-border p-0 text-sm;
+  }
+
+  .ai-fill-log li {
+    @apply px-2.5 py-1;
+    overflow-wrap: anywhere;
+  }
+
+  .ai-fill-log li + li {
+    @apply border-t border-app-border;
+  }
+
+  .ai-fill-log li::before {
+    content: '✓ ';
+    color: var(--color-secondary-text);
+  }
+
+  .ai-fill-log li[data-tone='nothing'] {
+    @apply text-app-muted;
+  }
+
+  .ai-fill-log li[data-tone='nothing']::before {
+    content: '– ';
+  }
+
+  .ai-fill-log li[data-tone='problem'] {
+    color: var(--danger-hover);
+  }
+
+  .ai-fill-log li[data-tone='problem']::before {
+    content: '! ';
   }
 
   .ai-fill-errors {

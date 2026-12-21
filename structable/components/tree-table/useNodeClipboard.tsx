@@ -211,11 +211,12 @@ export function useNodeClipboard({
   }, [api, tableId, rowsRef, treeRowsRef, addCopies, wholeTableRows, pushCreatedUndo, putCursorOnRow]);
 
   /**
-   * Nodes brought in from a file (services/importFile.ts): the last children of `parentId`, or after the last node
-   * shown at the top level (null); one undoable step, the cursor on the first and all of them selected.
+   * Nodes brought in from a file (services/importFile.ts) or found by the AI fill: the last children of `parentId`, or
+   * after the last node shown at the top level (null); one undoable step, the cursor on the first and all of them
+   * selected. The new nodes' ids, in order.
    */
-  const importNodes = useCallback((clipboard: NodeClipboard, parentId: string | null, label: string) => {
-    if (!api) return;
+  const importNodes = useCallback((clipboard: NodeClipboard, parentId: string | null, label: string): string[] => {
+    if (!api) return [];
     const parent = parentId === null ? undefined : rowsRef.current.find((row) => idOf(row) === parentId);
     const afterId = parent
       ? childIdsOf(parent).at(-1) ?? ''
@@ -224,6 +225,7 @@ export function useNodeClipboard({
     addCopiedNotes(clipboard, copy.idOfCopy);
     pushCreatedUndo(label, copy.ids);
     putCursorOnRow(copy.rootIds[0], parent ? parentId ?? undefined : undefined, copy.rootIds);
+    return copy.rootIds;
   }, [api, rowsRef, treeRowsRef, addCopies, addCopiedNotes, pushCreatedUndo, putCursorOnRow]);
 
   /**

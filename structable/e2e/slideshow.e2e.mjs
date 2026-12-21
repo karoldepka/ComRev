@@ -1,7 +1,9 @@
 // The slideshow of nodes (components/tree-table/Slideshow.tsx): opens at the cursor's node, steps with the keys,
 // shows only the selected nodes when several are, edits the shown node's name in place (saved to the server),
 // pictures (the picture service is answered here, nothing goes out), full screen, and the bottom bar's
-// "N / M nodes selected", the path above a child's name (its ancestors, not itself), toggled by B and by "Name only" (N).
+// "N / M nodes selected", the path above a child's name (its ancestors, not itself), toggled by B and by "Name only" (N);
+// focus (H: no controls; Esc or a tap brings them back); the address follows the slide (?slide=), opens it (inside a
+// zoom too, the zoomed node in the path) and Back closes it.
 // Unit tests: tree-table/slideshowModel.test.ts, services/slidePictures.test.ts.
 import { e2e, runStamp, TABLE } from './harness.mjs';
 
@@ -38,6 +40,8 @@ await e2e('slideshow', async ({ page, check, client, cleanup, waitFor }) => {
   check('Alt+Shift+S opens the slideshow at the cursor’s node', await showing(rows[0].name), await shownName());
   await page.keyboard.press('ArrowRight');
   check('→ shows the next node', await showing(rows[1].name), await shownName());
+  const slideInAddress = () => new URL(page.url()).searchParams.get('slide');
+  check('…and the address names it (?slide=)', await waitFor(slideInAddress, rows[1].id), String(slideInAddress()));
   await page.keyboard.press('ArrowLeft');
   check('← the one before', await showing(rows[0].name), await shownName());
 
@@ -85,6 +89,16 @@ await e2e('slideshow', async ({ page, check, client, cleanup, waitFor }) => {
       && (await page.locator('.slideshow .slideshow-fields').count()) === 0, true));
   await nameOnly.click();
   check('…and "Name only" again brings the path back', await waitFor(async () => (await path.count()) === 1, true));
+
+  const controls = page.locator('.slideshow-controls');
+  await page.keyboard.press('h');
+  check('H (focus) shows only the slide: no controls', await waitFor(async () => (await controls.count()) === 0, true)
+    && (await page.locator('.slideshow-close, .slideshow-side').count()) === 0);
+  await page.keyboard.press('Escape');
+  check('…Esc brings the controls back, the slideshow still open', await waitFor(async () => (await controls.count()) === 1, true) && (await show.count()) === 1);
+  await page.keyboard.press('h');
+  await page.locator('.slideshow .slideshow-name').first().click();
+  check('…and so does a tap on the slide', await waitFor(async () => (await controls.count()) === 1, true));
   await page.keyboard.press('ArrowLeft');
   await page.keyboard.press('ArrowLeft');
   await showing(rows[0].name);
@@ -103,4 +117,15 @@ await e2e('slideshow', async ({ page, check, client, cleanup, waitFor }) => {
   check('with several nodes selected, the slideshow shows only them', await waitFor(position, '2 / 2'), await position());
   await page.locator('.slideshow-close').click();
   check('the ✕ closes it', await waitFor(async () => (await show.count()) === 0, true));
+
+  const origin = new URL(page.url()).origin;
+  await page.goto(`${origin}/t/${TABLE}/${rows[1].id}?slide=${child.id}`);
+  check('an address with ?slide= opens the slideshow at its node (here inside a zoom)', await showing(child.name), await shownName());
+  check('…with the zoomed node in the path', await waitFor(async () => (await pathText()).includes(rows[1].name), true), await pathText());
+  await page.keyboard.press('Escape');
+  check('closing takes the slide out of the address', await waitFor(async () => slideInAddress() === null && (await show.count()) === 0, true), page.url());
+  await page.keyboard.press('Alt+Shift+S');
+  await showing(child.name);
+  await page.goBack();
+  check('Back closes a slideshow opened here', await waitFor(async () => (await show.count()) === 0, true), page.url());
 });
