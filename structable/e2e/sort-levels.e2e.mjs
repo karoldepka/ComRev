@@ -32,6 +32,7 @@ await e2e('sort levels', async ({ page, check, client, cleanup, waitFor }) => {
     await client('await c.createRow(a.t, a.id, { full_name: a.name, [a.group]: a.value });', { t: TABLE, id: row.id, name: row.name, group, value: row.groupValue });
   }
   await page.locator(`[data-key="cell:${c.id}:${group}"]`).waitFor();
+  check('a column not sorted by shows no sort sign', (await page.locator(`[data-key^="header:${group}:"] .column-sort-button`).count()) === 0);
 
   await openMenu(group, 'ascending');
   await page.getByRole('button', { name: 'Ascending', exact: true }).click();

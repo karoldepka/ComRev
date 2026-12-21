@@ -27,7 +27,7 @@ import {
 import { localStore, type StoredSort } from '../services/localStore';
 import { sortLevelOf, thenByUnder, withoutSortColumn, withThenBy, type SortDirection } from '../services/sortLevels';
 import SortIndicator from './tree-table/SortIndicator';
-import { cellKeyRowId, useTableSelection } from '../hooks/useTableSelection';
+import { cellKeyRowId, useTableSelection, type Line } from '../hooks/useTableSelection';
 import { editorValue, hasFormatting, plainText, sanitizeFormatting } from '../utils/richText';
 import CellEditor from './CellEditor';
 import { placeCellEditor } from './tree-table/cellEditorPlacement';
@@ -1593,7 +1593,7 @@ export default function TreeTable({
     cursorPos, setCursorPos,
     selectedSet, selectedRows, selectedCols,
     addRowIsSelected,
-    selectKey: selectKeyHook, moveCursor, selectBlock, collapseToCursor,
+    selectKey: selectKeyHook, moveCursor, selectBlock, selectLine: selectLineHook, collapseToCursor,
     beginDrag, extendDrag, endDrag,
     cursorToKey: cursorToKeyFn,
   } = useTableSelection(allColumnsForSelection, leafHeaderKeyWithVirtual, treeRowIds);
@@ -1621,6 +1621,11 @@ export default function TreeTable({
     selectKeyHook(key, multi, shift);
     wrapperRef.current?.focus({ preventScroll: true });
   }, [selectKeyHook]);
+  /** A column header or a '#' cell clicked: its whole column or row is selected (as in Google Sheets). */
+  const selectLine = useCallback((key: string, line: Line, multi: boolean, shift?: boolean) => {
+    selectLineHook(key, line, selectableColumns.length - 1, multi, shift);
+    wrapperRef.current?.focus({ preventScroll: true });
+  }, [selectLineHook, selectableColumns.length]);
 
   const columnFormulas = useMemo(() => compileColumnFormulas(customColumns), [customColumns]);
   /** The rows formulas reading other rows see (null when none does: then a change of one row re-renders only it). */
@@ -2468,6 +2473,11 @@ export default function TreeTable({
     // Delete (Cmd+Backspace on a Mac keyboard) deletes the selected nodes, after a confirmation.
     if ((e.key === 'Delete' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) || (e.key === 'Backspace' && e.metaKey)) {
       e.preventDefault();
+      // A whole column selected (its header clicked) is not every node to delete.
+      if (selectedKeys.some((key) => key.startsWith('header:'))) {
+        toast.info('A whole column is selected, so no nodes are deleted. To delete the column, use its menu (☰).', { id: 'delete-column-selection' });
+        return;
+      }
       requestRowsDelete(selectedTreeRowIds());
       return;
     }
@@ -3133,7 +3143,6 @@ export default function TreeTable({
   /** The sort button's tooltip: how the column sorts the rows, and what a click does. */
   const sortButtonTitle = (column: Column): string => {
     const level = sortLevelOf(sort, thenBy, column.id);
-    if (level === 0) return `Sort ${column.label} ascending`;
     const how = (level === 1 ? sort.dir : thenBy[level - 2]?.dir) === 'asc' ? 'ascending' : 'descending';
     return level === 1
       ? `Sorted ${how}${thenBy.length > 0 ? ' first' : ''}; click to reverse`
@@ -4739,11 +4748,12 @@ export default function TreeTable({
     explainLocked,
     openHistory,
     selectKey,
+    selectLine,
     rowNumberMenu: (e: React.MouseEvent, treeRow: TreeRow, rowIndex: number) => {
       e.preventDefault();
       const { rowId } = treeRow;
       // Right-click inside the selection keeps it (the menu acts on all selected rows).
-      if (!selectedRows.has(treeRow.pathKey)) selectKey(cellKey(rowIndex, ROW_NUM_COL_ID), false);
+      if (!selectedRows.has(treeRow.pathKey)) selectLine(cellKey(rowIndex, ROW_NUM_COL_ID), 'row', false);
       const rowIds = selectedRows.has(treeRow.pathKey) ? rowWithSelection(rowId) : [rowId];
       openRowMenuAt(rowId, { bottom: e.clientY, left: e.clientX, top: e.clientY }, rowIds);
     },
@@ -4821,7 +4831,7 @@ export default function TreeTable({
             ].filter(Boolean).join(' ')}
             style={{ left: 0 }}
             title="Select the whole row (right-click: node menu)"
-            onClick={(e) => rowEvents.current.selectKey(cellKey(rowIndex, ROW_NUM_COL_ID), e.metaKey || e.ctrlKey, e.shiftKey)}
+            onClick={(e) => rowEvents.current.selectLine(cellKey(rowIndex, ROW_NUM_COL_ID), 'row', e.metaKey || e.ctrlKey, e.shiftKey)}
             onContextMenu={(e) => rowEvents.current.rowNumberMenu(e, treeRow, rowIndex)}
           >
             {rowIndex + 1}
@@ -4982,6 +4992,7 @@ export default function TreeTable({
                     }}
                     onCommit={() => { if (commitEdit()) wrapperRef.current?.focus({ preventScroll: true }); }}
                     onCancel={() => { cancelEdit(); wrapperRef.current?.focus({ preventScroll: true }); }}
+                    savedText={editingCell.value}
                   />
                   {editingRuleOptions && <RuleOptions options={editingRuleOptions} onPick={pickRuleOption} />}
                   </>
@@ -5274,7 +5285,7 @@ export default function TreeTable({
                           ...(isSticky ? { left: frozenLeft } : undefined),
                           ...headerFlagStyle,
                         }}
-                        onClick={(e) => selectKey(headerKey, e.metaKey || e.ctrlKey, e.shiftKey)}
+                        onClick={(e) => (isLeaf ? selectLine(headerKey, 'column', e.metaKey || e.ctrlKey, e.shiftKey) : selectKey(headerKey, e.metaKey || e.ctrlKey, e.shiftKey))}
                         onContextMenu={(e) => {
                           if (!showMenu) return;
                           e.preventDefault();
@@ -5322,7 +5333,7 @@ export default function TreeTable({
                               )}
                             </span>
                           )}
-                          {canSort && (
+                          {canSort && sortLevelOf(sort, thenBy, column.id) > 0 && (
                             <button
                               type="button"
                               className="column-sort-button"

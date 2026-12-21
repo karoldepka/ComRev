@@ -263,7 +263,6 @@ export default function ContextMenu(props: ContextMenuProps) {
                 <button
                   key={dir}
                   type="button"
-                  data-rare={thenBy.some((level) => level.col === column.id) ? undefined : 'true'}
                   className={active ? 'menu-active' : ''}
                   title="Sort by this column where the columns sorted by before have equal values"
                   onClick={(e) => { e.stopPropagation(); onThenBy(column.id, dir); }}

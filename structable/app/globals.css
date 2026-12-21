@@ -930,7 +930,6 @@
     background: color-mix(in srgb, var(--app-fg) 35%, transparent);
   }
 
-  .column-group,
   .header-actions,
   .rating-stars,
   .classes-cell-chips,
@@ -943,18 +942,19 @@
     @apply flex items-center;
   }
 
-  /* A narrow column's sort and menu buttons wrap below its name (into the header's height), never cut off. */
+  /* A column's name, then its sort sign and menu button, flowing as text: after its last word, wrapping with it. */
   .column-group {
-    @apply inline-flex max-w-full flex-wrap gap-x-2 gap-y-0.5 text-[0.81rem] text-app-muted;
+    @apply block max-w-full text-[0.81rem] text-app-muted;
+    overflow-wrap: anywhere;
   }
 
   .column-group > .column-sort-button,
   .column-group > .header-actions {
-    @apply shrink-0;
+    @apply ml-1 align-middle;
   }
 
-  .col-label {
-    @apply inline-flex min-w-0 items-center gap-1;
+  .col-label > * + * {
+    @apply ml-1;
   }
 
   .sort-indicator,
@@ -982,11 +982,11 @@
   }
 
   .column-action-button {
-    @apply h-6 w-6;
+    @apply h-5 w-5;
   }
 
   .column-sort-button {
-    @apply inline-flex h-6 min-w-6 shrink-0 cursor-pointer items-center justify-center rounded-app border border-transparent bg-transparent text-app-muted;
+    @apply inline-flex h-5 min-w-5 shrink-0 cursor-pointer items-center justify-center rounded-app border border-transparent bg-transparent text-app-muted;
   }
 
   .column-sort-button:hover,
@@ -2165,6 +2165,27 @@
   }
 
   /* Comment / Note on the text selected in the editor, just above it. */
+  /* Escape in an editor with changes: asked before they are thrown away. */
+  .discard-changes-prompt {
+    @apply fixed z-50 flex max-w-[22rem] flex-wrap items-center gap-2 rounded-app border border-app-border bg-app-raised px-3 py-2 text-sm text-app-fg shadow-popover;
+  }
+
+  .discard-changes-actions {
+    @apply flex flex-wrap gap-1;
+  }
+
+  .discard-changes-prompt button {
+    @apply flex items-center gap-1 rounded-app border border-app-border px-2 py-0.5 text-xs hover:bg-app-soft;
+  }
+
+  .discard-changes-prompt .discard-changes-discard {
+    @apply text-app-danger;
+  }
+
+  .discard-changes-prompt kbd {
+    @apply text-[0.65rem] text-app-muted;
+  }
+
   .selection-toolbar {
     @apply fixed z-50 flex gap-1 rounded-app border border-app-border bg-app-raised p-1 shadow-popover;
   }

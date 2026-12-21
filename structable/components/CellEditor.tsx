@@ -16,6 +16,7 @@ import { editorValue, fillEditor, insertCellText, insertHtmlWithImages, toggleFo
 import { TEXT_STYLES, selectedTextStyle, textStyleShortcut, toggleTextStyle, type TextStyle } from '../utils/textStyles';
 import { handleAutoClosePair } from './tree-table/autoClosePairs';
 import { nowShortcut, nowText } from './tree-table/insertNow';
+import DiscardChangesPrompt from './DiscardChangesPrompt';
 
 type Props = {
   /** The text to edit (formatting tags and image links included); read once, when the editor appears. */
@@ -36,6 +37,8 @@ type Props = {
   onCommit: () => void;
   /** Escape. */
   onCancel: () => void;
+  /** The text as stored: Escape with changes from it asks before throwing them away (unset: Escape just cancels). */
+  savedText?: string;
   /** Ctrl+S: save, staying in the editor. */
   onSave?: () => void;
   onBlur?: () => void;
@@ -46,6 +49,16 @@ type Props = {
   /** A comment or note on the selected text (Ctrl+Alt+M, or the buttons over the selection); unset: none offered. */
   onRemarkOnSelection?: (kind: 'comment' | 'note', quote: string, at: { top: number; left: number }) => void;
 };
+
+/** A stored text as the editor gives it back (formatting written its way), to tell whether anything was changed. */
+function asEdited(text: string): string {
+  const scratch = document.createElement('div');
+  fillEditor(scratch, text);
+  return editorValue(scratch);
+}
+
+/** Keys that only modify others: pressed while asked, they neither answer nor dismiss the question. */
+const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'AltGraph', 'CapsLock']);
 
 /** Longest chunk of text a remark quotes. */
 const MAX_QUOTE_CHARS = 500;
@@ -185,9 +198,14 @@ function keepInViewWhileSettling(element: HTMLElement): void {
  * Enter commits, Escape cancels, Ctrl+S saves and stays.
  */
 export default function CellEditor({
-  value, className, imagesRefused, timestamp = false, onInput, onKeyDown, onCommit, onCancel, onSave, onBlur, elementRef, onPrepared,
+  value, className, imagesRefused, timestamp = false, onInput, onKeyDown, onCommit, onCancel, savedText, onSave, onBlur, elementRef, onPrepared,
   onRemarkOnSelection, 'aria-label': ariaLabel, placeholder,
 }: Props) {
+  /** Escape was pressed with changes: asking whether to throw them away. */
+  const [askingDiscard, setAskingDiscard] = useState(false);
+  const hasChanges = (editor: HTMLElement) => savedText !== undefined && editorValue(editor) !== asEdited(savedText);
+  const discard = () => { setAskingDiscard(false); onCancel(); };
+  const saveAndClose = () => { setAskingDiscard(false); onCommit(); };
   const editorRef = useRef<HTMLDivElement | null>(null);
   /** Set up once per element: the ref runs again on every re-render, and refilling then would lose the typing. */
   const preparedRef = useRef<HTMLDivElement | null>(null);
@@ -214,7 +232,22 @@ export default function CellEditor({
     }
   };
 
+  /** The keys while asked about unsaved changes: Esc discards, Enter saves; true when the key answered. */
+  const answerDiscardQuestion = (event: KeyboardEvent<HTMLDivElement>): boolean => {
+    if (!askingDiscard || MODIFIER_KEYS.has(event.key)) return false;
+    if (event.key === 'Escape' || (event.key === 'Enter' && !event.shiftKey)) {
+      event.preventDefault();
+      if (event.key === 'Escape') discard();
+      else saveAndClose();
+      return true;
+    }
+    // Anything else: back to editing, the key doing what it does.
+    setAskingDiscard(false);
+    return false;
+  };
+
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (answerDiscardQuestion(event)) return;
     plainPasteRef.current = (event.ctrlKey || event.metaKey) && event.shiftKey && event.code === 'KeyV';
     if (onSave && (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.code === 'KeyS') {
       event.preventDefault();
@@ -273,13 +306,17 @@ export default function CellEditor({
     }
     if (event.key === 'Escape') {
       event.preventDefault();
-      onCancel();
+      if (hasChanges(event.currentTarget)) setAskingDiscard(true);
+      else onCancel();
     }
   };
 
   return (
     <>
     <SelectionToolbar editorRef={editorRef} styles={!imagesRefused} onRemark={onRemarkOnSelection} />
+    {askingDiscard && editorRef.current && (
+      <DiscardChangesPrompt editor={editorRef.current} onDiscard={discard} onSave={saveAndClose} onKeepEditing={() => setAskingDiscard(false)} />
+    )}
     <div
       ref={prepare}
       contentEditable
