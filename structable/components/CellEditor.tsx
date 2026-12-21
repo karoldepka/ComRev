@@ -39,6 +39,11 @@ type Props = {
   onCancel: () => void;
   /** The text as stored: Escape with changes from it asks before throwing them away (unset: Escape just cancels). */
   savedText?: string;
+  /**
+   * Rendered on <body>, above every toolbar (phones: a cell's editor must never be hidden under a bar or cut off by the
+   * table's scrolling); where it goes is up to `onPrepared` (see floatOverCell).
+   */
+  floating?: boolean;
   /** Ctrl+S: save, staying in the editor. */
   onSave?: () => void;
   onBlur?: () => void;
@@ -198,7 +203,7 @@ function keepInViewWhileSettling(element: HTMLElement): void {
  * Enter commits, Escape cancels, Ctrl+S saves and stays.
  */
 export default function CellEditor({
-  value, className, imagesRefused, timestamp = false, onInput, onKeyDown, onCommit, onCancel, savedText, onSave, onBlur, elementRef, onPrepared,
+  value, className, imagesRefused, timestamp = false, onInput, onKeyDown, onCommit, onCancel, savedText, floating = false, onSave, onBlur, elementRef, onPrepared,
   onRemarkOnSelection, 'aria-label': ariaLabel, placeholder,
 }: Props) {
   /** Escape was pressed with changes: asking whether to throw them away. */
@@ -220,7 +225,8 @@ export default function CellEditor({
     fillEditor(element, value);
     onPrepared?.(element);
     element.focus();
-    keepInViewWhileSettling(element);
+    // A floating editor keeps itself in sight (it follows its cell).
+    if (!floating) keepInViewWhileSettling(element);
     // The caret at the end.
     const selection = window.getSelection();
     if (selection) {
@@ -311,12 +317,8 @@ export default function CellEditor({
     }
   };
 
-  return (
-    <>
-    <SelectionToolbar editorRef={editorRef} styles={!imagesRefused} onRemark={onRemarkOnSelection} />
-    {askingDiscard && editorRef.current && (
-      <DiscardChangesPrompt editor={editorRef.current} onDiscard={discard} onSave={saveAndClose} onKeepEditing={() => setAskingDiscard(false)} />
-    )}
+  const classes = ['cell-editor', floating && 'cell-editor-floating', className].filter(Boolean).join(' ');
+  const editor = (
     <div
       ref={prepare}
       contentEditable
@@ -325,7 +327,7 @@ export default function CellEditor({
       aria-multiline="true"
       aria-label={ariaLabel}
       data-placeholder={placeholder}
-      className={className ? `cell-editor ${className}` : 'cell-editor'}
+      className={classes}
       // A click in the editor places the caret; it is not a click on what is behind it (a cell would end the edit).
       onClick={(event) => {
         event.stopPropagation();
@@ -378,6 +380,15 @@ export default function CellEditor({
       onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) onBlur?.(); }}
       onKeyDown={handleKeyDown}
     />
+  );
+
+  return (
+    <>
+    <SelectionToolbar editorRef={editorRef} styles={!imagesRefused} onRemark={onRemarkOnSelection} />
+    {askingDiscard && editorRef.current && (
+      <DiscardChangesPrompt editor={editorRef.current} onDiscard={discard} onSave={saveAndClose} onKeepEditing={() => setAskingDiscard(false)} />
+    )}
+    {floating ? createPortal(editor, document.body) : editor}
     </>
   );
 }

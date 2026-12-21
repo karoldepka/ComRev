@@ -30,7 +30,8 @@ import SortIndicator from './tree-table/SortIndicator';
 import { cellKeyRowId, useTableSelection, type Line } from '../hooks/useTableSelection';
 import { editorValue, hasFormatting, plainText, sanitizeFormatting } from '../utils/richText';
 import CellEditor from './CellEditor';
-import { placeCellEditor } from './tree-table/cellEditorPlacement';
+import { floatOverCell, placeCellEditor } from './tree-table/cellEditorPlacement';
+import { useTouchLayout } from '../hooks/useTouchLayout';
 import type { MenuAnchor } from '../hooks/useClampedMenuPosition';
 import AnchoredMenu from './AnchoredMenu';
 import ContextMenu from './ContextMenu';
@@ -382,6 +383,8 @@ export default function TreeTable({
   type EditingCell = { rowIndex: number; rowId: string; colId: string; value: string; stored?: unknown };
   const [editingCell, setEditingCell] = useState<EditingCell | null>(null);
   const cellEditorRef = useRef<HTMLDivElement | null>(null);
+  /** Laid out for touch (a phone): the cell editor floats over everything. */
+  const touchLayout = useTouchLayout();
 
   // ── Global search ──────────────────────────────────────────────────────────
   const [isGlobalSearchOpen, setIsGlobalSearchOpen] = useState(false);
@@ -502,7 +505,10 @@ export default function TreeTable({
       if ('row_created' in ev && ev.row_created.row
         && (ev.row_created.table_id === tableId || isItemHereRef.current(ev.row_created.table_id, ev.row_created.row as DataRow))) {
         const created = ev.row_created.row as DataRow;
-        setRows((prev) => (prev.some((row) => String(row['id'] ?? '') === ev.row_created.row_id) ? prev : [...prev, created]));
+        const isNew = (rows: DataRow[]) => !rows.some((row) => String(row['id'] ?? '') === ev.row_created.row_id);
+        // Counted once: a row made here was counted when it was added (its echo finds it already here).
+        if (isNew(rowsRef.current)) setTotal((count) => count + 1);
+        setRows((prev) => (isNew(prev) ? [...prev, created] : prev));
       }
       if ('store_error' in ev) {
         // Full text to the console; the toast stays readable (divergence messages can list many ids).
@@ -4968,10 +4974,14 @@ export default function TreeTable({
                     // An editor re-created mid-edit gets back what was typed, not the original.
                     value={(editDraftRef.current?.edit === editingCell ? editDraftRef.current.text : null) ?? editingCell.value}
                     elementRef={(el) => { cellEditorRef.current = el; }}
-                    // Over the cell, its text exactly where the cell's was (tree column: after the indent).
+                    // Over the cell, its text exactly where the cell's was (tree column: after the indent). On a phone
+                    // it floats over everything (toolbars, the + button), kept over its cell and in sight.
+                    floating={touchLayout}
                     onPrepared={(el) => {
-                      const td = el.closest('td') as HTMLTableCellElement | null;
+                      const cellOf = () => wrapperRef.current?.querySelector<HTMLElement>(`td[data-key="${CSS.escape(bodyKey)}"]`) ?? null;
+                      const td = cellOf();
                       if (td) placeCellEditor(el, td);
+                      if (touchLayout) floatOverCell(el, cellOf);
                     }}
                     imagesRefused={imagePasteKind(col) === 'text' ? undefined : `${col.label} can't hold images.`}
                     timestamp={isTimestampColumn(col)}

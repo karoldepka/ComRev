@@ -100,7 +100,7 @@ export default function TableFooter(props: Props) {
       {/* Pagination together: where you are, how to move, how many per page. */}
       <span className="table-pagination">
         <span className="table-note-count">
-          {total.toLocaleString()} rows{paged && <span className="hidden md:inline"> — page {page} of {totalPages}</span>}
+          {total.toLocaleString()} {total === 1 ? 'row' : 'rows'}{paged && <span className="hidden md:inline"> — page {page} of {totalPages}</span>}
         </span>
         {props.filterChips}
         {props.selectionSummary && (

@@ -2135,6 +2135,15 @@
     max-height: 60vh;
   }
 
+  /* A phone's cell editor: on <body>, over every bar and button (placed over its cell by floatOverCell); below
+     only what belongs to it (the selection toolbar, the discard question, its allowed values) and dialogs. */
+  .cell-editor.cell-editor-floating {
+    position: fixed;
+    right: auto;
+    z-index: 900;
+    box-shadow: var(--shadow-popover);
+  }
+
   /* The same editor as a dialog's field (e.g. a Full Name): in the flow, not over a cell. */
   /* The cell editor in a dialog or a menu (a name, a note): in the flow, framed like the fields around it. */
   .cell-editor.dialog-cell-editor,
@@ -2167,7 +2176,7 @@
   /* Comment / Note on the text selected in the editor, just above it. */
   /* Escape in an editor with changes: asked before they are thrown away. */
   .discard-changes-prompt {
-    @apply fixed z-50 flex max-w-[22rem] flex-wrap items-center gap-2 rounded-app border border-app-border bg-app-raised px-3 py-2 text-sm text-app-fg shadow-popover;
+    @apply fixed z-[950] flex max-w-[22rem] flex-wrap items-center gap-2 rounded-app border border-app-border bg-app-raised px-3 py-2 text-sm text-app-fg shadow-popover;
   }
 
   .discard-changes-actions {
@@ -2187,7 +2196,7 @@
   }
 
   .selection-toolbar {
-    @apply fixed z-50 flex gap-1 rounded-app border border-app-border bg-app-raised p-1 shadow-popover;
+    @apply fixed z-[950] flex gap-1 rounded-app border border-app-border bg-app-raised p-1 shadow-popover;
   }
 
   .selection-toolbar button {
@@ -2664,6 +2673,11 @@
   /* Allowed values under a cell editor (an `in a|b|c` rule), like a spreadsheet's dropdown. */
   .rule-options {
     @apply absolute left-0 top-full z-[21] mt-0.5 flex max-h-48 max-w-[min(32rem,90vw)] flex-wrap gap-1 overflow-y-auto rounded-app border border-app-border bg-app-raised p-1 shadow-popover;
+  }
+
+  /* Under a floating cell editor (a phone's): over everything, as the editor is. */
+  .rule-options.rule-options-floating {
+    @apply fixed z-[950];
   }
 
   .rule-option {
