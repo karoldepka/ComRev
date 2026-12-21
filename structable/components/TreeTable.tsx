@@ -153,7 +153,7 @@ import { useOutliner } from './tree-table/useOutliner';
 import { useNodeZoom } from './tree-table/useNodeZoom';
 import { cellFormulaField, formulaOfCell } from '../services/cellFormula';
 import { cellConflictField, conflictOfCell, conflictsIn, type CellConflict } from '../services/cellConflict';
-import { nodeAddress } from '../services/nodeAddress';
+import { nodeAddress, slideOfSearch } from '../services/nodeAddress';
 import NodeBreadcrumb from './tree-table/NodeBreadcrumb';
 import PivotButton from './tree-table/PivotButton';
 import AddNodeButton from './tree-table/AddNodeButton';
@@ -743,7 +743,10 @@ export default function TreeTable({
   const [exportOpen, setExportOpen] = useState(false);
   /** The slideshow open: from which node, of which nodes (null: all shown). */
   const [slideshow, setSlideshow] = useState<{ startId: string | null; rowIds: string[] | null } | null>(null);
-  /** The slideshow owns the address while open (its ?slide=): the cursor's cell does not write it then. */
+  /**
+   * The slideshow owns the address while open (its ?slide=): the cursor's cell does not write it then, nor while the
+   * address names a slide (an effect of an earlier render may come after the slideshow pushed its entry).
+   */
   const slideshowOpenRef = useRef(false);
   slideshowOpenRef.current = slideshow !== null;
   const [importOpen, setImportOpen] = useState(false);
@@ -3183,7 +3186,7 @@ export default function TreeTable({
       }
     }
     // Update URL hash: #rowId--colId (skip for virtual columns)
-    if (key.startsWith('cell:') && !slideshowOpenRef.current) {
+    if (key.startsWith('cell:') && !slideshowOpenRef.current && !slideOfSearch(window.location.search)) {
       const parts = key.split(':');
       const ri = rowIndexOfKey(key);
       const colId = parts.slice(2).join(':');
