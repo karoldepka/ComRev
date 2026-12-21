@@ -19,9 +19,10 @@ use serde_json::Value;
 use super::divergence_log::{item_label, item_pair_details};
 use super::{DataStore, RowSyncState};
 
-/// Bookkeeping fields: not compared, not repaired cell by cell.
+/// Bookkeeping fields: not compared, not repaired cell by cell. Each store stamps its own times (when_last_touched
+/// too: a node made or edited is touched at that store's now).
 const META_FIELDS: &[&str] = &[
-    "id", "table_id", "when_created", "when_last_modified", "who_created", "who_last_modified",
+    "id", "table_id", "when_created", "when_last_modified", "when_last_touched", "who_created", "who_last_modified",
     "modify_count", "user_ids_can_read", "when_deleted", "cell_hlc",
 ];
 
@@ -306,6 +307,13 @@ mod tests {
         assert_eq!(differing_cells(&a, &b), vec!["parent_child".to_string()]);
         let fewer = json!({"id": "n1", "classes": ["y"], "parent_child": ["c1", "c2"]});
         assert_eq!(differing_cells(&a, &fewer), vec!["classes".to_string()]);
+    }
+
+    #[test]
+    fn each_store_s_own_times_are_no_difference() {
+        let a = json!({"id": "n1", "full_name": "Same", "when_last_modified": "2026-12-21T21:00:00.1Z", "when_last_touched": "2026-12-21T21:00:00.1Z"});
+        let b = json!({"id": "n1", "full_name": "Same", "when_last_modified": "2026-12-21T21:00:00.2Z", "when_last_touched": "2026-12-21T21:00:00.3Z"});
+        assert!(differing_cells(&a, &b).is_empty());
     }
 
     #[test]
