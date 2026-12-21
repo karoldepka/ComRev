@@ -13,7 +13,8 @@ type ArrowDirection = 'ArrowUp' | 'ArrowDown' | 'ArrowLeft' | 'ArrowRight';
 export type Layout = { cols: Column[]; headerKeys: Map<string, string>; rowIds: string[]; rowIndexById: Map<string, number> };
 
 /** A whole column (its header and every cell) or a whole row (every cell, the first `lastCol + 1` columns). */
-export type Line = 'column' | 'row';
+/** A whole column (header click), row ('#' cell click), or everything (the '#' header, as Sheets' corner). */
+export type Line = 'column' | 'row' | 'all';
 
 /** The row id inside a `cell:` key. */
 export const cellKeyRowId = (key: string): string | null => (key.startsWith('cell:') ? key.split(':')[1] ?? null : null);
@@ -53,6 +54,7 @@ function keysInRange(anchor: CursorPos, pos: CursorPos, layout: Layout): string[
 
 /** The keys of the whole columns (or rows) from `anchor`'s to `pos`'s, as a header (or '#' cell) click selects them. */
 export function lineKeys(line: Line, anchor: CursorPos, pos: CursorPos, layout: Layout, lastCol: number): string[] {
+  if (line === 'all') return keysInRange({ row: -1, col: 0 }, { row: layout.rowIds.length - 1, col: lastCol }, layout);
   return line === 'column'
     ? keysInRange({ row: -1, col: anchor.col }, { row: layout.rowIds.length - 1, col: pos.col }, layout)
     : keysInRange({ row: anchor.row, col: 0 }, { row: pos.row, col: lastCol }, layout);

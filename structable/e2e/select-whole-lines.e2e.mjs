@@ -1,5 +1,5 @@
-// A column header clicked selects its whole column; a '#' cell its whole row (as in Google Sheets); Shift extends to
-// whole columns / rows. Delete with a whole column selected deletes no node. Unit tests: hooks/useTableSelection.test.ts.
+// A column header clicked selects its whole column; a '#' cell its whole row, the '#' header every cell (as in Google
+// Sheets); Shift extends to whole columns / rows. Delete with a whole column selected deletes no node. Unit tests: hooks/useTableSelection.test.ts.
 import { e2e, runStamp, TABLE } from './harness.mjs';
 
 const stamp = runStamp();
@@ -33,4 +33,8 @@ await e2e('select whole columns and rows', async ({ page, check, client, cleanup
   await page.locator(`[data-key="cell:${rows[2].id}:${ROW_NUMBER}"]`).click({ modifiers: ['Shift'] });
   const threeRows = await selected();
   check('Shift on another # cell selects the whole rows between', threeRows.length === shownColumns * 3, `${threeRows.length}`);
+
+  await page.locator(`th[data-key="header:${ROW_NUMBER}:0"]`).first().click();
+  const all = (await selected()).filter((key) => key.startsWith('cell:'));
+  check('the # header selects every cell, as a spreadsheet’s corner', all.length === shownRows * shownColumns, `${all.length} of ${shownRows * shownColumns}`);
 });

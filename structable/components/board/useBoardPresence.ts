@@ -1,7 +1,6 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, type RefObject } from 'react';
-import type { Session } from '@supabase/supabase-js';
 import type { Collaborator, ExcalidrawImperativeAPI, SocketId } from '@excalidraw/excalidraw/types';
 import type { ExcalidrawElement } from '@excalidraw/excalidraw/element/types';
 import type { PresenceData, ServerEvent, SyncClient } from '../../services/syncClient';
@@ -9,28 +8,10 @@ import { BOARD_CLASS_ID } from '../../services/boards';
 import { useSession } from '../../services/auth';
 import { newId } from '../../utils/ids';
 import logger from '../../utils/logger';
+import { GONE_AFTER_MS, HEARTBEAT_MS, colorOf, displayName } from '../../services/presence';
 
 /** Pointer moves sent at most this often (others' cursors still glide: Excalidraw animates between them). */
 const SEND_EVERY_MS = 80;
-/** Sent again this often while nothing changes, so someone who opens the board later sees you. */
-const HEARTBEAT_MS = 15_000;
-/** Someone not heard from for this long has left (their page crashed or lost its connection). */
-const GONE_AFTER_MS = 45_000;
-
-const COLORS = ['#f97316', '#0ea5e9', '#a855f7', '#22c55e', '#e11d48', '#eab308', '#14b8a6', '#6366f1'];
-
-function colorOf(id: string): string {
-  let hash = 0;
-  for (const char of id) hash = (hash * 31 + char.charCodeAt(0)) | 0;
-  return COLORS[Math.abs(hash) % COLORS.length];
-}
-
-/** How others see this user: their name, else what is before the @ of their address, else Guest. */
-function displayName(session: Session | null | undefined): string {
-  const metadata = session?.user.user_metadata as Record<string, unknown> | undefined;
-  const named = [metadata?.['full_name'], metadata?.['name']].find((value): value is string => typeof value === 'string' && value.trim() !== '');
-  return named?.trim() ?? session?.user.email?.split('@')[0] ?? 'Guest';
-}
 
 type Others = Map<string, { collaborator: Collaborator; heardAt: number }>;
 

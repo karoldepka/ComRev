@@ -182,6 +182,8 @@ export function useOutliner(deps: Deps) {
       }),
     ));
     const newParentId = edits[0].newParentId;
+    // Before the move: it renders at once (flushSync), and the cursor and selection follow in that same render.
+    pendingFocusRef.current = focus;
     // Shown in the same frame as the key press (the new parent opened), then animated into place.
     deps.animateRows(() => {
       updateRows();
@@ -195,7 +197,6 @@ export function useOutliner(deps: Deps) {
     deps.groupUndo(label, () => {
       for (const { edit, before } of steps) deps.pushMoveUndo(label, edit.rowId, before, edit.childLists);
     });
-    pendingFocusRef.current = focus;
     // One node after another, each against the lists as they were just before it (keeps their order).
     steps.reduce(
       (previous, { edit, before }) => previous.then(() => applyChildEdits(api, tableId,

@@ -28,4 +28,12 @@ describe('a header or a # cell clicked selects its whole line', () => {
   it('Shift on another # cell: every row between, whole', () => {
     expect(lineKeys('row', at('cell:r3:#'), at('cell:r1:#'), layout, 2)).toHaveLength(9);
   });
+
+  it('the # header: every cell and header, not the add-column spare', () => {
+    const corner = at('header:#:0');
+    const keys = lineKeys('all', corner, corner, layout, 2);
+    expect(keys).toHaveLength(12);
+    expect(keys).toContain('cell:r3:price');
+    expect(keys.some((key) => key.endsWith(':add') || key.startsWith('header:add'))).toBe(false);
+  });
 });

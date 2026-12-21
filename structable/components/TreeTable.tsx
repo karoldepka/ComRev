@@ -51,6 +51,8 @@ import { useJobs } from '../hooks/useJobs';
 import CellContent, { type ReferenceNode } from './CellContent';
 import Slideshow, { type SlideSave } from './tree-table/Slideshow';
 import ValueNote from './ValueNote';
+import { useTablePresence } from './tree-table/useTablePresence';
+import { cellOfKey, othersCursorsCss, type CellAt } from './tree-table/tablePresence';
 import { columnOfValueNoteField, storedValueNote, valueNoteField, valueNoteOf } from '../services/valueNote';
 import { slidesOf } from './tree-table/slideshowModel';
 import { filtersOfSearch, keepFilterParams, showFiltersInAddress } from '../services/filterAddress';
@@ -4822,6 +4824,21 @@ export default function TreeTable({
     return byRow;
   }, [selectedSet]);
   const columnHighlightCss = useMemo(() => bodyColumnHighlightCss(selectedCols), [selectedCols]);
+
+  // ── Others' cursors (and they see this page's), live ──────────────────────
+  const presenceCursor = useMemo((): CellAt | null => {
+    const rowId = cursorPos ? treeRows[cursorPos.row]?.rowId : undefined;
+    const colId = cursorPos ? selectableColumns[cursorPos.col]?.id : undefined;
+    if (!rowId || !colId) return null;
+    // On '#': the node's name stands for the whole row.
+    return { rowId, colId: colId === ROW_NUM_COL_ID ? FULL_NAME_COL_ID : colId };
+  }, [cursorPos, treeRows, selectableColumns]);
+  const presenceSelection = useMemo(
+    () => selectedKeys.map(cellOfKey).filter((cell): cell is CellAt => cell !== null && cell.colId !== ROW_NUM_COL_ID),
+    [selectedKeys],
+  );
+  const othersCursors = useTablePresence(isColumnsSetup ? null : api, tableId, presenceCursor, presenceSelection);
+  const othersCursorsStyle = useMemo(() => othersCursorsCss(othersCursors), [othersCursors]);
   /** New on every render: the row with the open editor renders every time (its handlers must be current). */
   const everyRender = {};
   // Not cellKey: a row asks it only for its own key, which follows its treeRow. Rule tooltips depend on every row
@@ -5271,6 +5288,7 @@ export default function TreeTable({
           {/* Receives Ctrl+V (see pasteFromClipboard): only an editable element gets the clipboard's HTML. */}
           <div ref={pasteCatcherRef} className="paste-catcher" contentEditable suppressContentEditableWarning tabIndex={-1} aria-hidden onPaste={pasteFromClipboard} />
           {columnHighlightCss && <style>{columnHighlightCss}</style>}
+          {othersCursorsStyle && <style>{othersCursorsStyle}</style>}
           <FillHandle
             scrollerRef={wrapperRef}
             cornerKey={fillCornerKey}
@@ -5306,8 +5324,8 @@ export default function TreeTable({
                       rowSpan={headerRows.length > 1 ? headerRows.length : undefined}
                       className={['sticky-col row-num-th', selectedSet.has(ROW_NUM_HEADER_KEY) ? 'header-selected' : ''].filter(Boolean).join(' ')}
                       style={{ top: headerRowTops[0] ?? 0, left: 0, width: rowNumColWidth, minWidth: rowNumColWidth }}
-                      title="Row numbers (right-click to hide)"
-                      onClick={(e) => selectKey(ROW_NUM_HEADER_KEY, e.metaKey || e.ctrlKey, e.shiftKey)}
+                      title="Select all cells (right-click: hide the row numbers)"
+                      onClick={() => selectLine(ROW_NUM_HEADER_KEY, 'all', false)}
                       onContextMenu={(e) => {
                         e.preventDefault();
                         setRowNumberHeaderMenu({ top: e.clientY + window.scrollY, left: e.clientX + window.scrollX });
