@@ -56,6 +56,8 @@ type Props = {
   attributesFor?: (classIds: string[]) => Column[];
   /** A reference attribute's picker, as its cells have it. */
   referencePicker?: (column: Column & { refTableId: string }) => ReferencePickerSetup;
+  /** The name to start from (what was searched for); empty by default. */
+  initialName?: string;
 };
 
 function titleToId(t: string): string {
@@ -64,9 +66,10 @@ function titleToId(t: string): string {
 
 export default function AddRowDialog({
   onConfirm, onClose, parentRows = [], parentChoices, api, tableId, classChoices, defaultClassIds, badgesOf, attributesFor, referencePicker,
+  initialName = '',
 }: Props) {
   const [parentChoiceIndex, setParentChoiceIndex] = useState(0);
-  const [title, setTitle]         = useState('');
+  const [title, setTitle]         = useState(initialName);
   const [attributeTexts, setAttributeTexts] = useState<Record<string, string>>({});
   const [attributeErrors, setAttributeErrors] = useState<Record<string, string>>({});
   const [pickedNodes, setPickedNodes] = useState<Record<string, PickerItem[]>>({});

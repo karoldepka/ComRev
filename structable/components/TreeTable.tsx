@@ -772,6 +772,15 @@ export default function TreeTable({
   const [propertiesRowId, setPropertiesRowId] = useState<string | null>(null);
   /** The Add-row dialog lets the user pick the parent (view root or an ancestor) instead of a fixed relation. */
   const [addRowChoosesParent, setAddRowChoosesParent] = useState(false);
+  /** The name the Add-row dialog starts with (what was searched for). */
+  const [addRowInitialName, setAddRowInitialName] = useState('');
+  /** Closes the Add-row dialog, forgetting where its node was to go and the name it started with. */
+  const closeAddRowDialog = useCallback(() => {
+    setShowAddRowDialog(false);
+    setAddRowRelation(null);
+    setAddRowChoosesParent(false);
+    setAddRowInitialName('');
+  }, []);
   /** `values`: cells holding a value in the column (null while the whole table is being counted). */
   type PendingDelete = { colId: string; label: string; notes: number; comments: number; flags: number; values: number | null };
   const [pendingDeleteCol, setPendingDeleteCol] = useState<PendingDelete | null>(null);
@@ -1928,12 +1937,17 @@ export default function TreeTable({
     zoomTo(parentId);
   };
 
-  /** The + Add row line: a new node; in the columns setup, a new column of the table being set up. */
-  const openAddNodeDialog = () => {
+  /**
+   * A new node, under the view's root or an ancestor (the + Add row line, the add button, the search's "+ New node"),
+   * named `name` to start with; in the columns setup, a new column of the table being set up.
+   */
+  const openAddNodeDialog = (name = '') => {
     if (isColumnsSetup) {
+      setAddColInitialName(name);
       openAddColumnDialog();
       return;
     }
+    setAddRowInitialName(name);
     setAddRowRelation(null);
     setAddRowChoosesParent(true);
     setShowAddRowDialog(true);
@@ -4652,12 +4666,10 @@ export default function TreeTable({
       const parent = chosenParent ? rows.find((row) => String(row['id'] ?? '') === chosenParent) : undefined;
       toast.success(`Added "${payload.title}" under ${parent ? `"${rowTitle(parent)}"` : 'the top level'}`);
     }
-    setAddRowRelation(null);
-    setAddRowChoosesParent(false);
-    setShowAddRowDialog(false);
+    closeAddRowDialog();
     wrapperRef.current?.focus({ preventScroll: true });
     return relation;
-  }, [addRowRelation, insertRow, rows, zoomRowId]);
+  }, [addRowRelation, closeAddRowDialog, insertRow, rows, zoomRowId]);
 
   const outliner = useOutliner({
     api: isColumnsSetup ? null : api,
@@ -5231,9 +5243,7 @@ export default function TreeTable({
           onActivate={activateGlobalSearchResult}
           onCreateNode={isColumnsSetup ? undefined : (name) => {
             closeGlobalSearch();
-            const id = newId();
-            insertRow({ id, title: name }, zoomRowId ? childRelation([zoomRowId]) : ROOT_RELATION);
-            putCursorOnRow(id, zoomRowId ?? undefined);
+            openAddNodeDialog(name);
           }}
           onCreateColumn={(name) => {
             closeGlobalSearch();
@@ -5242,7 +5252,8 @@ export default function TreeTable({
           }}
           badgesFor={classIdsBadges}
           onClose={closeGlobalSearch}
-          restoreFocus={() => wrapperRef.current?.focus({ preventScroll: true })}
+          // Back to the table, unless a dialog opened from the search ("+ New node") has the focus.
+          restoreFocus={() => { if (!document.activeElement || document.activeElement === document.body) wrapperRef.current?.focus({ preventScroll: true }); }}
           continueTyping={searchOpenedByTyping}
         />
       )}
@@ -5643,7 +5654,7 @@ export default function TreeTable({
               {(
                 <tr
                   className="add-row-tr"
-                  onDoubleClick={openAddNodeDialog}
+                  onDoubleClick={() => openAddNodeDialog()}
                 >
                   {showRowNumbers && (
                     <td
@@ -6138,7 +6149,8 @@ export default function TreeTable({
           attributesFor={isColumnsSetup ? undefined : newNodeAttributesFor}
           referencePicker={referencePickerSetup}
           badgesOf={rowClassBadges}
-          onClose={() => { setShowAddRowDialog(false); setAddRowRelation(null); setAddRowChoosesParent(false); focusTableCell(); }}
+          initialName={addRowInitialName}
+          onClose={() => { closeAddRowDialog(); focusTableCell(); }}
         />
       )}
       {nodeProperties && (
@@ -6154,7 +6166,7 @@ export default function TreeTable({
       {timeTracking.running && <TimerChip timer={timeTracking.running} onStop={timeTracking.stop} />}
       {!showAddRowDialog && addColAfter === null && (
         <AddNodeButton
-          onClick={openAddNodeDialog}
+          onClick={() => openAddNodeDialog()}
           label={isColumnsSetup ? 'Add column' : `Add node under ${viewRootParentChoices[0]?.label ?? 'top level'}`}
         />
       )}

@@ -157,6 +157,18 @@ describe('an AI fill run', () => {
     expect(written).toEqual(['n1:new0=MIT', 'node0:c_stars=4000', 'node0:new0=Apache-2.0']);
   });
 
+  it('nodes found by searching: an answer in words after the search is asked again as JSON, not taken for none', async () => {
+    const model = scriptedModel([
+      { toolCalls: [{ name: 'web_search', arguments: { query: 'Rust async runtimes' } }] },
+      { content: 'I have what I need.' },
+      { content: '{"items": [{"name": "smol", "note": "A small runtime"}]}' },
+    ]);
+    const { deps } = depsWith(model);
+    const summary = await runAiFill(request({ fillCells: false, addRows: true }), deps);
+    expect(summary).toMatchObject({ nodesAdded: 1, problems: 0 });
+    expect(model.requests.at(-1)?.format).toBeDefined();
+  });
+
   it('stops when asked, keeping what was written', async () => {
     const controller = new AbortController();
     const model: ChatModel = { name: 'm', chat: async () => { controller.abort(); throw new DOMException('stopped', 'AbortError'); } };

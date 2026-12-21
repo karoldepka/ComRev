@@ -7,7 +7,7 @@ import logger from '../../utils/logger';
 import { ask } from './agent';
 import type { ChatModel } from './chatModel';
 import {
-  NEW_COLUMNS_SCHEMA, NEW_NODES_SCHEMA, fillPrompt, fillSchema, newColumnsPrompt, newNodesPrompt, parseFilledCells,
+  NEW_COLUMNS_SCHEMA, NEW_NODES_SCHEMA, answerWith, fillPrompt, fillSchema, newColumnsPrompt, newNodesPrompt, parseFilledCells,
   parseNewColumns, parseNewNodes, systemPrompt,
   type AiColumn, type AiNode, type FilledCell, type NewColumnSpec, type NewNodeSpec,
 } from './prompts';
@@ -124,7 +124,7 @@ async function addColumns(request: AiFillRequest, deps: AiFillDeps): Promise<AiC
     model: deps.model, system: systemPrompt(deps.today, false), tools: [], runTool: runToolOf(deps), maxRounds: 0, signal: deps.signal,
     prompt: newColumnsPrompt(request.tableName, request.nodeNames, request.columnNames, options.newColumns, options.instructions),
     schema: NEW_COLUMNS_SCHEMA,
-    read: (json) => parseNewColumns(json, request.columnNames, options.newColumns),
+    read: answerWith('columns', (json) => parseNewColumns(json, request.columnNames, options.newColumns)),
   });
   if (!specs || specs.length === 0) {
     deps.onEvent({ kind: 'log', text: 'No new columns suggested', tone: 'nothing' });
@@ -143,7 +143,7 @@ async function addNodes(request: AiFillRequest, deps: AiFillDeps): Promise<AiNod
     maxRounds: MAX_ROUNDS, signal: deps.signal,
     prompt: newNodesPrompt(request.tableName, request.nodeNames, request.place, options.newRows, options.instructions),
     schema: NEW_NODES_SCHEMA,
-    read: (json) => parseNewNodes(json, request.nodeNames, options.newRows),
+    read: answerWith('items', (json) => parseNewNodes(json, request.nodeNames, options.newRows)),
   });
   if (!specs || specs.length === 0) {
     deps.onEvent({ kind: 'log', text: 'No new nodes found', tone: 'nothing' });
@@ -164,7 +164,7 @@ async function fillNode(request: AiFillRequest, node: AiNode, columns: AiColumn[
     maxRounds: MAX_ROUNDS, signal: deps.signal,
     prompt: fillPrompt(request.tableName, node, wanted, request.options.instructions),
     schema: fillSchema(wanted),
-    read: (json) => (json && typeof json === 'object' && 'cells' in json ? parseFilledCells(json, wanted) : null),
+    read: answerWith('cells', (json) => parseFilledCells(json, wanted)),
   });
   deps.signal.throwIfAborted();
   // Cells the user filled while the model was looking stay as the user left them.

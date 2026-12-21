@@ -152,6 +152,13 @@ const nameKey = (name: string) => name.replace(/\s+/g, ' ').trim().toLowerCase()
 const sourcesOf = (value: unknown): string[] => (Array.isArray(value) ? value : [])
   .map(textOf).filter((url) => /^https?:\/\/\S+$/i.test(url)).slice(0, MAX_SOURCES);
 
+/**
+ * An answer read only when it has `key` (its shape): else it is none (null), and the model is asked once more, held
+ * to the shape; a small model often says "I have what I need." after searching, which is no empty list.
+ */
+export const answerWith = <T>(key: string, parse: (json: object) => T) => (json: unknown): T | null =>
+  (json && typeof json === 'object' && key in json ? parse(json) : null);
+
 /** Whether an answered value means nothing was found. */
 export const saysNothing = (text: string): boolean => NO_ANSWER.test(text.trim());
 

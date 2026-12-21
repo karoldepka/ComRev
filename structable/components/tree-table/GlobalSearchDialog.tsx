@@ -41,7 +41,7 @@ function ResultItem({ item, query, context }: SearchFilterItemProps<SearchItem, 
           <Plus size={14} aria-hidden />
           <span className="item-link-title">New {item.what} “{item.title}”</span>
         </span>
-        <span className="text-xs text-app-muted">{item.what === 'node' ? 'Add it here, named so' : 'Add a column (or class attribute) of this name'}</span>
+        <span className="text-xs text-app-muted">{item.what === 'node' ? 'Add a node of this name (with its class and attributes)' : 'Add a column (or class attribute) of this name'}</span>
       </>
     );
   }
