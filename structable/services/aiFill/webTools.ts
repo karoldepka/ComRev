@@ -68,6 +68,35 @@ export const searchAnswerText = (answer: SearchAnswer): string => (answer.result
 export const pageAnswerText = (page: PageText): string =>
   `${page.title ?? page.url} (${page.url})\n\n${page.text || '(no text)'}${page.truncated ? '\n(The page goes on.)' : ''}`;
 
+/**
+ * A page's address as a model writes it, cleaned: without <…>, quotes or a full stop around it, nor the #part (the
+ * same page); null when it is not a web address.
+ */
+export function pageAddress(written: string): string | null {
+  let address = written.trim().replace(/^[<"'`([]+/, '').replace(/[>"'`\].,;:!?]+$/, '');
+  // "(see https://…)": a closing bracket the address does not open is not part of it ("…/Milvus_(database)" is).
+  const count = (bracket: string) => address.split(bracket).length - 1;
+  while (address.endsWith(')') && count(')') > count('(')) address = address.slice(0, -1);
+  address = address.replace(/#.*$/, '');
+  return /^https?:\/\/\S+$/i.test(address) ? address : null;
+}
+
+/** Searches and pages already read in a run are not fetched again (a failure is: it may work the next time). */
+export function rememberingWebAccess(web: WebAccess): WebAccess {
+  const searches = new Map<string, Promise<SearchAnswer>>();
+  const pages = new Map<string, Promise<PageText>>();
+  const remembered = <T>(known: Map<string, Promise<T>>, key: string, fetchIt: () => Promise<T>): Promise<T> => {
+    const asked = known.get(key) ?? fetchIt();
+    known.set(key, asked);
+    asked.catch(() => known.delete(key));
+    return asked;
+  };
+  return {
+    search: (query, signal) => remembered(searches, query.trim().toLowerCase(), () => web.search(query, signal)),
+    read: (url, signal) => remembered(pages, url, () => web.read(url, signal)),
+  };
+}
+
 /** Runs a tool call: its answer as text for the model (a failure too, so the model can try something else). */
 export async function runWebTool(call: ToolCallRequest, web: WebAccess, signal: AbortSignal): Promise<string> {
   try {
@@ -76,8 +105,8 @@ export async function runWebTool(call: ToolCallRequest, web: WebAccess, signal: 
       return query ? searchAnswerText(await web.search(query, signal)) : 'Give a query to search for.';
     }
     if (call.name === 'read_page') {
-      const url = String(call.arguments['url'] ?? '').trim();
-      return /^https?:\/\//i.test(url) ? pageAnswerText(await web.read(url, signal)) : 'Give the page\'s full address (http or https).';
+      const url = pageAddress(String(call.arguments['url'] ?? ''));
+      return url ? pageAnswerText(await web.read(url, signal)) : 'Give the page\'s full address (http or https).';
     }
     return `There is no tool "${call.name}"; use web_search or read_page.`;
   } catch (error) {

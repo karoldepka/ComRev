@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { aiValueNote } from './aiNote';
-import { ask } from './agent';
+import { MAX_CALLS_PER_ROUND, ask } from './agent';
 import type { ChatModel, ChatReply, ChatRequest } from './chatModel';
 import { fillSchema, jsonIn, parseFilledCells, parseNewColumns, parseNewNodes, type AiColumn, type AiNode } from './prompts';
 import { runAiFill, type AiFillDeps, type AiFillEvent, type AiFillRequest } from './run';
-import { runWebTool, type WebAccess } from './webTools';
+import { pageAddress, rememberingWebAccess, runWebTool, type WebAccess } from './webTools';
 
 const stars: AiColumn = { id: 'c_stars', name: 'Stars', kind: 'number' };
 const docs: AiColumn = { id: 'c_docs', name: 'Has docs', kind: 'yes/no' };
@@ -103,6 +103,39 @@ describe('asking with tools', () => {
     expect(answer?.length).toBe(1);
     expect(model.requests[1]?.format).toEqual({ type: 'object' });
     expect(model.requests[1]?.tools).toBeUndefined();
+  });
+
+  it('runs a few of the tools asked for at once, telling the model the others were not run', async () => {
+    const calls = Array.from({ length: MAX_CALLS_PER_ROUND + 2 }, (_, index) => ({ name: 'web_search', arguments: { query: `q${index}` } }));
+    const model = scriptedModel([{ toolCalls: calls }, { content: '{"cells": []}' }]);
+    let ran = 0;
+    await ask({
+      model, system: 's', prompt: 'p', tools: [{ type: 'function', function: { name: 'web_search' } }], schema: {}, maxRounds: 4,
+      signal: new AbortController().signal, runTool: async () => { ran++; return 'ok'; }, read: (json) => json,
+    });
+    expect(ran).toBe(MAX_CALLS_PER_ROUND);
+    expect(String(model.requests[1]?.messages.at(-1)?.content)).toContain('Not run');
+  });
+
+  it('reads a page however the model writes its address (<…>, quotes, a #part), and nothing else', () => {
+    expect(pageAddress('<https://en.wikipedia.org/wiki/SQLite#History>')).toBe('https://en.wikipedia.org/wiki/SQLite');
+    expect(pageAddress(' "https://sqlite.org/about.html". ')).toBe('https://sqlite.org/about.html');
+    expect(pageAddress('(https://en.wikipedia.org/wiki/Milvus_(vector_database)).')).toBe('https://en.wikipedia.org/wiki/Milvus_(vector_database)');
+    expect(pageAddress('sqlite.org')).toBeNull();
+    expect(pageAddress('file:///etc/passwd')).toBeNull();
+  });
+
+  it('a search or page asked for again in a run is not fetched again; a failed one is', async () => {
+    let searches = 0;
+    let fails = true;
+    const counting: WebAccess = { ...web, search: async (query) => { searches++; if (fails) throw new Error('offline'); return web.search(query, new AbortController().signal); } };
+    const remembering = rememberingWebAccess(counting);
+    const signal = new AbortController().signal;
+    await expect(remembering.search('Tokio', signal)).rejects.toThrow('offline');
+    fails = false;
+    await remembering.search('Tokio', signal);
+    await remembering.search(' tokio ', signal);
+    expect(searches).toBe(2);
   });
 
   it('a tool that fails tells the model, which can go on', async () => {

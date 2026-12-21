@@ -11,7 +11,7 @@ import {
   parseNewColumns, parseNewNodes, systemPrompt,
   type AiColumn, type AiNode, type FilledCell, type NewColumnSpec, type NewNodeSpec,
 } from './prompts';
-import { WEB_TOOLS, runWebTool, toolCallStep, type WebAccess } from './webTools';
+import { WEB_TOOLS, rememberingWebAccess, runWebTool, toolCallStep, type WebAccess } from './webTools';
 
 export type AiFillOptions = {
   fillCells: boolean;
@@ -64,7 +64,8 @@ const MAX_ROUNDS = 4;
 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
 
-export async function runAiFill(request: AiFillRequest, deps: AiFillDeps): Promise<AiFillSummary> {
+export async function runAiFill(request: AiFillRequest, given: AiFillDeps): Promise<AiFillSummary> {
+  const deps: AiFillDeps = { ...given, web: given.web && rememberingWebAccess(given.web) };
   const started = performance.now();
   const summary: AiFillSummary = { columnsAdded: 0, nodesAdded: 0, cellsFilled: 0, problems: 0, stopped: false, ms: 0 };
   const { options } = request;

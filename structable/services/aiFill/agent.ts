@@ -21,6 +21,9 @@ export type Question<T> = {
 };
 
 const ANSWER_NOW = 'Now give your answer as the JSON asked for, and nothing else.';
+/** Tools run per round: a small model sometimes asks for many at once, which only makes the run long. */
+export const MAX_CALLS_PER_ROUND = 3;
+const NOT_RUN = `Not run: at most ${MAX_CALLS_PER_ROUND} tools at a time. Ask again if you still need it.`;
 
 /** The model's answer (null when it gave none in the shape asked for). */
 export async function ask<T>(question: Question<T>): Promise<T | null> {
@@ -34,9 +37,10 @@ export async function ask<T>(question: Question<T>): Promise<T | null> {
       if (answer !== null) return answer;
       break;
     }
-    for (const call of reply.toolCalls) {
+    for (const [index, call] of reply.toolCalls.entries()) {
       signal.throwIfAborted();
-      conversation.push({ role: 'tool', content: await runTool(call), tool_name: call.name });
+      const content = index < MAX_CALLS_PER_ROUND ? await runTool(call) : NOT_RUN;
+      conversation.push({ role: 'tool', content, tool_name: call.name });
     }
   }
   signal.throwIfAborted();
