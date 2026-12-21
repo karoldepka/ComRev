@@ -232,7 +232,11 @@ export default function ContextMenu(props: ContextMenuProps) {
     ) : (
       <>
         {isLeaf && column.formula && (
-          <div className="menu-section-label" title="The server sorts and filters page by page, and calculated values exist only on screen.">
+          <div
+            className="menu-section-label"
+            data-search-name="Calculated: no sort or filter yet"
+            title="The server sorts and filters page by page, and calculated values exist only on screen."
+          >
             Calculated: no sort or filter yet
           </div>
         )}
@@ -278,7 +282,7 @@ export default function ContextMenu(props: ContextMenuProps) {
                 <div className="menu-divider" />
                 <div className="menu-section-label">Filter</div>
                 {colType(column) === 'reference' ? (
-                  <div className="menu-filter">
+                  <div className="menu-filter" data-search-name="Filter" data-keywords="keep rows refer nodes choose">
                     <button
                       type="button"
                       className="menu-filter-choose"
@@ -293,7 +297,7 @@ export default function ContextMenu(props: ContextMenuProps) {
                     </button>
                   </div>
                 ) : (
-                  <div className="menu-filter">
+                  <div className="menu-filter" data-search-name="Filter" data-keywords="keep rows matching contains value">
                     <span className="menu-filter-field">
                       <input
                         type={colType(column) === 'numeric' ? 'number' : 'text'}
