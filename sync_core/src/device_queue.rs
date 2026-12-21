@@ -52,10 +52,36 @@ pub(crate) async fn idb_delete(db: &DeviceStore, op_id: &str) {
     }
 }
 
+/// Whether what the device store holds under an op's id is this very op, not a later edit of the same thing that
+/// another tab stored over it (all tabs share the store; the id names what is changed, not the edit).
+pub(crate) fn is_stored_copy(stored: &QueuedOp, sent: &QueuedOp) -> bool {
+    stored.operation_id == sent.operation_id
+}
+
+/// Removes an op the server has (or refused) from the device, unless another tab has stored a later edit of the same
+/// thing under its id meanwhile: that one still has to go out. A failure only means it may be sent again (ops are
+/// idempotent), so it is logged.
+pub(crate) async fn idb_delete_sent(db: &DeviceStore, op: &QueuedOp) {
+    let this_op = |stored: &JsValue| {
+        device_store::from_object::<QueuedOp>(stored).map_or(true, |stored| is_stored_copy(&stored, op))
+    };
+    match db.delete_if(device_store::QUEUE, &op.op_id, &this_op).await {
+        Ok(true) => {}
+        Ok(false) => logger::info("sync_core", &format!("a later edit stored by another tab stays to be sent: op_id={}", op.op_id)),
+        Err(e) => logger::warn("sync_core", &format!("could not remove sent op from this device: op_id={} error={e}", op.op_id)),
+    }
+}
+
+/// Changes in the order to send them: as they were made. `seq` is each tab's own counter, so it orders only the
+/// changes of one tab; the time they were made orders those of all the tabs sharing the store.
+pub(crate) fn in_queue_order(ops: &mut [QueuedOp]) {
+    ops.sort_by_key(|op| (op.enqueued_at, op.seq));
+}
+
 /// The changes waiting on the device, oldest first. An error means they are not known, never that there are none.
 pub(crate) async fn idb_load_all(db: &DeviceStore) -> Result<Vec<QueuedOp>, String> {
     let mut ops: Vec<QueuedOp> = db.load_all(device_store::QUEUE).await?;
-    ops.sort_by_key(|o| o.seq);
+    in_queue_order(&mut ops);
     Ok(ops)
 }
 
@@ -82,7 +108,7 @@ pub(crate) async fn refuse_op(inner: &Rc<RefCell<Inner>>, db: Option<&DeviceStor
     // A newer op under the same id still goes out.
     if !is_superseded(inner, op) {
         if let Some(db) = db {
-            idb_delete(db, &op.op_id).await;
+            idb_delete_sent(db, op).await;
         }
     }
     inner.borrow_mut().queue.retain(|q| !is_same_op(q, op));

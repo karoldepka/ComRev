@@ -120,6 +120,12 @@ impl DeviceStore {
         self.connected(|connection| async move { delete(&connection, store_name, key).await }).await
     }
 
+    /// Deletes the value under `key` only if `wanted` says so of it, in one transaction (another tab may have put a
+    /// newer value there meanwhile). Returns whether it was deleted.
+    pub async fn delete_if(&self, store_name: &str, key: &str, wanted: &dyn Fn(&JsValue) -> bool) -> Result<bool, String> {
+        self.connected(|connection| async move { delete_if(&connection, store_name, key, wanted).await }).await
+    }
+
     pub async fn clear(&self, store_name: &str) -> Result<(), String> {
         self.connected(|connection| async move { clear(&connection, store_name).await }).await
     }
@@ -217,7 +223,7 @@ fn as_objects<T: Serialize>(values: &[T]) -> Result<Vec<JsValue>, String> {
     values.iter().map(as_object).collect()
 }
 
-fn from_object<T: DeserializeOwned>(value: &JsValue) -> Result<T, String> {
+pub fn from_object<T: DeserializeOwned>(value: &JsValue) -> Result<T, String> {
     let json = String::from(js_sys::JSON::stringify(value).map_err(in_words)?);
     serde_json::from_str(&json).map_err(in_words)
 }
@@ -259,6 +265,18 @@ async fn delete(connection: &Rexie, store_name: &str, key: &str) -> Result<(), S
     store.delete(JsValue::from_str(key)).await.map_err(in_words)?;
     transaction.done().await.map_err(in_words)?;
     Ok(())
+}
+
+async fn delete_if(connection: &Rexie, store_name: &str, key: &str, wanted: &dyn Fn(&JsValue) -> bool) -> Result<bool, String> {
+    let (transaction, store) = open_store(connection, store_name, TransactionMode::ReadWrite)?;
+    let key = JsValue::from_str(key);
+    let stored = store.get(key.clone()).await.map_err(in_words)?;
+    let delete = stored.as_ref().is_some_and(wanted);
+    if delete {
+        store.delete(key).await.map_err(in_words)?;
+    }
+    transaction.done().await.map_err(in_words)?;
+    Ok(delete)
 }
 
 async fn clear(connection: &Rexie, store_name: &str) -> Result<(), String> {

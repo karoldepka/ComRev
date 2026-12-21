@@ -950,7 +950,7 @@ impl SyncClient {
 // ── Tests ─────────────────────────────────────────────────────────────────────
 //
 // These test pure-Rust logic that does not require WASM or a live browser.
-// Run with: `cargo test -p sync_core --features server`
+// Run with: `cargo test -p sync_core`
 
 #[cfg(test)]
 mod tests {
@@ -1182,5 +1182,62 @@ mod tests {
         );
         assert_eq!(ids(&in_memory), vec![("edited_again".to_string(), 20), ("only_here".to_string(), 7)]);
         assert_eq!(ids(&on_device), vec![("other_tab_later".to_string(), 9), ("only_stored".to_string(), 1)]);
+    }
+    // ── Several tabs, one device store ────────────────────────────────────────
+
+    fn edit(operation_id: &str, seq: u64, enqueued_at: u64, base: &str, value: &str) -> QueuedOp {
+        QueuedOp {
+            op_id: "upsert_cell_value:t:r:c".into(),
+            seq,
+            enqueued_at,
+            operation_id: operation_id.into(),
+            ..op("upsert_cell_value", serde_json::json!({ "base": base, "value": value }))
+        }
+    }
+
+    #[test]
+    fn an_answer_removes_only_its_own_copy_from_the_store() {
+        let sent = edit("first", 1, 10, "a", "b");
+        assert!(is_stored_copy(&sent.clone(), &sent));
+        // Another tab edited the same cell again and stored that under the same id: it stays to be sent.
+        assert!(!is_stored_copy(&edit("later_in_other_tab", 3, 20, "a", "c"), &sent));
+    }
+
+    #[test]
+    fn changes_of_several_tabs_go_out_in_the_order_they_were_made() {
+        // Each tab counts its own seq: a tab open for long has high ones.
+        let mut ops = vec![
+            QueuedOp { op_id: "edit_of_new_node".into(), seq: 4, enqueued_at: 200, ..op("upsert_cell_value", serde_json::json!({})) },
+            QueuedOp { op_id: "create_node".into(), seq: 900, enqueued_at: 100, ..op("create_row", serde_json::json!({})) },
+            QueuedOp { op_id: "same_time_second".into(), seq: 6, enqueued_at: 200, ..op("upsert_cell_value", serde_json::json!({})) },
+        ];
+        in_queue_order(&mut ops);
+        let order: Vec<&str> = ops.iter().map(|op| op.op_id.as_str()).collect();
+        assert_eq!(order, vec!["create_node", "edit_of_new_node", "same_time_second"]);
+    }
+
+    #[test]
+    fn an_edit_on_its_way_stays_queued_and_is_the_base_of_the_next() {
+        let mut inner = state::Inner::new(String::new());
+        inner.queue = vec![edit("on_its_way", 1, 10, "a", "a b")];
+        inner.flushing = true;
+        let mut next = serde_json::json!({ "base": "a", "value": "a b c" });
+        keep_edit_base(&inner, "upsert_cell_value:t:r:c", &mut next);
+        // The server has (or will have, sent again) "a b": the next edit started from it.
+        assert_eq!(next["base"], "a b");
+        assert_eq!(in_flight_op(&inner), Some(("upsert_cell_value:t:r:c".to_string(), 1)));
+
+        // A third edit while the second waits: the base stays what the server will have before it.
+        inner.queue.push(edit("waiting", 2, 20, "a b", "a b c"));
+        let mut third = serde_json::json!({ "base": "a", "value": "a b c d" });
+        keep_edit_base(&inner, "upsert_cell_value:t:r:c", &mut third);
+        assert_eq!(third["base"], "a b");
+
+        // Not sending: the waiting version's base is kept.
+        inner.flushing = false;
+        inner.queue = vec![edit("waiting", 2, 20, "x", "x y")];
+        let mut again = serde_json::json!({ "base": "x y", "value": "x y z" });
+        keep_edit_base(&inner, "upsert_cell_value:t:r:c", &mut again);
+        assert_eq!(again["base"], "x");
     }
 }

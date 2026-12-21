@@ -18,10 +18,11 @@ export const runStamp = () => Date.now().toString(36);
 
 /**
  * Runs `body` with a fresh signed-out browser page on `TABLE`; sets the process's exit code when a check fails.
- * `body` gets { page, check, client, cleanup, waitFor, openPage, synced }:
+ * `body` gets { page, check, client, cleanup, waitFor, openPage, openTab, synced }:
  * - check(name, ok, detail): one named result;
  * - client(code, arg, onPage = page): runs `code` in the page with `c` = the sync client and `a` = arg (JSON);
  * - openPage(): another browser (its own storage, like another device), signed out, on TABLE;
+ * - openTab(onPage = page): another tab of that page's browser (the same storage: one device), on TABLE;
  * - synced(onPage = page): waits until that page's changes are all on the server;
  * - cleanup(fn): runs at the end, last registered first;
  * - waitFor(read, expected): polls `read()` until it gives `expected` (or times out); true when it did.
@@ -36,9 +37,12 @@ export async function e2e(title, body) {
   };
   const browser = await chromium.launch({ channel: 'chrome' });
   const newPage = async () => {
-    const context = await browser.newContext({ viewport: { width: 1600, height: 900 }, permissions: ['clipboard-read', 'clipboard-write'] });
+    // No service worker: what a page sends can be held or cut per page (page.route), as on a bad connection.
+    const context = await browser.newContext({ viewport: { width: 1600, height: 900 }, permissions: ['clipboard-read', 'clipboard-write'], serviceWorkers: 'block' });
     await context.addInitScript(() => { try { localStorage.setItem('structable.skipSignIn', '1'); } catch { /* storage off: signs in anyway */ } });
-    const opened = await context.newPage();
+    return watched(await context.newPage());
+  };
+  const watched = (opened) => {
     opened.setDefaultTimeout(60_000);
     opened.on('pageerror', (error) => { failed += 1; console.log('PAGE ERROR', error.message); });
     return opened;
@@ -50,6 +54,7 @@ export async function e2e(title, body) {
   };
   const page = await newPage();
   const openPage = async () => openTable(await newPage());
+  const openTab = async (onPage = page) => openTable(watched(await onPage.context().newPage()));
   const client = (code, arg, onPage = page) =>
     onPage.evaluate(`(async (a) => { const c = globalThis.__structableSyncClient.client; ${code} })(${JSON.stringify(arg)})`);
   const synced = (onPage = page) =>
@@ -66,7 +71,7 @@ export async function e2e(title, body) {
   console.log(`── ${title} (${SITE}/t/${TABLE})`);
   try {
     await openTable(page);
-    await body({ page, check, client, cleanup, waitFor, openPage, synced });
+    await body({ page, check, client, cleanup, waitFor, openPage, openTab, synced });
   } catch (error) {
     failed += 1;
     console.log('ERROR', error.message);

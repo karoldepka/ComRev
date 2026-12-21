@@ -44,7 +44,7 @@ pub(crate) async fn rescan_device_queue(inner: &Rc<RefCell<Inner>>) {
         let mut g = inner.borrow_mut();
         let stored_by_id: std::collections::HashMap<&str, &QueuedOp> =
             stored.iter().map(|op| (op.op_id.as_str(), op)).collect();
-        let in_flight = if g.flushing { g.queue.first().map(|op| (op.op_id.clone(), op.seq)) } else { None };
+        let in_flight = in_flight_op(&g);
 
         let adopted = std::mem::take(&mut g.adopted);
         let before = g.queue.len();
@@ -60,6 +60,10 @@ pub(crate) async fn rescan_device_queue(inner: &Rc<RefCell<Inner>>) {
         let mut updated = 0;
         let mut next_seq = g.next_seq;
         for op in g.queue.iter_mut() {
+            // The copy on its way stays as sent: its answer is about it (a later version follows it, see enqueue).
+            if in_flight.as_ref() == Some(&(op.op_id.clone(), op.seq)) {
+                continue;
+            }
             if let Some(newer) = stored_by_id.get(op.op_id.as_str()).filter(|stored| stored.enqueued_at > op.enqueued_at) {
                 *op = (*newer).clone();
                 op.seq = next_seq;
@@ -180,7 +184,7 @@ pub(crate) async fn do_flush(inner: Rc<RefCell<Inner>>) {
                     // while it was in flight) from IDB, then from memory.
                     if !is_superseded(&inner, &op) {
                         if let Some(db) = &db_ref {
-                            idb_delete(db, &op.op_id).await;
+                            idb_delete_sent(db, &op).await;
                         }
                     }
                     inner.borrow_mut().queue.retain(|q| !is_same_op(q, &op));

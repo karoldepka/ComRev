@@ -70,7 +70,10 @@ pub(crate) async fn enqueue(inner: Rc<RefCell<Inner>>, kind: &str, data: serde_j
         let logical_id = format!("{kind}:{}", dedup_val(&data, &operation_id));
         let mut data = data;
         keep_edit_base(&g, &logical_id, &mut data);
-        g.queue.retain(|q| q.op_id != logical_id);
+        // The earlier version waiting is replaced; one on its way stays until the server answers: if sending it fails
+        // it is sent again before this one, whose base (see keep_edit_base) is its value.
+        let in_flight = in_flight_op(&g);
+        g.queue.retain(|q| q.op_id != logical_id || in_flight.as_ref() == Some(&(q.op_id.clone(), q.seq)));
 
         let seq = g.next_seq;
         g.next_seq += 1;
@@ -164,12 +167,18 @@ pub(crate) fn keep_edit_base(inner: &Inner, logical_id: &str, data: &mut serde_j
     if data.get("base").is_none() {
         return;
     }
-    let Some(earlier) = inner.queue.iter().find(|queued| queued.op_id == logical_id) else { return };
-    let in_flight = inner.flushing && inner.queue.first().is_some_and(|first| first.op_id == logical_id);
+    // The latest earlier version (one waiting, else the one on its way).
+    let Some(earlier) = inner.queue.iter().rev().find(|queued| queued.op_id == logical_id) else { return };
+    let in_flight = in_flight_op(inner).is_some_and(|(op_id, seq)| op_id == earlier.op_id && seq == earlier.seq);
     let base = if in_flight { earlier.data.get("value") } else { earlier.data.get("base") };
     if let Some(base) = base {
         data["base"] = base.clone();
     }
+}
+
+/// The op being sent now (the first of the queue while a flush runs), as (op_id, seq).
+pub(crate) fn in_flight_op(inner: &Inner) -> Option<(String, u64)> {
+    if inner.flushing { inner.queue.first().map(|op| (op.op_id.clone(), op.seq)) } else { None }
 }
 
 /// Changes held in memory and on the device, each kept once: of two versions of one change (the same cell edited
