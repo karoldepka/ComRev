@@ -26,6 +26,18 @@ await e2e('new node attributes', async ({ page, check, client, cleanup, waitFor,
   const dialog = page.getByRole('dialog', { name: 'Add row' });
   const field = dialog.getByLabel(amount, { exact: true });
   check('the dialog lists the attribute', await field.isVisible());
+
+  // A short window: the dialog scrolls, and the notice of a same-named row shows whole (it was squeezed to a sliver).
+  await page.setViewportSize({ width: 1600, height: 560 });
+  await dialog.getByLabel('Full Name').click();
+  await page.keyboard.type(target.name);
+  const similar = dialog.locator('.dialog-similar-rows');
+  check('a row with the same name is pointed out', await waitFor(() => similar.isVisible(), true));
+  const notice = await similar.evaluate((box) => ({ shown: box.clientHeight, content: box.scrollHeight }));
+  check('…in full, not squeezed by the dialog', notice.shown >= Math.min(notice.content, 100), JSON.stringify(notice));
+  await page.keyboard.press('Control+A');
+  await page.keyboard.press('Backspace');
+  await page.setViewportSize({ width: 1600, height: 900 });
   const search = dialog.getByPlaceholder('Search attributes…');
   await search.fill('zzqq');
   check('searching another name hides it', await waitFor(() => field.isVisible(), false));
