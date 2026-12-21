@@ -13,30 +13,35 @@ await e2e('discard edit prompt', async ({ page, check, client, cleanup, waitFor 
   const editor = page.locator('.cell-editor');
   const prompt = page.locator('.discard-changes-prompt');
   const shown = async () => (await cell.innerText()).trim();
+  /** Enter on the cell, then wait until its editor has the focus (keys typed before would go elsewhere). */
+  const startEditing = async () => {
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => document.activeElement?.classList.contains('cell-editor'));
+  };
+  const asked = () => waitFor(async () => prompt.isVisible(), true);
 
   await cell.click();
-  await page.keyboard.press('Enter');
-  await editor.waitFor();
+  await startEditing();
   await page.keyboard.press('Escape');
   check('no changes: Escape closes the editor at once', await waitFor(async () => (await editor.count()) === 0, true));
 
-  await page.keyboard.press('Enter');
-  await editor.waitFor();
+  await startEditing();
   await page.keyboard.type(' typed');
   await page.keyboard.press('Escape');
-  check('changes: Escape asks first', await prompt.isVisible());
+  check('changes: Escape asks first', await asked());
   check('…and the editor stays open, with the changes', (await editor.count()) === 1 && (await editor.innerText()).includes('typed'));
   await page.keyboard.type('X');
   check('typing goes on editing (the question goes away)', (await prompt.count()) === 0 && (await editor.innerText()).includes('typedX'));
 
   await page.keyboard.press('Escape');
+  check('asked again on the next Escape', await asked());
   await page.keyboard.press('Escape');
   check('Esc again discards', await waitFor(async () => (await editor.count()) === 0 && (await shown()) === row.name, true), await shown());
 
-  await page.keyboard.press('Enter');
-  await editor.waitFor();
+  await startEditing();
   await page.keyboard.type(' kept');
   await page.keyboard.press('Escape');
+  check('asked before saving', await asked());
   await page.keyboard.press('Enter');
   check('Enter saves', await waitFor(async () => (await shown()) === `${row.name} kept`, true), await shown());
 });
