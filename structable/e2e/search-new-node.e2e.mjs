@@ -15,7 +15,8 @@ await e2e('search new node', async ({ page, check, client, cleanup, waitFor }) =
   cleanup(async () => { for (const row of await onServer()) await client('await c.deleteRow(a.t, a.id);', { t: TABLE, id: row.id }); });
 
   // The table may have no rows (a new tests' database): its name column's header takes the keys.
-  await page.locator('[data-key^="header:full_name:"]').first().click();
+  // On its label, at its left: not its menu (☰), wherever the header ends while the table settles.
+  await page.locator('[data-key^="header:full_name:"]').first().click({ position: { x: 12, y: 12 } });
   await page.keyboard.press('Control+Alt+KeyF');
   await page.keyboard.type(name);
   await page.getByText(`New node “${name}”`).click();

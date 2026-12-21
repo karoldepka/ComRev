@@ -25,7 +25,8 @@ await e2e('import a file', async ({ page, check, client, cleanup, waitFor }) => 
     if (columnId) await client('await c.deleteCustomColumn(a);', columnId);
   });
 
-  await page.locator('[data-key^="header:full_name:"]').first().click();
+  // On its label, at its left: not its menu (☰), wherever the header ends while the table settles.
+  await page.locator('[data-key^="header:full_name:"]').first().click({ position: { x: 12, y: 12 } });
   await page.keyboard.press('Alt+Shift+KeyI');
   const dialog = page.getByRole('dialog', { name: 'Import a file' });
   await dialog.locator('input[type="file"]').setInputFiles({ name: `__Test_Claude_${stamp}.csv`, mimeType: 'text/csv', buffer: Buffer.from(csv) });
