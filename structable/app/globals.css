@@ -2274,8 +2274,12 @@
     @apply absolute left-4 top-4 text-xs text-app-muted;
   }
 
+  /*
+   * Room above and below (py-2): styled text (.text-positive …) is padded 0.05em past its line, and on a slide's
+   * last line those 1-3px would stick out of the stage and give it a scrollbar for nothing.
+   */
   .slideshow-stage {
-    @apply relative z-[1] flex max-h-full w-full max-w-4xl flex-col items-center overflow-y-auto overscroll-contain px-12;
+    @apply relative z-[1] flex max-h-full w-full max-w-4xl flex-col items-center overflow-y-auto overscroll-contain px-12 py-2;
   }
 
   .slideshow-slide {
@@ -2312,17 +2316,25 @@
     100% { opacity: 0; }
   }
 
-  /* The breadcrumb above a slide's name: the table's row path, bigger, centred, wrapping on a phone. */
+  /* The breadcrumb above a slide's name: the table's row path, bigger, centred, every name whole (wrapping, never cut short). */
   .row-ancestor-path.slideshow-path {
     justify-content: center;
     flex-wrap: wrap;
+    overflow: visible;
     white-space: normal;
     font-size: 0.875rem;
     line-height: 1.4;
   }
 
   .row-ancestor-path.slideshow-path .row-ancestor-link {
-    max-width: 20em;
+    max-width: 100%;
+  }
+
+  .row-ancestor-path.slideshow-path .item-link-title {
+    overflow: visible;
+    max-height: none;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 
   .slideshow-name {

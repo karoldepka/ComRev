@@ -311,7 +311,7 @@ function SlideContent({ slide, props, details, path, onNavigate, editing, editor
           tableId={props.tableId}
           path={ancestors}
           badgesOf={props.badgesOf}
-          maxShown={4}
+          maxShown={ancestors.length}
           className="slideshow-path"
           onNavigate={onNavigate}
         />
