@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseTypedNumber } from './numberInput';
+import { parseTypedNumber, readTypedNumber, typedNumberProblem } from './numberInput';
 
 /** As typed by someone writing decimals with a dot (en) and with a comma (pl, de). */
 const dot = (text: string) => parseTypedNumber(text, '.');
@@ -60,5 +60,18 @@ describe('numbers as people type them', () => {
     for (const text of ['abc', '12 apples', '1.2.3,4,5', 'ABC 12', '$', '%', '()', '--5', '1e', '12-3', 'Infinity', '1e999']) {
       expect(dot(text), text).toBeUndefined();
     }
+  });
+
+  it('refuses a number it could only save with other digits, saying which', () => {
+    const problemOf = (text: string) => {
+      const read = readTypedNumber(text, '.');
+      return read.ok ? null : typedNumberProblem(text, read);
+    };
+    expect(dot('12345678901234567890')).toBeUndefined();
+    expect(problemOf('12345678901234567890')).toMatch(/more digits than a number keeps \(15\): it would be saved as 12345678901234567000/);
+    expect(problemOf('0.12345678901234567891')).toMatch(/more digits/);
+    expect(problemOf('abc')).toMatch(/"abc" is not a number/);
+    expect(problemOf('123456789012345')).toBeNull();
+    expect(problemOf('1234567890.12345')).toBeNull();
   });
 });

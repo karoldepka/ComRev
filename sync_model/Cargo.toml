@@ -14,7 +14,9 @@ prost = "0.13"
 tonic = { version = "0.12", default-features = false, features = ["prost", "codegen"] }
 
 serde      = { version = "1", features = ["derive"] }
-serde_json = "1"
+# float_roundtrip: a number of 16-17 digits is read exactly (tests/decimals.rs). Set here for the server and the
+# browser's sync core alike: both are built with this crate.
+serde_json = { version = "1", features = ["float_roundtrip"] }
 nanoid     = "0.4"
 
 # Word-level diff for merging concurrent edits of one text cell (src/text_merge.rs)

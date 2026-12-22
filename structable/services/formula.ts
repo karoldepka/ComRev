@@ -6,12 +6,16 @@
  *
  * `_` is the row: `_.field_id`, or `_["field-id"]` for ids that are not plain words. Numeric text counts as a number,
  * and an empty field as null (so `_.a + _.b` adds when b is empty, as in a spreadsheet).
+ *
+ * Arithmetic is on the decimals as written (utils/decimal.ts): 0.1 + 0.2 is 0.3 and 19.99 * 3 is 59.97, and a result
+ * is given at 15 significant digits, as Sheets gives it (1/3 * 3 is 1).
  */
 import { Jexl } from 'jexl';
 
 /** A formula engine (a Jexl instance). */
 type Engine = InstanceType<typeof Jexl>;
 import type { DataRow } from '../types/table';
+import { cleanResult, dividedBy, floorDivision, minus, plus, power, remainder, times } from '../utils/decimal';
 import { asText, SHEET_FUNCTION_ALIASES, SHEET_FUNCTIONS, sheetsEqual } from './sheetFunctions';
 
 /** Names a formula can use besides the row's fields; `row` is the older spelling of `_`. */
@@ -30,9 +34,38 @@ function canonicalFunction(name: string, known: readonly string[]): string | und
 
 type FormulaFunction = (...args: never[]) => unknown;
 
-/** A formula engine with these functions and Sheets' operators. */
+/** Whether `+` adds (numbers, blanks, TRUE/FALSE) rather than joins text, as JS's own `+` decides. */
+const adds = (value: unknown): boolean => value === null || ['number', 'boolean', 'undefined'].includes(typeof value);
+
+type NumberOperation = (left: number, right: number) => number;
+
+/**
+ * jexl's arithmetic operators (same signs and precedence) on exact decimals. Operands are read as JS reads them
+ * (blank as 0, TRUE as 1, "3" as 3); `+` with text still joins it, as JS's `+` does.
+ */
+const DECIMAL_OPERATORS: [string, number, NumberOperation][] = [
+  ['+', 30, plus],
+  ['-', 30, minus],
+  ['*', 40, times],
+  ['/', 40, dividedBy],
+  ['//', 40, floorDivision],
+  ['%', 50, remainder],
+  ['^', 50, power],
+];
+
+function addDecimalArithmetic(engine: Engine): void {
+  for (const [operator, precedence, operation] of DECIMAL_OPERATORS) {
+    engine.addBinaryOp(operator, precedence, (left: unknown, right: unknown) => {
+      if (operator === '+' && !(adds(left) && adds(right))) return String(left) + String(right);
+      return operation(Number(left), Number(right));
+    });
+  }
+}
+
+/** A formula engine with these functions, Sheets' operators and decimal arithmetic. */
 export function makeFormulaEngine(functions: Record<string, FormulaFunction>): Engine {
   const engine = new Jexl();
+  addDecimalArithmetic(engine);
   for (const [name, fn] of Object.entries(functions)) engine.addFunction(name, fn as (...args: unknown[]) => unknown);
   // Sheets' operators: & joins text, = and <> compare (as Sheets does: text without regard to case). & binds looser
   // than + and tighter than comparisons, as in Sheets.
@@ -168,11 +201,19 @@ export function compileFormula(text: string, extraNames: readonly string[] = [])
     namedFieldIds,
     evaluate: (row, extra) => {
       const view = rowView(row);
-      const result = expression.evalSync({ _: view, row: view, ...extra });
-      if (typeof result === 'number' && !Number.isFinite(result)) throw new Error('not a number');
-      return result;
+      return finishedResult(expression.evalSync({ _: view, row: view, ...extra }));
     },
   };
+}
+
+/**
+ * A formula's result as it is shown and kept: a number at 15 significant digits (what only binary digits make goes);
+ * not a number (after a division by 0) is an error.
+ */
+export function finishedResult(result: unknown): unknown {
+  if (typeof result !== 'number') return result;
+  if (!Number.isFinite(result)) throw new Error('not a number');
+  return cleanResult(result);
 }
 
 /** The error a formula has, or null when it parses. */

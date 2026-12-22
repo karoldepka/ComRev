@@ -2999,7 +2999,7 @@ export default function TreeTable({
     if (col && isNumberColumn(col)) {
       const parsed = parseNumberInput(text);
       if (!parsed.ok) {
-        toast.warning(`"${text.trim()}" is not a number — try 1234.5, 1 234,5, 25% or $12.50`, { id: 'number-cell-invalid' });
+        toast.warning(parsed.reason, { id: 'number-cell-invalid' });
         return { ok: false };
       }
       return { ok: true, value: parsed.value };

@@ -7,7 +7,7 @@ import logger from '../../utils/logger';
 import { formatNumericStringWithSpaces } from '../../utils/formatting';
 import type { ApiCustomColumn, DataRow } from '../../types/table';
 import type { StoredSort } from '../../services/localStore';
-import { parseTypedNumber } from '../../services/numberInput';
+import { readTypedNumber, typedNumberProblem } from '../../services/numberInput';
 
 /** One sort level as the rows API reads it: `col:dir[:type]`. */
 function sortLevelParam(sort: StoredSort, customColumns: ApiCustomColumn[]): string {
@@ -251,10 +251,13 @@ export function isNumberColumn(column: Column): boolean {
   return Boolean(column.types?.includes(NUMBER_TYPE));
 }
 
-/** Text typed or pasted into a number cell: blank → null; numbers as Sheets reads them (services/numberInput.ts). */
-export function parseNumberInput(text: string): { ok: true; value: number | null } | { ok: false } {
-  const value = parseTypedNumber(text);
-  return value === undefined ? { ok: false } : { ok: true, value };
+/**
+ * Text typed or pasted into a number cell: blank → null; numbers as Sheets reads them (services/numberInput.ts); or
+ * why it is not one, in words.
+ */
+export function parseNumberInput(text: string): { ok: true; value: number | null } | { ok: false; reason: string } {
+  const read = readTypedNumber(text);
+  return read.ok ? read : { ok: false, reason: typedNumberProblem(text, read) };
 }
 
 /** A cell showing a number (right-aligned): a JSON number, or a numeric string in a numeric column. Ratings render as stars. */

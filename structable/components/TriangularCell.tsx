@@ -1,3 +1,4 @@
+import { roundTo } from '../utils/decimal';
 import { asTriangular, meanOf, modeOf, triangularLabel } from './tree-table/triangular';
 
 const WIDTH = 30;
@@ -11,7 +12,7 @@ export default function TriangularCell({ value }: { value: unknown }) {
   // Certain (one number typed): no range to draw.
   if (span === 0) return <span className="triangular-cell" title={`Exactly ${t.min}`}>{triangularLabel(t)}</span>;
   const peakX = span > 0 ? ((modeOf(t) - t.min) / span) * WIDTH : WIDTH / 2;
-  const mean = Math.round(meanOf(t) * 1000) / 1000;
+  const mean = roundTo(meanOf(t), 3);
   return (
     <span
       className="triangular-cell"

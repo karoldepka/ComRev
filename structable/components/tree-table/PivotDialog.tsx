@@ -11,12 +11,12 @@ import {
   computePivot, DATE_GROUPINGS, PIVOT_AGGREGATES,
   type DateGrouping, type PivotAggregate, type PivotField, type PivotGroup, type PivotOrder, type PivotSetup, type PivotValue, type ReadValue,
 } from '../../services/pivot';
+import { formatNumber } from '../../utils/quantity';
 
 /** A column of the view as the pivot offers it. */
 export type PivotSource = { id: string; label: string; kind: 'number' | 'date' | 'other' };
 
-const NUMBER_FORMAT = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
-const shown = (value: number | null) => (value === null ? '' : NUMBER_FORMAT.format(value));
+const shown = (value: number | null) => (value === null ? '' : formatNumber(value));
 
 const ORDERS: Record<PivotOrder, string> = { name: 'By name', largest: 'Largest first', smallest: 'Smallest first' };
 

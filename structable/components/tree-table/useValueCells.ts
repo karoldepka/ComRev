@@ -3,7 +3,7 @@ import { toast } from 'sonner';
 import type { DataRow } from '../../types/table';
 import { ADD_COL_VIRTUAL_ID, FULL_NAME_COL_ID, ROW_NUM_COL_ID, isTimestampColumn, type Column, type TreeRow } from './columns';
 import { cellCopyText, copiedCellValue, parseCellText } from './cellText';
-import { numberSeries, type FillTarget } from './fill';
+import { numberSeries, seriesValue, type FillTarget } from './fill';
 import { NOW_LABELS, nowText, type NowKind } from './insertNow';
 import { rowTitle } from './search';
 import { copyCells, type CopiedCells } from '../../services/cellClipboard';
@@ -192,7 +192,7 @@ export function useValueCells({
         const offset = rowIndex - bottom - 1;
         for (const col of columns) {
           const series = steps.get(col.id);
-          copies.push({ from: { rowIndex: rowIndexes[offset % rowIndexes.length], col }, to: { rowIndex, col }, value: series ? series.last + series.step * (offset + 1) : undefined });
+          copies.push({ from: { rowIndex: rowIndexes[offset % rowIndexes.length], col }, to: { rowIndex, col }, value: series ? seriesValue(series, offset + 1) : undefined });
         }
       }
       fillCells('Fill down', copies);

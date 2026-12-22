@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { countOutline, outlineClipboard, parseOutline } from './outlineText';
 import { parseTsv, toTsv } from './tsv';
-import { numberSeries } from '../components/tree-table/fill';
+import { numberSeries, seriesValue } from '../components/tree-table/fill';
 import { nowShortcut, nowText } from '../components/tree-table/insertNow';
 
 describe('cells as spreadsheets copy them (tab-separated)', () => {
@@ -62,6 +62,9 @@ describe('filling cells', () => {
     expect(numberSeries([1, 2])).toEqual({ last: 2, step: 1 });
     expect(numberSeries([10, 20, 30])).toEqual({ last: 30, step: 10 });
     expect(numberSeries([5, 2.5])).toEqual({ last: 2.5, step: -2.5 });
+    const tenths = numberSeries([0.1, 0.2, 0.3]);
+    expect(tenths).toEqual({ last: 0.3, step: 0.1 });
+    expect([1, 2, 3].map((ahead) => seriesValue(tenths!, ahead))).toEqual([0.4, 0.5, 0.6]);
   });
 
   it('repeats anything else', () => {

@@ -47,6 +47,11 @@ describe('a number as a format shows it', () => {
       .toBe(intl(123456, { notation: 'scientific', minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping: false }));
   });
 
+  it('leaves text with more digits than a number keeps as it is (an id is never shown with other digits)', () => {
+    expect(formattedNumber('12345678901234567890', { style: 'number' })).toBeUndefined();
+    expect(formattedNumber('12345678.25', { style: 'number', decimals: 2, grouping: false })).toBe(formatNumber(12345678.25, { style: 'number', decimals: 2, grouping: false }));
+  });
+
   it('leaves cells that hold no number as they are', () => {
     expect(formattedNumber('abc', { style: 'percent' })).toBeUndefined();
     expect(formattedNumber(5, undefined)).toBeUndefined();

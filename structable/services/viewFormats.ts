@@ -7,6 +7,7 @@
  * = the format as JSON), kept in the view's `view_options.column_formats`.
  */
 import type { ViewOptions } from '../types/table';
+import { keepsAllDigits } from '../utils/decimal';
 import logger from '../utils/logger';
 import { isCurrencyCode } from './numberInput';
 import { columnOptionsOf } from './viewColumnOptions';
@@ -110,9 +111,13 @@ export function numberFormatter(format: NumberFormat | undefined): ((value: numb
   return format && ((value: number) => formatNumber(value, format));
 }
 
-/** A cell's value as the format shows it; undefined when the cell holds no number (it is shown as it is). */
+/**
+ * A cell's value as the format shows it; undefined when the cell holds no number, or text with more digits than a
+ * number keeps (a 20-digit id): shown as it is, never with other digits.
+ */
 export function formattedNumber(value: unknown, format: NumberFormat | undefined): string | undefined {
   if (!format) return undefined;
   const number = numericValue(value);
-  return number === undefined ? undefined : formatNumber(number, format);
+  if (number === undefined || (typeof value === 'string' && !keepsAllDigits(value))) return undefined;
+  return formatNumber(number, format);
 }

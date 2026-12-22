@@ -37,6 +37,7 @@
     "@supabase/supabase-js": "^2.106.1",
     "@tanstack/react-table": "^8.21.3",
     "ai": "^6.0.199",
+    "bignumber.js": "9.3.1",
     "clsx": "^2.1.1",
     "cmdk": "^1.1.1",
     "colord": "^2.14.1",

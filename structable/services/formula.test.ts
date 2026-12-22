@@ -23,6 +23,49 @@ describe('formulas as Sheets writes them', () => {
   });
 });
 
+describe('decimal arithmetic in formulas', () => {
+  it('computes with the decimals as written', () => {
+    expect(evaluate('0.1 + 0.2')).toBe(0.3);
+    expect(evaluate('_.price * _.count', { price: 19.99, count: 3 })).toBe(59.97);
+    expect(evaluate('_.price * _.count', { price: '19.99', count: '3' })).toBe(59.97);
+    expect(evaluate('0.3 / 0.1')).toBe(3);
+    expect(evaluate('1.1 ^ 2')).toBe(1.21);
+    expect(evaluate('0.1 + 0.2 = 0.3')).toBe(true);
+    expect(evaluate('IF(0.1 + 0.2 > 0.3, "more", "not more")')).toBe('not more');
+  });
+
+  it('gives results at 15 significant digits, as Sheets does', () => {
+    expect(evaluate('1 / 3 * 3')).toBe(1);
+    expect(evaluate('1 / 3')).toBe(0.333333333333333);
+  });
+
+  it('rounds and totals decimals as Sheets does', () => {
+    expect(evaluate('ROUND(2.675, 2)')).toBe(2.68);
+    expect(evaluate('ROUND(1.005, 2)')).toBe(1.01);
+    expect(evaluate('ROUND(-2.5)')).toBe(-3);
+    expect(evaluate('SUM(0.1, 0.2, 0.3)')).toBe(0.6);
+    expect(evaluate('AVERAGE(0.1, 0.2)')).toBe(0.15);
+    expect(evaluate('MEDIAN(0.1, 0.2)')).toBe(0.15);
+    expect(evaluate('MOD(1.1, 0.5)')).toBe(0.1);
+    expect(evaluate('CEILING(4.42, 0.05)')).toBe(4.45);
+    expect(evaluate('FLOOR(0.3, 0.1)')).toBe(0.3);
+  });
+
+  it('keeps precedence, signs, blanks and joined text', () => {
+    expect(evaluate('2 + 3 * 4 - 10 / 4')).toBe(11.5);
+    expect(evaluate('-(0.1 + 0.2)')).toBe(-0.3);
+    expect(evaluate('7 // 2')).toBe(3);
+    expect(evaluate('_.a + _.b', { a: 5, b: '' })).toBe(5);
+    expect(evaluate('"n: " + (0.1 + 0.2)')).toBe('n: 0.3');
+    expect(evaluate('_.name + 1', { name: 'v' })).toBe('v1');
+  });
+
+  it('still refuses what is no number', () => {
+    expect(() => evaluate('1 / 0')).toThrow(/not a number/);
+    expect(() => evaluate('_.name * 2', { name: 'v' })).toThrow(/not a number/);
+  });
+});
+
 describe('summaries over the rows of a view', () => {
   const rows = [
     { full_name: 'A', hours: 2, status: 'done', done: true },
@@ -46,6 +89,12 @@ describe('summaries over the rows of a view', () => {
     expect(summary('COUNTIF(_.hours, ">2")')).toBe(2);
     expect(summary('SUMIF(!_.done, _.hours)')).toBe(8);
     expect(summary('COUNTIF(_.done) & " of " & COUNTA(_.full_name)')).toBe('1 of 3');
+  });
+
+  it('totals decimals exactly', () => {
+    const prices = [{ price: 0.1 }, { price: '0.2' }, { price: 19.99 }];
+    expect(compileSummary('SUM(_.price)').evaluate(prices)).toBe(20.29);
+    expect(compileSummary('SUM(_.price) * 3').evaluate(prices)).toBe(60.87);
   });
 
   it('refuses what is not a summary, saying why', () => {

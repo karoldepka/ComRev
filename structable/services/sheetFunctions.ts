@@ -3,7 +3,9 @@
  * `ROUND(_.price * 1.23, 2)`, `LEFT(_.code, 3)`). A formula works on one row, so a "range" is the values given.
  * Blank counts as 0 in arithmetic and as "" in text, as in Sheets. A value that is not what a function needs
  * (e.g. text where a number goes) is an error: the cell shows it instead of a quietly wrong result.
+ * Sums, products, means and rounding are on the decimals as written (utils/decimal.ts): SUM(0.1, 0.2) is 0.3.
  */
+import { average as decimalAverage, floorModulo, power, product, roundTo, squareRoot, sum, toMultiple, type RoundDirection } from '../utils/decimal';
 
 type SheetFunction = (...args: never[]) => unknown;
 
@@ -52,15 +54,8 @@ const dayText = (date: Date) => `${date.getFullYear()}-${pad(date.getMonth() + 1
 const MS_PER_DAY = 86_400_000;
 const dayNumber = (date: Date) => Math.round(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / MS_PER_DAY);
 
-/**
- * Rounds `value` to `places` decimals, `round` (Math.round / ceil / floor) applied to its size (so ROUNDUP goes away
- * from 0 and ROUNDDOWN towards it), at 15 significant digits as Sheets computes (1.005 is 1.005, not 1.00499…).
- */
-function roundBy(round: (value: number) => number, value: unknown, places: unknown = 0): number {
-  const factor = 10 ** asNumber(places);
-  const number = asNumber(value);
-  return (Math.sign(number) * round(Number((Math.abs(number) * factor).toPrecision(15)))) / factor;
-}
+/** Rounds `value` to `places` decimals, as the decimal written (ROUND(1.005, 2) is 1.01, ROUND(2.675, 2) is 2.68). */
+const roundBy = (direction: RoundDirection, value: unknown, places: unknown = 0): number => roundTo(asNumber(value), asNumber(places), direction);
 
 /** Equality as Sheets compares: text without regard to case, a blank equal to "" and to 0. */
 export function sheetsEqual(left: unknown, right: unknown): boolean {
@@ -72,42 +67,41 @@ export function sheetsEqual(left: unknown, right: unknown): boolean {
 const average = (...values: unknown[]) => {
   const list = numbersIn(values);
   if (list.length === 0) throw new Error('AVERAGE of no numbers');
-  return list.reduce((total, value) => total + value, 0) / list.length;
+  return decimalAverage(list);
 };
 
 const MATH: Record<string, SheetFunction> = {
-  SUM: (...values: unknown[]) => numbersIn(values).reduce((total, value) => total + value, 0),
+  SUM: (...values: unknown[]) => sum(numbersIn(values)),
   AVERAGE: average,
   MIN: (...values: unknown[]) => { const list = numbersIn(values); return list.length ? Math.min(...list) : 0; },
   MAX: (...values: unknown[]) => { const list = numbersIn(values); return list.length ? Math.max(...list) : 0; },
   COUNT: (...values: unknown[]) => numbersIn(values).length,
   COUNTA: (...values: unknown[]) => values.flat(Infinity).filter((value) => !isBlank(value)).length,
-  PRODUCT: (...values: unknown[]) => numbersIn(values).reduce((total, value) => total * value, 1),
+  PRODUCT: (...values: unknown[]) => product(numbersIn(values)),
   MEDIAN: (...values: unknown[]) => {
     const list = numbersIn(values).sort((a, b) => a - b);
     if (list.length === 0) throw new Error('MEDIAN of no numbers');
     const middle = Math.floor(list.length / 2);
-    return list.length % 2 ? list[middle] : (list[middle - 1] + list[middle]) / 2;
+    return list.length % 2 ? list[middle] : decimalAverage([list[middle - 1], list[middle]]);
   },
-  ROUND: (value: unknown, places?: unknown) => roundBy(Math.round, value, places),
-  ROUNDUP: (value: unknown, places?: unknown) => roundBy(Math.ceil, value, places),
-  ROUNDDOWN: (value: unknown, places?: unknown) => roundBy(Math.floor, value, places),
+  ROUND: (value: unknown, places?: unknown) => roundBy('nearest', value, places),
+  ROUNDUP: (value: unknown, places?: unknown) => roundBy('up', value, places),
+  ROUNDDOWN: (value: unknown, places?: unknown) => roundBy('down', value, places),
   INT: (value: unknown) => Math.floor(asNumber(value)),
   MOD: (dividend: unknown, divisor: unknown) => {
     const by = asNumber(divisor);
     if (by === 0) throw new Error('MOD by 0');
-    const number = asNumber(dividend);
-    return number - by * Math.floor(number / by);
+    return floorModulo(asNumber(dividend), by);
   },
-  POWER: (base: unknown, exponent: unknown) => asNumber(base) ** asNumber(exponent),
+  POWER: (base: unknown, exponent: unknown) => power(asNumber(base), asNumber(exponent)),
   SQRT: (value: unknown) => {
     const number = asNumber(value);
     if (number < 0) throw new Error('SQRT of a negative number');
-    return Math.sqrt(number);
+    return squareRoot(number);
   },
   ABS: (value: unknown) => Math.abs(asNumber(value)),
-  CEILING: (value: unknown, factor: unknown = 1) => { const by = asNumber(factor) || 1; return Math.ceil(asNumber(value) / by) * by; },
-  FLOOR: (value: unknown, factor: unknown = 1) => { const by = asNumber(factor) || 1; return Math.floor(asNumber(value) / by) * by; },
+  CEILING: (value: unknown, factor: unknown = 1) => toMultiple(asNumber(value), asNumber(factor) || 1, 'up'),
+  FLOOR: (value: unknown, factor: unknown = 1) => toMultiple(asNumber(value), asNumber(factor) || 1, 'down'),
 };
 
 const LOGIC: Record<string, SheetFunction> = {

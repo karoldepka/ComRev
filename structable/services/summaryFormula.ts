@@ -8,7 +8,7 @@
  * collected for every aggregate in the formula, then the formula is evaluated once with the aggregates' results.
  */
 import type { DataRow } from '../types/table';
-import { FORMULA_FUNCTIONS, makeFormulaEngine, parseFormula, rowFieldOf, rowView, type AstNode } from './formula';
+import { finishedResult, FORMULA_FUNCTIONS, makeFormulaEngine, parseFormula, rowFieldOf, rowView, type AstNode } from './formula';
 import { asText, SHEET_FUNCTIONS, sheetsEqual } from './sheetFunctions';
 
 type Aggregate = (calls: unknown[][]) => unknown;
@@ -121,9 +121,7 @@ export function compileSummary(text: string): SummaryFormula {
         const results = calls.map((call, callId) => AGGREGATES[String(call.name)](collecting.calls[callId]));
         pass = { collecting: false, results };
         const empty = rowView({});
-        const result = expression.evalSync({ _: empty, row: empty });
-        if (typeof result === 'number' && !Number.isFinite(result)) throw new Error('not a number');
-        return result;
+        return finishedResult(expression.evalSync({ _: empty, row: empty }));
       } finally {
         pass = { collecting: false, results: [] };
       }

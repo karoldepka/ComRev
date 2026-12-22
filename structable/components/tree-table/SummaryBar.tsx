@@ -3,6 +3,7 @@
 import { useState, type KeyboardEvent } from 'react';
 import * as Popover from '@radix-ui/react-popover';
 import { newId } from '../../utils/ids';
+import { formatNumber } from '../../utils/quantity';
 import { Sigma, X } from 'lucide-react';
 import type { SummaryPart, ViewSummary } from '../../services/viewSummaries';
 
@@ -18,12 +19,10 @@ type Props = {
   onChange: (summaryId: string, part: SummaryPart, value: string | null) => void;
 };
 
-const NUMBER_FORMAT = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
-
 function shownValue(result: SummaryResult): string {
   if ('error' in result) return '#ERR';
   const { value } = result;
-  if (typeof value === 'number') return NUMBER_FORMAT.format(value);
+  if (typeof value === 'number') return formatNumber(value);
   if (typeof value === 'boolean') return value ? 'TRUE' : 'FALSE';
   return value === null || value === undefined ? '' : String(value);
 }

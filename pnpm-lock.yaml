@@ -277,6 +277,9 @@ importers:
       ai:
         specifier: ^6.0.199
         version: 6.0.219(zod@3.25.76)
+      bignumber.js:
+        specifier: 9.3.1
+        version: 9.3.1
       clsx:
         specifier: ^2.1.1
         version: 2.1.1

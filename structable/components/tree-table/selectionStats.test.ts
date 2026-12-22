@@ -15,6 +15,12 @@ describe('the bottom bar\'s totals of selected cells', () => {
     expect(stats.words).toBe(1);
   });
 
+  it('add decimals exactly', () => {
+    expect(selectionStats([0.1, 0.2]).totals[0].sum).toBe(0.3);
+    expect(selectionStats(['$0.10', '$0.20']).totals[0].sum).toBe(0.3);
+    expect(selectionStats(['0.1h', '0.2h']).totals[0].sum).toBe(1080);
+  });
+
   it('add durations apart from plain numbers', () => {
     const stats = selectionStats(['1h', '30m', 5]);
     expect(stats.totals.map((totals) => totals.count)).toEqual([1, 2]);

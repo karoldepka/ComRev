@@ -2548,6 +2548,21 @@ async fn integration_opening_a_node_touches_it_without_modifying_it() {
     assert_eq!(store.touch_row(table_id, "missing", "2026-01-01T00:00:00Z").await.unwrap(), "", "no such node: nothing stamped, nothing refused");
 }
 
+/// Numbers are stored as decimals (JSONB numeric), digit for digit: a price, a percent, one of 17 digits.
+#[tokio::test]
+async fn integration_decimals_come_back_digit_for_digit() {
+    let store = setup!();
+    let table_id = "decimals";
+    store.create_table(table_id, "Decimals", None, None, None).await.unwrap();
+    store.create_row(table_id, "d1", Some("D1"), None).await.unwrap();
+    for number in ["0.1", "19.99", "0.57", "-1234.5", "1234567890.12345", "123456789012345", "211127940224.49182", "11489225.368459813"] {
+        let value: serde_json::Value = serde_json::from_str(number).unwrap();
+        store.patch_row_value(table_id, "d1", "price", value).await.unwrap();
+        let row = fetch_row(&**store, table_id, "d1").await.expect("d1");
+        assert_eq!(row["price"].to_string(), number);
+    }
+}
+
 #[tokio::test]
 async fn integration_recycle_bin_lists_deleted_rows_and_restore_brings_them_back() {
     let store = setup!();

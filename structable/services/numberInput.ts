@@ -1,7 +1,10 @@
 /**
  * Numbers as people type or paste them (as Sheets reads them): "1234.5", "1 234,5", "1,234.56", "1.234,56",
  * "1'234", "25%" (0.25), "$1,234", "1 234,50 zł", "EUR 12", "-$5", "(42)" (-42), "1e6".
+ * Taken as the decimal typed (7% is 0.07 exactly); one with more digits than a number keeps (a 20-digit id) is
+ * refused rather than saved with other digits.
  */
+import { keepsAllDigits, plainDigits, scaledNumber, SIGNIFICANT_DIGITS } from '../utils/decimal';
 
 /** The viewer's decimal separator ('.' or ','). */
 export function localeDecimalSeparator(): string {
@@ -63,15 +66,41 @@ function withPlainSeparators(digits: string, decimalSeparator: string): string {
   return parts.join('.');
 }
 
-/** The number in typed text; null for blank text; undefined when it is not a number. */
+/** Typed text as a number (null for blank text), or why it is none. */
+export type TypedNumber =
+  | { ok: true; value: number | null }
+  | { ok: false; problem: 'not a number' }
+  /** `nearest`: what it would be saved as. */
+  | { ok: false; problem: 'too many digits'; nearest: number };
+
+const NOT_A_NUMBER = { ok: false, problem: 'not a number' } as const;
+
+/** How typed numbers can be written, for when one is not understood. */
+export const NUMBER_EXAMPLES = 'try 1234.5, 1 234,5, 25% or $12.50';
+
+/** The number in typed text; null for blank text; undefined when it is not a number (or not one a number keeps). */
 export function parseTypedNumber(text: string, decimalSeparator = localeDecimalSeparator()): number | null | undefined {
+  const read = readTypedNumber(text, decimalSeparator);
+  return read.ok ? read.value : undefined;
+}
+
+/** Why typed text is not a number, in words for the person who typed it. */
+export function typedNumberProblem(text: string, read: Exclude<TypedNumber, { ok: true }>): string {
+  const typed = `"${text.trim()}"`;
+  if (read.problem === 'not a number') return `${typed} is not a number — ${NUMBER_EXAMPLES}`;
+  return `${typed} has more digits than a number keeps (${SIGNIFICANT_DIGITS}): it would be saved as ${plainDigits(read.nearest)}. `
+    + 'Shorten it, or keep it in a text column (e.g. for an id or a card number)';
+}
+
+/** Typed text as a number, as Sheets reads it (see the top of this file). */
+export function readTypedNumber(text: string, decimalSeparator = localeDecimalSeparator()): TypedNumber {
   let rest = text.replace(/\s/g, ''); // \s includes the non-breaking space
-  if (rest === '') return null;
+  if (rest === '') return { ok: true, value: null };
   let sign = 1;
   const parenthesized = /^\((.*)\)$/.exec(rest);
   if (parenthesized) { sign = -1; rest = parenthesized[1]; }
-  let scale = 1;
-  if (rest.endsWith('%')) { scale = 0.01; rest = rest.slice(0, -1); }
+  let exponent = 0;
+  if (rest.endsWith('%')) { exponent = -2; rest = rest.slice(0, -1); }
   // One sign, before or after a currency: "-$5", "$-5".
   let signed = false;
   const takeSign = () => {
@@ -84,9 +113,9 @@ export function parseTypedNumber(text: string, decimalSeparator = localeDecimalS
   rest = withoutCurrency(rest);
   takeSign();
   const plain = withPlainSeparators(rest, decimalSeparator);
-  if (!PLAIN_NUMBER.test(plain)) return undefined;
-  const value = sign * Number(plain) * scale;
-  // 0.07 for "7%", not 0.07000000000000001.
-  const rounded = scale === 1 ? value : Number(value.toPrecision(15));
-  return Number.isFinite(rounded) ? rounded : undefined;
+  if (!PLAIN_NUMBER.test(plain)) return NOT_A_NUMBER;
+  const digits = sign < 0 ? `-${plain}` : plain;
+  const value = scaledNumber(digits, exponent);
+  if (!Number.isFinite(value)) return NOT_A_NUMBER;
+  return keepsAllDigits(digits, exponent) ? { ok: true, value } : { ok: false, problem: 'too many digits', nearest: value };
 }
