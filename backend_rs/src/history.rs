@@ -12,18 +12,21 @@ use axum::{
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sync_model::access::AccessLevel;
-use sync_model::history::{redacted, HistoryEntry, HistoryQuery};
+use sync_model::history::{redacted, HistoryEntry, HistoryQuery, UsesQuery};
 use sync_model::service::{current_actor, describe_node};
 
 use crate::{
     data_row::AppState,
     error::db_err,
     sharing::{request_level, request_principals},
-    store::{DataStore, NodeSummary},
+    store::{DataStore, NodeSummary, RecentNode},
 };
 
 /// Edits per page.
 const PAGE_SIZE: i64 = 100;
+/// Recently used nodes given when not told how many, and at most.
+const RECENT_NODES: usize = 20;
+const MAX_RECENT_NODES: usize = 100;
 
 #[derive(Debug, Default, Deserialize)]
 pub struct HistoryParams {
@@ -100,6 +103,33 @@ pub async fn everywhere(State(state): State<AppState>, Query(params): Query<Hist
     }
     let query = HistoryQuery { table_ids: Some(table_ids), who: non_empty(&params.who), before: params.before_text(), limit: PAGE_SIZE, ..Default::default() };
     read(store, &query).await.map(Json)
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct RecentParams {
+    /// Only what was used in this table.
+    pub table_id: Option<String>,
+    pub limit: Option<usize>,
+}
+
+/// GET /recently-used — the nodes the reader opened or edited last, the latest first (signed out: what was done so).
+/// Not those they have no access to any more.
+pub async fn recently_used(State(state): State<AppState>, Query(params): Query<RecentParams>) -> Result<Json<Vec<RecentNode>>, Refused> {
+    let store = &*state.store;
+    let query = UsesQuery {
+        who: current_actor().map(|actor| actor.user_id),
+        table_id: non_empty(&params.table_id),
+        limit: params.limit.unwrap_or(RECENT_NODES).clamp(1, MAX_RECENT_NODES),
+    };
+    let nodes = store.recently_used(&query).await.map_err(|e| db_err("recently_used", e))?;
+    let levels = futures::future::join_all(nodes.iter().map(|node| request_level(store, &node.used.table_id, Some(&node.used.row_id)))).await;
+    let mut readable = Vec::with_capacity(nodes.len());
+    for (node, level) in nodes.into_iter().zip(levels) {
+        if level.map_err(|e| db_err("recently_used", e))? >= AccessLevel::View {
+            readable.push(node);
+        }
+    }
+    Ok(Json(readable))
 }
 
 async fn read(store: &dyn DataStore, query: &HistoryQuery) -> Result<HistoryResponse, Refused> {

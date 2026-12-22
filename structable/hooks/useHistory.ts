@@ -63,7 +63,7 @@ function useWaitingEdits(scope: HistoryScope, reader: HistoryReader, readBack: (
 }
 
 /** The signed-in user, the same object until it is someone else. */
-function useHistoryReader(): HistoryReader {
+export function useHistoryReader(): HistoryReader {
   const user = useSession()?.user;
   const id = user?.id;
   const email = user?.email;

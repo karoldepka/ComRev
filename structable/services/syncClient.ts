@@ -16,6 +16,7 @@ import { cachedRead, peekRead, readThrough, type ReadCopy } from './offlineReads
 import { supabase } from './auth';
 import { reloadIfStreamLeaked, startSharedServerEvents } from './sharedEventStream';
 import { CREATE_TABLE_KIND, supersededByOwnChanges, overlayColumns, overlayFlags, overlayGrants, overlayHiddenColumns, overlayHiddenRows, overlayRemarks, overlayRows, overlayTables } from './queuedOverlay';
+import type { UsedNode } from './recentlyUsed';
 import { withOwnEmail, type HistoryEntry, type HistoryPage, type HistoryReader, type HistoryScope } from './history';
 import { askForPersistentStorage } from './persistentStorage';
 import { fetchLiveNodeSharing, sharingPath, type NodeSharing } from './sharing';
@@ -132,6 +133,8 @@ interface WasmSyncClient {
   waiting_history(tableId?: string, rowId?: string, columnId?: string, who?: string): string;
   /** A page of a history (JSON, as the server's) from the operations kept on this device for good. */
   kept_history(tableId?: string, rowId?: string, columnId?: string, who?: string, before?: string): Promise<string>;
+  /** JSON list of the nodes the signed-in user opened or edited last in this browser, latest first. */
+  recently_used(tableId: string | undefined, limit: number): Promise<string>;
   /** Keeps what a page of the server's history (JSON) tells. */
   keep_history(pageJson: string): Promise<void>;
   retry_rejected(opId: string): Promise<void>;
@@ -439,6 +442,11 @@ export class SyncClient {
     const json = await this.inner.kept_history(scope.tableId, scope.rowId, scope.columnId, scope.who, before);
     const page = JSON.parse(json) as HistoryPage;
     return { ...page, entries: page.entries.map((entry) => withOwnEmail(entry, reader)) };
+  }
+
+  /** The nodes the user opened or edited last in this browser (no table: in any), sent or not, the latest first. */
+  async recentlyUsedHere(tableId: string | undefined, limit: number): Promise<UsedNode[]> {
+    return JSON.parse(await this.inner.recently_used(tableId, limit)) as UsedNode[];
   }
 
   /** Keeps a page of the server's history on this device for good. */

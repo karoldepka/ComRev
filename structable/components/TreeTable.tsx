@@ -1898,6 +1898,11 @@ export default function TreeTable({
     customColumns,
   });
 
+  /** A node of this table as changes are told with (History, the sync panel), and the recently used are listed. */
+  const findNode: FindNode = useCallback((id) => {
+    const row = rows.find((candidate) => String(candidate['id'] ?? '') === id);
+    return row && { full_name: rowRichTitle(row) ?? rowTitle(row), classes: rowClassIds(row) };
+  }, [rows]);
   const recent = useRecentSearch({
     api,
     enabled: isGlobalSearchOpen && globalSearchScope !== 'columns',
@@ -1907,6 +1912,7 @@ export default function TreeTable({
     tables: searchTables,
     rows,
     openNodeId: zoomRowId,
+    findNode,
   });
   const globalSearchMatches = useMemo(() => buildGlobalSearchResults({
     needle: globalSearchNeedle,
@@ -4849,11 +4855,6 @@ export default function TreeTable({
     : treeRows[editingCell.rowIndex]?.rowId === editingCell.rowId ? editingCell.rowIndex
       : treeRows.findIndex((treeRow) => treeRow.rowId === editingCell.rowId);
 
-  /** A node of this table as changes are told with (History, the sync panel). */
-  const findNode: FindNode = (id) => {
-    const row = rows.find((candidate) => String(candidate['id'] ?? '') === id);
-    return row && { full_name: rowRichTitle(row) ?? rowTitle(row), classes: rowClassIds(row) };
-  };
   const changeNames: ChangeNames = { node: findNode, columnLabel: shownColumnLabel };
   changeNamesRef.current = changeNames;
 

@@ -227,6 +227,15 @@ pub struct NodeSummary {
     pub classes: Vec<String>,
 }
 
+/// A node someone used lately, as it is now.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct RecentNode {
+    #[serde(flatten)]
+    pub used: sync_model::history::UsedNode,
+    #[serde(flatten)]
+    pub node: NodeSummary,
+}
+
 /// A page of history with the nodes its entries touch, as they are now.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct HistoryPage {
@@ -567,6 +576,12 @@ pub trait DataStore: Send + Sync {
     async fn edit_history(&self, query: &sync_model::history::HistoryQuery) -> Result<HistoryPage> {
         let _ = query;
         anyhow::bail!("this store keeps no edit history")
+    }
+
+    /// The nodes (not deleted) someone opened or edited last, the latest first.
+    async fn recently_used(&self, query: &sync_model::history::UsesQuery) -> Result<Vec<RecentNode>> {
+        let _ = query;
+        anyhow::bail!("this store keeps no log of what was used")
     }
 
     // ── Ops log ──────────────────────────────────────────────────────────────

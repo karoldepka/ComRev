@@ -113,6 +113,55 @@ impl HistoryQuery {
     }
 }
 
+/// Operations by which a person uses the node they name in `row_id`: opening it, or editing it. Not a move (its
+/// `row_id` is the new parent), nor deleting it.
+pub const NODE_USES: &[&str] = &["row.touch", "row.create", "row.patch", "row.restore", "row.place", "matrix_cell.set", "remark.upsert"];
+
+/// A node someone used, when they last did, and in which table.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UsedNode {
+    pub row_id: String,
+    pub table_id: String,
+    /// As `HistoryEntry::when`.
+    pub when: String,
+    /// It was deleted then: used until that, not listed any more (unless used again: restored).
+    #[serde(skip)]
+    pub deleted: bool,
+}
+
+/// Whose recently used nodes, and where. An import or another program's edit is no one's use: only what was done on a
+/// device (in a browser) counts.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct UsesQuery {
+    /// The signed-in user; None: who is not signed in.
+    pub who: Option<String>,
+    /// Only what was used in this table.
+    pub table_id: Option<String>,
+    pub limit: usize,
+}
+
+impl UsesQuery {
+    /// The use of a node (or its deletion) that `entry` is, if it is one of these.
+    pub fn use_in(&self, entry: &HistoryEntry) -> Option<UsedNode> {
+        let row_id = entry.row_id.as_ref()?;
+        let table_id = entry.table_id.as_ref()?;
+        let asked = entry.who == self.who && self.table_id.as_ref().map_or(true, |asked| asked == table_id);
+        let deleted = entry.op == "row.delete";
+        let is_use = entry.device_id.is_some() && (deleted || NODE_USES.contains(&entry.op.as_str()));
+        (asked && is_use).then(|| UsedNode { row_id: row_id.clone(), table_id: table_id.clone(), when: entry.when.clone(), deleted })
+    }
+
+    /// The nodes used last, the latest first, each once (with its latest use), from `uses` in any order.
+    pub fn latest(&self, uses: impl IntoIterator<Item = UsedNode>) -> Vec<UsedNode> {
+        let mut uses: Vec<UsedNode> = uses.into_iter().collect();
+        uses.sort_by(|a, b| (&b.when, &b.row_id).cmp(&(&a.when, &a.row_id)));
+        let mut seen = HashSet::new();
+        uses.retain(|used| seen.insert(used.row_id.clone()) && !used.deleted);
+        uses.truncate(self.limit);
+        uses
+    }
+}
+
 /// Node ids an import lists at most (the payload keeps them all).
 const MAX_LISTED_NODES: usize = 1000;
 
@@ -408,6 +457,53 @@ mod tests {
         assert_eq!((touched.op.as_str(), touched.node_ids.clone()), ("row.touch", vec!["n1".to_string()]));
         let of_node = HistoryQuery { row_id: Some("n1".into()), ..Default::default() };
         assert!(of_node.all([touched]).is_empty());
+    }
+
+    /// `cell_edit` on a device, as operation `op`.
+    fn done(op: &str, table: &str, row: &str, second: u32, who: Option<&str>) -> HistoryEntry {
+        HistoryEntry { op: op.into(), device_id: Some("I3S5qbFf".into()), ..cell_edit(table, row, "note", second, who) }
+    }
+
+    fn rows_used(query: &UsesQuery, log: &[HistoryEntry]) -> Vec<String> {
+        query.latest(log.iter().filter_map(|entry| query.use_in(entry))).into_iter().map(|used| used.row_id).collect()
+    }
+
+    #[test]
+    fn the_recently_used_are_what_this_person_opened_or_edited_on_a_device() {
+        let log = [
+            done("row.patch", "t1", "edited", 1, Some("ana")),
+            done("row.touch", "t2", "opened", 2, Some("ana")),
+            done("row.patch", "t1", "of_bo", 3, Some("bo")),
+            done("row.patch", "t1", "deleted", 3, Some("ana")),
+            done("row.delete", "t1", "deleted", 4, Some("ana")),
+            done("many_to_many.move", "t1", "new_parent", 5, Some("ana")),
+            done("row.patch", "t1", "signed_out", 6, None),
+            cell_edit("t1", "imported", "stars", 7, None),
+        ];
+        let of_ana = UsesQuery { who: Some("ana".into()), limit: 10, ..Default::default() };
+        assert_eq!(rows_used(&of_ana, &log), ["opened", "edited"]);
+        assert_eq!(rows_used(&UsesQuery { table_id: Some("t1".into()), ..of_ana.clone() }, &log), ["edited"]);
+        assert_eq!(rows_used(&UsesQuery { who: None, ..of_ana }, &log), ["signed_out"], "an import has no device: no one's use");
+    }
+
+    #[test]
+    fn a_node_used_often_is_listed_once_by_its_last_use() {
+        let log = [
+            done("row.touch", "t1", "a", 1, None),
+            done("row.patch", "t2", "a", 5, None),
+            done("row.patch", "t1", "b", 3, None),
+            done("row.patch", "t1", "c", 2, None),
+        ];
+        let query = UsesQuery { limit: 2, ..Default::default() };
+        let used = query.latest(log.iter().filter_map(|entry| query.use_in(entry)));
+        assert_eq!(used.iter().map(|node| (node.row_id.as_str(), node.table_id.as_str())).collect::<Vec<_>>(), [("a", "t2"), ("b", "t1")]);
+    }
+
+    #[test]
+    fn a_change_still_waiting_is_a_use_too() {
+        let query = UsesQuery { who: Some("ana".into()), limit: 5, ..Default::default() };
+        let touched = waiting("touch_row", json!({"table_id": "t1", "row_id": "n1", "when": MADE_AT}));
+        assert_eq!(query.use_in(&touched), Some(UsedNode { row_id: "n1".into(), table_id: "t1".into(), when: MADE_AT.into(), deleted: false }));
     }
 
     #[test]

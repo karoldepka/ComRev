@@ -120,6 +120,11 @@ export class SyncClient {
      */
     place_row(table_id: string, row_id: string, after_id: string, before_id: string): Promise<any>;
     queue_length(): number;
+    /**
+     * The nodes the signed-in user opened or edited last in this browser (in `table_id`, or anywhere), the latest
+     * first, as JSON like the server's (`GET /recently-used`); a node not known here by name comes without one.
+     */
+    recently_used(table_id: string | null | undefined, limit: number): Promise<any>;
     remove_hidden_column(column_id: string): Promise<any>;
     remove_hidden_row(row_id: string): Promise<any>;
     /**
@@ -231,6 +236,7 @@ export interface InitOutput {
     readonly syncclient_place_relation_item: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number) => any;
     readonly syncclient_place_row: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => any;
     readonly syncclient_queue_length: (a: number) => number;
+    readonly syncclient_recently_used: (a: number, b: number, c: number, d: number) => any;
     readonly syncclient_remove_hidden_column: (a: number, b: number, c: number) => any;
     readonly syncclient_remove_hidden_row: (a: number, b: number, c: number) => any;
     readonly syncclient_remove_relation_item: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => any;

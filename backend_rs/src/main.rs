@@ -256,6 +256,7 @@ async fn main() -> anyhow::Result<()> {
         )
         .route("/sharing", get(sharing::node_sharing))
         .route("/history", get(history::everywhere))
+        .route("/recently-used", get(history::recently_used))
         .route("/tables/:table_id/history", get(history::for_table))
         .route("/NUKE__USER_DATA", delete(nuke_user_data_handler))
         .route("/NUKE__DB", delete(nuke_db))

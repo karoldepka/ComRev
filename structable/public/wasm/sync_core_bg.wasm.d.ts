@@ -36,6 +36,7 @@ export const syncclient_patch_table: (a: number, b: number, c: number, d: number
 export const syncclient_place_relation_item: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number) => any;
 export const syncclient_place_row: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => any;
 export const syncclient_queue_length: (a: number) => number;
+export const syncclient_recently_used: (a: number, b: number, c: number, d: number) => any;
 export const syncclient_remove_hidden_column: (a: number, b: number, c: number) => any;
 export const syncclient_remove_hidden_row: (a: number, b: number, c: number) => any;
 export const syncclient_remove_relation_item: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => any;

@@ -1,0 +1,4 @@
+# The database tests each open their own connections: one per processor core is more than the databases' poolers take at
+# once, and tests then fail with timeouts that are no fault of the code. Yours to change: RUST_TEST_THREADS=…
+[env]
+RUST_TEST_THREADS = "6"

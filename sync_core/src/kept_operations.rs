@@ -16,13 +16,16 @@ use serde_json::Value;
 use structable_logger as logger;
 
 use crate::device_store::{Database, DeviceStore, BY_NODE, BY_TIME, NODES, OPERATIONS};
-use crate::history::{is_redacted, redacted, HistoryEntry, HistoryQuery, HistoryScope};
+use crate::history::{is_redacted, redacted, HistoryEntry, HistoryQuery, HistoryScope, UsedNode, UsesQuery};
 use crate::within;
 
 /// Some browsers never answer (e.g. web views in apps): sending the changes that wait must not hang on this.
 const DEADLINE_MS: u32 = 5_000;
 /// Operations written in one go: few enough for a slow device to be done well before the deadline.
 const WRITTEN_AT_ONCE: usize = 100;
+/// Uses of nodes read in one go, and how many times at most: someone typing long in one cell uses one node all the while.
+const USES_READ_AT_ONCE: usize = 200;
+const USES_READS: usize = 10;
 /// After a failure the storage is left alone this long: trying at every change would delay each by the deadline.
 const TRY_AGAIN_MS: f64 = 60_000.0;
 
@@ -124,6 +127,15 @@ pub struct Page {
     next_before: Option<String>,
 }
 
+/// A node used lately, with what this device knows of it (its name, its classes), if anything.
+#[derive(Debug, Serialize)]
+pub struct KnownUse {
+    #[serde(flatten)]
+    used: UsedNode,
+    #[serde(flatten)]
+    summary: serde_json::Map<String, Value>,
+}
+
 /// The database, opened when first needed.
 #[derive(Default)]
 enum Opening {
@@ -208,6 +220,26 @@ impl KeptOperations {
         })
     }
 
+    /// The nodes used last, the latest first, from what is kept here and `waiting` (uses not sent yet).
+    pub async fn recently_used(&self, query: &UsesQuery, waiting: Vec<UsedNode>, reader: Option<&str>) -> Result<Vec<KnownUse>, String> {
+        let store = self.store().await?;
+        let wanted = |operation: &KeptOperation| operation.is_for(reader) && query.use_in(&operation.entry).is_some();
+        let mut uses = waiting;
+        let mut before: Option<String> = None;
+        for _ in 0..USES_READS {
+            let read = store.load_last(OPERATIONS, BY_TIME, before.as_deref(), USES_READ_AT_ONCE, wanted).await?;
+            uses.extend(read.iter().filter_map(|operation| query.use_in(&operation.entry)));
+            if read.len() < USES_READ_AT_ONCE || query.latest(uses.iter().cloned()).len() >= query.limit {
+                break;
+            }
+            before = read.last().map(|operation| operation.entry.when.clone());
+        }
+        let used = query.latest(uses);
+        let ids: Vec<String> = used.iter().map(|node| node.row_id.clone()).collect();
+        let known: Vec<KeptNode> = store.load_each(NODES, &ids).await?;
+        Ok(used.into_iter().map(|used| KnownUse { summary: summary_of(&known, &used.row_id), used }).collect())
+    }
+
     /// Forgets everything kept (after the whole database was emptied).
     pub async fn clear(&self) -> Result<(), String> {
         let store = self.store().await?;
@@ -222,6 +254,10 @@ fn newest_page(query: &HistoryQuery, operations: Vec<KeptOperation>, wanted: imp
     matching.sort_by(|a, b| (&b.entry.when, &b.entry.id).cmp(&(&a.entry.when, &a.entry.id)));
     matching.truncate(query.page_size() as usize);
     matching
+}
+
+fn summary_of(known: &[KeptNode], id: &str) -> serde_json::Map<String, Value> {
+    known.iter().find(|node| node.id == id).map(|node| node.summary.clone()).unwrap_or_default()
 }
 
 fn next_before(query: &HistoryQuery, page: &[KeptOperation]) -> Option<String> {
@@ -318,6 +354,16 @@ mod tests {
         let both = KeptOperation::merged(Some(note("secret", "ana")), &note("(private)", "bo"));
         assert_eq!(both.clone().shown_to(Some("ana")).entry.payload["body"], "secret");
         assert_eq!(both.shown_to(Some("bo")).entry.payload["body"], "(private)");
+    }
+
+    #[test]
+    fn a_use_is_written_with_the_name_known_here_or_without_one() {
+        let used = |id: &str| UsedNode { row_id: id.into(), table_id: "t1".into(), when: "2026-12-22T10:00:00.000000Z".into(), deleted: false };
+        let summary = json!({"full_name": "Milk", "classes": ["task"]}).as_object().unwrap().clone();
+        let known = [KeptNode { id: "n1".into(), summary }];
+        let written = |id: &str| serde_json::to_value(KnownUse { summary: summary_of(&known, id), used: used(id) }).unwrap();
+        assert_eq!(written("n1"), json!({"row_id": "n1", "table_id": "t1", "when": "2026-12-22T10:00:00.000000Z", "full_name": "Milk", "classes": ["task"]}));
+        assert_eq!(written("n2"), json!({"row_id": "n2", "table_id": "t1", "when": "2026-12-22T10:00:00.000000Z"}));
     }
 
     #[test]

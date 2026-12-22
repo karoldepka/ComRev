@@ -1438,6 +1438,10 @@ impl DataStore for MultiStore {
         self.first_answer("edit_history", |store| async move { store.edit_history(query).await }).await
     }
 
+    async fn recently_used(&self, query: &sync_model::history::UsesQuery) -> Result<Vec<crate::store::RecentNode>> {
+        self.first_answer("recently_used", |store| async move { store.recently_used(query).await }).await
+    }
+
     async fn user_emails(&self, user_ids: &[String]) -> Result<HashMap<String, String>> {
         self.first_answer("user_emails", |store| async move { store.user_emails(user_ids).await }).await
     }

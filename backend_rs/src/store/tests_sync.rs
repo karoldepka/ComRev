@@ -14,7 +14,7 @@ use std::sync::Arc;
 use sync_model::hlc::Clock;
 use sync_model::proto::{
     client_op::Payload, server_event, sync_server::Sync, ClientOp, CreateRowOp, DeleteRowOp, MoveRelationItemOp, OpResult,
-    PatchCellOp, PlaceRelationItemOp, ServerEvent,
+    PatchCellOp, PlaceRelationItemOp, ServerEvent, TouchRowOp,
 };
 use sync_model::service::{make_channel, SyncServiceImpl};
 
@@ -86,6 +86,10 @@ impl Scenario {
         })
     }
 
+    fn open(&self, node: &str) -> Payload {
+        Payload::TouchRow(TouchRowOp { table_id: self.table.clone(), row_id: self.id(node), when: chrono::Utc::now().to_rfc3339() })
+    }
+
     fn delete(&self, node: &str) -> Payload {
         Payload::DeleteRow(DeleteRowOp { table_id: self.table.clone(), row_id: self.id(node) })
     }
@@ -148,6 +152,12 @@ impl Scenario {
             ..Default::default()
         };
         self.store.edit_history(&query).await.expect("history read")
+    }
+
+    /// The nodes of this scenario's table that `who` used last, the latest first.
+    async fn recently_used(&self, who: &str) -> Vec<super::RecentNode> {
+        let query = sync_model::history::UsesQuery { who: Some(self.id(who)), table_id: Some(self.table.clone()), limit: 10 };
+        self.store.recently_used(&query).await.expect("recently used read")
     }
 
     async fn row(&self, node: &str) -> serde_json::Value {
@@ -249,6 +259,7 @@ async fn sync_corner_cases() {
         ("names_merge_too", |store| Box::pin(concurrent_renames_of_different_words_merge(store))),
         ("diverged_databases_converge", |store| Box::pin(databases_that_diverged_converge_on_the_next_read(store))),
         ("history", |store| Box::pin(every_edit_is_in_the_history_with_who_and_when(store))),
+        ("recently_used", |store| Box::pin(the_recently_used_are_each_persons_own(store))),
     ];
     let count = scenarios.len();
     let limit = Arc::new(tokio::sync::Semaphore::new(CONCURRENT_SCENARIOS));
@@ -657,4 +668,29 @@ async fn every_edit_is_in_the_history_with_who_and_when(store: Arc<dyn DataStore
     let table = h.history(None, None, None).await;
     assert!(table.entries.len() >= 4, "the table's edits");
     assert!(table.entries.windows(2).all(|pair| pair[0].when >= pair[1].when), "newest first");
+}
+
+/// The recently used nodes are what each person opened or edited, once each, named as they are now; not what others
+/// or an import did, and not a node deleted since.
+async fn the_recently_used_are_each_persons_own(store: Arc<dyn DataStore>) {
+    let h = Scenario::new(store, "the_recently_used_are_each_persons_own", &["plan", "step", "idea"]).await;
+    let (ana, bo) = (h.id("ana"), h.id("bo"));
+    let mut laptop = Device::new("laptop");
+    h.applied_as(&ana, laptop.op(0, h.rename("plan", "Plan B"))).await;
+    h.applied_as(&ana, laptop.op(0, h.open("step"))).await;
+    h.applied_as(&ana, laptop.op(0, h.cell("plan", "status", serde_json::json!("doing")))).await;
+    h.applied_as(&bo, laptop.op(0, h.open("idea"))).await;
+    let import = [serde_json::json!({"id": h.id("idea"), "full_name": "Idea, imported"})];
+    h.store.upsert_rows_batch(&h.table, &import).await.expect("imported");
+
+    let shown = |nodes: &[super::RecentNode]| nodes.iter().map(|node| (h.name_of(&node.used.row_id), node.node.full_name.clone())).collect::<Vec<_>>();
+    let of_ana = h.recently_used("ana").await;
+    assert_eq!(shown(&of_ana)[0], ("plan".to_string(), "Plan B".to_string()), "used last, by its name now");
+    assert_eq!(of_ana.iter().map(|node| h.name_of(&node.used.row_id)).collect::<Vec<_>>(), ["plan", "step"], "each once, the latest first");
+    assert!(of_ana.iter().all(|node| node.used.table_id == h.table), "in the table it was used in");
+    assert_eq!(h.recently_used("bo").await.len(), 1, "what was opened is used too");
+    assert!(h.recently_used("cy").await.is_empty(), "someone who used nothing");
+
+    h.applied_as(&bo, laptop.op(0, h.delete("step"))).await;
+    assert_eq!(shown(&h.recently_used("ana").await).len(), 1, "a node deleted since is not listed");
 }

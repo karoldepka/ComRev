@@ -74,6 +74,9 @@ fn actor_id() -> Option<String> {
 /// Every node lives in this one physical table, whatever tables (views) show it: a node's classes can change
 /// at any time — a field edit, never a move between tables.
 const NODES_SCOPE: &str = "nodes";
+/// How often a test tries to connect before it fails.
+#[cfg(test)]
+const SCHEMA_CONNECT_TRIES: u32 = 3;
 
 /// Class of the class nodes (the Classes view shows them).
 const CLASSES_CLASS: &str = "classes";
@@ -563,6 +566,23 @@ impl PgStore {
         })
     }
 
+    /// A pool every connection of which works in `schema` (made when missing).
+    #[cfg(test)]
+    fn schema_pool(schema: &str, max_connections: u32) -> PgPoolOptions {
+        let schema = schema.to_string();
+        PgPoolOptions::new()
+            .max_connections(max_connections)
+            .acquire_timeout(Duration::from_secs(30))
+            .after_connect(move |conn, _meta| {
+                let schema = schema.clone();
+                Box::pin(async move {
+                    sqlx::query(&format!("CREATE SCHEMA IF NOT EXISTS \"{schema}\"")).execute(&mut *conn).await?;
+                    sqlx::query(&format!("SET search_path TO \"{schema}\"")).execute(&mut *conn).await?;
+                    Ok(())
+                })
+            })
+    }
+
     /// Connect with a dedicated PostgreSQL schema.
     ///
     /// Every connection in the pool runs `CREATE SCHEMA IF NOT EXISTS` and
@@ -577,29 +597,19 @@ impl PgStore {
         max_connections: u32,
     ) -> Result<Self> {
         let short = url.split('@').last().unwrap_or(url);
-        let schema_owned = schema.to_string();
-        let pool = PgPoolOptions::new()
-            .max_connections(max_connections)
-            .acquire_timeout(Duration::from_secs(30))
-            .after_connect(move |conn, _meta| {
-                let s = schema_owned.clone();
-                Box::pin(async move {
-                    sqlx::query(&format!("CREATE SCHEMA IF NOT EXISTS \"{s}\""))
-                        .execute(&mut *conn)
-                        .await?;
-                    sqlx::query(&format!("SET search_path TO \"{s}\""))
-                        .execute(&mut *conn)
-                        .await?;
-                    Ok(())
-                })
-            })
-            .connect(url)
-            .await
-            .map_err(|e| {
-                anyhow::anyhow!(
-                    "PgStore({db_id}, schema={schema}): failed to connect to {short}: {e}"
-                )
-            })?;
+        let mut tried = 1;
+        let pool = loop {
+            match Self::schema_pool(schema, max_connections).connect(url).await {
+                Ok(pool) => break pool,
+                // Many tests start at once, and a far-away database then may not answer a login in time.
+                Err(e) if tried < SCHEMA_CONNECT_TRIES => {
+                    eprintln!("PgStore({db_id}, schema={schema}): try {tried} to connect to {short} failed, trying again: {e}");
+                    tokio::time::sleep(Duration::from_secs(5 * u64::from(tried))).await;
+                    tried += 1;
+                }
+                Err(e) => anyhow::bail!("PgStore({db_id}, schema={schema}): failed to connect to {short} {tried} times: {e}"),
+            }
+        };
         tracing::info!(db_id, url = short, schema, "PgStore: connected with schema");
         Ok(Self {
             pool,
@@ -2971,6 +2981,10 @@ impl DataStore for PgStore {
 
     async fn edit_history(&self, query: &sync_model::history::HistoryQuery) -> Result<crate::store::HistoryPage> {
         self.read_edit_history(query).await
+    }
+
+    async fn recently_used(&self, query: &sync_model::history::UsesQuery) -> Result<Vec<crate::store::RecentNode>> {
+        self.read_recently_used(query).await
     }
 
     async fn row_sync_states(

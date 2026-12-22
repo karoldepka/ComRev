@@ -330,6 +330,19 @@ impl SyncClient {
         })
     }
 
+    /// The nodes the signed-in user opened or edited last in this browser (in `table_id`, or anywhere), the latest
+    /// first, as JSON like the server's (`GET /recently-used`); a node not known here by name comes without one.
+    pub fn recently_used(&self, table_id: Option<String>, limit: usize) -> js_sys::Promise {
+        let (kept, reader) = self.kept_and_reader();
+        let query = history::UsesQuery { who: reader.clone(), table_id, limit };
+        let waiting: Vec<history::UsedNode> =
+            self.inner.borrow().queue.iter().filter_map(|op| query.use_in(&log_entry(op, reader.as_deref()))).collect();
+        future_to_promise(async move {
+            let used = kept.recently_used(&query, waiting, reader.as_deref()).await.map_err(js_error)?;
+            serde_json::to_string(&used).map(JsValue::from).map_err(js_error)
+        })
+    }
+
     /// Keeps what a page of the server's history (JSON) told the signed-in user, for good.
     pub fn keep_history(&self, page_json: &str) -> js_sys::Promise {
         let page = serde_json::from_str(page_json).map_err(js_error);
