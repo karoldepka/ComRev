@@ -206,7 +206,7 @@ export default function Slideshow(props: Props) {
     >
       {prefs.pictures && slide && <SlidePicture text={rowTitle(slide.row)} rowId={slide.rowId} variant={pictureVariant} />}
       {focus ? (
-        <p className="slideshow-focus-hint" aria-live="polite">Esc or a tap shows the controls</p>
+        <p className="sr-only" aria-live="polite">Esc or a tap shows the controls</p>
       ) : (
         <>
           <button type="button" className="slideshow-close" title="Close (Esc)" aria-label="Close the slideshow" onClick={close}>

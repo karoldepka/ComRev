@@ -106,6 +106,12 @@ await e2e('slideshow', async ({ page, check, client, cleanup, waitFor }) => {
   await page.keyboard.press('h');
   check('H (focus) shows only the slide: no controls', await waitFor(async () => (await controls.count()) === 0, true)
     && (await page.locator('.slideshow-close, .slideshow-side').count()) === 0);
+  // Nothing drawn over the slide (a hint for screen readers only takes no room).
+  const drawnBesideSlide = () => show.evaluate((element) => [...element.children]
+    .filter((child) => !child.matches('.slideshow-stage, .slideshow-picture'))
+    .filter((child) => { const box = child.getBoundingClientRect(); return box.width > 1 && box.height > 1; })
+    .map((child) => `${child.tagName}.${child.className}: ${child.textContent?.slice(0, 40)}`));
+  check('…nothing else drawn, no hint either', await waitFor(async () => (await drawnBesideSlide()).length, 0), (await drawnBesideSlide()).join('; '));
   const syncStatus = page.locator('.sync-indicator');
   check('…and no sync status', await waitFor(() => syncStatus.isHidden(), true));
   await page.keyboard.press('Escape');

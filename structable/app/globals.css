@@ -2296,24 +2296,13 @@
     to { opacity: 1; }
   }
 
-  /* Focus: only the slide. The hint fades away; a tap anywhere brings the controls back. */
+  /* Focus: only the slide, nothing drawn over it (a screen reader is told how to get back); a tap anywhere brings the controls back. */
   .slideshow[data-focus='true'] {
     @apply cursor-pointer;
   }
 
   .slideshow[data-focus='true'] .slideshow-picture-state {
     @apply hidden;
-  }
-
-  .slideshow-focus-hint {
-    @apply pointer-events-none absolute left-1/2 z-[2] m-0 -translate-x-1/2 rounded-app bg-app-raised px-3 py-1 text-sm text-app-muted shadow-popover;
-    bottom: max(0.75rem, env(safe-area-inset-bottom));
-    animation: slideshow-hint 3s ease-in forwards;
-  }
-
-  @keyframes slideshow-hint {
-    0%, 70% { opacity: 1; }
-    100% { opacity: 0; }
   }
 
   /* The breadcrumb above a slide's name: the table's row path, bigger, centred, every name whole (wrapping, never cut short). */
