@@ -308,6 +308,17 @@
   /* The 28px indicator sits 6px from the top, the right edge and the bottom of the 40px toolbar (.table-toolbar). */
   .sync-indicator-wrapper {
     @apply fixed right-1.5 top-1.5 z-[10000] flex flex-col items-end gap-1.5;
+    transition: opacity 0.4s ease, visibility 0.4s;
+  }
+
+  /* Slideshow focus (tree-table/Slideshow.tsx): only the slide, so the sync status fades away with the controls and comes back with them. */
+  body:has(.slideshow[data-focus='true']) .sync-indicator-wrapper {
+    opacity: 0;
+    visibility: hidden;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .sync-indicator-wrapper { transition: none; }
   }
 
   /* This device syncs with the tests' own backend (services/apiBase.ts BACKEND_OVERRIDE): never taken for the real data. */
@@ -2357,7 +2368,7 @@
     @apply text-app-muted;
   }
 
-  /* Left of the sync status (top-right, always shown: over everything, the slideshow too). */
+  /* Left of the sync status (top-right, over everything, the slideshow too; hidden only in its focus mode, with these controls). */
   .slideshow-close {
     @apply absolute right-14 z-[2] rounded-app p-2 text-app-muted hover:bg-app-soft hover:text-app-fg;
     top: max(0.75rem, env(safe-area-inset-top));

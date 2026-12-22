@@ -97,8 +97,11 @@ await e2e('slideshow', async ({ page, check, client, cleanup, waitFor }) => {
   await page.keyboard.press('h');
   check('H (focus) shows only the slide: no controls', await waitFor(async () => (await controls.count()) === 0, true)
     && (await page.locator('.slideshow-close, .slideshow-side').count()) === 0);
+  const syncStatus = page.locator('.sync-indicator');
+  check('…and no sync status', await waitFor(() => syncStatus.isHidden(), true));
   await page.keyboard.press('Escape');
   check('…Esc brings the controls back, the slideshow still open', await waitFor(async () => (await controls.count()) === 1, true) && (await show.count()) === 1);
+  check('…and the sync status', await waitFor(() => syncStatus.isVisible(), true));
   await page.keyboard.press('h');
   await page.locator('.slideshow .slideshow-name').first().click();
   check('…and so does a tap on the slide', await waitFor(async () => (await controls.count()) === 1, true));
