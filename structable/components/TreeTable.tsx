@@ -64,6 +64,7 @@ import { BOARD_CLASS_ID, boardHref } from '../services/boards';
 import { hasValue, rowVal } from '../utils/rowVal';
 import { parseTimestampInput } from '../utils/formatting';
 import { useAllRowSearch } from '../hooks/useAllRowSearch';
+import { useRecentSearch } from '../hooks/useRecentSearch';
 import { useRowAnimations } from '../hooks/useRowAnimations';
 import { cachedTablePage, fetchTablePage, peekTablePage } from '../services/pagedRows';
 import { CLASSES_TABLE_ID, HARDCODED_CLASSES, HARDCODED_CLASS_IDS, isSetInCode } from '../services/hardcodedClasses';
@@ -1897,7 +1898,17 @@ export default function TreeTable({
     customColumns,
   });
 
-  const globalSearchResults = useMemo(() => buildGlobalSearchResults({
+  const recent = useRecentSearch({
+    api,
+    enabled: isGlobalSearchOpen && globalSearchScope !== 'columns',
+    everyTable: globalSearchScope === 'all-tables',
+    tableId,
+    tableTitle: searchTableTitle,
+    tables: searchTables,
+    rows,
+    openNodeId: zoomRowId,
+  });
+  const globalSearchMatches = useMemo(() => buildGlobalSearchResults({
     needle: globalSearchNeedle,
     scope: globalSearchScope,
     tableId: searchResultTableId,
@@ -1913,6 +1924,7 @@ export default function TreeTable({
       ? (row, column) => rowVal(row, column.id, column.sourcePath)
       : cellSearchValue,
   }), [allLeafColumns, allRowSearch, cellSearchValue, globalSearchNeedle, globalSearchScope, globalSearchTerm, hiddenSet, isColumnsSetup, rows, searchResultTableId, searchResultTableTitle, treeRows, visibleLeafColumns]);
+  const globalSearchResults = globalSearchNeedle ? globalSearchMatches : recent.results;
 
   /** Where a new node can go from this view: the view root first, then each ancestor up to the virtual root. */
   const viewRootParentChoices = useMemo<ParentChoice[]>(() => [
@@ -3408,9 +3420,15 @@ export default function TreeTable({
     selectKey(cellKey(rowIndex, selectedColumnId), false);
   }, [selectKey, visibleLeafColumns, cellKey]);
 
-  const activateGlobalSearchResult = useCallback((result: GlobalSearchResult | undefined) => {
-    if (!result) return;
+  /** A recently used node: the cursor on it where the table shows it, else opened (zoomed into, as links do). */
+  const goToRecentNode = (rowId: string) => {
+    const rowIndex = treeRows.findIndex((shown) => shown.rowId === rowId);
+    closeGlobalSearch();
+    if (rowIndex >= 0) selectSearchCell(rowIndex, FULL_NAME_COL_ID);
+    else zoomIntoRow(rowId);
+  };
 
+  const activateGlobalSearchResult = (result: GlobalSearchResult) => {
     if (result.tableId !== tableId || (isColumnsSetup && globalSearchScope === 'all-tables')) {
       closeGlobalSearch();
       onNavigateSearchTarget({
@@ -3418,7 +3436,13 @@ export default function TreeTable({
         rowId: result.kind === 'column' ? null : result.rowId,
         columnId: result.columnId,
         query: globalSearchTerm,
+        opensNode: result.kind === 'recent-row',
       });
+      return;
+    }
+
+    if (result.kind === 'recent-row') {
+      goToRecentNode(result.rowId);
       return;
     }
 
@@ -3439,7 +3463,7 @@ export default function TreeTable({
     setFilters((prev) => globalSearchScope === 'all-tables' ? { q: globalSearchTerm } : { ...prev, q: globalSearchTerm });
     setPage(1);
     closeGlobalSearch();
-  }, [closeGlobalSearch, globalSearchScope, globalSearchTerm, hiddenSet, isColumnsSetup, onNavigateSearchTarget, selectSearchCell, showColumn, tableId]);
+  };
 
   useEffect(() => {
     if (!pendingSearchColumnId) return;
@@ -5251,6 +5275,7 @@ export default function TreeTable({
           scope={globalSearchScope}
           onScopeChange={setGlobalSearchScope}
           results={globalSearchResults}
+          recent={recent}
           allRowSearch={allRowSearch}
           isSettling={isGlobalSearchSettling}
           onActivate={activateGlobalSearchResult}

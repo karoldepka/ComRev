@@ -5,6 +5,7 @@ import { Plus, Search } from 'lucide-react';
 import { localStore } from '../../services/localStore';
 import { CommandDialog } from '../ui/command';
 import type { AllRowSearchState } from '../../hooks/useAllRowSearch';
+import type { RecentSearch } from '../../hooks/useRecentSearch';
 import SearchFilterPopup, { type SearchFilterItemProps } from '../SearchFilterPopup';
 import MatchText from './MatchText';
 import NodeLabel from '../NodeLabel';
@@ -14,6 +15,7 @@ import { SEARCH_SCOPES, type GlobalSearchResult, type SearchScope } from './sear
 import { LoadingLabel } from '../Spinner';
 
 type ResultGroup = { kind: GlobalSearchResult['kind']; heading: string };
+const RECENT_GROUP: ResultGroup = { kind: 'recent-row', heading: 'Recently used' };
 const COLUMN_GROUP: ResultGroup = { kind: 'column', heading: 'Columns' };
 const ROW_GROUPS: ResultGroup[] = [
   { kind: 'displayed-row', heading: 'Displayed Rows' },
@@ -60,7 +62,9 @@ type Props = {
   onQueryChange: (query: string) => void;
   scope: SearchScope;
   onScopeChange: (scope: SearchScope) => void;
+  /** The matches; with nothing typed, the recently used nodes. */
   results: GlobalSearchResult[];
+  recent: Pick<RecentSearch, 'loading' | 'error'>;
   allRowSearch: AllRowSearchState;
   /** Query typed but not yet debounced into `results`; avoids flashing "No matches". */
   isSettling: boolean;
@@ -79,13 +83,15 @@ type Props = {
 };
 
 export default function GlobalSearchDialog({
-  query, onQueryChange, scope, onScopeChange, results, allRowSearch, isSettling,
+  query, onQueryChange, scope, onScopeChange, results, recent, allRowSearch, isSettling,
   onActivate, onCreateNode, onCreateColumn, badgesFor, onClose, restoreFocus, continueTyping = false,
 }: Props) {
   const hasTerm = query.trim().length > 0;
   const placeholder = SEARCH_SCOPES.find((option) => option.scope === scope)?.placeholder ?? 'Search columns and rows';
   const [rowsFirst, setRowsFirst] = useState(localStore.getSearchRowsFirst);
-  const resultGroups = rowsFirst ? [...ROW_GROUPS, COLUMN_GROUP] : [COLUMN_GROUP, ...ROW_GROUPS];
+  const matchGroups = rowsFirst ? [...ROW_GROUPS, COLUMN_GROUP] : [COLUMN_GROUP, ...ROW_GROUPS];
+  // By what is in the box now, not by `results` (they follow a moment later): Enter never opens a recent node for a typed text.
+  const resultGroups = hasTerm ? matchGroups : [RECENT_GROUP];
   const orderedResults = resultGroups.flatMap(({ kind }) => results.filter((result) => result.kind === kind));
   const term = query.trim();
   // Nothing matching is no dead end: make it (Enter takes it when there are no matches).
@@ -163,6 +169,12 @@ export default function GlobalSearchDialog({
           : null}
         footer={
           <>
+            {!hasTerm && items.length === 0 && recent.loading && (
+              <div className="px-3 py-4 text-sm text-app-muted"><LoadingLabel label="Reading the recently used…" /></div>
+            )}
+            {!hasTerm && recent.error && (
+              <div className="px-3 py-4 text-sm text-app-muted">Some recently used may be missing: {recent.error}</div>
+            )}
             {hasTerm && allRowSearch.loading && (
               <div className="px-3 py-4 text-sm text-app-muted">
                 <LoadingLabel label={scope === 'all-tables' ? 'Searching all tables and columns…' : 'Searching all rows…'} />

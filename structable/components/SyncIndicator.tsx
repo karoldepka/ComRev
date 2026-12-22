@@ -5,6 +5,7 @@ import { BACKEND_OVERRIDE, HAS_BACKEND } from '../services/apiBase';
 import { useOnline } from '../hooks/useOnline';
 import { shownChangeText, type ChangeDetail, type ShownChange, type TextEdit } from '../services/pendingChanges';
 import { changeBetween } from '../utils/textChange';
+import { timeAgo } from '../utils/timeAgo';
 import DescribedChange from './DescribedChange';
 import { Spinner } from './Spinner';
 import type { ClassBadge } from './tree-table/classBadges';
@@ -76,14 +77,6 @@ function panelHeading(state: SyncState, pendingUploads: number, label: string): 
       : `Offline. ${changes} saved on this device, not synced yet; they sync when you're back online:`;
   }
   return `${changes} not synced yet:`;
-}
-
-function formatAge(timestamp: number): string {
-  const secs = Math.floor((Date.now() - timestamp) / 1000);
-  if (secs < 5)  return 'just now';
-  if (secs < 60) return `${secs}s ago`;
-  if (secs < 3600) return `${Math.floor(secs / 60)}m ago`;
-  return `${Math.floor(secs / 3600)}h ago`;
 }
 
 function canRetry(change: RefusedChange): boolean {
@@ -295,7 +288,7 @@ function RefusedList({ changes, onRetry, onDiscard, onRestore }: {
           <div className="sync-panel-reason">{refusalReason(change)}</div>
           {!canRetry(change) && <div className="sync-panel-reason">This change cannot be retried. Copy it before discarding.</div>}
           <div className="sync-panel-refused-actions">
-            <span className="sync-panel-age">{formatAge(change.timestamp)}</span>
+            <span className="sync-panel-age">{timeAgo(change.timestamp)}</span>
             <button type="button" onClick={() => void copyChange(change)}>{copiedId === change.id ? 'Copied' : 'Copy'}</button>
             {change.deletedNode !== undefined && onRestore && (
               <button type="button" title="Bring the node back from the recycle bin, then apply this change" onClick={() => onRestore(change.id)}>
@@ -352,7 +345,7 @@ function ChangeLine({ change, mark }: { change: ShownChange; mark: ReactNode }) 
     <ExpandableChange details={change.details}>
       {mark}
       <ChangeText change={change} />
-      <span className="sync-panel-age">{formatAge(change.timestamp)}</span>
+      <span className="sync-panel-age">{timeAgo(change.timestamp)}</span>
     </ExpandableChange>
   );
 }

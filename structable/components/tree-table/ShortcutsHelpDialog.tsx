@@ -25,7 +25,7 @@ export const SHORTCUT_SECTIONS: Section[] = [
       { keys: 'PageUp / PageDown', action: 'Up / down by a screenful of rows' },
       { keys: SHORTCUT_HINTS.zoomIn, action: 'Zoom into the node' },
       { keys: SHORTCUT_HINTS.zoomOut, action: 'Zoom out to the parent' },
-      { keys: 'Ctrl+Alt+F', action: 'Search everything' },
+      { keys: 'Ctrl+Alt+F', action: 'Search everything; before typing: the recently used nodes' },
       commandHelp('menu'),
       commandHelp('showCursor'),
     ],

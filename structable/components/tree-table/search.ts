@@ -40,6 +40,18 @@ export type GlobalSearchResult =
       columnId: string | null;
       title: string;
       detail: string;
+    }
+  | {
+      id: string;
+      /** A node opened or edited lately (./recentNodes.ts): shown before anything is typed. */
+      kind: 'recent-row';
+      tableId: string;
+      tableTitle: string;
+      rowId: string;
+      classIds: string[];
+      columnId: null;
+      title: string;
+      detail: string;
     };
 
 /** What global search looks at: this table, selected columns, row names, or all tables and columns. */
@@ -64,6 +76,8 @@ export type GlobalSearchTarget = {
   rowId: string | null;
   columnId: string | null;
   query: string;
+  /** Opens the node (zoomed into, as links do) instead of showing its cell among the rows that match. */
+  opensNode?: boolean;
 };
 
 export function searchText(value: unknown): string {

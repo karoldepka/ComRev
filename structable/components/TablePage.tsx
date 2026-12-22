@@ -17,11 +17,10 @@ import { viewColumnColors } from '../services/viewColors';
 import { viewNumberFormats } from '../services/viewFormats';
 import { COLUMN_OPTION_WORDS, withColumnOption, type ColumnOptionKey } from '../services/viewColumnOptions';
 import { columnOwnerClasses } from './tree-table/newColumn';
-import { localStore } from '../services/localStore';
-import { FULL_NAME_COL_ID, TABLES_TABLE_PATH } from './tree-table/columns';
 import logger from '../utils/logger';
 import { showProblem } from './problemToast';
 import { useTables } from '../hooks/useTables';
+import { useSearchNavigation } from '../hooks/useSearchNavigation';
 
 type Props = { tableId: string };
 
@@ -32,6 +31,7 @@ function classDefaultViewTitle(className: string): string {
 
 export default function TablePage({ tableId }: Props) {
   const router = useRouter();
+  const goToSearchTarget = useSearchNavigation();
   const [tables, setTables] = useTables();
   const [showAddTable, setShowAddTable] = useState(false);
   const [searchOpenRequest, setSearchOpenRequest] = useState(0);
@@ -188,14 +188,7 @@ export default function TablePage({ tableId }: Props) {
           <TreeTable
             tableId={tableId}
             searchTables={tables}
-            onNavigateSearchTarget={(target) => {
-              const tablePath = target.tableId === 'tables' ? TABLES_TABLE_PATH : `/t/${encodeURIComponent(target.tableId)}`;
-              if (target.rowId) localStore.setFilters(target.tableId, { q: target.query });
-              const hash = target.rowId
-                ? `#${encodeURIComponent(target.rowId)}--${encodeURIComponent(target.columnId ?? FULL_NAME_COL_ID)}`
-                : `#column:${encodeURIComponent(target.columnId ?? '')}`;
-              router.push(`${tablePath}${hash}`);
-            }}
+            onNavigateSearchTarget={goToSearchTarget}
             searchOpenRequest={searchOpenRequest}
             onRowClick={tableId === 'tables' ? (id) => router.push(`/t/${id}`) : undefined}
             onDeleteTable={tableId === 'tables' ? handleDeleteTable : undefined}

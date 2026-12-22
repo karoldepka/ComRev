@@ -6,12 +6,12 @@ import TableToolbar from './TableToolbar';
 import TreeTable from './TreeTable';
 import { columnsSetupTableId } from '../services/columnsSetup';
 import { columnOwnerClasses } from './tree-table/newColumn';
-import { localStore } from '../services/localStore';
-import { FULL_NAME_COL_ID, TABLES_TABLE_PATH } from './tree-table/columns';
 import { useTables } from '../hooks/useTables';
+import { useSearchNavigation } from '../hooks/useSearchNavigation';
 
 export default function ColumnsSetupPage({ tableId }: { tableId: string }) {
   const router = useRouter();
+  const goToSearchTarget = useSearchNavigation();
   const [tables, setTables] = useTables();
   const [searchOpenRequest, setSearchOpenRequest] = useState(0);
 
@@ -38,14 +38,7 @@ export default function ColumnsSetupPage({ tableId }: { tableId: string }) {
           <TreeTable
             tableId={columnsSetupTableId(tableId)}
             searchTables={tables}
-            onNavigateSearchTarget={(target) => {
-              const tablePath = target.tableId === 'tables' ? TABLES_TABLE_PATH : `/t/${encodeURIComponent(target.tableId)}`;
-              if (target.rowId) localStore.setFilters(target.tableId, { q: target.query });
-              const hash = target.rowId
-                ? `#${encodeURIComponent(target.rowId)}--${encodeURIComponent(target.columnId ?? FULL_NAME_COL_ID)}`
-                : `#column:${encodeURIComponent(target.columnId ?? '')}`;
-              router.push(`${tablePath}${hash}`);
-            }}
+            onNavigateSearchTarget={goToSearchTarget}
             columnsSetupForTableId={tableId}
             columnOwnerClasses={columnOwnerClasses(tables, tableId)}
             viewClassIds={viewClassIds}
