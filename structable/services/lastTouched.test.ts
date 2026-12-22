@@ -45,6 +45,16 @@ describe('when a node was last touched', () => {
     expect(shown.map((row) => row[WHEN_LAST_TOUCHED])).toEqual([LATER, LATER]);
   });
 
+  it('starts a node made here, not sent yet, touched when it was made', () => {
+    const made: QueuedChange = {
+      id: 'create_row:n', description: 'Create row', enqueued_at: Date.parse(LATER), kind: 'create_row',
+      data: { table_id: 'tbl', id: 'n', values: { full_name: 'New', when_created: EARLIER, when_last_modified: EARLIER } },
+    };
+    const page: PagedResponse = { data: [], total: 0, page: 1, per_page: 50 };
+    const [shown] = overlayRows(page, 'tbl', new URLSearchParams(), [made]).data;
+    expect(shown?.[WHEN_LAST_TOUCHED]).toBe(EARLIER);
+  });
+
   it('says in the sync panel which node was opened, by name', () => {
     const names: ChangeNames = {
       node: (id) => (id === 'a' ? { full_name: 'Alpha', classes: [] } : undefined),

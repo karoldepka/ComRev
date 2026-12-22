@@ -10,17 +10,18 @@ await e2e('last touched', async ({ page, check, client, cleanup, waitFor }) => {
   const onServer = async () => {
     const rows = await client(`
       const read = await c.fetchDataRows(a.t, new URLSearchParams({ q: a.q, per_page: '50' }));
-      return read.data.filter((row) => row.id === a.id).map((row) => ({ modified: row.when_last_modified, touched: row.when_last_touched }));
+      return read.data.filter((row) => row.id === a.id).map((row) => ({ created: row.when_created, modified: row.when_last_modified, touched: row.when_last_touched }));
     `, { t: TABLE, q: stamp, id });
     return rows[0] ?? null;
   };
   cleanup(() => client('await c.deleteRow(a.t, a.id);', { t: TABLE, id }));
 
-  await client('await c.createRow(a.t, a.id, { full_name: a.name });', { t: TABLE, id, name });
+  // Made as the app makes a node: with the device's time as its When Created.
+  const madeAt = new Date(Date.now() - 3_000).toISOString();
+  await client('await c.createRow(a.t, a.id, { full_name: a.name, when_created: a.at, when_last_modified: a.at });', { t: TABLE, id, name, at: madeAt });
   check('a new node has a When Last Touched', await waitFor(async () => Boolean((await onServer())?.touched), true, { tries: 30, stepMs: 1000 }));
   const before = await onServer();
-  check('…about when it was made, as its When Last Modified', Math.abs(Date.parse(before.touched) - Date.parse(before.modified)) < 2_000,
-    JSON.stringify(before));
+  check('…equal to its When Created at the start', Date.parse(before.touched) === Date.parse(before.created), JSON.stringify(before));
 
   await page.reload();
   check('the table has the column', await waitFor(async () => (await page.locator('[data-key^="header:when_last_touched:"]').count()) > 0, true));

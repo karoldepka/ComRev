@@ -713,6 +713,29 @@ pub const POSTGRES_SCHEMA: &[&str] = &[
       END IF;
     END $$;
     "#,
+    // A new node was last touched when it was made: When Created (the device's time, as sent), or, stored with later
+    // edits (a copy from the other store, an import), its When Last Modified; a touch it comes with, when later still.
+    r#"
+    CREATE OR REPLACE FUNCTION set_row_when_last_touched_at_start()
+    RETURNS TRIGGER LANGUAGE plpgsql AS $$
+    BEGIN
+      NEW.when_last_touched := GREATEST(NEW.when_last_touched, NEW.when_created, NEW.when_last_modified);
+      RETURN NEW;
+    END;
+    $$;
+    "#,
+    // Nodes made before that took the server's time as their first touch, not their When Created (the device's):
+    // a first touch that came only moments after it was made is its start.
+    r#"
+    DO $$ BEGIN
+      IF to_regclass('nodes') IS NOT NULL
+         AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'nodes' AND column_name = 'when_last_touched') THEN
+        UPDATE nodes SET when_last_touched = GREATEST(when_created, when_last_modified)
+         WHERE when_last_touched > GREATEST(when_created, when_last_modified)
+           AND when_last_touched < GREATEST(when_created, when_last_modified) + interval '10 seconds';
+      END IF;
+    END $$;
+    "#,
 ];
 /// Class inheritance as SQL functions. Which class inherits from which is the same for the rows and the columns of a view (and as in the app's
 /// `classInstances.ts`): a class names its superclasses (`superclasses`, `part_of`), or is nested under one in the

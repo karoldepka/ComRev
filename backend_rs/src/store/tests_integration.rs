@@ -2517,7 +2517,15 @@ async fn integration_opening_a_node_touches_it_without_modifying_it() {
         }
     };
     let (modified, touched) = times().await;
-    assert!(touched >= modified, "a new node is touched when made");
+    let made = fetch_row(&**store, table_id, "t1").await.expect("t1");
+    assert_eq!(made["when_last_touched"], made["when_created"], "a new node starts touched when made");
+
+    // Made on a device a while ago (its When Created as sent): it starts touched then, not at the server's now.
+    let device_time = "2026-01-02T03:04:05.678+00:00";
+    let made_at = chrono::DateTime::parse_from_rfc3339(device_time).unwrap().with_timezone(&chrono::Utc);
+    store.create_row_at(table_id, "t2", Some("T2"), None, Some(made_at)).await.unwrap();
+    let from_device = fetch_row(&**store, table_id, "t2").await.expect("t2");
+    assert_eq!((from_device["when_created"].as_str(), from_device["when_last_touched"].as_str()), (Some(device_time), Some(device_time)));
 
     tokio::time::sleep(std::time::Duration::from_millis(5)).await;
     let stored = store.touch_row(table_id, "t1", &chrono::Utc::now().to_rfc3339()).await.unwrap();

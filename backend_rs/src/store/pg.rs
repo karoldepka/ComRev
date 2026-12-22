@@ -766,8 +766,17 @@ impl PgStore {
         for (what, sql) in [
             ("column", format!("ALTER TABLE {tname} ADD COLUMN IF NOT EXISTS when_last_touched TIMESTAMPTZ")),
             ("backfill", format!("UPDATE {tname} SET when_last_touched = when_last_modified WHERE when_last_touched IS NULL")),
-            ("default", format!("ALTER TABLE {tname} ALTER COLUMN when_last_touched SET DEFAULT NOW()")),
+            // No default: a new node starts at its When Created (set_row_when_last_touched_at_start), not the server's now.
+            ("no default", format!("ALTER TABLE {tname} ALTER COLUMN when_last_touched DROP DEFAULT")),
             ("not null", format!("ALTER TABLE {tname} ALTER COLUMN when_last_touched SET NOT NULL")),
+            (
+                "start trigger",
+                format!(
+                    "CREATE OR REPLACE TRIGGER \"trg_t_{}_when_last_touched_at_start\" BEFORE INSERT ON {tname} \
+                     FOR EACH ROW EXECUTE FUNCTION set_row_when_last_touched_at_start()",
+                    table_id.replace('"', "")
+                ),
+            ),
             (
                 "index",
                 format!(
@@ -2805,9 +2814,13 @@ impl DataStore for PgStore {
                'position', position, \
                'parent_child', COALESCE(parent_child, '[]'::jsonb)) || (custom_vals - {BUILT_IN_FIELDS_SQL})"
         );
+        // New in this view: it is an instance of the view's (first) class (values may set other classes). Made with
+        // it, not given it by an update after: that would be an edit, its When Last Modified (and Touched) later than
+        // its When Created.
+        let class_id = self.view_first_class(table_id).await?;
         let inserted: Option<serde_json::Value> = sqlx::query_scalar(&format!(
-            "INSERT INTO {tname} (id, full_name, who_created, when_created, when_last_modified)
-             VALUES ($1, $2, $3, LEAST(COALESCE($4, NOW()), NOW()), LEAST(COALESCE($4, NOW()), NOW()))
+            "INSERT INTO {tname} (id, full_name, who_created, when_created, when_last_modified, classes)
+             VALUES ($1, $2, $3, LEAST(COALESCE($4, NOW()), NOW()), LEAST(COALESCE($4, NOW()), NOW()), jsonb_build_array($5::text))
              ON CONFLICT (id) DO NOTHING
              RETURNING ({row_json_expr})",
         ))
@@ -2815,19 +2828,12 @@ impl DataStore for PgStore {
         .bind(full_name)
         .bind(who_created.map(str::to_owned).or_else(actor_id))
         .bind(when_created)
+        .bind(&class_id)
         .fetch_optional(&self.pool)
         .await?;
         let row = match inserted {
             Some(v) => {
-                // New in this view: it is an instance of the view's (first) class. Values may set other classes.
-                let class_id = self.view_first_class(table_id).await?;
-                self.add_class_to_nodes(&[row_id.to_string()], &class_id).await?;
-                let mut v = v;
-                if let Some(classes) = v.get_mut("classes").and_then(|c| c.as_array_mut()) {
-                    if !classes.iter().any(|c| c.as_str() == Some(class_id.as_str())) {
-                        classes.push(serde_json::Value::String(class_id));
-                    }
-                }
+                sqlx::query(ADD_CLASS_RELATION_SQL).bind(&[row_id.to_string()][..]).bind(&class_id).execute(&self.pool).await?;
                 v
             }
             None => {

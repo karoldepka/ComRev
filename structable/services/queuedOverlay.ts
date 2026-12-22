@@ -135,7 +135,9 @@ export function supersededByOwnChanges(event: ServerEvent, sent: SentChange[], s
 /** A row created on this device and not yet synced, as a read would return it. */
 function createdRow(change: QueuedChange): DataRow {
   const values = (change.data['values'] ?? {}) as Record<string, unknown>;
-  return { classes: [], parent_child: [], ...values, id: text(change.data['id']), when_created: values['when_created'] ?? new Date(change.enqueued_at).toISOString() };
+  const whenCreated = values['when_created'] ?? new Date(change.enqueued_at).toISOString();
+  // As the server starts it: last touched when it was made.
+  return { classes: [], parent_child: [], ...values, id: text(change.data['id']), when_created: whenCreated, [WHEN_LAST_TOUCHED]: values[WHEN_LAST_TOUCHED] ?? whenCreated };
 }
 
 /** Whether the deletion was undone by a later one of `changes`. */
