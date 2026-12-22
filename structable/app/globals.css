@@ -2089,7 +2089,13 @@
   /* One row: the table's bar (breadcrumb, totals) sits in it (.table-bar-slot), wrapping below only when the row is too
      narrow (a phone); room on the right for the sync indicator floating over it. */
   .table-toolbar {
-    @apply sticky top-0 z-20 flex flex-wrap items-center gap-x-1.5 gap-y-1 border-b border-app-border bg-app-surface py-1 pl-2.5 pr-12;
+    @apply sticky top-0 z-20 flex flex-wrap items-center gap-x-1.5 gap-y-1 border-b border-app-border bg-app-surface py-1 pl-2.5;
+    padding-right: calc(var(--sync-indicator-room, 52px) + 0.75rem);
+    transition: padding-right 0.4s ease;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .table-toolbar { transition: none; }
   }
 
   .table-bar-slot {

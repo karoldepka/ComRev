@@ -1,6 +1,6 @@
 'use client';
 import { Check, ChevronRight, CloudOff } from 'lucide-react';
-import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from 'react';
 import { BACKEND_OVERRIDE, HAS_BACKEND } from '../services/apiBase';
 import { useOnline } from '../hooks/useOnline';
 import { shownChangeText, type ChangeDetail, type ShownChange, type TextEdit } from '../services/pendingChanges';
@@ -97,6 +97,30 @@ function refusalReason(change: RefusedChange): string {
   return change.reason;
 }
 
+/**
+ * Room the top bars keep free on their right for the indicator (CSS var --sync-indicator-room), so it covers nothing:
+ * its width, at least a syncing count's, so a quick save (synced → 1 pending → synced) moves nothing on screen.
+ */
+const MIN_ROOM_PX = 52;
+function useReservedRoom(ref: RefObject<HTMLElement | null>): void {
+  useEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    const root = document.documentElement;
+    const reserve = () => root.style.setProperty('--sync-indicator-room', `${Math.max(element.offsetWidth, MIN_ROOM_PX)}px`);
+    reserve();
+    const observer = new ResizeObserver(reserve);
+    observer.observe(element);
+    return () => {
+      observer.disconnect();
+      root.style.removeProperty('--sync-indicator-room');
+    };
+  }, [ref]);
+}
+
+/** Passing states (sending, updating) come and go with every edit: a dot and a count or a spinner, the words in the tooltip. */
+const isPassing = (state: SyncState): boolean => state === 'uploading' || state === 'downloading';
+
 const neverChanges = () => () => {};
 /** The tests' backend this device was pointed at (none on the server's render: the page hydrates as rendered). */
 const useBackendOverride = () => useSyncExternalStore(neverChanges, () => BACKEND_OVERRIDE, () => null);
@@ -110,6 +134,8 @@ export default function SyncIndicator({
   const nodeLinks: NodeLinks = { tableId, badgesFor, onNavigate: () => setIsOpen(false) };
   const [, forceRender] = useState(0);
   const wrapperRef = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  useReservedRoom(buttonRef);
 
   // Refresh relative timestamps every 10s while panel is open
   useEffect(() => {
@@ -150,6 +176,7 @@ export default function SyncIndicator({
   return (
     <div className="sync-indicator-wrapper" ref={wrapperRef}>
       <button
+        ref={buttonRef}
         type="button"
         className={className}
         title={isOpen ? undefined : label}
@@ -166,7 +193,7 @@ export default function SyncIndicator({
         ) : (
           <>
             {state === 'downloading' ? <Spinner className="sync-spinner" /> : <span className="sync-dot" />}
-            <span className="sync-label">{label}</span>
+            {!isPassing(state) && <span className="sync-label">{label}</span>}
           </>
         )}
         {state === 'uploading' && (
