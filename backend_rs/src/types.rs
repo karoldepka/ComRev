@@ -2,6 +2,10 @@ use chrono::{DateTime, Utc};
 use serde_json::Value as JsonValue;
 use std::collections::{HashMap, HashSet};
 
+/// Among the values of a filter: rows where the column has none ("not set"). The app knows it too
+/// (structable/utils/columnFilters.ts).
+pub const EMPTY_VALUE: &str = "__empty__";
+
 #[derive(serde::Serialize, Clone)]
 pub struct PagedResponse {
     pub data: Vec<JsonValue>,
@@ -20,9 +24,11 @@ pub struct PagedResponse {
 ///   `{dot-path}_max=N`      — numeric upper bound
 ///   `{dot-path}_after=ISO`  — datetime lower bound
 ///   `{dot-path}_before=ISO` — datetime upper bound
-///   `{dot-path}_like=pat`   — ILIKE pattern (comma-sep OR; % added automatically)
-///   `{dot-path}=v1,v2`      — exact / categorical OR (array ?| for array-typed columns)
-///   `q=text`                — full-text search across indexed text columns
+///   `{dot-path}_like=a,b`   — text containing one of these, in any case (the words people read, not their formatting)
+///   `{dot-path}=v1,v2`      — one of these values (for a list: holding one of them); `__empty__`: no value (`EMPTY_VALUE`)
+///   `q=text`                — text search across the name, the text columns and the notes on values
+///
+/// The notes on a column's values are a field like any other: `done__value_note_like=docs`, `done__value_note=__empty__`.
 ///   `select=full_name,c1`   — only these columns of each row (and its id); all when absent
 #[derive(Debug, Default, Clone)]
 pub struct RowQuery {

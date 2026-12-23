@@ -1,6 +1,6 @@
 'use client';
 
-import React, { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { InSlot, TABLE_BAR_SLOT_ID } from './tableBarSlot';
 import { uniqueRows } from './tree-table/uniqueRows';
 import { useUnloadWarning } from '../hooks/useUnloadWarning';
@@ -29,7 +29,7 @@ import { localStore, type StoredSort } from '../services/localStore';
 import { sortLevelOf, thenByUnder, withoutSortColumn, withThenBy, type SortDirection } from '../services/sortLevels';
 import SortIndicator from './tree-table/SortIndicator';
 import { cellKeyRowId, useTableSelection, type Line } from '../hooks/useTableSelection';
-import { editorValue, hasFormatting, plainText, sanitizeFormatting } from '../utils/richText';
+import { editorValue, hasFormatting, sanitizeFormatting } from '../utils/richText';
 import CellEditor from './CellEditor';
 import { floatOverCell, placeCellEditor } from './tree-table/cellEditorPlacement';
 import { useTouchLayout } from '../hooks/useTouchLayout';
@@ -81,16 +81,18 @@ import { remarkQuoteOn, useRemarkQuoteHighlights } from './tree-table/remarkQuot
 import { useReferenceRows } from '../hooks/useReferenceRows';
 import { classInheritanceChildrenByParent, classesInHierarchies, classesWithSubclasses, effectiveClassIds, instancesFor } from './tree-table/classInstances';
 import { expandMatrixColumns, isMatrixTypes, matrixValueOf, withMatrixValue, type MatrixCell } from './tree-table/matrix';
-import { isTriangularTypes, parseTriangular, triangularEditText } from './tree-table/triangular';
+import { isTriangularTypes, parseTriangular } from './tree-table/triangular';
 import TriangularCell from './TriangularCell';
 import { outlineClipboard } from '../services/outlineText';
-import { ancestorIds, applyChildEdits, applyMove, cachedAllRows, childEditsForItem, childEditsForList, childIdsOf, descendantIds, fetchAllRows, peekAllRows, planMove, subtreeView, treePickerItems as treePickerItemsFor, wholeTableRows as wholeTableRowsOf, wholeTableRowsNow } from '../services/rowTree';
-import { colFilterParam } from '../utils/columnFilters';
+import { ancestorIds, applyChildEdits, applyMove, cachedAllRows, childEditsForItem, childEditsForList, childIdsOf, descendantIds, fetchAllRows, matchesInTree, peekAllRows, planMove, subtreeRows, subtreeView, treePickerItems as treePickerItemsFor, wholeTableRows as wholeTableRowsOf, wholeTableRowsNow } from '../services/rowTree';
+import { colFilterParam, hasColumnFilter, valuesWords, withFilter, yesNoWords, type Filters } from '../utils/columnFilters';
 import { filterRowsLocally, pageRowsLocally } from '../services/localRowQuery';
+import { askRows } from '../services/leftOutRows';
+import { useLeftOutRows } from '../hooks/useLeftOutRows';
 import logger from '../utils/logger';
 
 import type { ApiCustomColumn, ApiRemark, ApiTable, CellTarget, ColumnSetting, PagedResponse, RemarkTarget, DataRow, RowClass, ViewRules } from '../types/table';
-import { COLUMN_SETTING_FIELDS, COLUMNS_SCOPE, columnSettingValue, withColumnSetting } from '../types/table';
+import { COLUMN_SETTING_FIELDS, COLUMNS_SCOPE, withColumnSetting } from '../types/table';
 import {
   ADD_COL_VIRTUAL_ID,
   ADD_COL_HEADER_KEY,
@@ -126,7 +128,6 @@ import {
   type GroupChoice,
   deriveColumns,
   isColumnReadOnly,
-  columnTypesForDataType,
   isBooleanColumn,
   isTimestampColumn,
   isTriStateColumn,
@@ -186,6 +187,8 @@ import { useFindReplace } from './tree-table/useFindReplace';
 import { numberStatsTexts, selectionStats, selectionStatsText, STAT_KINDS } from './tree-table/selectionStats';
 import type { SelectionSummary } from './tree-table/SelectionStatsButton';
 import FilterChips, { activeFilters } from './tree-table/FilterChips';
+import ColumnFilterSection from './tree-table/ColumnFilterSection';
+import LeftOutRows from './tree-table/LeftOutRows';
 import { TagClickContext } from './TaggedText';
 import ExportDialog from './tree-table/ExportDialog';
 import ImportDialog from './tree-table/ImportDialog';
@@ -196,7 +199,6 @@ import { useSlideshowAddress } from './tree-table/useSlideshowAddress';
 import FillHandle from './tree-table/FillHandle';
 import { useValueCells } from './tree-table/useValueCells';
 import type { ExportInput } from '../services/exportOutline';
-import ItemLink from './ItemLink';
 import { isPinned, refreshPins, togglePin, toolbarPins$, type PinLook } from '../services/toolbarPins';
 import { DEFAULT_SETTINGS, settings$, updateSetting } from '../services/settings';
 import { createUndoHistory } from '../services/undoHistory';
@@ -212,7 +214,7 @@ import type { ColumnOptionKey } from '../services/viewColumnOptions';
 import { numberFormatter, numberFormatText, type NumberFormat } from '../services/viewFormats';
 import ColumnRuleBadge from './tree-table/ColumnRuleBadge';
 import RuleOptions from './tree-table/RuleOptions';
-import { cellCopyText, cellEditText, imagePasteKind, parseCellFormula, parseCellText } from './tree-table/cellText';
+import { cellCopyText, cellEditText, imagePasteKind, parseCellFormula } from './tree-table/cellText';
 import { nowShortcut } from './tree-table/insertNow';
 import { useBehaviorSubject } from '../hooks/useBehaviorSubject';
 import FileCell from './FileCell';
@@ -228,7 +230,7 @@ import type { SummaryPart, ViewSummary } from '../services/viewSummaries';
 import { useSummaryResults } from './tree-table/useSummaryResults';
 import MenuIcon from './MenuIcon';
 import {
-  ArrowDown, ArrowRight, ArrowUp, ChevronDown, ChevronRight, CircleCheck, ClipboardPaste, Columns3, Copy, CopyPlus, CornerDownRight, EyeOff, FolderInput,
+  ArrowDown, ArrowRight, ArrowUp, ChevronDown, ChevronRight, CircleCheck, ClipboardPaste, Columns3, Copy, CopyPlus, CornerDownRight, EyeOff, FolderInput, Funnel,
   History, Info, ListPlus, ListTree, MessageSquare, Pin, Plus, Scissors, Shapes, Share2, ShieldCheck, Split, StickyNote,
   NotebookPen, Presentation, Table2, Timer, X, Zap, ZoomIn,
   Link2, PenLine,
@@ -339,6 +341,7 @@ type Props = {
 
 const NO_SUMMARIES: ViewSummary[] = [];
 const NO_SORT_LEVELS: StoredSort[] = [];
+const NO_ROW_IDS: ReadonlySet<string> = new Set();
 const NO_COLUMN_COLORS: ReadonlyMap<string, ColumnColors> = new Map();
 const NO_NUMBER_FORMATS: ReadonlyMap<string, NumberFormat> = new Map();
 
@@ -630,6 +633,8 @@ export default function TreeTable({
   const { zoomRowId, zoomTo } = useNodeZoom(tableId);
   const zoomedNode = zoomRowId ? rows.find((row) => String(row['id'] ?? '') === zoomRowId) : undefined;
   const [zoomPath, setZoomPath] = useState<DataRow[]>([]);
+  /** Nodes that don't match the filters, shown (muted) as they lead to some that do. */
+  const [leadingRowIds, setLeadingRowIds] = useState<ReadonlySet<string>>(NO_ROW_IDS);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
@@ -764,6 +769,10 @@ export default function TreeTable({
   // ── Column menu state ──────────────────────────────────────────────────────
   const [openMenuColumn, setOpenMenuColumn] = useState<string | null>(null);
   const [menuAnchor, setMenuAnchor] = useState<{ top: number; left: number } | null>(null);
+  const closeColumnMenu = useCallback(() => {
+    setOpenMenuColumn(null);
+    setMenuAnchor(null);
+  }, []);
   const [headerMenuMode, setHeaderMenuMode] = useState<'menu' | 'flag' | 'note' | 'comment'>('menu');
   // ── Add-column / add-row dialogs ──────────────────────────────────────────
   const [addColAfter, setAddColAfter] = useState<string | null>(null);
@@ -810,11 +819,11 @@ export default function TreeTable({
     () => localStore.getSort(tableId) ?? { ...MANUAL_ORDER_SORT },
   );
   /** The address's filters (a shared link, a reload) win; without any, this device's last filters of the table. */
-  const startingFilters = (): Record<string, string> =>
+  const startingFilters = (): Filters =>
     (typeof window === 'undefined' ? null : filtersOfSearch(window.location.search)) ?? localStore.getFilters(tableId);
-  const [filters, setFilters] = useState<Record<string, string>>(startingFilters);
+  const [filters, setFilters] = useState<Filters>(startingFilters);
   const filtersTableRef = useRef(tableId);
-  const [filterDraft, setFilterDraft] = useState<Record<string, string>>({});
+  const isFiltered = Object.keys(filters).length > 0;
 
   // ── Cell remarks (unified notes + comments) ───────────────────────────────
   const [cellRemarks, setCellRemarks] = useState<Record<string, ApiRemark[]>>({});
@@ -865,7 +874,7 @@ export default function TreeTable({
    * The unzoomed table as one whole outline (every node, each under its parent) rather than pages of rows that
    * cut the tree apart: in manual order without filters, when the setting allows. Sorted or filtered: pages.
    */
-  const wholeOutline = wholeOutlineSetting && !isColumnsSetup && isManualOrder && Object.keys(filters).length === 0;
+  const wholeOutline = wholeOutlineSetting && !isColumnsSetup && isManualOrder && !isFiltered;
 
   // ── Persist view prefs (sort/filters/per-page/row-numbers) per table ──────
   useEffect(() => { localStore.setSort(tableId, sort); }, [tableId, sort]);
@@ -944,21 +953,32 @@ export default function TreeTable({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api, bootstrapRetryKey]);
 
-  type ViewRows = { rows: DataRow[]; total: number; zoomPath: DataRow[] };
-  /** Zoomed view: the node's whole subtree plus its ancestors (null when the node is gone). */
-  const zoomedView = (allRows: DataRow[], nodeId: string): ViewRows | null => {
+  /** `total`: how many rows there are in all (that match the filters); `leading`: those shown only as they lead to one. */
+  type ViewRows = { rows: DataRow[]; total: number; zoomPath: DataRow[]; leading?: ReadonlySet<string> };
+  /**
+   * Zoomed view: the node's whole subtree plus its ancestors (null when the node is gone). Filtered: of the subtree
+   * the nodes that match, in their places in it.
+   */
+  const zoomedView = (allRows: DataRow[], nodeId: string, columns: ApiCustomColumn[]): ViewRows | null => {
     const view = subtreeView(allRows, nodeId);
-    return view && { rows: view.rows, total: view.rows.length - view.path.length, zoomPath: view.path };
+    if (!view) return null;
+    const under = view.rows.slice(view.path.length);
+    const matching = isFiltered ? filterRowsLocally(under, pageQuery(columns), columns) : null;
+    if (!matching) return { rows: view.rows, total: under.length, zoomPath: view.path };
+    const shown = matchesInTree(under, matching);
+    return { rows: [...view.path, ...shown.rows], total: matching.length, zoomPath: view.path, leading: shown.leading };
   };
   const pagedView = (payload: PagedResponse): ViewRows => ({ rows: payload.data, total: payload.total, zoomPath: [] });
   /** Whole outline: every row, top-level nodes in their manual order. */
   const wholeOutlineView = (allRows: DataRow[]): ViewRows => ({ rows: sortByPosition(allRows), total: allRows.length, zoomPath: [] });
   /** The view built from every row of the table: zoomed, or the whole outline. */
-  const allRowsView = (allRows: DataRow[]): ViewRows | null => (zoomRowId ? zoomedView(allRows, zoomRowId) : wholeOutlineView(allRows));
+  const allRowsView = (allRows: DataRow[], columns: ApiCustomColumn[]): ViewRows | null =>
+    (zoomRowId ? zoomedView(allRows, zoomRowId, columns) : wholeOutlineView(allRows));
   const showViewRows = (view: ViewRows) => {
     setRows(view.rows);
     setTotal(view.total);
     setZoomPath(view.zoomPath);
+    setLeadingRowIds(view.leading ?? NO_ROW_IDS);
   };
   /** Sort and filters of the paged view, as query params. */
   const pageQuery = (columns: ApiCustomColumn[]) => {
@@ -989,11 +1009,11 @@ export default function TreeTable({
       const setup = peekColumnsSetupData(client, columnsSetupForTableId, setupDataRef.current);
       return setup && setupView(setup);
     }
+    const columns = client.peekCustomColumns(tableId) ?? customColumnsRef.current;
     if (zoomRowId || wholeOutline) {
       const allRows = peekAllRows(client, tableId);
-      return (allRows && allRowsView(allRows)) ?? undefined;
+      return (allRows && allRowsView(allRows, columns)) ?? undefined;
     }
-    const columns = client.peekCustomColumns(tableId) ?? customColumnsRef.current;
     const payload = peekTablePage((params) => client.peekDataRows(tableId, params), pageQuery(columns), page, perPage)
       ?? localTablePage(peekAllRows(client, tableId), columns);
     return payload && pagedView(payload);
@@ -1008,31 +1028,31 @@ export default function TreeTable({
   /** This view from this device's copies (RAM, else IndexedDB) — for a fresh page load. */
   const cachedViewRows = async (client: SyncClient): Promise<ViewRows | undefined> => {
     if (isColumnsSetup) return undefined;
+    const columns = await client.cachedCustomColumns(tableId) ?? customColumnsRef.current;
     if (zoomRowId || wholeOutline) {
       const allRows = await cachedAllRows(client, tableId);
-      return (allRows && allRowsView(allRows)) ?? undefined;
+      return (allRows && allRowsView(allRows, columns)) ?? undefined;
     }
-    const payload = await cachedTablePage((params) => client.cachedDataRows(tableId, params), pageQuery(customColumnsRef.current), page, perPage)
-      ?? localTablePage(await cachedAllRows(client, tableId), customColumnsRef.current);
+    const payload = await cachedTablePage((params) => client.cachedDataRows(tableId, params), pageQuery(columns), page, perPage)
+      ?? localTablePage(await cachedAllRows(client, tableId), columns);
     return payload && pagedView(payload);
   };
 
-  /**
-   * Zoomed view (the node's whole subtree plus its ancestors, independent of paging and filters) or the whole
-   * outline: every row of the table.
-   */
+  /** Zoomed view (the node's whole subtree plus its ancestors, never in pages) or the whole outline: every row of the table. */
   const loadAllRowsView = (signal: AbortSignal, elapsedMs: () => number) => {
     if (!api) return;
+    // Filters need the columns' types; a page just opened may not have them yet.
+    const columnsPromise = isFiltered && !isColumnsSetup ? api.peekCustomColumns(tableId) ?? api.fetchCustomColumns(tableId) : undefined;
     const rowsPromise = columnsSetupForTableId
       ? fetchColumnsSetupData(api, columnsSetupForTableId).then((setup) => {
           rememberSetup(setup);
           return setup.rows;
         })
       : fetchAllRows(api, tableId);
-    rowsPromise
-      .then((allRows) => {
+    Promise.all([rowsPromise, columnsPromise])
+      .then(([allRows, columns = customColumnsRef.current]) => {
         if (signal.aborted) return;
-        const view = allRowsView(allRows);
+        const view = allRowsView(allRows, columns);
         logger.info({ tableId, rows: allRows.length, zoomed: Boolean(zoomRowId), ms: elapsedMs() }, 'view: every row from the server');
         if (!view) {
           toast.info('That node no longer exists; showing the whole table.');
@@ -1283,14 +1303,6 @@ export default function TreeTable({
     });
   }, [columns, setColumnWidths]);
 
-  // ── Sync filter draft when column menu opens ───────────────────────────────
-  useEffect(() => {
-    if (!openMenuColumn) return;
-    const col = allLeafColumns.find((c) => c.id === openMenuColumn) ?? { id: openMenuColumn };
-    const param = colFilterParam(col);
-    if (param) setFilterDraft((prev) => ({ ...prev, [openMenuColumn]: filters[param] ?? '' }));
-  }, [openMenuColumn]); // eslint-disable-line react-hooks/exhaustive-deps
-
   const hiddenSet = useMemo(() => new Set(hiddenColumns), [hiddenColumns]);
 
   const allLeafColumns = useMemo(() => getLeafColumns(columns), [columns]);
@@ -1431,8 +1443,19 @@ export default function TreeTable({
   const topLevelRowIds = useMemo(() => treeRows.filter((treeRow) => treeRow.depth === 0).map((treeRow) => treeRow.rowId), [treeRows]);
   const ancestorPathOf = useAncestorPaths(
     isColumnsSetup ? null : api, tableId, rows, topLevelRowIds,
-    !zoomRowId && !wholeOutline && (Object.keys(filters).length > 0 || total > rows.length),
+    !zoomRowId && !wholeOutline && (isFiltered || total > rows.length),
   );
+  /** The row the address points to (#rowId--colId), while it is not among those shown. */
+  const [linkedRowId, setLinkedRowId] = useState<string | null>(null);
+  /** Every row this view would show without its filters, when this tab has them all. */
+  const unfilteredRowsHere = (): DataRow[] | undefined => {
+    const all = isColumnsSetup ? setupAllRowsRef.current : api ? peekAllRows(api, tableId) : undefined;
+    return all && zoomRowId ? subtreeRows(all, [zoomRowId]).nodes.slice(1) : all;
+  };
+  const leftOutRows = useLeftOutRows({
+    viewKey: `${tableId}/${zoomRowId ?? ''}`, filters, total, linkedRowId, loading, showingCopy,
+    ask: api && askRows(unfilteredRowsHere, customColumns, (params) => api.fetchDataRows(tableId, params)),
+  });
   const ancestorPathKey = (rowId: string) => (ancestorPathOf.get(rowId) ?? []).map((row) => `${String(row['id'] ?? '')}:${rowRichTitle(row)}`).join('/');
 
   // ── Class picker items: tree-ordered PickerItem[] from /t/classes ──────────
@@ -1841,13 +1864,12 @@ export default function TreeTable({
       createItem: (name, classId) => ({ id: newId(), label: name, newClassId: classId, node: nodePickerLook({ [FULL_NAME_COL_ID]: name, [CLASSES_COL_ID]: [classId] }) }),
     },
   });
-  /** The names of the nodes a reference filter keeps ("Anna or Bartek"); undefined: not a reference column. */
-  const referenceFilterNames = (colId: string, value: string | undefined): string | undefined => {
+  /** The values a filter keeps, as people read them: "yes or not set", "Anna or Bartek" (the names of the chosen nodes). */
+  const filterValueLabel = (colId: string, value: string): string => {
     const col = allLeafColumns.find((candidate) => candidate.id === colId);
-    if (!col || !isReferenceColumn(col)) return undefined;
-    const ids = (value ?? '').split(',').map((id) => id.trim()).filter(Boolean);
-    const byId = new Map(referenceChoices(col).map((target) => [String(target['id'] ?? ''), target]));
-    return ids.map((id) => { const target = byId.get(id); return target ? rowTitle(target) : id; }).join(' or ');
+    if (col && isBooleanColumn(col)) return yesNoWords(value);
+    const nodes = new Map(col && isReferenceColumn(col) ? referenceChoices(col).map((target) => [String(target['id'] ?? ''), target]) : []);
+    return valuesWords(value, (one) => { const node = nodes.get(one); return node ? rowTitle(node) : one; });
   };
 
   /** Classes an item made in a reference cell's picker can have: the column's (then their subclasses), else the target table's. */
@@ -2654,8 +2676,7 @@ export default function TreeTable({
         const lastCol = allLeafColumns[allLeafColumns.length - 1];
         setAddColGroupId(null);
         setAddColAfter(lastCol?.id ?? '');
-        setOpenMenuColumn(null);
-        setMenuAnchor(null);
+        closeColumnMenu();
         return;
       }
       if (selectedColumnId === CLASSES_COL_ID && cursorPos && cursorPos.row >= 0 && cursorPos.row < treeRows.length) {
@@ -3228,6 +3249,7 @@ export default function TreeTable({
           // Cell selection is navigation: Back should return to the previously selected cell.
           if (target.hash !== window.location.hash) {
             window.history.pushState(null, '', targetUrl);
+            setLinkedRowId(null);
           } else if (target.href !== window.location.href) {
             window.history.replaceState(null, '', targetUrl);
           }
@@ -3266,13 +3288,13 @@ export default function TreeTable({
       selectKey(headerKey, false);
       return;
     }
-    if (treeRows.length === 0) return;
     const sepIdx = hash.indexOf('--');
     if (sepIdx < 0) return;
     const targetRowId = decodeURIComponent(hash.slice(0, sepIdx));
     const targetColId = decodeURIComponent(hash.slice(sepIdx + 2));
     const ri = treeRows.findIndex((r) => r.rowId === targetRowId);
-    if (ri < 0) return; // its row is not loaded (yet)
+    setLinkedRowId(ri < 0 ? targetRowId : null);
+    if (ri < 0) return; // its row is not loaded (yet), or left out by the filters (LeftOutRows says so)
     appliedHashRef.current = hash;
     const bodyKey = cellKey(ri, targetColId);
     const el = wrapperRef.current?.querySelector(`[data-key="${CSS.escape(bodyKey)}"]`);
@@ -3286,8 +3308,7 @@ export default function TreeTable({
     setSort({ col, dir, colType });
     setThenBy((prev) => prev.filter((level) => level.col !== col));
     setPage(1);
-    setOpenMenuColumn(null);
-    setMenuAnchor(null);
+    closeColumnMenu();
   };
   /** The sort button's tooltip: how the column sorts the rows, and what a click does. */
   const sortButtonTitle = (column: Column): string => {
@@ -3302,8 +3323,7 @@ export default function TreeTable({
     const column = allLeafColumns.find((c) => c.id === col);
     setThenBy((prev) => withThenBy(sort, prev, { col, dir, colType: column?.filterType ?? column?.types?.[0] }));
     setPage(1);
-    setOpenMenuColumn(null);
-    setMenuAnchor(null);
+    closeColumnMenu();
   };
   /** Stops sorting by `col`: the next level becomes the first; with none left, manual order. */
   const removeFromSort = (col: string) => {
@@ -3311,65 +3331,52 @@ export default function TreeTable({
     setSort(left ? left.primary : { ...MANUAL_ORDER_SORT });
     setThenBy(left ? left.thenBy : []);
     setPage(1);
-    setOpenMenuColumn(null);
-    setMenuAnchor(null);
+    closeColumnMenu();
   };
 
-  const applyFilter = (colId: string) => {
-    const col = allLeafColumns.find((c) => c.id === colId) ?? { id: colId };
-    const param = colFilterParam(col);
-    if (!param) return;
-    const value = (filterDraft[colId] ?? '').trim();
-    setFilters((prev) => {
-      if (!value) { const { [param]: _, ...rest } = prev; return rest; }
-      return { ...prev, [param]: value };
-    });
+  /** One filter set, or removed (null): in its column's menu, by its chip's ✕, by picking nodes. */
+  const setFilter = useCallback((param: string, value: string | null) => {
+    setFilters((prev) => withFilter(prev, param, value));
     setPage(1);
-    setOpenMenuColumn(null);
-    setMenuAnchor(null);
-  };
+  }, []);
 
-  /** One filter removed (its chip's ✕ in the bottom bar). */
-  const removeFilter = (key: string) => {
-    setFilters((prev) => { const { [key]: _, ...rest } = prev; return rest; });
-    setFilterDraft((prev) => {
-      const columnId = key === 'q' ? undefined : key.replace(/_(min|like)$/, '');
-      if (!columnId) return prev;
-      const { [columnId]: _, ...rest } = prev;
-      return rest;
-    });
-    setPage(1);
-  };
-
-  /** Every filter removed (Clear all, next to the chips). */
+  /** Every filter removed ("Clear all" next to the chips, "Show all" under the rows). */
   const clearAllFilters = () => {
     setFilters({});
-    setFilterDraft({});
     setPage(1);
   };
 
   /** A #tag or @mention clicked: only the nodes that have it (Workflowy); its chip below says so and removes it. */
-  const filterByTag = useCallback((tag: string) => {
-    setFilters((prev) => ({ ...prev, q: tag }));
-    setPage(1);
-  }, []);
+  const filterByTag = useCallback((tag: string) => setFilter('q', tag), [setFilter]);
 
-  const clearColFilter = (colId: string) => {
-    const col = allLeafColumns.find((c) => c.id === colId) ?? { id: colId };
-    const param = colFilterParam(col);
-    if (!param) return;
-    setFilters((prev) => { const { [param]: _, ...rest } = prev; return rest; });
-    setFilterDraft((prev) => { const { [colId]: _, ...rest } = prev; return rest; });
-    setPage(1);
+  /** The filters of a column, for its menu; undefined where there is nothing to filter. */
+  const columnFilterSection = (column: Column, isLeaf: boolean) => {
+    const takesNotes = isLeaf && takesValueNotes(column);
+    // What can't be sorted by the server (calculated values, a matrix's cells) can't be filtered there by value either.
+    const filtered = isSortableColumn(column, isLeaf) ? column : { id: column.id };
+    if (!takesNotes && !colFilterParam(filtered)) return undefined;
+    return (
+      <ColumnFilterSection
+        key={column.id}
+        column={filtered}
+        filters={filters}
+        onFilter={setFilter}
+        onDone={closeColumnMenu}
+        takesNotes={takesNotes}
+        hasNotes={takesNotes && rows.some((row) => valueNoteOf(row, column.id) !== undefined)}
+        onChooseNodes={(anchor) => { closeColumnMenu(); setReferenceFilter({ colId: column.id, anchor }); }}
+        chosenNodes={filters[column.id] && filterValueLabel(column.id, filters[column.id])}
+      />
+    );
   };
 
   const {
-    columnNames, hideColumns, showColumns, showColumn, setRowNumbersShown, setAddColumnShown, showAllColumns,
+    columnNames, hideColumns, showColumn, setRowNumbersShown, setAddColumnShown, showAllColumns,
     canHideAllExceptTree, hideAllExceptTree,
   } = useColumnVisibility({
     api, allLeafColumns, visibleLeafColumns, treeColumnId, hiddenColumns, setHiddenColumns, setDeletingCols,
     showRowNumbers, setShowRowNumbers, showAddColumn, setShowAddColumn, undoHistory,
-    closeMenus: () => { setOpenMenuColumn(null); setMenuAnchor(null); setRowNumberHeaderMenu(null); setAddColumnMenu(null); },
+    closeMenus: () => { closeColumnMenu(); setRowNumberHeaderMenu(null); setAddColumnMenu(null); },
   });
   /** The columns a header stands for: itself, or all in the group. */
   const leafIdsOf = (columnId: string): string[] => {
@@ -3389,6 +3396,8 @@ export default function TreeTable({
   /** A column's name as shown (groups too), else its stored title. */
   const shownColumnLabel = (columnId: string): string | undefined => allColumnsForSelection.find((candidate) => candidate.id === columnId)?.label
     ?? customColumns.find((candidate) => candidate.id === columnId)?.title ?? undefined;
+  const filtersInWords = (some: Filters) => activeFilters(some, (columnId) => shownColumnLabel(columnId) ?? columnId, filterValueLabel);
+  const filterChips = filtersInWords(filters);
   const { isSavedGroup, placeColumnInTree, moveColumnsIntoNewGroup, moveColumnIntoGroup, saveColumnPlaceBefore, renameGroupColumn } = useColumnTreeEdits({
     api, tableId, customColumns, setCustomColumns, columnNames,
     columnLabel: (columnId) => shownColumnLabel(columnId) ?? columnId,
@@ -3406,8 +3415,7 @@ export default function TreeTable({
     setAddColAfter(isColumnsSetup
       ? targetColumns[targetColumns.length - 1]?.id ?? ''
       : allLeafColumns[allLeafColumns.length - 1]?.id ?? '');
-    setOpenMenuColumn(null);
-    setMenuAnchor(null);
+    closeColumnMenu();
   }, [allLeafColumns, isColumnsSetup]);
   const openAddColumnMenuAt = (e: React.MouseEvent) => {
     e.preventDefault();
@@ -4165,8 +4173,7 @@ export default function TreeTable({
     const onDown = (e: PointerEvent) => {
       const t = e.target as HTMLElement;
       if (!t.closest('.context-menu') && !t.closest('.column-action-button')) {
-        setOpenMenuColumn(null);
-        setMenuAnchor(null);
+        closeColumnMenu();
       }
     };
     window.addEventListener('pointerdown', onDown);
@@ -4224,8 +4231,7 @@ export default function TreeTable({
   const handleDialogConfirm = useCallback((afterColId: string, payload: AddColumnPayload) => {
     if (!api) return;
     setAddColAfter(null);
-    setOpenMenuColumn(null);
-    setMenuAnchor(null);
+    closeColumnMenu();
     const id = payload.customId ?? newId();
     const positionAfter = afterColId || null;
     const col = newColumnFromPayload(id, positionAfter, payload);
@@ -4465,8 +4471,7 @@ export default function TreeTable({
     }
     const column = allLeafColumns.find((c) => c.id === colId);
     const label = column?.label ?? colId;
-    setOpenMenuColumn(null);
-    setMenuAnchor(null);
+    closeColumnMenu();
     setPendingDeleteCol({ colId, label, notes: noteIds.size, comments: commentIds.size, flags: flagCount, values: null });
     // Values on every page, not only the loaded one (this device's copy when offline).
     const countValues = (tableRows: DataRow[]) => tableRows.filter((row) => hasValue(rowVal(row, colId, column?.sourcePath))).length;
@@ -4928,6 +4933,7 @@ export default function TreeTable({
     selectedRows.has(treeRow.pathKey),
     cursorPos?.row === rowIndex,
     deletingRows.has(treeRow.rowId),
+    leadingRowIds.has(treeRow.rowId),
     cutRowIds.has(treeRow.rowId),
     rowDrag.activeRow?.pathKey === treeRow.pathKey,
     rowDrag.dropIndicator?.pathKey === treeRow.pathKey ? rowDrag.dropIndicator.edge : null,
@@ -5008,6 +5014,7 @@ export default function TreeTable({
           deletingRows.has(rowId) ? 'row-deleting' : '',
           rowDrag.activeRow?.pathKey === treeRow.pathKey ? 'row-dragging' : '',
           isDone(row) ? 'row-done' : '',
+          leadingRowIds.has(rowId) ? 'row-leading' : '',
           rowDrag.dropIndicator?.pathKey === treeRow.pathKey ? `row-drop-${rowDrag.dropIndicator.edge}` : '',
           cutRowIds.has(rowId) ? 'row-cut' : '',
         ].filter(Boolean).join(' ') || undefined}
@@ -5427,11 +5434,6 @@ export default function TreeTable({
                     const showMenu = leafIdsToHide.length > 0 || isLeaf;
                     const frozenLeft = isLeaf ? frozenLeftByColumn.get(column.id) : undefined;
                     const isSticky = frozenLeft !== undefined;
-                    const colHasFilter = () => {
-                      const p = colFilterParam(column);
-                      return !!p && !!filters[p];
-                    };
-
                     const headerFlagClassId = cellFlags[`header:${column.id}`];
                     const headerFlagClass = headerFlagClassId ? rowClasses.find((c) => c.id === headerFlagClassId) : undefined;
                     const headerFlagStyle: React.CSSProperties | undefined = headerFlagClass?.color
@@ -5535,8 +5537,10 @@ export default function TreeTable({
                               } : undefined}
                             >
                               {column.label}
-                              {isLeaf && colHasFilter() && (
-                                <span className="filter-indicator" title="Filtered">●</span>
+                              {isLeaf && hasColumnFilter(column, filters) && (
+                                <span className="filter-indicator" title="This column filters the rows (see its menu, or below the table)">
+                                  <Funnel size={12} role="img" aria-label="Filtered" />
+                                </span>
                               )}
                               {isLeaf && ruleFailureCounts.has(column.id) && (
                                 <ColumnRuleBadge
@@ -5573,8 +5577,7 @@ export default function TreeTable({
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   if (openMenuColumn === column.id) {
-                                    setOpenMenuColumn(null);
-                                    setMenuAnchor(null);
+                                    closeColumnMenu();
                                   } else {
                                     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
                                     setMenuAnchor({ top: rect.bottom + window.scrollY + 6, left: rect.right + window.scrollX });
@@ -5595,13 +5598,10 @@ export default function TreeTable({
                                   isGroup={isSavedGroup(column.id)}
                                   allColsToHide={allColsToHide}
                                   sort={sort}
-                                  filters={filters}
-                                  filterDraft={filterDraft}
                                   cellFlags={cellFlags}
                                   cellRemarks={cellRemarks}
                                   onFlagsChange={handleFlagsChange}
                                   onSaveRemark={saveRemark}
-                                  setFilterDraft={setFilterDraft}
                                   draftText={draftText}
                                   setDraftText={setDraftText}
                                   onSetMode={setHeaderMenuMode}
@@ -5609,26 +5609,23 @@ export default function TreeTable({
                                   thenBy={thenBy}
                                   onThenBy={isManualOrder ? undefined : handleThenBy}
                                   onRemoveSort={isManualOrder ? undefined : removeFromSort}
-                                  onApplyFilter={applyFilter}
-                                  onClearFilter={clearColFilter}
-                                  onChooseFilterNodes={(colId, anchor) => { setOpenMenuColumn(null); setMenuAnchor(null); setReferenceFilter({ colId, anchor }); }}
-                                  filterNodesSummary={referenceFilterNames(column.id, filters[column.id])}
+                                  filterSection={columnFilterSection(column, isLeaf)}
                                   onHide={hideColumns}
-                                  onMoveToLeftEdge={(colIds) => { reorderUndoably(`Move ${columnNames(colIds)} to the left edge`, () => moveColumnsToLeftEdge(colIds, allLeafColumns.map((c) => c.id))); setOpenMenuColumn(null); setMenuAnchor(null); }}
-                                  onAddColClick={(colId) => { setAddColGroupId(isSavedGroup(colId) ? colId : customColumns.find((cc) => cc.id === colId)?.parent_ids?.at(-1) ?? null); setAddColAfter(colId || null); setOpenMenuColumn(null); setMenuAnchor(null); }}
+                                  onMoveToLeftEdge={(colIds) => { reorderUndoably(`Move ${columnNames(colIds)} to the left edge`, () => moveColumnsToLeftEdge(colIds, allLeafColumns.map((c) => c.id))); closeColumnMenu(); }}
+                                  onAddColClick={(colId) => { setAddColGroupId(isSavedGroup(colId) ? colId : customColumns.find((cc) => cc.id === colId)?.parent_ids?.at(-1) ?? null); setAddColAfter(colId || null); closeColumnMenu(); }}
                                   onToggleFrozen={column.id === CLASSES_COL_ID || column.leftOfTree ? undefined : toggleColumnFrozen}
                                   onDeleteCol={deleteCustomColumn}
                                   onValidationRule={isLeaf && onViewRuleChange ? (colId) => {
                                     menuActionTakesFocusRef.current = true;
                                     setRuleEditor({ kind: 'column', targetId: colId });
-                                    setOpenMenuColumn(null); setMenuAnchor(null);
+                                    closeColumnMenu();
                                   } : undefined}
                                   hasColorRules={columnColors.has(column.id)}
                                   hasNumberFormat={numberFormats.has(column.id)}
                                   onColumnOption={isLeaf && onColumnOptionChange ? (key, colId) => {
                                     menuActionTakesFocusRef.current = true;
                                     setColumnOptionEditor({ key, columnId: colId });
-                                    setOpenMenuColumn(null); setMenuAnchor(null);
+                                    closeColumnMenu();
                                   } : undefined}
                                   onOpenColumnsSetup={isColumnsSetup ? undefined : onOpenColumnsSetup}
                                   onProperties={column.id === CLASSES_COL_ID ? undefined : (colId) => {
@@ -5638,11 +5635,11 @@ export default function TreeTable({
                                       logger.info({ tableId, colId }, 'column properties: no stored column');
                                       toast.info(`“${column.label || colId}” is not a stored column, so it has no properties to edit.`);
                                     }
-                                    setOpenMenuColumn(null); setMenuAnchor(null);
+                                    closeColumnMenu();
                                   }}
                                   availableClasses={rowClasses}
                                   onClose={() => {
-                                    setOpenMenuColumn(null); setMenuAnchor(null);
+                                    closeColumnMenu();
                                     // An action that opened a dialog keeps its focus (the dialog's first field).
                                     if (menuActionTakesFocusRef.current) menuActionTakesFocusRef.current = false;
                                     else focusTableCell();
@@ -5692,6 +5689,13 @@ export default function TreeTable({
               {treeRows.map((treeRow: TreeRow, rowIndex: number) => (
                 <MemoRow key={treeRow.pathKey} deps={bodyRowDeps(treeRow, rowIndex)} render={() => renderBodyRow(treeRow, rowIndex)} />
               ))}
+              <LeftOutRows
+                answer={leftOutRows}
+                filters={leftOutRows ? filtersInWords(leftOutRows.filters) : []}
+                rowName={rowTitle}
+                onShowAll={clearAllFilters}
+                colSpan={visibleLeafColumns.length + (showRowNumbers ? 1 : 0) + (showAddColumn ? 1 : 0)}
+              />
               {(
                 <tr
                   className="add-row-tr"
@@ -5768,7 +5772,7 @@ export default function TreeTable({
         onOpenImport={isColumnsSetup ? undefined : () => setImportOpen(true)}
         onOpenFindReplace={() => setFindReplaceOpen(true)}
         selectionSummary={selectionSummary}
-        filterChips={<FilterChips filters={activeFilters(filters, (columnId) => shownColumnLabel(columnId) ?? columnId, (columnId, value) => referenceFilterNames(columnId, value) ?? value)} onClear={removeFilter} onClearAll={clearAllFilters} />}
+        filterChips={<FilterChips filters={filterChips} onClear={(key) => setFilter(key, null)} onClearAll={clearAllFilters} />}
         doneFilter={doneFilter}
         onDoneFilterChange={setDoneFilter}
         total={total}
@@ -6366,7 +6370,7 @@ export default function TreeTable({
           const parentId = rowIds[0];
           const parent = allRows?.find((row) => String(row['id'] ?? '') === parentId);
           const disabled = new Map<string, string>(allRows ? [
-            ...[parentId, ...ancestorIds(allRows, parentId)].map((id): [string, string] => [id, 'It would be inside itself']),
+            ...[parentId, ...ancestorIds(allRows, [parentId])].map((id): [string, string] => [id, 'It would be inside itself']),
             ...(parent ? childIdsOf(parent) : []).map((id): [string, string] => [id, 'Already a child here']),
           ] : []);
           return (
@@ -6445,11 +6449,7 @@ export default function TreeTable({
             selectedIds={(filters[col.id] ?? '').split(',').filter(Boolean)}
             anchor={referenceFilter.anchor}
             onConfirm={(pickedIds) => {
-              setFilters((prev) => {
-                const { [col.id]: _, ...rest } = prev;
-                return pickedIds.length > 0 ? { ...rest, [col.id]: pickedIds.join(',') } : rest;
-              });
-              setPage(1);
+              setFilter(col.id, pickedIds.join(',') || null);
               close();
             }}
             onClose={close}

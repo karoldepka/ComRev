@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { DataRow } from '../types/table';
 import {
-  ancestorIds, ancestorPaths, childEditsForItem, childEditsForList, copySubtrees, descendantIds, planMove, subtreeRows, subtreeView,
+  ancestorIds, ancestorPaths, childEditsForItem, childEditsForList, copySubtrees, descendantIds, matchesInTree, planMove, subtreeRows, subtreeView,
   type ChildEdit,
 } from './rowTree';
 
@@ -22,13 +22,13 @@ describe('the outline as rows', () => {
   it('finds everything under a node, and everything above it', () => {
     expect([...descendantIds(tree(), 'root')].sort()).toEqual(['a', 'a1', 'b', 'b1', 'b2']);
     expect([...descendantIds(tree(), 'b1')]).toEqual([]);
-    expect([...ancestorIds(tree(), 'b2')].sort()).toEqual(['b', 'root']);
+    expect([...ancestorIds(tree(), ['b2'])].sort()).toEqual(['b', 'root']);
   });
 
   it('survives nodes under each other in a circle', () => {
     const circle = [node('x', ['y']), node('y', ['x'])];
     expect([...descendantIds(circle, 'x')].sort()).toEqual(['x', 'y']);
-    expect([...ancestorIds(circle, 'x')].sort()).toEqual(['x', 'y']);
+    expect([...ancestorIds(circle, ['x'])].sort()).toEqual(['x', 'y']);
     expect(ids(subtreeRows(circle, ['x']).nodes)).toEqual(['x', 'y']);
   });
 
@@ -42,10 +42,22 @@ describe('the outline as rows', () => {
   it('zooms into a node: its path from the top, then everything under it', () => {
     const view = subtreeView(tree(), 'b')!;
     expect(ids(view.path)).toEqual(['root', 'b']);
-    expect(ids(view.rows).sort()).toEqual(['b', 'b1', 'b2', 'root']);
+    expect(ids(view.rows)).toEqual(['root', 'b', 'b1', 'b2']);
     expect(subtreeView(tree(), 'gone')).toBeNull();
     expect(ancestorPaths(tree(), ['b2', 'root']).get('b2')!.map((row) => row.id)).toEqual(['root', 'b']);
     expect(ancestorPaths(tree(), ['root']).has('root')).toBe(false);
+  });
+});
+
+describe('matches in their places in the tree', () => {
+  it('come with the nodes above them, and tell which are there for that only', () => {
+    const rows = tree();
+    const [, a, a1, b] = rows;
+    const shown = matchesInTree(rows, [a1, b]);
+    expect(ids(shown.rows)).toEqual(['root', 'a', 'a1', 'b']);
+    expect([...shown.leading].sort()).toEqual(['a', 'root']);
+    expect(matchesInTree(rows, [a, a1]).leading).toEqual(new Set(['root']));
+    expect(matchesInTree(rows, [])).toEqual({ rows: [], leading: new Set() });
   });
 });
 

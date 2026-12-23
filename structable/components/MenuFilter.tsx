@@ -31,7 +31,7 @@ const isDivider = (element: HTMLElement) => element.classList.contains('menu-div
 const isLabel = (element: HTMLElement) => element.classList.contains('menu-section-label');
 const isAction = (element: HTMLElement) => element.tagName === 'BUTTON' || element.tagName === 'A';
 /**
- * A field or note the search finds like an action (the filter box, "Calculated: no sort or filter yet"): it names
+ * A field or note the search finds like an action (the filter box, "Calculated: no sort or filter by value yet"): it names
  * itself with `data-search-name` (and may add `data-keywords`).
  */
 const SEARCHABLE_PART = '[data-search-name]';
@@ -44,7 +44,7 @@ const searchNameOf = (element: HTMLElement) => element.dataset.searchName ?? act
  */
 function hideEmptySections(elements: HTMLElement[]): void {
   elements.forEach((element, index) => {
-    // A label that says something itself ("Calculated: no sort or filter yet") stays.
+    // A label that says something itself ("Calculated: no sort or filter by value yet") stays.
     if ((!isDivider(element) && !isLabel(element)) || isSearchable(element)) return;
     const next = elements.slice(index + 1);
     const ends = isDivider(element) ? isDivider : (candidate: HTMLElement) => isDivider(candidate) || isLabel(candidate);
@@ -140,8 +140,8 @@ export function useMenuFilter(menuRef: RefObject<HTMLElement | null>, { enabled 
             onClick={(e) => {
               e.stopPropagation();
               setExpanded(true);
-              // The button goes away: focus stays in the menu, on the first action it brought.
-              window.setTimeout(() => menuRef.current?.querySelector<HTMLElement>('[data-rare="true"]:not([hidden])')?.focus({ preventScroll: true }), 0);
+              // The button goes away: focus stays in the menu, on the first action (or field) it brought.
+              window.setTimeout(() => enterMatch(menuRef.current?.querySelector<HTMLElement>('[data-rare="true"]:not([hidden])'), false), 0);
             }}
           >
             More… ({rare})

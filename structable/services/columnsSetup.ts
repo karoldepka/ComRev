@@ -30,7 +30,7 @@ import logger from '../utils/logger';
 
 export { COLUMNS_SETUP_PREFIX } from './virtualTables';
 import { COLUMNS_SETUP_PREFIX } from './virtualTables';
-import { pageRowsLocally } from './localRowQuery';
+import { filterRowsLocally, pageRowsLocally } from './localRowQuery';
 export const VISIBLE_COL_ID = 'visible';
 export const FROZEN_COL_ID = 'is_frozen';
 export const WIDTH_COL_ID = 'width';
@@ -355,55 +355,8 @@ export function peekColumnsSetupData(api: SyncClient, targetTableId: string, las
   return { customColumns, customColIds: new Set(customColumns.map((cc) => cc.id)), rows, hiddenColumns, referenceRows, classDataRows };
 }
 
-function parseBooleanFilter(value: string): boolean | null {
-  const norm = value.trim().toLowerCase();
-  if (['true', '1', 'yes', 'visible', 'checked'].includes(norm)) return true;
-  if (['false', '0', 'no', 'hidden', 'unchecked'].includes(norm)) return false;
-  return null;
-}
-
-function matchesParams(row: DataRow, params: URLSearchParams): boolean {
-  const q = params.get('q')?.trim().toLowerCase();
-  if (q) {
-    const haystack = [
-      row[FULL_NAME_COL_ID],
-      row[SETUP_ID_COL_ID],
-      row[TYPE_COL_ID],
-      row[EXPRESSION_COL_ID],
-      row[DESCRIPTION_COL_ID],
-    ]
-      .filter((v) => v != null)
-      .map(String)
-      .join(' ')
-      .toLowerCase();
-    if (!haystack.includes(q)) return false;
-  }
-
-  const nameLike = params.get(`${FULL_NAME_COL_ID}_like`)?.trim().toLowerCase();
-  if (nameLike && !String(row[FULL_NAME_COL_ID] ?? '').toLowerCase().includes(nameLike)) {
-    return false;
-  }
-
-  const widthMin = params.get(`${WIDTH_COL_ID}_min`);
-  if (widthMin != null && widthMin.trim() !== '') {
-    const minVal = Number(widthMin);
-    const cellVal = parseCssLength(row[WIDTH_COL_ID]) ?? Number.NaN;
-    if (Number.isFinite(minVal) && (!Number.isFinite(cellVal) || cellVal < minVal)) return false;
-  }
-
-  for (const boolCol of [VISIBLE_COL_ID, FROZEN_COL_ID, READ_ONLY_COL_ID]) {
-    const raw = params.get(boolCol);
-    if (raw != null && raw.trim() !== '') {
-      const expected = parseBooleanFilter(raw);
-      if (expected !== null && Boolean(row[boolCol]) !== expected) return false;
-    }
-  }
-
-  return true;
-}
-
 export function queryColumnsSetupRows(allRows: DataRow[], params: URLSearchParams): PagedResponse {
-  return pageRowsLocally(allRows.filter((row) => matchesParams(row, params)), params);
+  return pageRowsLocally(filterRowsLocally(allRows, params, COLUMNS_SETUP_COLUMNS) ?? allRows, params);
 }
 
 export function isColumnSetupCellEditable(

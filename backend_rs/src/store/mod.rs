@@ -267,6 +267,7 @@ pub struct MoveOutcome {
 }
 
 pub mod pg;
+mod pg_filters;
 mod pg_schema;
 #[cfg(test)]
 mod database_tools;
@@ -274,6 +275,8 @@ mod database_tools;
 mod test_databases;
 #[cfg(test)]
 mod tests_integration;
+#[cfg(test)]
+mod tests_filters;
 #[cfg(test)]
 mod tests_sync;
 

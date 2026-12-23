@@ -2,7 +2,8 @@ import DOMPurify from 'dompurify';
 import { fileImageLink } from './markdown';
 import { settings$ } from '../services/settings';
 import { looksLikeMarkdown, markdownWords } from './markdown';
-import { COLORED, keepOnlyTextStyles, selectedTexts, storedStyleElement, STYLE_TAG, styleClassesToMarkers } from './textStyles';
+import { FORMAT_TAGS, hasFormatting } from './plainWords';
+import { COLORED, keepOnlyTextStyles, selectedTexts, storedStyleElement, styleClassesToMarkers } from './textStyles';
 import { replaceLinks, showEmbeddedCells, showUrlPreviews, urlLink, urlLinkPattern, withEmbeddedLinks } from './embeddedCells';
 import { boardCellElement } from './boardCellElements';
 import { boardLinkPattern } from '../services/boardCells';
@@ -15,16 +16,12 @@ import { addImageFromSource, imageLink, imageLinkPattern } from '../services/fil
  * typed in plain text is never read as markup), so only text that has formatting is HTML.
  */
 
-const FORMAT_TAGS = ['b', 'strong', 'i', 'em', 'u', 's', 'mark', 'br'];
-const HAS_FORMATTING = new RegExp(`<\\/?(${FORMAT_TAGS.join('|')})\\b[^>]*>|${STYLE_TAG}`, 'i');
+export { hasFormatting };
 /** Also a style's span with more on it, as pasted from a page: sanitizing leaves it only the class. */
 const MAY_HAVE_STYLES = /<span\b[^>]*\bclass="[^"]*\btext-/i;
 
 /** False where there is no DOM to sanitize with (server rendering): formatted text then shows as typed. */
 export const canFormat = (): boolean => DOMPurify.isSupported;
-
-/** The string carries formatting tags (so it is HTML, shown formatted). */
-export const hasFormatting = (text: string): boolean => HAS_FORMATTING.test(text);
 
 /** Only the formatting tags, no attributes but a text style's class: everything else (scripts, links, pasted markup) is dropped. */
 export function sanitizeFormatting(html: string): string {

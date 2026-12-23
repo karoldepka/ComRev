@@ -139,6 +139,29 @@ pub const POSTGRES_SCHEMA: &[&str] = &[
       SELECT CASE WHEN jsonb_typeof(value) = 'array' THEN ARRAY(SELECT jsonb_array_elements_text(value)) ELSE ARRAY[]::TEXT[] END
     $$;
     "#,
+    // The words of a cell's text as people read them, for the filters: without its formatting tags, its entities as
+    // characters, line breaks as spaces. Only text with formatting is HTML: in any other, "<" and "&" are what was
+    // typed. A text with links has a second line, where each link is its title only ("see [the docs](…) first" is
+    // found by "the docs first" and by the address). The app reads texts by the same rules (utils/plainWords.ts);
+    // both are tested on sync_model/cases/plain_words.json.
+    r#"
+    CREATE OR REPLACE FUNCTION plain_words(value TEXT) RETURNS TEXT LANGUAGE plpgsql IMMUTABLE PARALLEL SAFE AS $$
+    DECLARE
+      words TEXT := value;
+    BEGIN
+      IF strpos(words, '<') > 0 AND words ~* '<(/?(b|strong|i|em|u|s|mark|br)\y[^>]*|span class="text-[a-z-]+")>' THEN
+        words := regexp_replace(words, '<br\s*/?>', ' ', 'gi');
+        words := regexp_replace(words, '</?(b|strong|i|em|u|s|mark|span)\y[^>]*>', '', 'gi');
+        words := replace(replace(replace(replace(words, '&nbsp;', ' '), '&lt;', '<'), '&gt;', '>'), '&amp;', '&');
+      END IF;
+      words := translate(words, E'\n\r\t\u00A0', '    ');
+      IF strpos(words, '](') > 0 THEN
+        words := words || E'\n' || regexp_replace(words, '!?\[([^][]*)\]\([^()\s]+\)', '\1', 'g');
+      END IF;
+      RETURN words;
+    END;
+    $$;
+    "#,
     r#"
     CREATE TABLE IF NOT EXISTS cell_flags (
       id TEXT PRIMARY KEY,

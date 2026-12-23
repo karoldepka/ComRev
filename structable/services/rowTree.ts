@@ -181,12 +181,12 @@ export function treePickerItems(
     }));
 }
 
-/** Every node above `id` (through any of its parents), cycle-safe. */
-export function ancestorIds(rows: DataRow[], id: string): Set<string> {
+/** Every node above any of `ids` (through any of its parents), cycle-safe. */
+export function ancestorIds(rows: DataRow[], ids: readonly string[] | ReadonlySet<string>): Set<string> {
   const parentsOf = new Map<string, string[]>();
   for (const row of rows) for (const childId of childIdsOf(row)) parentsOf.set(childId, [...(parentsOf.get(childId) ?? []), rowId(row)]);
   const found = new Set<string>();
-  const stack = [...(parentsOf.get(id) ?? [])];
+  const stack = [...ids].flatMap((id) => parentsOf.get(id) ?? []);
   while (stack.length > 0) {
     const next = stack.pop()!;
     if (found.has(next)) continue;
@@ -194,6 +194,17 @@ export function ancestorIds(rows: DataRow[], id: string): Set<string> {
     stack.push(...(parentsOf.get(next) ?? []));
   }
   return found;
+}
+
+/**
+ * The `matching` ones of `rows` in their places in the tree: with the nodes above them, whose ids are `leading` when
+ * they are here for that only.
+ */
+export function matchesInTree(rows: DataRow[], matching: DataRow[]): { rows: DataRow[]; leading: Set<string> } {
+  const matchingIds = new Set(matching.map(rowId));
+  const leading = ancestorIds(rows, matchingIds);
+  matchingIds.forEach((id) => leading.delete(id));
+  return { rows: rows.filter((row) => matchingIds.has(rowId(row)) || leading.has(rowId(row))), leading };
 }
 
 /**
@@ -322,7 +333,7 @@ export function applyMove(api: SyncClient, tableId: string, itemId: string, chan
 
 /**
  * What a view zoomed into one node needs: `path` from the top down to the node, and `rows` = that path + the node's
- * descendants. Ancestors are kept (not displayed) so adding a row under one of them extends its real child list.
+ * descendants, in outline order. Ancestors are kept (not displayed) so adding a row under one of them extends its real child list.
  */
 export type SubtreeView = { rows: DataRow[]; path: DataRow[] };
 
@@ -331,10 +342,7 @@ export function subtreeView(rows: DataRow[], focusId: string): SubtreeView | nul
   const rowById = new Map(rows.map((row) => [rowId(row), row]));
   const focus = rowById.get(focusId);
   if (!focus) return null;
-  const descendants = [...descendantIds(rows, focusId)]
-    .map((id) => rowById.get(id))
-    .filter((row): row is DataRow => !!row && rowId(row) !== focusId);
-
+  const descendants = subtreeRows(rows, [focusId]).nodes.slice(1);
   const path = [...ancestorPath(rowById, firstParents(rows), focusId), focus];
   return { rows: [...path, ...descendants], path };
 }

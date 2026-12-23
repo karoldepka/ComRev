@@ -1,7 +1,7 @@
 'use client';
 
 import MenuIcon from './MenuIcon';
-import { ArrowDownWideNarrow, ArrowLeftToLine, ArrowRight, ArrowUpNarrowWide, Columns3, EyeOff, FilterX, Flag, Info, Hash, MessageSquare, Palette, Plus, ShieldCheck, Snowflake, StickyNote, Table2, X, Zap } from 'lucide-react';
+import { ArrowDownWideNarrow, ArrowLeftToLine, ArrowRight, ArrowUpNarrowWide, Columns3, EyeOff, Flag, Info, Hash, MessageSquare, Palette, Plus, ShieldCheck, Snowflake, StickyNote, Table2, X, Zap } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { ColumnOptionKey } from '../services/viewColumnOptions';
 import { useEffect } from 'react';
@@ -13,10 +13,9 @@ import CellEditor from './CellEditor';
 import { useMenuFilter } from './MenuFilter';
 import type { ApiRemark, CellTarget, RemarkTarget, RowClass } from '../types/table';
 import { remarkQuoteOn } from './tree-table/remarkQuotes';
-import { colType, colFilterParam, colFilterPlaceholder, type ColType } from '../utils/columnFilters';
 import { isSortableColumn } from './tree-table/columns';
 
-type Column = { id: string; label: string; readOnly?: boolean; isFrozen?: boolean; filterType?: ColType | null; subColumns?: Column[]; matrix?: unknown; types?: string[]; formula?: string };
+type Column = { id: string; label: string; readOnly?: boolean; isFrozen?: boolean; subColumns?: Column[]; matrix?: unknown; types?: string[]; formula?: string };
 
 // ── Discriminated props ────────────────────────────────────────────────────────
 
@@ -64,9 +63,6 @@ export type HeaderMenuProps = BaseProps & {
   isGroup: boolean;
   allColsToHide: string[];
   sort: { col: string; dir: 'asc' | 'desc' };
-  filters: Record<string, string>;
-  filterDraft: Record<string, string>;
-  setFilterDraft: React.Dispatch<React.SetStateAction<Record<string, string>>>;
   draftText: string;
   setDraftText: (v: string) => void;
   onSetMode:    (m: 'menu' | 'flag' | 'note' | 'comment') => void;
@@ -77,8 +73,8 @@ export type HeaderMenuProps = BaseProps & {
   onThenBy?: (col: string, dir: 'asc' | 'desc') => void;
   /** Stops sorting by the column (the next level becomes the first). */
   onRemoveSort?: (col: string) => void;
-  onApplyFilter:(colId: string) => void;
-  onClearFilter:(colId: string) => void;
+  /** The column's filters (tree-table/ColumnFilterSection.tsx), for the columns that have any. */
+  filterSection?: React.ReactNode;
   onHide:             (ids: string[]) => void;
   onMoveToLeftEdge?:  (colIds: string[]) => void;
   onAddColClick:(colId: string) => void;
@@ -94,10 +90,6 @@ export type HeaderMenuProps = BaseProps & {
   hasNumberFormat?: boolean;
   /** Open the Columns setup view for this table. */
   onOpenColumnsSetup?: () => void;
-  /** Reference columns: open a searchable list of the nodes the column can refer to, to keep rows of those. */
-  onChooseFilterNodes?: (colId: string, anchor: { top: number; left: number }) => void;
-  /** Reference columns: the names of the nodes the filter keeps now. */
-  filterNodesSummary?: string;
 };
 
 export type CellMenuProps = BaseProps & {
@@ -194,11 +186,9 @@ export default function ContextMenu(props: ContextMenuProps) {
   if (props.kind === 'header') {
     const {
       column, mode, isLeaf, isGroup, allColsToHide,
-      sort, filters, filterDraft, setFilterDraft,
-      draftText, setDraftText,
-      onSetMode, onSort, thenBy = [], onThenBy, onRemoveSort, onApplyFilter, onClearFilter,
+      sort, draftText, setDraftText,
+      onSetMode, onSort, thenBy = [], onThenBy, onRemoveSort, filterSection,
       onHide, onMoveToLeftEdge, onAddColClick, onToggleFrozen, onDeleteCol, onProperties, onValidationRule, onColumnOption, hasColorRules, hasNumberFormat, onOpenColumnsSetup,
-      onChooseFilterNodes, filterNodesSummary,
     } = props;
 
     const flagKey    = `header:${column.id}`;
@@ -206,7 +196,6 @@ export default function ContextMenu(props: ContextMenuProps) {
     const targets: RemarkTarget[] = [{ row_id: '', column_id: column.id }];
     const existingNote    = cellRemarks[remarkKey]?.find((r) => r.kind === 'note');
     const existingComment = cellRemarks[remarkKey]?.find((r) => r.kind === 'comment');
-    const colHasFilter = () => { const p = colFilterParam(column); return !!p && !!filters[p]; };
 
     content = mode === 'flag' ? (
       <FlagSubmenu
@@ -234,10 +223,10 @@ export default function ContextMenu(props: ContextMenuProps) {
         {isLeaf && column.formula && (
           <div
             className="menu-section-label"
-            data-search-name="Calculated: no sort or filter yet"
+            data-search-name="Calculated: no sort or filter by value yet"
             title="The server sorts and filters page by page, and calculated values exist only on screen."
           >
-            Calculated: no sort or filter yet
+            Calculated: no sort or filter by value yet
           </div>
         )}
         {isSortableColumn(column, isLeaf) && (
@@ -276,83 +265,9 @@ export default function ContextMenu(props: ContextMenuProps) {
                 <MenuIcon icon={X} />Remove from sort
               </button>
             )}
-            {isLeaf && colFilterParam(column) && (
-              <>
-                <div className="menu-divider" />
-                <div className="menu-section-label">Filter</div>
-                {colType(column) === 'reference' ? (
-                  <div className="menu-filter" data-search-name="Filter" data-keywords="keep rows refer nodes choose">
-                    <button
-                      type="button"
-                      className="menu-filter-choose"
-                      title="Keep only rows that refer to the nodes you choose"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        const rect = e.currentTarget.getBoundingClientRect();
-                        onChooseFilterNodes?.(column.id, { top: rect.bottom + 4, left: rect.left });
-                      }}
-                    >
-                      {filterNodesSummary || 'Choose…'}
-                    </button>
-                  </div>
-                ) : (
-                  <div className="menu-filter" data-search-name="Filter" data-keywords="keep rows matching contains value">
-                    <span className="menu-filter-field">
-                      <input
-                        type={colType(column) === 'numeric' ? 'number' : 'text'}
-                        placeholder={colFilterPlaceholder(column)}
-                        value={filterDraft[column.id] ?? ''}
-                        onChange={(e) =>
-                          setFilterDraft((prev) => ({ ...prev, [column.id]: e.target.value }))
-                        }
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') onApplyFilter(column.id);
-                          // Escape clears first (and the filter with it), then closes the menu.
-                          if (e.key === 'Escape' && (filterDraft[column.id] || colHasFilter())) {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            onClearFilter(column.id);
-                          }
-                        }}
-                        onClick={(e) => e.stopPropagation()}
-                      />
-                      {(filterDraft[column.id] || colHasFilter()) && (
-                        <button
-                          type="button"
-                          className="menu-filter-clear"
-                          aria-label="Clear the filter"
-                          title="Clear the filter (Esc)"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onClearFilter(column.id);
-                            (e.currentTarget.previousElementSibling as HTMLInputElement | null)?.focus();
-                          }}
-                        >
-                          <X size={14} aria-hidden />
-                        </button>
-                      )}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={(e) => { e.stopPropagation(); onApplyFilter(column.id); }}
-                    >
-                      Apply
-                    </button>
-                  </div>
-                )}
-                {colHasFilter() && (
-                  <button
-                    type="button"
-                    className="menu-clear-filter"
-                    onClick={(e) => { e.stopPropagation(); onClearFilter(column.id); }}
-                  >
-                    <MenuIcon icon={FilterX} />Clear filter
-                  </button>
-                )}
-              </>
-            )}
           </>
         )}
+        {filterSection}
         <div className="menu-divider" />
         <>
           {!column.readOnly && isLeaf && (

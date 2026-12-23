@@ -4,19 +4,25 @@
  */
 import type { DataRow, PagedResponse } from '../types/table';
 import { sortByPosition, POSITION_FIELD } from './rowOrder';
-import { rowVal } from '../utils/rowVal';
+import { columnOfValueNoteField } from './valueNote';
+import { EMPTY_VALUE, filterValues } from '../utils/columnFilters';
+import { plainWords } from '../utils/plainWords';
+import { hasValue, rowVal } from '../utils/rowVal';
 import { referenceIds } from '../components/tree-table/columns';
 
 /** What a filter needs to know of a column: where its value is and of what type. */
 export type QueryColumn = { id: string; types?: string[] | null; source_path?: string[] | null };
 
 /** Query params that are not filters. */
-const NOT_FILTERS = new Set(['sort', 'page', 'per_page', 'deleted', 'read_timeout_secs']);
-/** Fields the server's text search (q) always looks in, besides text columns. */
+const NOT_FILTERS = new Set(['sort', 'page', 'per_page', 'select', 'deleted', 'read_timeout_secs']);
+/** Fields the text search (q) always looks in, besides text columns and the notes on values. */
 const SEARCHED_FIELDS = ['full_name', 'name', 'title', 'description'];
 
-const lower = (value: unknown) => (value == null ? '' : String(value)).toLowerCase();
-const listOf = (raw: string) => raw.split(',').map((part) => part.trim()).filter(Boolean);
+/** What a text filter compares: the words people read, in lower case (of a file, or another object, everything it says). */
+function wordsOf(value: unknown): string {
+  if (value == null) return '';
+  return plainWords(typeof value === 'object' ? JSON.stringify(value) : String(value)).toLowerCase();
+}
 const numberOf = (value: unknown) => (typeof value === 'number' ? value : value == null || value === '' ? Number.NaN : Number(value));
 
 /** One filter as a test of a row; null when this filter can't be checked here (then only the server answers). */
@@ -25,8 +31,9 @@ function filterTest(key: string, raw: string, columns: Map<string, QueryColumn>)
   if (key === 'q') {
     const text = raw.trim().toLowerCase();
     const textColumns = [...columns.values()].filter((column) => column.types?.some((type) => type === 'text' || type === 'string'));
-    return (row) => [...SEARCHED_FIELDS.map((field) => row[field]), ...textColumns.map((column) => valueOf(column.id)(row))]
-      .some((value) => lower(value).includes(text));
+    const found = (value: unknown) => wordsOf(value).includes(text);
+    return (row) => SEARCHED_FIELDS.some((field) => found(row[field])) || textColumns.some((column) => found(valueOf(column.id)(row)))
+      || Object.keys(row).some((field) => columnOfValueNoteField(field) !== undefined && found(row[field]));
   }
   const bound = key.match(/^(.+)_(min|max)$/);
   if (bound) {
@@ -36,18 +43,21 @@ function filterTest(key: string, raw: string, columns: Map<string, QueryColumn>)
   }
   const like = key.match(/^(.+)_like$/);
   if (like) {
-    const parts = listOf(raw).map((part) => part.toLowerCase()); const read = valueOf(like[1]!);
+    const parts = filterValues(raw).map((part) => part.toLowerCase()); const read = valueOf(like[1]!);
+    if (parts.length === 0) return () => true;
     // A list column: one of its items; otherwise its text. Any of the comma-separated parts, any case.
-    return (row) => { const value = read(row); const texts = Array.isArray(value) ? value.map(lower) : [lower(value)]; return texts.some((text) => parts.some((part) => text.includes(part))); };
+    return (row) => { const value = read(row); return (Array.isArray(value) ? value : [value]).map(wordsOf).some((text) => parts.some((part) => text.includes(part))); };
   }
   if (/_(after|before)$/.test(key)) return null;
-  const wanted = new Set(listOf(raw));
+  const wanted = new Set(filterValues(raw));
   if (wanted.size === 0) return () => true;
+  const emptyToo = wanted.has(EMPTY_VALUE);
   const read = valueOf(key);
   const types = columns.get(key)?.types ?? [];
   // A list (several references, tags) matches when one of its items is wanted; a reference may hold one id or a list.
-  if (types.includes('array') || types.includes('reference')) return (row) => referenceIds(read(row)).some((id) => wanted.has(id));
-  return (row) => { const value = read(row); return value != null && wanted.has(String(value)); };
+  const isList = types.includes('array') || types.includes('reference');
+  const isWanted = (value: unknown) => (isList ? referenceIds(value).some((id) => wanted.has(id)) : wanted.has(String(value)));
+  return (row) => { const value = read(row); return hasValue(value) ? isWanted(value) : emptyToo; };
 }
 
 /** The rows that match every filter of `params`, as the server would; null when one can't be checked here. */

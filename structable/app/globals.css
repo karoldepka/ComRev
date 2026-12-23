@@ -980,11 +980,7 @@
 
   .sort-indicator,
   .filter-indicator {
-    @apply text-app-secondary;
-  }
-
-  .filter-indicator {
-    @apply text-[0.64rem];
+    @apply ml-1 inline-flex align-middle text-app-secondary;
   }
 
   /* A column's place among several sort levels ("then by"), beside its arrow. */
@@ -1058,6 +1054,30 @@
   .add-col-td {
     @apply border-l border-app-border;
     background: linear-gradient(to right, color-mix(in srgb, var(--surface-soft) 70%, transparent) 48px, transparent 48px);
+  }
+
+  /* Under the last row of a filtered view: what its filters leave out (tree-table/LeftOutRows.tsx). In sight however
+     far the table is scrolled sideways. */
+  .tree-table .left-out-td {
+    @apply border-t border-app-border px-3 py-2 text-[0.81rem] text-app-muted;
+  }
+
+  .left-out-rows {
+    @apply sticky left-3 inline-flex flex-wrap items-center gap-x-2 gap-y-1;
+    max-width: calc(100vw - 3rem);
+  }
+
+  /* In the text, so that it stays on its first line however narrow the screen. */
+  .left-out-rows svg {
+    @apply mr-2 inline align-[-0.15em];
+  }
+
+  .left-out-rows strong {
+    @apply font-semibold text-app-fg;
+  }
+
+  .left-out-rows button {
+    @apply cursor-pointer whitespace-nowrap rounded-app border border-app-border-strong bg-transparent px-2 py-0.5 text-[0.81rem] text-app-fg hover:bg-app-soft;
   }
 
   .add-row-tr {
@@ -1579,6 +1599,18 @@
 
   .menu-filter button {
     @apply w-auto flex-none border border-app-border-strong;
+  }
+
+  /* The answers of a yes/no column, each a switch of its own (tree-table/ColumnFilterSection.tsx). */
+  .menu-filter .menu-filter-choice {
+    @apply inline-flex items-center gap-1.5 px-2;
+    transition: background 0.15s, color 0.15s, border-color 0.15s;
+  }
+
+  .menu-filter .menu-filter-choice[aria-checked='true'] {
+    border-color: color-mix(in srgb, var(--color-primary) 42%, transparent);
+    background: color-mix(in srgb, var(--color-primary) 10%, transparent);
+    color: var(--color-primary-text);
   }
 
   .menu-filter input {
@@ -4324,6 +4356,11 @@ tr.row-done .tree-cell-content {
 
 tr.row-done .row-object-button {
   opacity: 0.6;
+}
+
+/* Shown only as they lead to nodes that match the filters. */
+tr.row-leading > td {
+  color: var(--text-subtle);
 }
 
 /* Recycle bin: deleted nodes with Restore. */

@@ -8,6 +8,7 @@ use async_trait::async_trait;
 use fractional_index::FractionalIndex;
 use sqlx::{postgres::PgPoolOptions, PgPool, Postgres, QueryBuilder, Row};
 
+use super::pg_filters::{push_row_filters, ViewColumns};
 use super::DataStore;
 use super::{EFFECTIVE_CLASSES, WHEN_HAPPENED};
 use crate::store::{CellWrite, MoveOutcome, RelationMove};
@@ -203,7 +204,7 @@ fn selected_custom_columns_sql(columns: &[String]) -> String {
 const RELATION_FIELDS: [&str; 2] = ["classes", "parent_child"];
 
 /// A node's class lists, each its own indexed column: its own classes, and those with the inherited ones.
-const CLASS_LIST_COLUMNS: [&str; 2] = ["classes", EFFECTIVE_CLASSES];
+pub(super) const CLASS_LIST_COLUMNS: [&str; 2] = ["classes", EFFECTIVE_CLASSES];
 
 /// Physical table holding the rows of `table_id` (the registry for the meta-table).
 fn row_table_ident(table_id: &str) -> String {
@@ -415,6 +416,25 @@ fn schema_statement_id(stmt: &str) -> String {
 }
 
 impl PgStore {
+    /// The columns of a view, as its sorting and filters need them.
+    async fn view_columns(&self, view_id: &str) -> Result<ViewColumns> {
+        let rows: Vec<(String, Vec<String>, Option<Vec<String>>)> = sqlx::query_as(&format!(
+            "{VIEW_COLUMNS_CTE}
+             SELECT c.id,
+                    COALESCE(NULLIF(jsonb_text_array(c.custom_vals->'types'), ARRAY[]::TEXT[]), ARRAY['text']),
+                    NULLIF(jsonb_text_array(c.custom_vals->'source_path'), ARRAY[]::TEXT[])
+             FROM view_columns v JOIN columns c ON c.id = v.column_id",
+        ))
+        .bind(view_id)
+        .fetch_all(&self.pool)
+        .await?;
+        let mut columns = ViewColumns::default();
+        for (id, types, source_path) in rows {
+            columns.add(id, types, source_path);
+        }
+        Ok(columns)
+    }
+
     /// The classes view `view_id` shows. A view made for a new class that now shows other classes leaves that
     /// class out: while nothing is of that class yet (no item, no subclass), it is deleted (to the recycle bin), so
     /// creating a table of existing classes leaves no empty class behind.
@@ -3081,39 +3101,12 @@ impl DataStore for PgStore {
             self.ensure_user_table(table_id).await?;
             let tname = user_table_ident(table_id);
             // Each query is a round trip to a possibly distant DB, so skip this one when unused.
-            let col_type_rows = if params.needs_column_types() {
-                sqlx::query_as::<_, (String, Vec<String>, Option<Vec<String>>)>(&format!(
-                    "{VIEW_COLUMNS_CTE}
-                     SELECT c.id,
-                            COALESCE(NULLIF(jsonb_text_array(c.custom_vals->'types'), ARRAY[]::TEXT[]), ARRAY['text']),
-                            NULLIF(jsonb_text_array(c.custom_vals->'source_path'), ARRAY[]::TEXT[])
-                     FROM view_columns v JOIN columns c ON c.id = v.column_id",
-                ))
-                .bind(table_id)
-                .fetch_all(&self.pool)
-                .await?
-            } else {
-                Vec::new()
-            };
-            let mut col_types: std::collections::HashMap<String, Vec<String>> =
-                std::collections::HashMap::new();
-            col_types.insert("full_name".to_string(), vec!["text".to_string()]);
-            col_types.insert("classes".to_string(), vec!["array".to_string()]);
-            let mut col_paths: std::collections::HashMap<String, String> =
-                std::collections::HashMap::new();
-            for (id, types, source_path) in col_type_rows {
-                col_types.insert(id.clone(), types.clone());
-                if let Some(path) = source_path.filter(|path| !path.is_empty()) {
-                    let path = path.join(".");
-                    col_paths.insert(id, path.clone());
-                    col_types.insert(path, types);
-                }
-            }
+            let columns = if params.needs_column_types() { self.view_columns(table_id).await? } else { ViewColumns::default() };
 
             let order = if params.deleted_only && params.sort.is_none() {
                 "when_deleted DESC".to_string()
             } else {
-                validated_sort_with_paths(params.sort.as_deref(), &col_types, &col_paths)
+                validated_sort_with_paths(params.sort.as_deref(), &columns.types, &columns.paths)
             };
             // Sharing: without access to the whole table, only the nodes shared with the reader (and below).
             let shared_only: Option<&[String]> = match params.readable_by.as_deref() {
@@ -3147,7 +3140,7 @@ impl DataStore for PgStore {
                 if let Some(principals) = shared_only {
                     push_shared_rows_filter(&mut qb, table_id, principals);
                 }
-                push_table_row_filters(&mut qb, params, &col_types);
+                push_row_filters(&mut qb, params, &columns);
                 // Stable tiebreak: equal keys (e.g. not-yet-positioned rows) keep creation order across pages.
                 // id compares bytewise so equal keys page identically in every store.
                 qb.push(format!(" ORDER BY {order}, when_created ASC, id COLLATE \"C\""));
@@ -3166,7 +3159,7 @@ impl DataStore for PgStore {
                     if let Some(principals) = shared_only {
                         push_shared_rows_filter(&mut qb, table_id, principals);
                     }
-                    push_table_row_filters(&mut qb, params, &col_types);
+                    push_row_filters(&mut qb, params, &columns);
                     qb.build_query_scalar().fetch_one(&self.pool).await?
                 }
                 None => 0,
@@ -3400,131 +3393,6 @@ impl DataStore for PgStore {
 
 // ── Query helpers (PG-specific) ───────────────────────────────────────────────
 
-fn col_has_type(
-    col_types: &std::collections::HashMap<String, Vec<String>>,
-    name: &str,
-    target: &str,
-) -> bool {
-    col_types
-        .get(name)
-        .map_or(false, |types| types.iter().any(|t| t == target))
-}
-
-/// Shared AND-clause conditions used by both push_filters and push_table_row_filters.
-fn push_filter_conditions<'q>(
-    qb: &mut QueryBuilder<'q, Postgres>,
-    p: &'q RowQuery,
-    col_types: &std::collections::HashMap<String, Vec<String>>,
-) {
-    for (path, min, max) in &p.range_filters {
-        if let Some(expr) = path_to_jsonb_expr(path) {
-            if let Some(v) = min {
-                qb.push(format!(" AND ({expr})::numeric >= ")).push_bind(*v);
-            }
-            if let Some(v) = max {
-                qb.push(format!(" AND ({expr})::numeric <= ")).push_bind(*v);
-            }
-        }
-    }
-    for (path, after, before) in &p.date_filters {
-        if let Some(expr) = path_to_jsonb_expr(path) {
-            if let Some(v) = after {
-                qb.push(format!(" AND ({expr})::timestamptz >= "))
-                    .push_bind(*v);
-            }
-            if let Some(v) = before {
-                qb.push(format!(" AND ({expr})::timestamptz <= "))
-                    .push_bind(*v);
-            }
-        }
-    }
-    for (path, vals) in &p.value_filters {
-        if vals.is_empty() {
-            continue;
-        }
-        let col_name = path.split('.').next().unwrap_or(path.as_str());
-        if CLASS_LIST_COLUMNS.contains(&path.as_str()) {
-            // Always lists, kept in their own indexed columns: "instances of any of these" is one index lookup.
-            qb.push(format!(" AND {path} ?| ")).push_bind(vals.clone());
-        } else if col_has_type(col_types, col_name, "array") || col_has_type(col_types, col_name, "reference") {
-            // A reference holds one node id or a list of them: either way, one of the wanted ids is enough.
-            if let Some(obj_expr) = path_to_jsonb_value_expr(path) {
-                qb.push(format!(" AND (CASE WHEN jsonb_typeof({obj_expr}) = 'array' THEN {obj_expr} ELSE jsonb_build_array({obj_expr}) END) ?| "))
-                    .push_bind(vals.clone());
-            }
-        } else if let Some(expr) = path_to_jsonb_expr(path) {
-            qb.push(format!(" AND ({expr}) = ANY("))
-                .push_bind(vals.clone())
-                .push(")");
-        }
-    }
-    for (path, patterns) in &p.like_filters {
-        let wrapped: Vec<String> = patterns
-            .iter()
-            .filter(|p| !p.is_empty())
-            .map(|p| format!("%{p}%"))
-            .collect();
-        if wrapped.is_empty() {
-            continue;
-        }
-        let col_name = path.split('.').next().unwrap_or(path.as_str());
-        if col_has_type(col_types, col_name, "array") {
-            if let Some(obj_expr) = path_to_jsonb_value_expr(path) {
-                qb.push(format!(" AND EXISTS (SELECT 1 FROM jsonb_array_elements_text({obj_expr}) _t WHERE _t ILIKE ANY("))
-                  .push_bind(wrapped).push("))");
-            }
-        } else if let Some(expr) = path_to_jsonb_expr(path) {
-            qb.push(format!(" AND ({expr}) ILIKE ANY("))
-                .push_bind(wrapped)
-                .push(")");
-        }
-    }
-    if let Some(q) = p.q.as_ref().map(|s| s.trim()).filter(|s| !s.is_empty()) {
-        let pat = format!("%{q}%");
-        let mut paths = vec![
-            "full_name".to_string(),
-            "name".to_string(),
-            "title".to_string(),
-            "description".to_string(),
-        ];
-        for (path, types) in col_types {
-            if types
-                .iter()
-                .any(|t| matches!(t.as_str(), "text" | "string"))
-            {
-                paths.push(path.clone());
-            }
-        }
-        paths.sort();
-        paths.dedup();
-
-        qb.push(" AND (");
-        qb.push(
-            "to_tsvector('simple', COALESCE(full_name, '')) @@ websearch_to_tsquery('simple', ",
-        )
-        .push_bind(q.to_string())
-        .push(") OR full_name ILIKE ")
-        .push_bind(pat.clone());
-        let mut pushed = true;
-        for path in paths {
-            if path == "full_name" {
-                continue;
-            }
-            if let Some(expr) = path_to_jsonb_expr(&path) {
-                if pushed {
-                    qb.push(" OR ");
-                }
-                qb.push(format!("({expr}) ILIKE ")).push_bind(pat.clone());
-                pushed = true;
-            }
-        }
-        if !pushed {
-            qb.push("FALSE");
-        }
-        qb.push(")");
-    }
-}
-
 /// Build the JSONB expression for a column index, using source_path when available.
 /// User-created columns default to their stable column id, not the renameable name/title.
 /// Text columns sort (and are B-tree indexed) by a prefix: an index entry caps at ~2.7 KB, so a
@@ -3622,14 +3490,6 @@ fn push_view_filter(qb: &mut QueryBuilder<'_, Postgres>, view_id: &str) {
              WHERE child.effective_classes ?| (SELECT class_ids FROM view_children) OR child.classes = '[]'::jsonb) \
              SELECT id FROM members)",
         );
-}
-
-fn push_table_row_filters<'q>(
-    qb: &mut QueryBuilder<'q, Postgres>,
-    p: &'q RowQuery,
-    col_types: &std::collections::HashMap<String, Vec<String>>,
-) {
-    push_filter_conditions(qb, p, col_types);
 }
 
 /// Validate and split a dot-path into segments.
@@ -3846,7 +3706,7 @@ fn ensure_row_written(result: sqlx::postgres::PgQueryResult, table_id: &str, row
 
 /// Returns a JSONB expression (all `->` navigation, last segment also `->`)
 /// for use with operators like `?|` that need a JSONB value, not text.
-fn path_to_jsonb_value_expr(path: &str) -> Option<String> {
+pub(super) fn path_to_jsonb_value_expr(path: &str) -> Option<String> {
     if path == "full_name" {
         return Some("to_jsonb(full_name)".to_string());
     }
@@ -3866,7 +3726,7 @@ fn path_to_jsonb_value_expr(path: &str) -> Option<String> {
 /// "stars"           → custom_vals->>'stars'
 /// "stars_diff.6h"   → custom_vals->'stars_diff'->>'6h'
 /// "a.b.c"           → custom_vals->'a'->'b'->>'c'
-fn path_to_jsonb_expr(path: &str) -> Option<String> {
+pub(super) fn path_to_jsonb_expr(path: &str) -> Option<String> {
     // Physical columns (`id` lets readers fetch specific rows, e.g. to confirm a divergence).
     if path == "full_name" || path == "id" {
         return Some(path.to_string());

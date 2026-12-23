@@ -22,7 +22,7 @@ pub fn accompanies_a_cell(field_id: &str) -> bool {
     field_id.ends_with(CONFLICT_SUFFIX) || field_id.ends_with("__formula")
 }
 
-const VALUE_NOTE_SUFFIX: &str = "__value_note";
+pub const VALUE_NOTE_SUFFIX: &str = "__value_note";
 
 /// The field holding the notes on the values of this column (rich text beside any value: "yes, because …").
 pub fn value_note_field(column_id: &str) -> String {
