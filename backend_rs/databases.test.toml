@@ -1,0 +1,21 @@
+# The databases `cargo test` runs on: the tests' own, in a Postgres on this computer (test_database/docker-compose.yml),
+# two as the real setup has (every write goes to both, reads are merged). No secrets: only this computer can connect.
+# On the real databases instead: TEST_DATABASES=real (see src/store/test_databases.rs).
+
+[[database]]
+id       = "postgres_test_a"
+driver   = "postgres"
+host     = "127.0.0.1"
+port     = 55432
+dbname   = "structable_test_a"
+username = "postgres"
+options  = "sslmode=disable"
+
+[[database]]
+id       = "postgres_test_b"
+driver   = "postgres"
+host     = "127.0.0.1"
+port     = 55432
+dbname   = "structable_test_b"
+username = "postgres"
+options  = "sslmode=disable"

@@ -568,7 +568,7 @@ impl PgStore {
 
     /// A pool every connection of which works in `schema` (made when missing).
     #[cfg(test)]
-    fn schema_pool(schema: &str, max_connections: u32) -> PgPoolOptions {
+    pub(super) fn schema_pool(schema: &str, max_connections: u32) -> PgPoolOptions {
         let schema = schema.to_string();
         PgPoolOptions::new()
             .max_connections(max_connections)
@@ -578,6 +578,8 @@ impl PgStore {
                 Box::pin(async move {
                     sqlx::query(&format!("CREATE SCHEMA IF NOT EXISTS \"{schema}\"")).execute(&mut *conn).await?;
                     sqlx::query(&format!("SET search_path TO \"{schema}\"")).execute(&mut *conn).await?;
+                    // By which the end of the test finds its connections (test_databases.rs).
+                    sqlx::query(&format!("SET application_name TO \"{schema}\"")).execute(&mut *conn).await?;
                     Ok(())
                 })
             })

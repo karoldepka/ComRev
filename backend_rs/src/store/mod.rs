@@ -269,9 +269,13 @@ pub struct MoveOutcome {
 pub mod pg;
 mod pg_schema;
 #[cfg(test)]
-pub mod tests_integration;
+mod database_tools;
 #[cfg(test)]
-pub mod tests_sync;
+mod test_databases;
+#[cfg(test)]
+mod tests_integration;
+#[cfg(test)]
+mod tests_sync;
 
 pub use pg::PgStore;
 
@@ -641,18 +645,6 @@ pub trait DataStore: Send + Sync {
 pub mod multi_db;
 mod row_repair;
 mod divergence_log;
-
-/// Open a Postgres store scoped to an isolated schema.
-///
-/// Creates the schema if it doesn't exist and pins the search_path on every
-/// connection. Intended for integration tests: each test generates a unique
-/// schema name, enabling parallel runs without data interference.
-/// Call `DROP SCHEMA … CASCADE` to clean up after the test.
-#[cfg(test)]
-pub async fn open_pg_isolated(db_id: &str, url: &str, schema: &str) -> Result<Arc<dyn DataStore>> {
-    let pg = Arc::new(pg::PgStore::connect_with_schema(db_id, url, schema, 1).await?);
-    Ok(Arc::new(multi_db::MultiStore::new(vec![pg], None)))
-}
 
 /// Construct a Postgres store from a DB URL (must start with `postgres://` or `postgresql://`).
 pub async fn open(db_id: &str, url: &str) -> Result<Arc<dyn DataStore>> {

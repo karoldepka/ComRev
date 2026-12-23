@@ -60,10 +60,6 @@ describe('ownRecentNodes', () => {
   it('leaves out a node with no name known, but not one with an empty name', () => {
     expect(shown([used('a', { full_name: undefined }), used('b', { full_name: '' })]).map(({ title }) => title)).toEqual(['Untitled']);
   });
-
-  it('leaves out columns and tables: they are no nodes to go to', () => {
-    expect(shown([used('a', { table_id: 'columns' }), used('b', { table_id: 'tables' })])).toEqual([]);
-  });
 });
 
 describe('recentResults', () => {

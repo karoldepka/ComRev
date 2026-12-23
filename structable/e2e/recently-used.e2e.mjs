@@ -1,6 +1,8 @@
 // "Recently used" (components/tree-table/recentNodes.ts): the search (Ctrl+Alt+F) lists, before anything is typed, the
 // nodes opened or edited last, newest first; Enter goes to the first one. Typing shows the matches instead.
-import { e2e, runStamp, SITE, TABLE } from './harness.mjs';
+// The pages here are signed out, so the list is by When Last Touched. A signed-in user's own list comes from the device's
+// kept operations and the server's log (services/recentlyUsed.ts): both are asked here directly.
+import { BACKEND, e2e, runStamp, SITE, TABLE } from './harness.mjs';
 
 const stamp = runStamp();
 const nodes = ['older', 'newer', 'child'].map((word) => ({ id: `__Test_Claude_ru${stamp}${word}`, name: `__Test_Claude_ru_${stamp}_${word}` }));
@@ -50,4 +52,21 @@ await e2e('recently used', async ({ page, check, client, cleanup, waitFor, synce
   check('Enter opens the first one', await waitFor(async () => page.url().includes(newer.id), true), page.url());
   await openSearch();
   check('…and the node opened before is now the newest', await waitFor(async () => (await listed())[0], child.name), String(await listed()));
+
+  // What was opened or edited, by the logs a signed-in user's list is made from.
+  await synced();
+  const ownIds = (uses) => uses.map((used) => used.row_id).filter((id) => id.includes(stamp)).join();
+  const opened = [newer, child, older].map(({ id }) => id).join();
+  const onDevice = () => client('return c.recentlyUsedHere(a.t, 20);', { t: TABLE }).then(ownIds);
+  check('this device knows what was used here, the latest first', await waitFor(onDevice, opened), await onDevice());
+  if (BACKEND) {
+    const fromServer = async () => (await (await page.request.get(`${BACKEND}/recently-used?table_id=${TABLE}&limit=50`)).json());
+    check('…and so does the server', await waitFor(async () => ownIds(await fromServer()), opened, { tries: 20, stepMs: 500 }), ownIds(await fromServer()));
+    check('…by name', (await fromServer()).find(({ row_id }) => row_id === child.id)?.full_name === child.name);
+    await client('await c.deleteRow(a.t, a.id);', { t: TABLE, id: child.id });
+    await synced();
+    const left = [newer, older].map(({ id }) => id).join();
+    check('a deleted node is in neither list', await waitFor(onDevice, left) && await waitFor(async () => ownIds(await fromServer()), left, { tries: 20, stepMs: 500 }),
+      `${await onDevice()} / ${ownIds(await fromServer())}`);
+  }
 });

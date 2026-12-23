@@ -117,6 +117,9 @@ impl HistoryQuery {
 /// `row_id` is the new parent), nor deleting it.
 pub const NODE_USES: &[&str] = &["row.touch", "row.create", "row.patch", "row.restore", "row.place", "matrix_cell.set", "remark.upsert"];
 
+/// The registry of tables and the columns: what they list is set up there, no node one goes back to.
+pub const TABLES_OF_NO_NODES: &[&str] = &["tables", "columns"];
+
 /// A node someone used, when they last did, and in which table.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UsedNode {
@@ -146,6 +149,9 @@ impl UsesQuery {
         let row_id = entry.row_id.as_ref()?;
         let table_id = entry.table_id.as_ref()?;
         let asked = entry.who == self.who && self.table_id.as_ref().map_or(true, |asked| asked == table_id);
+        if TABLES_OF_NO_NODES.contains(&table_id.as_str()) {
+            return None;
+        }
         let deleted = entry.op == "row.delete";
         let is_use = entry.device_id.is_some() && (deleted || NODE_USES.contains(&entry.op.as_str()));
         (asked && is_use).then(|| UsedNode { row_id: row_id.clone(), table_id: table_id.clone(), when: entry.when.clone(), deleted })
@@ -477,6 +483,8 @@ mod tests {
             done("row.patch", "t1", "deleted", 3, Some("ana")),
             done("row.delete", "t1", "deleted", 4, Some("ana")),
             done("many_to_many.move", "t1", "new_parent", 5, Some("ana")),
+            done("row.patch", "tables", "a_table", 6, Some("ana")),
+            done("row.patch", "columns", "a_column", 6, Some("ana")),
             done("row.patch", "t1", "signed_out", 6, None),
             cell_edit("t1", "imported", "stars", 7, None),
         ];

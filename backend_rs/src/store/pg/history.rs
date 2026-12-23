@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::store::{HistoryPage, NodeSummary, RecentNode};
-use sync_model::history::{HistoryEntry, HistoryQuery, HistoryScope, UsedNode, UsesQuery, NODE_USES, NOT_EDITS};
+use sync_model::history::{HistoryEntry, HistoryQuery, HistoryScope, UsedNode, UsesQuery, NODE_USES, NOT_EDITS, TABLES_OF_NO_NODES};
 
 /// The latest uses looked through for the nodes in them: someone typing long in one cell uses one node all the while.
 const USES_READ: i64 = 3000;
@@ -20,6 +20,11 @@ struct LoggedEdit {
     column_id: Option<String>,
     node_ids: Vec<String>,
     payload: serde_json::Value,
+}
+
+/// A list as a query takes it.
+fn texts(list: &[&str]) -> Vec<String> {
+    list.iter().map(|text| text.to_string()).collect()
 }
 
 /// A time as every log entry writes it (`HistoryEntry::when`).
@@ -56,7 +61,7 @@ impl PgStore {
                FROM operations_log
               WHERE applied_at IS NOT NULL AND op <> ALL(",
         );
-        qb.push_bind(NOT_EDITS.iter().map(|op| op.to_string()).collect::<Vec<_>>()).push(")");
+        qb.push_bind(texts(NOT_EDITS)).push(")");
         // The same rules as HistoryQuery::matches, as SQL.
         match query.scope() {
             HistoryScope::Cell { row_id, column_id } => {
@@ -91,7 +96,7 @@ impl PgStore {
             "WITH uses AS (SELECT table_id, row_id, when_created FROM operations_log
               WHERE applied_at IS NOT NULL AND device_id IS NOT NULL AND row_id IS NOT NULL AND table_id IS NOT NULL AND op = ANY(",
         );
-        qb.push_bind(NODE_USES.iter().map(|op| op.to_string()).collect::<Vec<_>>()).push(")");
+        qb.push_bind(texts(NODE_USES)).push(") AND table_id <> ALL(").push_bind(texts(TABLES_OF_NO_NODES)).push(")");
         match &query.who {
             Some(who) => qb.push(" AND who_created = ").push_bind(who),
             None => qb.push(" AND who_created IS NULL"),

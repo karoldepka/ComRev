@@ -1,300 +1,13 @@
-/// Integration tests against real Postgres database instances.
-///
-/// Tests run automatically when `databases.toml` (and `databases.secrets.toml`)
-/// are present and credentials are valid. They skip gracefully otherwise.
+/// Integration tests of the store against real Postgres databases: the tests' own on this computer, or the
+/// server's (`TEST_DATABASES=real`), see `test_databases.rs`.
 ///
 ///   cargo test integration
 ///
-/// Credentials are loaded from `databases.toml` / `databases.secrets.toml` in the
-/// backend_rs/ directory (the same files the server uses at startup).
-/// Legacy env vars still work as a fallback:
-///   DB_URLS, DATABASE_URL
-///
-/// ## Isolation
-///
-/// Each test gets its own PostgreSQL schema named `_test_{nanoseconds}`.
-/// The store is pointed at that schema via `search_path`, so all tables and
-/// records live there and are invisible to other tests.  The schema is dropped
-/// when the `TestStore` is dropped, so tests clean up after themselves even if
-/// they panic.  This means tests can run fully in parallel with no data
-/// interference and no global cleanup step.
-use super::{open_pg_isolated, DataStore};
+/// Each test gets its own schema `_test_{nanoseconds}_…`, dropped at its end (also when it panics), so tests run
+/// in parallel without seeing each other's data.
+use super::test_databases::{make_access_checked_store, make_multi_test_store, make_test_store};
+use super::DataStore;
 use crate::types::RowQuery;
-use std::{ops::Deref, sync::Arc};
-
-// ── One-time global init ──────────────────────────────────────────────────────
-
-/// Runs exactly once per test binary invocation regardless of how many tests
-/// execute in parallel.  Calling it from multiple threads concurrently is safe.
-static GLOBAL_INIT: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
-
-async fn global_test_init() {
-    GLOBAL_INIT
-        .get_or_init(|| async {
-            let _ = rustls::crypto::ring::default_provider().install_default();
-            load_env();
-        })
-        .await;
-}
-
-// ── Env helpers ───────────────────────────────────────────────────────────────
-
-fn load_env() {
-    dotenvy::dotenv().ok();
-    use_main_checkout_secrets();
-}
-
-const SECRETS_FILE: &str = "databases.secrets.toml";
-
-/// A git worktree (e.g. under `.claude/worktrees/`) has no credentials of its own (they are not committed):
-/// it uses the main checkout's, found up the directory tree, instead of logging in with the placeholders.
-fn use_main_checkout_secrets() {
-    if std::env::var_os("DATABASES_SECRETS_TOML").is_some() || std::path::Path::new(SECRETS_FILE).exists() {
-        return;
-    }
-    let Ok(here) = std::env::current_dir() else { return };
-    if let Some(found) = here.ancestors().skip(1).map(|dir| dir.join("backend_rs").join(SECRETS_FILE)).find(|path| path.exists()) {
-        std::env::set_var("DATABASES_SECRETS_TOML", found);
-    }
-}
-
-/// Tests isolate themselves with a session-level `SET search_path`, which a transaction-mode pooler (Neon's
-/// `-pooler` endpoint) does not keep: each transaction may run on another server connection, in another
-/// schema (tables "missing", rows written elsewhere). Tests use the direct endpoint instead.
-fn direct_connection(url: String) -> String {
-    url.replacen("-pooler.", ".", 1)
-}
-
-fn all_db_urls() -> Vec<String> {
-    configured_db_urls().into_iter().map(direct_connection).collect()
-}
-
-fn configured_db_urls() -> Vec<String> {
-    load_env();
-    if let Ok(Some(entries)) = crate::db_config::load() {
-        if !entries.is_empty() {
-            return entries.into_iter().map(|(_, url)| url).collect();
-        }
-    }
-    if let Ok(raw) = std::env::var("DB_URLS") {
-        let urls: Vec<String> = raw
-            .split(',')
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned)
-            .collect();
-        if !urls.is_empty() {
-            return urls;
-        }
-    }
-    let mut urls = Vec::new();
-    if let Ok(u) = std::env::var("DATABASE_URL") {
-        if !u.is_empty() {
-            urls.push(u);
-        }
-    }
-    urls
-}
-
-fn pg_url() -> Option<String> {
-    all_db_urls()
-        .into_iter()
-        .find(|u| u.starts_with("postgres"))
-}
-
-// ── Per-test schema isolation ─────────────────────────────────────────────────
-
-/// Generate a schema name that is unique even when many tests start simultaneously.
-/// Combines the nanosecond timestamp with a random suffix to avoid collisions
-/// between threads that read the same clock tick.
-fn unique_test_schema() -> String {
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let rand = nanoid::nanoid!(6);
-    format!("_test_{nanos}_{rand}")
-}
-
-/// Holds a store scoped to a unique Postgres schema.
-///
-/// When this value is dropped the schema is deleted (`DROP SCHEMA … CASCADE`),
-/// cleaning up all tables and records created during the test regardless of
-/// whether the test passed or panicked.
-pub(super) struct TestStore {
-    pub(super) inner: Arc<dyn DataStore>,
-    pg_url: String,
-    schema: String,
-}
-
-impl Deref for TestStore {
-    type Target = Arc<dyn DataStore>;
-    fn deref(&self) -> &Self::Target {
-        &self.inner
-    }
-}
-
-/// Shared pool used exclusively for background schema-drop tasks.
-/// One small pool per database (a test schema is dropped where it was made). A cap of 3 connections means
-/// at most 3 DROP SCHEMA statements run at once per database, keeping the total well under PgBouncer's
-/// session-mode limit even when many tests finish simultaneously.
-static DROP_POOLS: std::sync::Mutex<Vec<(String, sqlx::PgPool)>> = std::sync::Mutex::new(Vec::new());
-
-fn drop_pool(url: &str) -> sqlx::PgPool {
-    let mut pools = DROP_POOLS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    if let Some((_, pool)) = pools.iter().find(|(pool_url, _)| pool_url == url) {
-        return pool.clone();
-    }
-    let pool = sqlx::postgres::PgPoolOptions::new()
-        .max_connections(3)
-        .acquire_timeout(std::time::Duration::from_secs(30))
-        .connect_lazy(url)
-        .expect("drop pool: invalid database url");
-    pools.push((url.to_string(), pool.clone()));
-    pool
-}
-
-impl Drop for TestStore {
-    fn drop(&mut self) {
-        let url = self.pg_url.clone();
-        let schema = self.schema.clone();
-        // Drop is synchronous; schedule cleanup as a fire-and-forget background task.
-        // All tasks share a single capped pool to avoid saturating PgBouncer.
-        tokio::spawn(async move {
-            let pool = drop_pool(&url);
-            let _ = sqlx::query(&format!("DROP SCHEMA IF EXISTS \"{schema}\" CASCADE"))
-                .execute(&pool)
-                .await;
-        });
-    }
-}
-
-impl TestStore {
-    /// Drops the schema now (`Drop` only schedules it, and the test's runtime often ends before it runs).
-    pub(super) async fn drop_schema_now(&self) {
-        let started = std::time::Instant::now();
-        let result = sqlx::query(&format!("DROP SCHEMA IF EXISTS \"{}\" CASCADE", self.schema)).execute(&drop_pool(&self.pg_url)).await;
-        match result {
-            Ok(_) => eprintln!("dropped {} in {} ms", self.schema, started.elapsed().as_millis()),
-            Err(error) => eprintln!("could not drop {}: {error}", self.schema),
-        }
-    }
-
-    /// Open a single-connection pool scoped to this test's schema.
-    ///
-    /// Use this for direct SQL verification queries (e.g. ops_log checks)
-    /// that must see the same isolated tables as the store.
-    async fn direct_pool(&self) -> Option<sqlx::PgPool> {
-        let schema = self.schema.clone();
-        sqlx::postgres::PgPoolOptions::new()
-            .max_connections(1)
-            .after_connect(move |conn, _| {
-                let s = schema.clone();
-                Box::pin(async move {
-                    sqlx::query(&format!("SET search_path TO \"{s}\""))
-                        .execute(&mut *conn)
-                        .await?;
-                    Ok(())
-                })
-            })
-            .connect(&self.pg_url)
-            .await
-            .ok()
-    }
-}
-
-/// Create and return a `TestStore` isolated in a unique Postgres schema.
-///
-/// Returns `None` (causing the test to return early) when no DB URL is
-/// configured or when the initial connection / schema setup fails.
-async fn make_test_store() -> Option<TestStore> {
-    let pg_url = pg_url()?;
-    let schema = unique_test_schema();
-    let opened = open_pg_isolated("test", &pg_url, &schema).await;
-    ready_test_store(pg_url, schema, opened).await
-}
-
-/// The store without the multi-store around it, which lets everyone do everything while
-/// `EVERYONE_EDITS_EVERYTHING` is on: the sharing rules stay tested.
-async fn make_access_checked_store() -> Option<TestStore> {
-    let pg_url = pg_url()?;
-    let schema = unique_test_schema();
-    let opened = super::pg::PgStore::connect_with_schema("test", &pg_url, &schema, 1).await;
-    ready_test_store(pg_url, schema, opened.map(|store| Arc::new(store) as Arc<dyn DataStore>)).await
-}
-
-async fn ready_test_store(pg_url: String, schema: String, opened: anyhow::Result<Arc<dyn DataStore>>) -> Option<TestStore> {
-    global_test_init().await;
-    let store = match opened {
-        Ok(s) => s,
-        // A database that is configured but cannot be opened (wrong password, unreachable) is a failure too:
-        // returning early here would report the test as passed without it having run.
-        Err(e) => panic!("Failed to open test store (schema={schema}): {e}"),
-    };
-    // A schema that cannot be set up is a failure, not a skip (a skipped test looks like a passing one).
-    if let Err(e) = store.ensure_schema().await {
-        panic!("ensure_schema failed (schema={schema}): {e}");
-    }
-    Some(TestStore {
-        inner: store,
-        pg_url,
-        schema,
-    })
-}
-
-/// Every configured Postgres (Supabase and Neon), each in its own `_test_` schema, written in parallel like
-/// the server writes them. The schemas are dropped with the returned guards. None: no database configured.
-pub(super) async fn make_multi_test_store() -> Option<(Arc<dyn DataStore>, Vec<TestStore>)> {
-    global_test_init().await;
-    let started = std::time::Instant::now();
-    let urls: Vec<String> = all_db_urls().into_iter().filter(|url| url.starts_with("postgres")).collect();
-    // In parallel: each database is far away and ensure_schema is many round trips.
-    let opened = futures::future::join_all(urls.iter().enumerate().map(|(index, url)| open_test_store(index, url))).await;
-    // Configured but not usable is a failure, not a skip (a skipped test looks like a passing one).
-    let guards: Vec<TestStore> = opened.into_iter().collect::<Option<_>>().expect("every configured database opens (error above)");
-    if guards.is_empty() {
-        return None;
-    }
-    eprintln!("multi test store: {} databases ready in {} ms", guards.len(), started.elapsed().as_millis());
-    let stores = guards.iter().map(|guard| guard.inner.clone()).collect();
-    let names = (0..guards.len()).map(|index| format!("db{index}")).collect();
-    Some((Arc::new(super::multi_db::MultiStore::new_named(stores, names, None)), guards))
-}
-
-/// One database of the multi store, in its own fresh `_test_` schema.
-async fn open_test_store(index: usize, url: &str) -> Option<TestStore> {
-    let started = std::time::Instant::now();
-    let schema = unique_test_schema();
-    // A few connections: scenarios run concurrently against one schema (ensure_schema is the slow part).
-    let store = match super::pg::PgStore::connect_with_schema(&format!("test_db{index}"), url, &schema, 4).await {
-        Ok(store) => Arc::new(store) as Arc<dyn DataStore>,
-        Err(e) => {
-            eprintln!("Failed to open test store {index} (schema={schema}): {e}");
-            return None;
-        }
-    };
-    let opened_ms = started.elapsed().as_millis();
-    if let Err(e) = store.ensure_schema().await {
-        eprintln!("ensure_schema failed (store {index}, schema={schema}): {e}");
-        return None;
-    }
-    eprintln!("test store {index}: opened in {opened_ms} ms, schema ready in {} ms", started.elapsed().as_millis());
-    Some(TestStore { inner: store, pg_url: url.to_string(), schema })
-}
-
-/// Create a `TestStore` for this test, or skip the test if no DB is configured.
-///
-/// Each call produces a fresh isolated schema so tests run in parallel without
-/// data interference.  The schema is dropped automatically when `store` goes
-/// out of scope.
-macro_rules! setup {
-    () => {
-        match make_test_store().await {
-            Some(s) => s,
-            None => return,
-        }
-    };
-}
 
 // ── Test helpers ──────────────────────────────────────────────────────────────
 
@@ -332,7 +45,7 @@ fn text_col(display_title: &str) -> crate::custom_column::CustomColumnInput {
 
 #[tokio::test]
 async fn integration_create_and_read_row() {
-    let store = setup!();
+    let store = make_test_store().await;
     let (table_id, row_id) = ("rows", "row_001");
 
     let row = store
@@ -363,7 +76,7 @@ async fn integration_create_and_read_row() {
 /// A repair compares cells by clock: each clocked cell comes with its value, read in the same statement.
 #[tokio::test]
 async fn integration_sync_states_carry_each_clocked_cell_with_its_value() {
-    let Some((store, databases)) = make_multi_test_store().await else { return };
+    let (store, databases) = make_multi_test_store().await;
     let (table_id, row_id) = ("sync_state_rows", "row_sync_state");
     store.create_row(table_id, row_id, Some("Before"), None).await.expect("create_row failed");
     store.patch_cell_at(table_id, row_id, "full_name", serde_json::json!("Renamed"), None, "1796640000000-00000-dev1").await.expect("rename failed");
@@ -381,7 +94,7 @@ async fn integration_sync_states_carry_each_clocked_cell_with_its_value() {
 
 #[tokio::test]
 async fn integration_create_row_stores_full_name_as_physical_column() {
-    let store = setup!();
+    let store = make_test_store().await;
     let (table_id, row_id) = ("full_name_rows", "row_full_name");
 
     let row = store
@@ -403,7 +116,7 @@ async fn integration_create_row_stores_full_name_as_physical_column() {
         "listed rows should expose full_name, not legacy title"
     );
 
-    let pool = store.direct_pool().await.expect("direct pool");
+    let pool = store.direct_pool().await;
     let (full_name, has_full_name_json, has_title_json): (String, bool, bool) =
         sqlx::query_as(&format!(
             r#"SELECT full_name, custom_vals ? 'full_name', custom_vals ? 'title'
@@ -426,7 +139,7 @@ async fn integration_create_row_stores_full_name_as_physical_column() {
 
 #[tokio::test]
 async fn integration_patch_full_name_updates_physical_column_and_search() {
-    let store = setup!();
+    let store = make_test_store().await;
     let (table_id, row_id) = ("full_name_patch", "row_patch_full_name");
 
     store
@@ -448,7 +161,7 @@ async fn integration_patch_full_name_updates_physical_column_and_search() {
         .expect("row not found");
     assert_eq!(listed["full_name"], "Needle Alpha");
 
-    let pool = store.direct_pool().await.expect("direct pool");
+    let pool = store.direct_pool().await;
     let (full_name, has_full_name_json): (String, bool) = sqlx::query_as(&format!(
         r#"SELECT full_name, custom_vals ? 'full_name'
            FROM nodes WHERE id = $1"#
@@ -483,7 +196,7 @@ async fn integration_patch_full_name_updates_physical_column_and_search() {
 
 #[tokio::test]
 async fn integration_list_empty_dynamic_table_materializes_relation() {
-    let store = setup!();
+    let store = make_test_store().await;
     let table_id = "9PUohQTPxgrtrpVp9Qcrn";
 
     let page = store
@@ -501,7 +214,7 @@ async fn integration_list_empty_dynamic_table_materializes_relation() {
     assert_eq!(page.total, 0);
     assert!(page.data.is_empty());
 
-    let pool = store.direct_pool().await.expect("direct pool");
+    let pool = store.direct_pool().await;
     let exists: bool = sqlx::query_scalar(
         "SELECT EXISTS (
            SELECT 1 FROM information_schema.tables
@@ -521,7 +234,7 @@ async fn integration_list_empty_dynamic_table_materializes_relation() {
 #[tokio::test]
 async fn integration_create_row_idempotent() {
     // Creating the same row id twice must produce exactly one row.
-    let store = setup!();
+    let store = make_test_store().await;
     let (table_id, row_id) = ("rows", "row_idem");
 
     store
@@ -553,7 +266,7 @@ async fn integration_create_row_idempotent() {
 #[tokio::test]
 async fn integration_patch_row_value_reflects() {
     // A patched value must be visible when the row is listed.
-    let store = setup!();
+    let store = make_test_store().await;
     let (table_id, row_id) = ("rows", "row_patch");
 
     store
@@ -574,7 +287,7 @@ async fn integration_patch_row_value_reflects() {
 #[tokio::test]
 async fn integration_patch_different_columns_no_overwrite() {
     // Patching column A must not clobber a previously patched column B.
-    let store = setup!();
+    let store = make_test_store().await;
     let (table_id, row_id) = ("rows", "row_concurrent");
 
     store
@@ -600,7 +313,7 @@ async fn integration_patch_different_columns_no_overwrite() {
 #[tokio::test]
 async fn integration_repatch_same_field_leaves_siblings_intact() {
     // Re-patching field_a with a new value must not affect field_b.
-    let store = setup!();
+    let store = make_test_store().await;
     let (table_id, row_id) = ("rows", "row_repatch");
 
     store
@@ -637,7 +350,7 @@ async fn integration_repatch_same_field_leaves_siblings_intact() {
 async fn integration_patch_custom_vals_merge_not_replace() {
     // Patching a field must merge into custom_vals, not replace the entire object.
     // After patching three independent fields one by one, all three must coexist.
-    let store = setup!();
+    let store = make_test_store().await;
     let (table_id, row_id) = ("rows", "row_merge");
 
     store
@@ -673,7 +386,7 @@ async fn integration_patch_with_3_level_deep_value_leaves_siblings_untouched() {
     // Layout:
     //   "metrics" → { "weekly": { "views": 100, "clicks": 50 }, "monthly": 500 }  (3 levels)
     //   "label"   → "original"                                                     (sibling)
-    let store = setup!();
+    let store = make_test_store().await;
     let (table_id, row_id) = ("rows", "row_deep");
 
     store
@@ -726,7 +439,7 @@ async fn integration_patch_nested_dict_removes_2_level_deep_key() {
     //
     // Before: { "config": { "timeout": 30, "retries": 5, "debug": true }, "name": "svc" }
     // After:  { "config": { "timeout": 60, "retries": 5 },                 "name": "svc" }
-    let store = setup!();
+    let store = make_test_store().await;
     let (table_id, row_id) = ("rows", "row_del2");
 
     store
@@ -780,7 +493,7 @@ async fn integration_patch_nested_dict_removes_3_level_deep_key() {
     //
     // Before: { "data": { "owner": { "name": "Alice", "role": "admin" }, "repo": "foo" }, "status": "ok" }
     // After:  { "data": { "owner": { "name": "Alice" }                                  }, "status": "ok" }
-    let store = setup!();
+    let store = make_test_store().await;
     let (table_id, row_id) = ("rows", "row_del3");
 
     store
@@ -837,7 +550,7 @@ async fn integration_patch_nested_dict_removes_3_level_deep_key() {
 #[tokio::test]
 async fn integration_upsert_rows_batch_idempotent() {
     // Upserting the same rows twice must not create duplicates.
-    let store = setup!();
+    let store = make_test_store().await;
     let table_id = "batch_rows";
 
     store
@@ -879,7 +592,7 @@ async fn integration_upsert_rows_batch_idempotent() {
 
 #[tokio::test]
 async fn integration_batch_upsert_full_name_is_builtin_not_custom_value() {
-    let store = setup!();
+    let store = make_test_store().await;
     let (table_id, row_id) = ("batch_full_name", "bfn_001");
 
     store
@@ -901,7 +614,7 @@ async fn integration_batch_upsert_full_name_is_builtin_not_custom_value() {
     assert_eq!(row["full_name"], "Batch Full Name");
     assert_eq!(row["name"], "Source Name");
 
-    let pool = store.direct_pool().await.expect("direct pool");
+    let pool = store.direct_pool().await;
     let (full_name, has_full_name_json, has_name_json): (String, bool, bool) =
         sqlx::query_as(&format!(
             r#"SELECT full_name, custom_vals ? 'full_name', custom_vals ? 'name'
@@ -945,7 +658,7 @@ async fn integration_batch_upsert_full_name_is_builtin_not_custom_value() {
 async fn integration_batch_upsert_does_not_clobber_user_patched_fields() {
     // A user patches a field that never appears in source data.
     // Re-importing source data must leave the user's patch intact.
-    let store = setup!();
+    let store = make_test_store().await;
     let (table_id, row_id) = ("batch_user_cols", "uuc_001");
 
     store
@@ -987,7 +700,7 @@ async fn integration_batch_upsert_does_not_clobber_user_patched_fields() {
 async fn integration_batch_upsert_multiple_source_fields_then_patch_and_reimport() {
     // Broader coverage: row has several source fields + two user patches.
     // After a re-import, source fields update and both user patches survive.
-    let store = setup!();
+    let store = make_test_store().await;
     let (table_id, row_id) = ("batch_multi", "bm_001");
 
     store
@@ -1029,7 +742,7 @@ async fn integration_batch_upsert_auto_creates_columns_for_nested_fields() {
     //   - a group column "metrics"
     //   - a child column "metrics__views" with source_path ["metrics", "views"]
     // and a flat numeric field "score" must become a plain numeric column.
-    let store = setup!();
+    let store = make_test_store().await;
     let table_id = "auto_cols";
 
     store
@@ -1101,7 +814,7 @@ async fn integration_batch_upsert_auto_creates_columns_for_nested_fields() {
 
 #[tokio::test]
 async fn integration_batch_upsert_discovers_nested_fields_after_empty_first_row() {
-    let store = setup!();
+    let store = make_test_store().await;
     let table_id = "auto_cols_late_nested";
 
     store
@@ -1126,7 +839,7 @@ async fn integration_batch_upsert_discovers_nested_fields_after_empty_first_row(
 
 #[tokio::test]
 async fn integration_list_data_rows_sorts_nested_numeric_path_numerically() {
-    let store = setup!();
+    let store = make_test_store().await;
     let table_id = "sort_nested_numeric";
 
     store
@@ -1165,9 +878,9 @@ async fn integration_list_data_rows_sorts_nested_numeric_path_numerically() {
 
 #[tokio::test]
 async fn integration_batch_upsert_repairs_stale_nested_source_path() {
-    let store = setup!();
+    let store = make_test_store().await;
     let table_id = "nested_cols_repair";
-    let pool = store.direct_pool().await.expect("direct pool");
+    let pool = store.direct_pool().await;
 
     sqlx::query("INSERT INTO tables (id, title) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING")
         .bind(table_id)
@@ -1240,9 +953,9 @@ async fn integration_batch_upsert_repairs_stale_nested_source_path() {
 
 #[tokio::test]
 async fn integration_list_custom_columns_repairs_nested_metadata_from_existing_rows() {
-    let store = setup!();
+    let store = make_test_store().await;
     let table_id = "nested_cols_list_repair";
-    let pool = store.direct_pool().await.expect("direct pool");
+    let pool = store.direct_pool().await;
 
     store
         .upsert_rows_batch(
@@ -1285,7 +998,7 @@ async fn integration_list_custom_columns_repairs_nested_metadata_from_existing_r
 #[tokio::test]
 async fn integration_upsert_flag_no_duplicates() {
     // Upserting the same flag key twice must produce exactly one row with the latest color.
-    let store = setup!();
+    let store = make_test_store().await;
     let (flag_id, flag_key) = (nanoid::nanoid!(), "flag_dedup");
 
     store.upsert_flag(&flag_id, flag_key, "blue").await.unwrap();
@@ -1302,7 +1015,7 @@ async fn integration_upsert_flag_no_duplicates() {
 
 #[tokio::test]
 async fn integration_delete_flag_removes_from_list() {
-    let store = setup!();
+    let store = make_test_store().await;
     let (flag_id, flag_key) = (nanoid::nanoid!(), "flag_delete");
 
     store.upsert_flag(&flag_id, flag_key, "red").await.unwrap();
@@ -1330,7 +1043,7 @@ async fn integration_delete_flag_removes_from_list() {
 #[tokio::test]
 async fn integration_remark_lifecycle() {
     // Create → update body/kind → delete.
-    let store = setup!();
+    let store = make_test_store().await;
     let id = "remark_001";
 
     let remark = store
@@ -1373,7 +1086,7 @@ async fn integration_remark_lifecycle() {
 #[tokio::test]
 async fn integration_remark_with_targets() {
     // A remark can be attached to multiple cell targets simultaneously.
-    let store = setup!();
+    let store = make_test_store().await;
     let id = "remark_targets";
     let targets = vec![
         crate::remark::RemarkTarget {
@@ -1410,7 +1123,7 @@ async fn integration_remark_with_targets() {
 #[tokio::test]
 async fn integration_remark_resolve() {
     // A comment can be resolved by setting resolved_at.
-    let store = setup!();
+    let store = make_test_store().await;
     let id = "remark_resolve";
 
     store
@@ -1445,7 +1158,7 @@ async fn integration_remark_resolve() {
 
 #[tokio::test]
 async fn integration_hidden_row_add_list_remove() {
-    let store = setup!();
+    let store = make_test_store().await;
     let (id, row_id) = (nanoid::nanoid!(), "hidden_row_001");
 
     store.add_hidden_row(&id, row_id).await.unwrap();
@@ -1474,7 +1187,7 @@ async fn integration_hidden_row_add_list_remove() {
 #[tokio::test]
 async fn integration_hidden_row_idempotent() {
     // Adding the same row id twice must not create duplicate entries.
-    let store = setup!();
+    let store = make_test_store().await;
     let (id, row_id) = (nanoid::nanoid!(), "hidden_row_idem");
 
     store.add_hidden_row(&id, row_id).await.unwrap();
@@ -1492,7 +1205,7 @@ async fn integration_hidden_row_idempotent() {
 
 #[tokio::test]
 async fn integration_hidden_column_add_list_remove() {
-    let store = setup!();
+    let store = make_test_store().await;
     let (id, col_id) = (nanoid::nanoid!(), "hidden_col_001");
 
     store.add_hidden_column(&id, col_id).await.unwrap();
@@ -1522,7 +1235,7 @@ async fn integration_hidden_column_add_list_remove() {
 
 #[tokio::test]
 async fn integration_table_create_list_patch_delete() {
-    let store = setup!();
+    let store = make_test_store().await;
     let id = "table_001";
 
     let t = store
@@ -1563,7 +1276,7 @@ async fn integration_table_create_list_patch_delete() {
 
 #[tokio::test]
 async fn integration_builtin_classes_table_is_listed() {
-    let store = setup!();
+    let store = make_test_store().await;
 
     let tables = store.list_tables().await.unwrap();
     assert!(
@@ -1594,7 +1307,7 @@ async fn integration_builtin_classes_table_is_listed() {
 #[tokio::test]
 async fn integration_table_create_idempotent() {
     // Creating the same table id twice must produce exactly one entry.
-    let store = setup!();
+    let store = make_test_store().await;
     let id = "table_idem";
 
     store
@@ -1621,7 +1334,7 @@ async fn integration_table_create_idempotent() {
 /// The nodes have one store and the classes are nodes: a node is read through the view of any of its classes.
 #[tokio::test]
 async fn integration_classes_of_a_node_are_replaced_whole_and_unknown_ones_refused() {
-    let store = setup!();
+    let store = make_test_store().await;
     let (table_id, row_id) = ("classes_of_node", "classed_row");
     store.create_table(table_id, "Classes of a node", None, None, None).await.unwrap();
     store.create_row(table_id, row_id, None, None).await.unwrap();
@@ -1656,7 +1369,7 @@ async fn integration_classes_of_a_node_are_replaced_whole_and_unknown_ones_refus
 
 #[tokio::test]
 async fn integration_row_class_superclasses_support_many_to_many_inheritance() {
-    let store = setup!();
+    let store = make_test_store().await;
     let table_id = "classes";
 
     store
@@ -1711,7 +1424,7 @@ async fn integration_global_class_can_be_assigned_to_any_table() {
     // not in per-table row_classes. They must be assignable to rows in any user table.
     // Regression test for: validate_many_to_many_items only checked row_classes,
     // so global classes were always rejected.
-    let store = setup!();
+    let store = make_test_store().await;
 
     store
         .create_row_class(
@@ -1761,7 +1474,7 @@ async fn integration_global_class_can_be_assigned_to_any_table() {
 async fn integration_global_class_works_with_add_and_remove() {
     // add_many_to_many_assignments and remove_many_to_many_assignments go through
     // the same validate_many_to_many_items path; both must accept global classes.
-    let store = setup!();
+    let store = make_test_store().await;
 
     store
         .create_row_class(
@@ -1813,8 +1526,8 @@ async fn integration_global_class_works_with_add_and_remove() {
 async fn integration_soft_deleted_global_class_is_rejected() {
     // A global class with when_deleted set must not be assignable —
     // the UNION query in validate_many_to_many_items filters by when_deleted IS NULL.
-    let store = setup!();
-    let pool = store.direct_pool().await.expect("direct pool");
+    let store = make_test_store().await;
+    let pool = store.direct_pool().await;
 
     store
         .create_row_class("classes", "global_del_cls", "To Be Deleted", None)
@@ -1851,7 +1564,7 @@ async fn integration_soft_deleted_global_class_is_rejected() {
 
 #[tokio::test]
 async fn integration_custom_column_upsert_and_list() {
-    let store = setup!();
+    let store = make_test_store().await;
     let table_id = "table_cols";
     store
         .create_table(table_id, "Col test table", None, None, None)
@@ -1874,7 +1587,7 @@ async fn integration_custom_column_upsert_and_list() {
 #[tokio::test]
 async fn integration_custom_column_group_with_sub_columns() {
     // A group column can have sub-columns; parent_ids links them.
-    let store = setup!();
+    let store = make_test_store().await;
     let table_id = "table_groups";
     store
         .create_table(table_id, "Group test", None, None, None)
@@ -1919,7 +1632,7 @@ async fn integration_custom_column_group_with_sub_columns() {
 #[tokio::test]
 async fn integration_columns_reorder_among_siblings_like_items() {
     // A column's place among its siblings is the column tree's order (everyone's), set by after / before.
-    let store = setup!();
+    let store = make_test_store().await;
     let table_id = "table_column_order";
     store.create_table(table_id, "Column order", None, None, None).await.unwrap();
     let text = || crate::custom_column::CustomColumnInput { types: Some(vec!["text".to_owned()]), ..Default::default() };
@@ -1947,7 +1660,7 @@ async fn integration_columns_reorder_among_siblings_like_items() {
 #[tokio::test]
 async fn integration_column_settings_are_cells_of_the_column_node() {
     // A column's settings are written one cell at a time (scope "columns"); it stays where it is in the tree.
-    let store = setup!();
+    let store = make_test_store().await;
     let table_id = "table_column_setting_cells";
     store.create_table(table_id, "Column setting cells", None, None, None).await.unwrap();
     let group = crate::custom_column::CustomColumnInput { is_group: true, types: Some(vec!["text".to_owned()]), ..Default::default() };
@@ -1982,7 +1695,7 @@ async fn integration_column_settings_are_cells_of_the_column_node() {
 
 #[tokio::test]
 async fn integration_class_custom_columns_are_inherited_by_subclass_views() {
-    let store = setup!();
+    let store = make_test_store().await;
     let (parent_id, child_id, unrelated_id) = (
         "class_property_parent",
         "class_property_child",
@@ -2028,7 +1741,7 @@ async fn integration_class_custom_columns_are_inherited_by_subclass_views() {
 /// Product > Software > Assistant, nested in the classes tree (no `superclasses`): attributes go down, items go up.
 #[tokio::test]
 async fn integration_class_tree_shares_attributes_down_and_items_up() {
-    let store = setup!();
+    let store = make_test_store().await;
     let classes = ["tree_product", "tree_software", "tree_assistant", "tree_other"];
     for class_id in classes {
         store.create_row_class("classes", class_id, class_id, None).await.unwrap();
@@ -2107,7 +1820,7 @@ async fn integration_class_tree_shares_attributes_down_and_items_up() {
 
 #[tokio::test]
 async fn integration_class_custom_columns_are_inherited_through_nesting() {
-    let store = setup!();
+    let store = make_test_store().await;
     let (product, software, assistant) = ("nested_product", "nested_software", "nested_assistant");
     for id in [product, software, assistant] {
         store.create_row_class("classes", id, id, None).await.unwrap();
@@ -2134,7 +1847,7 @@ async fn integration_class_custom_columns_are_inherited_through_nesting() {
 
 #[tokio::test]
 async fn integration_custom_column_delete() {
-    let store = setup!();
+    let store = make_test_store().await;
     let table_id = "table_col_del";
     store
         .create_table(table_id, "Del test", None, None, None)
@@ -2167,7 +1880,7 @@ async fn integration_custom_column_delete() {
 #[tokio::test]
 async fn integration_custom_column_freeze() {
     // set_table_column_frozen toggles the is_frozen flag on the column.
-    let store = setup!();
+    let store = make_test_store().await;
     let table_id = "table_freeze";
     store
         .create_table(table_id, "Freeze test", None, None, None)
@@ -2197,7 +1910,7 @@ async fn integration_custom_column_freeze() {
 #[tokio::test]
 async fn integration_custom_column_full_metadata_round_trips() {
     // title, description, types, and data_types must survive an upsert round-trip.
-    let store = setup!();
+    let store = make_test_store().await;
     let table_id = "table_meta";
     store
         .create_table(table_id, "Meta test", None, None, None)
@@ -2230,16 +1943,14 @@ const MARK_WAIT_STEP: std::time::Duration = std::time::Duration::from_millis(200
 #[tokio::test]
 async fn integration_ops_log_applied_at_set_after_write() {
     // After a write succeeds, its ops_log entry must have applied_at set.
-    let store = setup!();
+    let store = make_test_store().await;
 
     store
         .upsert_flag(&nanoid::nanoid!(), "flag_ops_applied", "blue")
         .await
         .unwrap();
 
-    let Some(pool) = store.direct_pool().await else {
-        return;
-    };
+    let pool = store.direct_pool().await;
     // Marked applied in the background, right after the write.
     let mut count: i64 = 0;
     for _ in 0..MARK_WAIT_TRIES {
@@ -2264,7 +1975,7 @@ async fn integration_ops_log_applied_at_set_after_write() {
 #[tokio::test]
 async fn integration_ops_log_no_pending_after_all_writes_succeed() {
     // Completed writes must not linger as pending ops.
-    let store = setup!();
+    let store = make_test_store().await;
 
     store
         .upsert_flag(&nanoid::nanoid!(), "flag_no_pending", "blue")
@@ -2301,7 +2012,7 @@ async fn integration_ops_log_no_pending_after_all_writes_succeed() {
 async fn integration_ops_log_full_payload_for_remark() {
     // The ops_log entry for remark.upsert must store body + targets so crash
     // recovery can replay the operation.
-    let store = setup!();
+    let store = make_test_store().await;
 
     let targets = vec![crate::remark::RemarkTarget {
         row_id: "row1".into(),
@@ -2322,9 +2033,7 @@ async fn integration_ops_log_full_payload_for_remark() {
         .await
         .unwrap();
 
-    let Some(pool) = store.direct_pool().await else {
-        return;
-    };
+    let pool = store.direct_pool().await;
     let payload: serde_json::Value = sqlx::query_scalar(
         "SELECT payload FROM operations_log \
          WHERE op = 'remark.upsert' ORDER BY id DESC LIMIT 1",
@@ -2352,7 +2061,7 @@ async fn integration_ops_log_full_payload_for_remark() {
 #[tokio::test]
 async fn live_db_read_merges_from_both_stores() {
     // A write should be visible in list results without duplicates.
-    let store = setup!();
+    let store = make_test_store().await;
     let flag_key = "flag_merge_read";
 
     store
@@ -2378,7 +2087,7 @@ async fn live_db_read_merges_from_both_stores() {
 
 #[tokio::test]
 async fn live_db_timing_is_logged_for_reads_and_writes() {
-    let store = setup!();
+    let store = make_test_store().await;
     let (table_id, row_id) = ("rows_timing", "row_timing");
 
     let row = store
@@ -2404,7 +2113,7 @@ async fn live_db_timing_is_logged_for_reads_and_writes() {
 #[tokio::test]
 async fn live_db_per_request_timeout_override() {
     // A per-request read_timeout_secs must be honoured without error.
-    let store = setup!();
+    let store = make_test_store().await;
 
     store
         .create_row("rows_timeout", "row_timeout", Some("Timeout test"), None)
@@ -2430,7 +2139,7 @@ async fn live_db_per_request_timeout_override() {
 
 #[tokio::test]
 async fn integration_place_relation_items_keep_concurrent_edits() {
-    let store = setup!();
+    let store = make_test_store().await;
     let table_id = "outline_children";
     store.create_table(table_id, "Outline", None, None, None).await.unwrap();
     for row_id in ["parent", "a", "b", "c", "d", "e"] {
@@ -2466,7 +2175,7 @@ async fn integration_place_relation_items_keep_concurrent_edits() {
 
 #[tokio::test]
 async fn integration_place_row_orders_top_level_with_one_key() {
-    let store = setup!();
+    let store = make_test_store().await;
     let table_id = "outline_top_level";
     store.create_table(table_id, "Top level", None, None, None).await.unwrap();
     for row_id in ["a", "b", "c", "d"] {
@@ -2501,7 +2210,7 @@ async fn integration_place_row_orders_top_level_with_one_key() {
 /// When Last Touched: opening a node stamps it and is no edit; an edit stamps it too; the later touch stays.
 #[tokio::test]
 async fn integration_opening_a_node_touches_it_without_modifying_it() {
-    let store = setup!();
+    let store = make_test_store().await;
     let table_id = "touched_rows";
     store.create_table(table_id, "Touched", None, None, None).await.unwrap();
     store.create_row(table_id, "t1", Some("T1"), None).await.unwrap();
@@ -2551,7 +2260,7 @@ async fn integration_opening_a_node_touches_it_without_modifying_it() {
 /// Numbers are stored as decimals (JSONB numeric), digit for digit: a price, a percent, one of 17 digits.
 #[tokio::test]
 async fn integration_decimals_come_back_digit_for_digit() {
-    let store = setup!();
+    let store = make_test_store().await;
     let table_id = "decimals";
     store.create_table(table_id, "Decimals", None, None, None).await.unwrap();
     store.create_row(table_id, "d1", Some("D1"), None).await.unwrap();
@@ -2565,7 +2274,7 @@ async fn integration_decimals_come_back_digit_for_digit() {
 
 #[tokio::test]
 async fn integration_recycle_bin_lists_deleted_rows_and_restore_brings_them_back() {
-    let store = setup!();
+    let store = make_test_store().await;
     let table_id = "recycle_bin";
     store.create_table(table_id, "Bin", None, None, None).await.unwrap();
     for row_id in ["keep", "gone"] {
@@ -2592,7 +2301,7 @@ async fn integration_recycle_bin_lists_deleted_rows_and_restore_brings_them_back
 
 #[tokio::test]
 async fn integration_matrix_cells_are_independent_and_read_per_row() {
-    let store = setup!();
+    let store = make_test_store().await;
     let table_id = "matrix_rows";
     store.create_table(table_id, "Matrix rows", None, None, None).await.unwrap();
     store.create_row(table_id, "x1", Some("X1"), None).await.unwrap();
@@ -2629,7 +2338,7 @@ async fn integration_matrix_cells_are_independent_and_read_per_row() {
 #[tokio::test]
 async fn integration_writes_record_the_signed_in_user() {
     use crate::auth::{with_actor, Actor};
-    let store = setup!();
+    let store = make_test_store().await;
     let table_id = "who_did_it";
     store.create_table(table_id, "Who", None, None, None).await.unwrap();
     let ana = Some(Actor { user_id: "user-ana".into(), email: Some("ana@example.com".into()) });
@@ -2675,7 +2384,7 @@ fn principals(list: &[&str]) -> Vec<String> {
 
 #[tokio::test]
 async fn integration_sharing_a_node_shares_everything_under_it() {
-    let Some(store) = make_access_checked_store().await else { return };
+    let store = make_access_checked_store().await;
     let table_id = "shared_plan";
     store.create_table(table_id, "Plan", None, None, None).await.unwrap();
     for (id, name) in [("root", "Root"), ("child", "Child"), ("grandchild", "Grandchild"), ("sibling", "Sibling")] {
@@ -2732,7 +2441,7 @@ async fn integration_sharing_a_node_shares_everything_under_it() {
 
 #[tokio::test]
 async fn integration_sharing_cycles_and_multi_parent_nodes_terminate() {
-    let Some(store) = make_access_checked_store().await else { return };
+    let store = make_access_checked_store().await;
     let table_id = "shared_cycle";
     store.create_table(table_id, "Cycle", None, None, None).await.unwrap();
     // a → b → a (a cycle), and c → b (b has two parents). Edits cannot make a cycle (they are refused), but two
@@ -2751,7 +2460,7 @@ async fn integration_sharing_cycles_and_multi_parent_nodes_terminate() {
 
 #[tokio::test]
 async fn integration_sharing_one_node_of_a_large_table_reads_fast() {
-    let Some(store) = make_access_checked_store().await else { return };
+    let store = make_access_checked_store().await;
     let table_id = "shared_large";
     store.create_table(table_id, "Large", None, None, None).await.unwrap();
     let started = std::time::Instant::now();
@@ -2789,7 +2498,7 @@ async fn integration_sharing_one_node_of_a_large_table_reads_fast() {
 /// without moving any data.
 #[tokio::test]
 async fn integration_views_of_classes_with_child_classes() {
-    let store = setup!();
+    let store = make_test_store().await;
     let started = std::time::Instant::now();
     let (milestones, tasks) = ("view_test_milestone", "view_test_task");
     store.create_table(milestones, "Milestones", None, None, None).await.unwrap();
@@ -2837,7 +2546,7 @@ async fn integration_views_of_classes_with_child_classes() {
 /// Validation rules of a view: one rule per write into `view_options`, set, replaced and removed.
 #[tokio::test]
 async fn integration_view_validation_rules() {
-    let store = setup!();
+    let store = make_test_store().await;
     let started = std::time::Instant::now();
     let view = "view_test_rules";
     store.create_table(view, "Rules", None, None, None).await.unwrap();
@@ -2869,447 +2578,10 @@ async fn integration_view_validation_rules() {
     println!("view validation rules test: {} ms", started.elapsed().as_millis());
 }
 
-/// Read-only: how many `_test_` schemas each database still holds (left by crashed or killed test runs).
-///   cargo test count_leftover_test_schemas -- --ignored --nocapture
-#[tokio::test]
-#[ignore]
-async fn count_leftover_test_schemas() {
-    global_test_init().await;
-    for url in all_db_urls().into_iter().filter(|url| url.starts_with("postgres")) {
-        let host = url.rsplit('@').next().unwrap_or_default().split(['/', '?']).next().unwrap_or_default().to_string();
-        let pool = sqlx::postgres::PgPoolOptions::new().max_connections(1).connect(&url).await.expect("connects");
-        let (count, oldest): (i64, Option<String>) = sqlx::query_as(
-            r"SELECT COUNT(*), MIN(nspname) FROM pg_namespace WHERE nspname LIKE '\_test\_%'",
-        )
-        .fetch_one(&pool)
-        .await
-        .expect("counts schemas");
-        eprintln!("{host}: {count} leftover test schemas (first: {oldest:?})");
-    }
-}
-
-/// Read-only: test data that reached a database's real (`public`) schema — e.g. through a transaction-mode
-/// pooler that dropped the test's `search_path`. Lists the sync tests' tables and the nodes in them.
-///   cargo test list_test_data_in_public_schema -- --ignored --nocapture
-#[tokio::test]
-#[ignore]
-async fn list_test_data_in_public_schema() {
-    global_test_init().await;
-    for url in all_db_urls().into_iter().filter(|url| url.starts_with("postgres")) {
-        let host = url.rsplit('@').next().unwrap_or_default().split(['/', '?']).next().unwrap_or_default().to_string();
-        let pool = sqlx::postgres::PgPoolOptions::new().max_connections(1).connect(&url).await.expect("connects");
-        let tables: Vec<String> = sqlx::query_scalar(r"SELECT id FROM public.tables WHERE id LIKE 'sync\_%' OR id = 'outline' ORDER BY id")
-            .fetch_all(&pool)
-            .await
-            .unwrap_or_else(|error| vec![format!("(query failed: {error})")]);
-        let node_ids: Vec<String> = sqlx::query_scalar(
-            r"SELECT DISTINCT row_id FROM public.many_to_many_assignments WHERE field_id = 'classes' AND item_id IN (
-                SELECT id FROM public.tables WHERE id LIKE 'sync\_%' OR id = 'outline')
-              UNION SELECT DISTINCT item_id FROM public.many_to_many_assignments WHERE table_id = 'nodes' AND field_id = 'parent_child'
-                AND row_id IN (SELECT row_id FROM public.many_to_many_assignments WHERE field_id = 'classes' AND item_id IN (
-                  SELECT id FROM public.tables WHERE id LIKE 'sync\_%' OR id = 'outline'))",
-        )
-        .fetch_all(&pool)
-        .await
-        .unwrap_or_else(|error| vec![format!("(query failed: {error})")]);
-        eprintln!("{host}: {} test tables in public: {tables:?}", tables.len());
-        eprintln!("{host}: {} nodes classed under them: {node_ids:?}", node_ids.len());
-    }
-}
-
-/// Read-only diagnosis of a transaction-mode pooler whose shared server connections kept a test's
-/// `search_path`: what the pooled connections now use, and production writes that landed in test schemas.
-///   cargo test diagnose_pooled_search_path -- --ignored --nocapture
-#[tokio::test]
-#[ignore]
-async fn diagnose_pooled_search_path() {
-    global_test_init().await;
-    for url in configured_db_urls().into_iter().filter(|url| url.contains("-pooler.")) {
-        let pool = sqlx::postgres::PgPoolOptions::new().max_connections(40).connect(&url).await.expect("connects");
-        // Concurrent open transactions each hold a different server connection of the pooler.
-        let paths = futures::future::join_all((0..40).map(|_| {
-            let pool = pool.clone();
-            async move {
-                let mut transaction = pool.begin().await.ok()?;
-                let path: String = sqlx::query_scalar("SHOW search_path").fetch_one(&mut *transaction).await.ok()?;
-                let _ = sqlx::query("SELECT pg_sleep(1.5)").execute(&mut *transaction).await;
-                transaction.rollback().await.ok()?;
-                Some(path)
-            }
-        }))
-        .await;
-        let mut counts = std::collections::BTreeMap::<String, usize>::new();
-        for path in paths.into_iter().map(|path| path.unwrap_or_else(|| "(failed)".into())) {
-            *counts.entry(path).or_default() += 1;
-        }
-        eprintln!("pooled search_path values over 40 server connections: {counts:?}");
-    }
-    let names = ["Alpha", "Beta", "Gamma", "Plan", "Step one", "Step two", "Detail", "Review"];
-    for url in all_db_urls().into_iter().filter(|url| url.starts_with("postgres")) {
-        let host = url.rsplit('@').next().unwrap_or_default().split(['/', '?']).next().unwrap_or_default().to_string();
-        let pool = sqlx::postgres::PgPoolOptions::new().max_connections(1).connect(&url).await.expect("connects");
-        let rows: Vec<(String, Option<String>, serde_json::Value, bool)> = sqlx::query_as(
-            "SELECT id, full_name, COALESCE(parent_child::jsonb, '[]'::jsonb), when_deleted IS NOT NULL FROM public.nodes WHERE full_name = ANY($1) ORDER BY when_created",
-        )
-        .bind(&names[..])
-        .fetch_all(&pool)
-        .await
-        .unwrap_or_else(|error| { eprintln!("{host}: nodes query failed: {error}"); vec![] });
-        eprintln!("{host}: outline nodes in public:");
-        for (id, name, children, deleted) in rows {
-            eprintln!("    {id} {name:?} children={children} deleted={deleted}");
-        }
-        let schemas: Vec<String> = sqlx::query_scalar(r"SELECT nspname FROM pg_namespace WHERE nspname LIKE '\_test\_%' ORDER BY nspname")
-            .fetch_all(&pool)
-            .await
-            .unwrap_or_default();
-        let mut diverted = 0;
-        for schema in &schemas {
-            let recent: Vec<(String, Option<String>)> = sqlx::query_as(&format!(
-                "SELECT id, full_name FROM \"{schema}\".nodes WHERE when_created > now() - interval '2 days' AND length(id) = 21"
-            ))
-            .fetch_all(&pool)
-            .await
-            .unwrap_or_default();
-            if !recent.is_empty() {
-                diverted += recent.len();
-                eprintln!("{host}: {schema}: {} recent nanoid nodes (production writes?): {:?}", recent.len(), recent.iter().take(8).collect::<Vec<_>>());
-            }
-        }
-        eprintln!("{host}: {} test schemas, {diverted} recent nanoid nodes inside them", schemas.len());
-    }
-}
-
-/// Puts back the default `search_path` on a transaction-mode pooler's shared server connections that kept a
-/// test's (session settings only; no data is touched). Holds many transactions at once so each lands on its
-/// own server connection.
-///   cargo test reset_pooled_search_path -- --ignored --nocapture
-#[tokio::test]
-#[ignore]
-async fn reset_pooled_search_path() {
-    global_test_init().await;
-    const CONNECTIONS: usize = 80;
-    for url in configured_db_urls().into_iter().filter(|url| url.contains("-pooler.")) {
-        let pool = sqlx::postgres::PgPoolOptions::new().max_connections(CONNECTIONS as u32).connect(&url).await.expect("connects");
-        let outcomes = futures::future::join_all((0..CONNECTIONS).map(|_| {
-            let pool = pool.clone();
-            async move {
-                let mut transaction = pool.begin().await.ok()?;
-                let path: String = sqlx::query_scalar("SHOW search_path").fetch_one(&mut *transaction).await.ok()?;
-                if path.contains("_test_") {
-                    // A session-level SET inside a transaction stays once it commits.
-                    sqlx::query("SET search_path TO DEFAULT").execute(&mut *transaction).await.ok()?;
-                }
-                let _ = sqlx::query("SELECT pg_sleep(2)").execute(&mut *transaction).await;
-                transaction.commit().await.ok()?;
-                Some(path)
-            }
-        }))
-        .await;
-        let reset: Vec<String> = outcomes.iter().flatten().filter(|path| path.contains("_test_")).cloned().collect();
-        let failed = outcomes.iter().filter(|outcome| outcome.is_none()).count();
-        eprintln!("reset {} pooled connections from test search paths {reset:?} ({failed} attempts failed)", reset.len());
-    }
-}
-
-/// Removes what the sync tests wrote into a database's real (`public`) schema when a transaction-mode pooler
-/// dropped their `search_path`: the `sync_*` / `outline` tables, their class nodes, and the nodes classed only
-/// under them. Dry run (counts per table) unless APPLY=1; one transaction per database.
-///   cargo test remove_leaked_sync_test_data -- --ignored --nocapture
-#[tokio::test]
-#[ignore]
-async fn remove_leaked_sync_test_data() {
-    global_test_init().await;
-    let apply = std::env::var("APPLY").as_deref() == Ok("1");
-    for url in all_db_urls().into_iter().filter(|url| url.starts_with("postgres")) {
-        let host = url.rsplit('@').next().unwrap_or_default().split(['/', '?']).next().unwrap_or_default().to_string();
-        let pool = sqlx::postgres::PgPoolOptions::new().max_connections(1).connect(&url).await.expect("connects");
-        let mut transaction = pool.begin().await.expect("begins");
-        let tables: Vec<String> = sqlx::query_scalar(r"SELECT id FROM public.tables WHERE id LIKE 'sync\_%' OR id = 'outline'")
-            .fetch_all(&mut *transaction)
-            .await
-            .expect("lists test tables");
-        // Nodes whose every class is a test table (a node also in a real table is left alone).
-        let nodes: Vec<String> = sqlx::query_scalar(
-            "SELECT row_id FROM public.many_to_many_assignments WHERE table_id = 'nodes' AND field_id = 'classes'
-             GROUP BY row_id HAVING bool_and(item_id = ANY($1))",
-        )
-        .bind(&tables)
-        .fetch_all(&mut *transaction)
-        .await
-        .expect("lists test nodes");
-        let ids: Vec<String> = tables.iter().chain(nodes.iter()).cloned().collect();
-        eprintln!("{host}: {} test tables {tables:?}, {} nodes only in them {nodes:?}", tables.len(), nodes.len());
-        if ids.is_empty() {
-            continue;
-        }
-        // Every public table with a column that names a table, row or item.
-        let columns: Vec<(String, String)> = sqlx::query_as(
-            "SELECT table_name::text, column_name::text FROM information_schema.columns
-             WHERE table_schema = 'public' AND column_name IN ('table_id', 'row_id', 'item_id', 'view_id')
-                OR (table_schema = 'public' AND table_name IN ('tables', 'nodes') AND column_name = 'id')
-             ORDER BY table_name, column_name",
-        )
-        .fetch_all(&mut *transaction)
-        .await
-        .expect("lists columns");
-        for (table, column) in columns {
-            if table == "ops_log" {
-                continue; // the log of what happened stays
-            }
-            let condition = format!("\"{column}\"::text = ANY($1)");
-            let count: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM public.\"{table}\" WHERE {condition}"))
-                .bind(&ids)
-                .fetch_one(&mut *transaction)
-                .await
-                .unwrap_or(-1);
-            if count == 0 {
-                continue;
-            }
-            if apply {
-                let deleted = sqlx::query(&format!("DELETE FROM public.\"{table}\" WHERE {condition}"))
-                    .bind(&ids)
-                    .execute(&mut *transaction)
-                    .await
-                    .unwrap_or_else(|error| panic!("{host}: delete from {table}.{column} failed: {error}"))
-                    .rows_affected();
-                eprintln!("{host}:   {table}.{column}: deleted {deleted}");
-            } else {
-                eprintln!("{host}:   {table}.{column}: {count} rows would be deleted");
-            }
-        }
-        if apply {
-            transaction.commit().await.expect("commits");
-            eprintln!("{host}: committed");
-        }
-    }
-}
-
-/// Drops the `_test_<nanoseconds>…` schemas that test runs left behind (killed, or ended before their cleanup
-/// ran), when more than an hour old, so a test running now keeps its own.
-///   cargo test drop_leftover_test_schemas -- --ignored --nocapture
-#[tokio::test]
-#[ignore]
-async fn drop_leftover_test_schemas() {
-    global_test_init().await;
-    const AT_ONCE: usize = 3;
-    let hour_ago_nanos = (std::time::SystemTime::now() - std::time::Duration::from_secs(3600))
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    for url in all_db_urls().into_iter().filter(|url| url.starts_with("postgres")) {
-        let started = std::time::Instant::now();
-        let host = url.rsplit('@').next().unwrap_or_default().split(['/', '?']).next().unwrap_or_default().to_string();
-        let pool = sqlx::postgres::PgPoolOptions::new().max_connections(AT_ONCE as u32).connect(&url).await.expect("connects");
-        let schemas: Vec<String> = sqlx::query_scalar(r"SELECT nspname FROM pg_namespace WHERE nspname LIKE '\_test\_%'")
-            .fetch_all(&pool)
-            .await
-            .expect("lists schemas");
-        let old: Vec<String> = schemas
-            .into_iter()
-            .filter(|schema| {
-                let nanos = schema.trim_start_matches("_test_").split('_').next().and_then(|digits| digits.parse::<u128>().ok());
-                nanos.is_some_and(|nanos| nanos < hour_ago_nanos)
-            })
-            .collect();
-        eprintln!("{host}: dropping {} test schemas older than an hour", old.len());
-        let failed = std::sync::atomic::AtomicUsize::new(0);
-        use futures::StreamExt;
-        futures::stream::iter(old.iter())
-            .for_each_concurrent(AT_ONCE, |schema| {
-                let (pool, failed, host) = (&pool, &failed, &host);
-                async move {
-                    if let Err(error) = sqlx::query(&format!("DROP SCHEMA IF EXISTS \"{schema}\" CASCADE")).execute(pool).await {
-                        failed.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        eprintln!("{host}: could not drop {schema}: {error}");
-                    }
-                }
-            })
-            .await;
-        eprintln!("{host}: done in {} s ({} failed)", started.elapsed().as_secs(), failed.into_inner());
-    }
-}
-
-/// Removes copies of built-in fields (position, when_deleted, id…) stored as custom values by older imports and
-/// repairs (live tables only); reads ignore them already. Dry run unless APPLY=1. Edit times stay as they are (not an edit).
-///   APPLY=1 cargo test remove_built_in_custom_values -- --ignored --nocapture
-#[tokio::test]
-#[ignore]
-async fn remove_built_in_custom_values() {
-    global_test_init().await;
-    let apply = std::env::var("APPLY").as_deref() == Ok("1");
-    let built_in = super::pg::BUILT_IN_FIELDS_SQL;
-    for url in configured_db_urls().into_iter().filter(|url| url.starts_with("postgres")) {
-        let started = std::time::Instant::now();
-        let host = url.rsplit('@').next().unwrap_or_default().split(['/', '?']).next().unwrap_or_default().to_string();
-        let pool = sqlx::postgres::PgPoolOptions::new().max_connections(1).connect(&url).await.expect("connects");
-        let tables: Vec<String> = sqlx::query_scalar(
-            "SELECT table_name::text FROM information_schema.columns
-              WHERE table_schema = 'public' AND column_name = 'custom_vals' AND data_type = 'jsonb' ORDER BY 1",
-        )
-        .fetch_all(&pool)
-        .await
-        .expect("lists tables");
-        // `migrated_t_*`: tables as they were before moving into the node store, kept as they are.
-        for table in tables.into_iter().filter(|table| !table.starts_with("migrated_")) {
-            let stray: Vec<(String, i64)> = sqlx::query_as(&format!(
-                "SELECT key, COUNT(*) FROM public.\"{table}\", jsonb_object_keys(custom_vals) AS key
-                  WHERE key = ANY({built_in}) GROUP BY key ORDER BY key"
-            ))
-            .fetch_all(&pool)
-            .await
-            .expect("counts stray keys");
-            if stray.is_empty() {
-                continue;
-            }
-            eprintln!("{host}: {table}: {stray:?}");
-            if !apply {
-                continue;
-            }
-            let mut transaction = pool.begin().await.expect("begins");
-            // The edit-time trigger would stamp every cleaned row as edited now; off for this transaction only
-            // (the table lock makes concurrent writers wait, so none skips it).
-            sqlx::query(&format!("ALTER TABLE public.\"{table}\" DISABLE TRIGGER USER")).execute(&mut *transaction).await.expect("disables triggers");
-            let cleaned = sqlx::query(&format!(
-                "UPDATE public.\"{table}\" SET custom_vals = custom_vals - {built_in} WHERE custom_vals ?| {built_in}"
-            ))
-            .execute(&mut *transaction)
-            .await
-            .expect("removes stray keys")
-            .rows_affected();
-            sqlx::query(&format!("ALTER TABLE public.\"{table}\" ENABLE TRIGGER USER")).execute(&mut *transaction).await.expect("enables triggers");
-            transaction.commit().await.expect("commits");
-            eprintln!("{host}: {table}: cleaned {cleaned} rows");
-        }
-        eprintln!("{host}: done in {} ms{}", started.elapsed().as_millis(), if apply { "" } else { " (dry run: APPLY=1 to remove)" });
-    }
-}
-
-/// Manual check of text-cell merging in the running app: writes a cell as "another device" would (no base,
-/// now), straight into every configured database, while the app has the same cell open in its editor.
-///   CELL_TABLE=… CELL_ROW=… CELL_COLUMN=full_name CELL_VALUE=… cargo test write_cell_as_another_device -- --ignored
-#[tokio::test]
-#[ignore]
-async fn write_cell_as_another_device() {
-    global_test_init().await;
-    let setting = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name} is required"));
-    let mut stores = Vec::new();
-    for (index, url) in all_db_urls().into_iter().filter(|url| url.starts_with("postgres")).enumerate() {
-        stores.push(super::open(&format!("manual_db{index}"), &url).await.expect("opens"));
-    }
-    let names = (0..stores.len()).map(|index| format!("db{index}")).collect();
-    let store = super::multi_db::MultiStore::new_named(stores, names, None);
-    let value = serde_json::Value::String(setting("CELL_VALUE"));
-    let written = store
-        .patch_cell_at(&setting("CELL_TABLE"), &setting("CELL_ROW"), &setting("CELL_COLUMN"), value, None, &super::pg::write_hlc())
-        .await
-        .expect("writes");
-    eprintln!("written: {written:?}");
-}
-
-/// Read-only: how each database holds the manual-order key of a few rows of view CELL_TABLE (default "mcon")
-/// whose key differs between them — the column, a stray `position` custom value, and the edit times.
-///
-///   cargo test inspect_row_positions -- --ignored --nocapture
-#[tokio::test]
-#[ignore]
-async fn inspect_row_positions() {
-    global_test_init().await;
-    let table_id = std::env::var("CELL_TABLE").unwrap_or_else(|_| "mcon".into());
-    let mut pools = Vec::new();
-    for url in all_db_urls().into_iter().filter(|url| url.starts_with("postgres")) {
-        let host = url.rsplit('@').next().unwrap_or_default().split(['/', '?']).next().unwrap_or_default().to_string();
-        pools.push((host, sqlx::postgres::PgPoolOptions::new().max_connections(1).connect(&url).await.expect("connects")));
-    }
-    let Some((_, first)) = pools.first() else { return };
-    let keys = |pool: &sqlx::PgPool| {
-        let (pool, table_id) = (pool.clone(), table_id.clone());
-        async move {
-            let keys: Vec<(String, Option<String>)> = sqlx::query_as(
-                "SELECT n.id, n.position FROM public.nodes n JOIN public.many_to_many_assignments a
-                    ON a.table_id = 'nodes' AND a.row_id = n.id AND a.field_id = 'classes' AND a.item_id = $1
-                  WHERE n.when_deleted IS NULL",
-            )
-            .bind(&table_id)
-            .fetch_all(&pool)
-            .await
-            .expect("keys");
-            keys.into_iter().collect::<std::collections::HashMap<_, _>>()
-        }
-    };
-    let first_keys = keys(first).await;
-    let Some((_, second)) = pools.get(1) else { return };
-    let second_keys = keys(second).await;
-    let differing: Vec<String> = first_keys.iter().filter(|(id, key)| second_keys.get(*id) != Some(key)).map(|(id, _)| id.clone()).collect();
-    let (first_null, second_null) = (first_keys.values().filter(|key| key.is_none()).count(), second_keys.values().filter(|key| key.is_none()).count());
-    eprintln!(
-        "{table_id}: {} rows in the first database ({first_null} without a key), {} in the second ({second_null} without); {} differ",
-        first_keys.len(), second_keys.len(), differing.len()
-    );
-    let ids: Vec<String> = differing.into_iter().take(3).collect();
-    for (host, pool) in &pools {
-        let rows: Vec<(String, Option<String>, Option<serde_json::Value>, bool, chrono::DateTime<chrono::Utc>)> = sqlx::query_as(
-            "SELECT id, position, custom_vals -> 'position', custom_vals ? 'position', when_last_modified
-               FROM public.nodes WHERE id = ANY($1) ORDER BY id",
-        )
-        .bind(&ids)
-        .fetch_all(pool)
-        .await
-        .expect("rows");
-        for row in rows {
-            eprintln!("{host}: {row:?}");
-        }
-    }
-}
-
-/// Read-only: the search_path of many server connections behind every configured URL as the app uses it
-/// (poolers can hand a session's `SET search_path` on to the next client).
-///
-///   cargo test survey_search_paths -- --ignored --nocapture
-#[tokio::test]
-#[ignore]
-async fn survey_search_paths() {
-    global_test_init().await;
-    for url in configured_db_urls().into_iter().filter(|url| url.starts_with("postgres")) {
-        let host = url.rsplit('@').next().unwrap_or_default().split(['/', '?']).next().unwrap_or_default().to_string();
-        let pool = sqlx::postgres::PgPoolOptions::new().max_connections(30).connect(&url).await.expect("connects");
-        let paths = futures::future::join_all((0..30).map(|_| {
-            let pool = pool.clone();
-            async move {
-                let mut transaction = pool.begin().await.ok()?;
-                let path: String = sqlx::query_scalar("SHOW search_path").fetch_one(&mut *transaction).await.ok()?;
-                let _ = sqlx::query("SELECT pg_sleep(1)").execute(&mut *transaction).await;
-                transaction.rollback().await.ok()?;
-                Some(path)
-            }
-        }))
-        .await;
-        let mut counts = std::collections::BTreeMap::<String, usize>::new();
-        for path in paths.into_iter().map(|path| path.unwrap_or_else(|| "(failed)".into())) {
-            *counts.entry(path).or_default() += 1;
-        }
-        eprintln!("{host}: {counts:?}");
-        let schemas: Vec<String> = sqlx::query_scalar("SELECT nspname::text FROM pg_namespace WHERE left(nspname, 6) = '_test_' ORDER BY 1")
-            .fetch_all(&pool)
-            .await
-            .expect("schemas");
-        eprintln!("{host}: {} _test_ schemas: {schemas:?}", schemas.len());
-        let stray: Vec<(String, i64)> = sqlx::query_as(
-            "SELECT key, COUNT(*) FROM public.nodes, jsonb_object_keys(custom_vals) AS key
-              WHERE key IN ('position', 'when_deleted', 'cell_hlc', 'id', 'classes', 'parent_child', 'full_name', 'when_created', 'when_last_modified')
-              GROUP BY key ORDER BY key",
-        )
-        .fetch_all(&pool)
-        .await
-        .expect("stray keys");
-        eprintln!("{host}: built-in fields stored as custom values: {stray:?}");
-    }
-}
-
 #[tokio::test]
 async fn integration_when_really_happened_and_reference_filters() {
     // When Really Happened: a built-in column every table has, filled in by people, after their own columns.
-    let store = setup!();
+    let store = make_test_store().await;
     let table_id = "table_when_happened";
     store.create_table(table_id, "When happened", None, None, None).await.unwrap();
     let reference = crate::custom_column::CustomColumnInput {
@@ -3350,7 +2622,7 @@ async fn integration_when_really_happened_and_reference_filters() {
 /// Effective classes: a node's classes and everything they inherit from, kept up to date as the class tree changes.
 #[tokio::test]
 async fn integration_effective_classes_follow_the_class_tree() {
-    let store = setup!();
+    let store = make_test_store().await;
     // Base <- Middle (as a superclass) <- Leaf (nested under Middle in the classes tree).
     for class_id in ["eff_base", "eff_middle", "eff_leaf"] {
         store.create_row_class("classes", class_id, class_id, None).await.unwrap();
@@ -3409,7 +2681,7 @@ async fn integration_effective_classes_follow_the_class_tree() {
 /// `select`: the client names the columns it wants of each row (and gets its id too), e.g. only names for a quick read.
 #[tokio::test]
 async fn integration_row_query_selects_columns() {
-    let store = setup!();
+    let store = make_test_store().await;
     store.create_row_class("classes", "sel_class", "sel_class", None).await.unwrap();
     store.create_table("sel_class", "sel_class", None, None, None).await.unwrap();
     let item = vec![serde_json::json!({ "id": "sel_item", "full_name": "Selected", "sel_colour": "red", "sel_size": "big" })];
@@ -3429,4 +2701,29 @@ async fn integration_row_query_selects_columns() {
     let whole = row(None).await;
     assert_eq!((whole["sel_colour"].as_str(), whole["full_name"].as_str()), (Some("red"), Some("Selected")), "no select: every column");
     assert!(whole.get("when_created").is_some());
+}
+
+/// Text columns indexed by their full value (from before long cells) get an index on a prefix; the others stay.
+#[tokio::test]
+async fn integration_old_text_indexes_are_rebuilt_on_a_prefix() {
+    let store = make_test_store().await;
+    let pool = store.direct_pool().await;
+    for (name, expression) in [("old_text", "(custom_vals ->> 'note')"), ("number", "((custom_vals ->> 'stars')::numeric)")] {
+        sqlx::query(&format!("CREATE INDEX idx_cv_{name} ON nodes ({expression})")).execute(&pool).await.unwrap();
+    }
+    let forgotten = sqlx::query("DELETE FROM schema_migrations WHERE statement_sql LIKE '%idx\\_cv\\_%'").execute(&pool).await.unwrap();
+    assert!(forgotten.rows_affected() > 0, "the rebuilding statement runs again");
+    store.ensure_schema().await.unwrap();
+
+    let definition = |name: &'static str| {
+        let pool = pool.clone();
+        async move {
+            let definition: String = sqlx::query_scalar("SELECT pg_get_indexdef($1::regclass)").bind(name).fetch_one(&pool).await.unwrap();
+            definition
+        }
+    };
+    let text = definition("idx_cv_old_text").await;
+    assert!(text.contains("\"left\"(") && text.contains("256"), "on a prefix now: {text}");
+    let number = definition("idx_cv_number").await;
+    assert!(number.contains("::numeric") && !number.contains("256"), "as it was: {number}");
 }

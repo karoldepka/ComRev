@@ -7,7 +7,7 @@
 //!
 //!   cargo test tests_sync -- --nocapture
 
-use super::tests_integration::{fetch_row, make_multi_test_store};
+use super::{test_databases::make_multi_test_store, tests_integration::fetch_row};
 use super::DataStore;
 use crate::data_row::AppState;
 use std::sync::Arc;
@@ -154,9 +154,10 @@ impl Scenario {
         self.store.edit_history(&query).await.expect("history read")
     }
 
-    /// The nodes of this scenario's table that `who` used last, the latest first.
-    async fn recently_used(&self, who: &str) -> Vec<super::RecentNode> {
-        let query = sync_model::history::UsesQuery { who: Some(self.id(who)), table_id: Some(self.table.clone()), limit: 10 };
+    /// The nodes `who` used last (in this scenario's table, or in any), the latest first.
+    async fn recently_used(&self, who: &str, in_any_table: bool) -> Vec<super::RecentNode> {
+        let table_id = (!in_any_table).then(|| self.table.clone());
+        let query = sync_model::history::UsesQuery { who: Some(self.id(who)), table_id, limit: 10 };
         self.store.recently_used(&query).await.expect("recently used read")
     }
 
@@ -235,7 +236,7 @@ type ScenarioFuture = std::pin::Pin<Box<dyn std::future::Future<Output = ()> + S
 /// Every scenario, concurrently, in one shared schema; then one report naming each that failed.
 #[tokio::test]
 async fn sync_corner_cases() {
-    let Some((store, databases)) = make_multi_test_store().await else { return };
+    let (store, databases) = make_multi_test_store().await;
     let _ = DATABASES.set(databases.iter().map(|database| database.inner.clone()).collect());
     let started = std::time::Instant::now();
     let scenarios: Vec<(&str, fn(Arc<dyn DataStore>) -> ScenarioFuture)> = vec![
@@ -285,7 +286,6 @@ async fn sync_corner_cases() {
         }
     }
     eprintln!("sync corner cases: {count} scenarios ({} failed) in {} ms", failed.len(), started.elapsed().as_millis());
-    futures::future::join_all(databases.iter().map(|database| database.drop_schema_now())).await;
     // A write that one database took and another did not is a divergence, even when the op reported ok.
     let partial_failures = crate::write_errors::take();
     for failure in &partial_failures {
@@ -684,13 +684,16 @@ async fn the_recently_used_are_each_persons_own(store: Arc<dyn DataStore>) {
     h.store.upsert_rows_batch(&h.table, &import).await.expect("imported");
 
     let shown = |nodes: &[super::RecentNode]| nodes.iter().map(|node| (h.name_of(&node.used.row_id), node.node.full_name.clone())).collect::<Vec<_>>();
-    let of_ana = h.recently_used("ana").await;
+    let describe_table = PatchCellOp { table_id: "tables".into(), row_id: h.table.clone(), col_id: "description".into(), value_json: "\"Plans\"".into(), base_json: String::new() };
+    h.applied_as(&ana, laptop.op(0, Payload::PatchCell(describe_table))).await;
+    let of_ana = h.recently_used("ana", false).await;
     assert_eq!(shown(&of_ana)[0], ("plan".to_string(), "Plan B".to_string()), "used last, by its name now");
     assert_eq!(of_ana.iter().map(|node| h.name_of(&node.used.row_id)).collect::<Vec<_>>(), ["plan", "step"], "each once, the latest first");
     assert!(of_ana.iter().all(|node| node.used.table_id == h.table), "in the table it was used in");
-    assert_eq!(h.recently_used("bo").await.len(), 1, "what was opened is used too");
-    assert!(h.recently_used("cy").await.is_empty(), "someone who used nothing");
+    assert_eq!(h.recently_used("ana", true).await, of_ana, "in any table: the same, not the table that was described");
+    assert_eq!(h.recently_used("bo", false).await.len(), 1, "what was opened is used too");
+    assert!(h.recently_used("cy", true).await.is_empty(), "someone who used nothing");
 
     h.applied_as(&bo, laptop.op(0, h.delete("step"))).await;
-    assert_eq!(shown(&h.recently_used("ana").await).len(), 1, "a node deleted since is not listed");
+    assert_eq!(h.recently_used("ana", false).await.len(), 1, "a node deleted since is not listed");
 }

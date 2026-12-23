@@ -5,7 +5,6 @@
  */
 import { WHEN_LAST_TOUCHED } from '../../services/lastTouched';
 import type { FindNode } from '../../services/nodeMentions';
-import { nodeScope } from '../../services/nodeScope';
 import type { UsedNode } from '../../services/recentlyUsed';
 import type { DataRow } from '../../types/table';
 import { timeAgo } from '../../utils/timeAgo';
@@ -55,8 +54,7 @@ type OwnUses = {
 /** The nodes the user used last. One whose name is not known here (yet) is left out: there is nothing to tell it by. */
 export function ownRecentNodes({ uses, findNode, titleOfTable, openNodeId }: OwnUses, limit = RECENT_NODES): RecentNode[] {
   return uses.flatMap(({ row_id, table_id, when, full_name, classes }): RecentNode[] => {
-    // A column or a table is used too, but is no node to go to.
-    if (row_id === openNodeId || nodeScope(table_id) !== 'nodes') return [];
+    if (row_id === openNodeId) return [];
     const node = findNode(row_id) ?? (full_name === undefined ? undefined : { full_name, classes: classes ?? [] });
     if (!node) return [];
     const title = rowTitle({ [FULL_NAME_COL_ID]: node.full_name });

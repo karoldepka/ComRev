@@ -258,16 +258,22 @@ pub const POSTGRES_SCHEMA: &[&str] = &[
     END $$;
     "#,
     // Ensure Supabase JWT roles exist so RLS policies compile on plain Postgres (Neon, local dev).
-    // On real Supabase these roles already exist; the DO block is a no-op there.
+    // On real Supabase these roles already exist; the DO block is a no-op there. Roles belong to the whole
+    // server: another database on it, set up at the same moment, may create them between the look and the CREATE.
     r#"
     DO $$
+    DECLARE
+      role_name TEXT;
     BEGIN
-      IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
-        CREATE ROLE authenticated NOLOGIN;
-      END IF;
-      IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
-        CREATE ROLE anon NOLOGIN;
-      END IF;
+      FOREACH role_name IN ARRAY ARRAY['authenticated', 'anon'] LOOP
+        IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = role_name) THEN
+          BEGIN
+            EXECUTE format('CREATE ROLE %I NOLOGIN', role_name);
+          EXCEPTION WHEN duplicate_object OR unique_violation THEN
+            NULL;
+          END;
+        END IF;
+      END LOOP;
     END $$;
     "#,
     "DROP POLICY IF EXISTS remarks_public_read ON remarks;",
@@ -594,22 +600,24 @@ pub const POSTGRES_SCHEMA: &[&str] = &[
     END $$;
     "#,
     // Text custom-column indexes on the full value reject long cells ("index row requires N
-    // bytes"); rebuild them on a 256-char prefix, matching pg.rs text_sort_key().
+    // bytes"); rebuild them on a 256-char prefix, matching pg.rs text_sort_key(). Only this schema's indexes
+    // are read: the view pg_indexes reads every schema's, and fails when one of them is dropped meanwhile.
     r#"
     DO $$
     DECLARE
       ix RECORD;
+      definition TEXT;
     BEGIN
       FOR ix IN
-        SELECT schemaname, indexname, indexdef FROM pg_indexes
-        WHERE schemaname = current_schema()
-          AND indexname LIKE 'idx_cv_%'
-          AND indexdef ~ 'USING btree \(\((.*)\)\)$'
-          AND indexdef !~ '::(numeric|timestamp)'
-          AND indexdef !~ '(left\(|DESC|ASC)'
+        SELECT pg_class.oid, relname FROM pg_class JOIN pg_namespace ON pg_namespace.oid = relnamespace
+        WHERE nspname = current_schema() AND relkind = 'i' AND relname LIKE 'idx_cv_%'
       LOOP
-        EXECUTE format('DROP INDEX %I.%I', ix.schemaname, ix.indexname);
-        EXECUTE regexp_replace(ix.indexdef, 'USING btree \(\((.*)\)\)$', 'USING btree ((left(\1, 256)))');
+        definition := pg_get_indexdef(ix.oid);
+        CONTINUE WHEN definition !~ 'USING btree \(\((.*)\)\)$'
+          OR definition ~ '::(numeric|timestamp)'
+          OR definition ~ '(left\(|DESC|ASC)';
+        EXECUTE format('DROP INDEX %I.%I', current_schema(), ix.relname);
+        EXECUTE regexp_replace(definition, 'USING btree \(\((.*)\)\)$', 'USING btree ((left(\1, 256)))');
       END LOOP;
     END $$;
     "#,

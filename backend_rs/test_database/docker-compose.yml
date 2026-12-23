@@ -1,0 +1,25 @@
+# The server tests' own Postgres on this computer (`cargo test` in backend_rs/), apart from the real data:
+#   docker compose -f test_database/docker-compose.yml up -d --wait
+# Nothing in it is worth keeping: the data is in memory and nothing waits for a disk, so tests are fast.
+name: structable-server-tests
+
+services:
+  postgres:
+    # The same version as the real databases and the browser checks' backend (deploy/vps).
+    image: postgres:17-alpine
+    # Only this computer can connect, and it holds test data only: no password.
+    ports: ["127.0.0.1:55432:5432"]
+    environment:
+      POSTGRES_HOST_AUTH_METHOD: trust
+      POSTGRES_DB: structable_test_a
+    # Every test makes a schema of its own with all the tables: many connections, many locks per DROP SCHEMA.
+    command: >-
+      postgres -c fsync=off -c synchronous_commit=off -c full_page_writes=off
+      -c max_connections=300 -c max_locks_per_transaction=512 -c shared_buffers=256MB
+    tmpfs: ["/var/lib/postgresql/data:size=3g"]
+    volumes: ["../../deploy/vps/postgres-test-init.sql:/docker-entrypoint-initdb.d/init.sql:ro"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d structable_test_b"]
+      interval: 1s
+      timeout: 3s
+      retries: 60
