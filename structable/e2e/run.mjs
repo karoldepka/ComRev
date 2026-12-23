@@ -1,4 +1,5 @@
-// Runs the browser checks (e2e/*.e2e.mjs) one after another, each in its own process, and times each:
+// Runs the browser checks (e2e/*.e2e.mjs) one after another, each in its own process, all in one browser (each check
+// with devices of its own, see harness.mjs), and times each:
 //   pnpm test:e2e            every check
 //   pnpm test:e2e rollup     those whose file name contains "rollup"
 // Exit code 1 when any fails. Site and table: see harness.mjs.
@@ -6,6 +7,7 @@ import { spawn } from 'node:child_process';
 import { readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { startSharedBrowser } from './harness.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const filters = process.argv.slice(2);
@@ -17,11 +19,24 @@ if (files.length === 0) {
   process.exit(1);
 }
 
-const runOne = (file) => new Promise((resolve) => {
+let browser = null;
+/** The address of the run's browser; a new one when a check crashed the last. */
+const browserAddress = async () => {
+  if (browser === null) {
+    browser = await startSharedBrowser();
+    browser.on('close', () => { browser = null; });
+  }
+  return browser.wsEndpoint();
+};
+
+const runOne = async (file) => {
   const startedAt = performance.now();
-  const child = spawn(process.execPath, [join(here, file)], { stdio: 'inherit' });
-  child.on('exit', (code) => resolve({ file, passed: code === 0, ms: Math.round(performance.now() - startedAt) }));
-});
+  const env = { ...process.env, E2E_BROWSER: await browserAddress() };
+  const code = await new Promise((resolve) => {
+    spawn(process.execPath, [join(here, file)], { stdio: 'inherit', env }).on('exit', resolve);
+  });
+  return { file, passed: code === 0, ms: Math.round(performance.now() - startedAt) };
+};
 
 const results = [];
 for (const file of files) results.push(await runOne(file));
@@ -30,3 +45,4 @@ for (const { file, passed, ms } of results) console.log(`${passed ? 'PASS' : 'FA
 const failedCount = results.filter((result) => !result.passed).length;
 console.log(failedCount === 0 ? `all ${results.length} passed` : `${failedCount} of ${results.length} failed`);
 process.exitCode = failedCount === 0 ? 0 : 1;
+await browser?.close();

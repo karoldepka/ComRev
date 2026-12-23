@@ -15,6 +15,16 @@ const backendSetting = process.env.E2E_BACKEND ?? 'https://test.158-101-20-214.s
 /** The backend the pages use (services/apiBase.ts BACKEND_OVERRIDE_KEY); null: the site's own. */
 export const BACKEND = backendSetting === 'site' ? null : backendSetting;
 const CLEANUP_SYNC_MS = 120_000;
+/** Set by run.mjs: the address of the browser that all checks of a run use. */
+const SHARED_BROWSER = process.env.E2E_BROWSER;
+const CHROME = { channel: 'chrome' };
+
+/** A browser for the checks of a run to connect to, one after another: starting and ending one takes seconds. */
+export const startSharedBrowser = () => chromium.launchServer(CHROME);
+
+/** This check's browser: the run's (closing it ends only what the check opened), or one of its own. */
+const openBrowser = () => (SHARED_BROWSER ? chromium.connect(SHARED_BROWSER) : chromium.launch(CHROME));
+
 /** Where a check that throws leaves a screenshot of its page. */
 const SCREENSHOTS = join(tmpdir(), 'structable-e2e');
 
@@ -62,7 +72,7 @@ export async function e2e(title, body) {
     if (!ok) failed += 1;
     console.log(`${ok ? 'PASS' : 'FAIL'} ${name} ${detail} [${ms()} ms]`);
   };
-  const browser = await chromium.launch({ channel: 'chrome' });
+  const browser = await openBrowser();
   const newPage = async () => {
     const context = await newDevice(browser, { viewport: { width: 1600, height: 900 }, permissions: ['clipboard-read', 'clipboard-write'] });
     return watched(await context.newPage());
