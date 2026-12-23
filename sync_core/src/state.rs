@@ -10,6 +10,8 @@ pub(crate) struct Inner {
     /// Refused by the server, waiting for the user's Retry or Discard (also in IDB).
     pub(crate) rejected: Vec<RejectedOp>,
     pub(crate) flushing: bool,
+    /// The change on its way to the server now (its op_id).
+    pub(crate) sending: Option<String>,
     pub(crate) db: Option<Rc<DeviceStore>>,
     pub(crate) on_queue_change: Option<js_sys::Function>,
     pub(crate) on_error: Option<js_sys::Function>,
@@ -39,12 +41,17 @@ pub(crate) const RESYNC_EVENT_JSON: &str = r#"{"resync":{}}"#;
 pub(crate) use sync_model::operations::ALPHANUMERIC;
 
 impl Inner {
+    pub(crate) fn is_sending(&self, op: &QueuedOp) -> bool {
+        self.sending.as_ref() == Some(&op.op_id)
+    }
+
     pub(crate) fn new(base_url: String) -> Self {
         Inner {
             base_url,
             queue: Vec::new(),
             rejected: Vec::new(),
             flushing: false,
+            sending: None,
             db: None,
             on_queue_change: None,
             on_error: None,

@@ -3,7 +3,7 @@ import { deletedNodeOf } from './pendingChanges';
 import type { RejectedChange } from './syncClient';
 
 const refused = (reason: string, data: Record<string, unknown>): RejectedChange => ({
-  id: 'op1', description: '', enqueued_at: 0, kind: 'set_cell', data, reason, rejected_at: 0,
+  id: 'op1', target: 'set_cell', description: '', enqueued_at: 0, kind: 'set_cell', data, reason, rejected_at: 0,
 });
 
 describe('deletedNodeOf', () => {

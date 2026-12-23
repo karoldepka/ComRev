@@ -1,7 +1,8 @@
 //! Two edits of the same text cell made from the same starting text (one device offline, say) are merged word
 //! by word, so neither device's words are lost: each edit is a set of changes to the starting text, and
 //! changes to different words both apply. Only where both changed the same words does the later edit win
-//! there; text both inserted at the same place is kept, the stored text first.
+//! there; text both inserted at the same place is kept, the stored text first (once, where one continues the other: an
+//! edit that arrived twice, or is part of the next one).
 //!
 //! Formatting tags (`<b>`, `</i>`, `<br>`…) are single tokens, so a merge never splits one.
 
@@ -66,6 +67,18 @@ fn apply<'a>(base: &[&'a str], start: usize, end: usize, changes: &[&Change<'a>]
     result
 }
 
+/// What both sides inserted at one place: the stored text first, then the other; where one begins with all of the
+/// other, only that longer one.
+fn both_insertions<'a>(stored: Vec<&'a str>, edited: Vec<&'a str>) -> Vec<&'a str> {
+    if stored.starts_with(&edited) {
+        stored
+    } else if edited.starts_with(&stored) {
+        edited
+    } else {
+        [stored, edited].concat()
+    }
+}
+
 /// `stored` and `edited` both started from `base`: the text with both edits. Where both changed the same
 /// words, the later edit's words win (`edited_is_later`); text both only inserted at one place is all kept.
 pub fn merge(base: &str, stored: &str, edited: &str, edited_is_later: bool) -> String {
@@ -121,8 +134,7 @@ pub fn merge_texts(base: &str, stored: &str, edited: &str, edited_is_later: bool
         } else if from_stored.is_empty() {
             result.extend(edited_version);
         } else if both_only_insert {
-            result.extend(stored_version);
-            result.extend(edited_version);
+            result.extend(both_insertions(stored_version, edited_version));
         } else {
             overlapped = true;
             result.extend(if edited_is_later { edited_version } else { stored_version });
@@ -160,6 +172,15 @@ mod tests {
     fn the_same_edit_on_both_is_not_doubled() {
         assert_eq!(merge("Buy milk", "Buy milk today", "Buy milk today", false), "Buy milk today");
         assert_eq!(merge("a b c", "a X c d", "a X c", true), "a X c d");
+    }
+
+    #[test]
+    fn an_edit_that_arrives_again_after_the_next_one_is_not_doubled() {
+        assert_eq!(merge("w0", "w0 w1 w2", "w0 w1", false), "w0 w1 w2");
+        assert_eq!(merge("w0", "w0 w1", "w0 w1 w2", true), "w0 w1 w2");
+        assert_eq!(merge("", "Buy milk", "Buy milk and eggs", true), "Buy milk and eggs");
+        // Whole words only: "a" is not the beginning of "apple".
+        assert_eq!(merge("eat", "eat a", "eat apple", true), "eat a apple");
     }
 
     #[test]

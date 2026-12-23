@@ -6,7 +6,7 @@ import { changeBetween } from '../utils/textChange';
 
 const names: ChangeNames = { node: (id) => (id === 'n1' ? { full_name: 'Plan', classes: ['task'] } : undefined), columnLabel: (id) => (id === 'notes' ? 'Notes' : undefined) };
 const edit = (col_id: string, value: unknown, base?: unknown, extra: Partial<QueuedChange> = {}): QueuedChange => ({
-  id: `patch_cell:${col_id}`, description: '', kind: 'patch_cell', enqueued_at: 5,
+  id: `op/patch_cell:${col_id}`, target: `patch_cell:${col_id}`, description: '', kind: 'patch_cell', enqueued_at: 5,
   data: { table_id: 't', row_id: 'n1', col_id, value, ...(base === undefined ? {} : { base }) }, ...extra,
 });
 
@@ -24,7 +24,7 @@ assert.equal(shownQueuedChange(edit('notes', ['a'], []), names).edit, undefined)
 
 // A node is mentioned (shown as a link with its class icons); one added in another table is named by the change itself.
 assert.deepEqual([noted.nodes, noted.tableId], [{ n1: { full_name: 'Plan', classes: ['task'] } }, 't']);
-const added: QueuedChange = { id: 'a', description: '', kind: 'create_row', enqueued_at: 1, data: { table_id: 'u', id: 'n2', values: { full_name: 'Buy <b>milk</b>', classes: ['food'] } } };
+const added: QueuedChange = { id: 'a', target: 'create_row:n2', description: '', kind: 'create_row', enqueued_at: 1, data: { table_id: 'u', id: 'n2', values: { full_name: 'Buy <b>milk</b>', classes: ['food'] } } };
 assert.deepEqual(shownQueuedChange(added, names).nodes, { n2: { full_name: 'Buy <b>milk</b>', classes: ['food'] } });
 assert.equal(shownChangeText(shownQueuedChange({ ...added, data: { id: 'n2', values: {} } }, names)), 'Add a new node (no name yet)');
 

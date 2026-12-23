@@ -234,8 +234,8 @@ export function recoverMissingBoards(api: SyncClient): () => void {
   // goes out again: once each, so a board still missing does not make them go round and round.
   const retryRefusedUnder = (boardId: string) => {
     for (const change of api.rejected$.value) {
-      if (!isBoardPlacement(change) || change.data['row_id'] !== boardId || retried.has(change.id)) continue;
-      retried.add(change.id);
+      if (!isBoardPlacement(change) || change.data['row_id'] !== boardId || retried.has(change.target)) continue;
+      retried.add(change.target);
       api.retryRejected(change.id).catch((error: unknown) => logger.error({ error: String(error), boardId }, 'boards: could not send a refused placement again'));
     }
   };

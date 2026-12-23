@@ -4,8 +4,23 @@ use super::*;
 
 // ── Queued operation (stored in IDB) ──────────────────────────────────────────
 
+/// How far a queued change has come, as far as this tab knows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum Stage {
+    /// Read from the device's store: made by another tab or an earlier session, which may have sent it already.
+    #[default]
+    FromDevice,
+    /// Made in this tab and never sent: a later edit of the same thing may take its place.
+    Waiting,
+    /// Made in this tab, and sending it began at least once: the server may have it or not. It is sent until the
+    /// server answers, and a later edit of the same thing follows it.
+    SendingBegan,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct QueuedOp {
+    /// Its record on the device, "<operation id>/<target>": one for each change, except that an edit replacing
+    /// one that was never sent takes over its record.
     pub(crate) op_id: String,
     pub(crate) seq: u64,
     pub(crate) retries: u32,
@@ -22,9 +37,12 @@ pub(crate) struct QueuedOp {
     /// When the user did it (hybrid logical clock, see hlc.rs): the later edit of a cell wins on the server.
     #[serde(default)]
     pub(crate) hlc: String,
-    /// This one operation (op_id names what it changes, so a later edit of the same cell has the same op_id).
+    /// This one operation.
     #[serde(default)]
     pub(crate) operation_id: String,
+    /// Not stored: whoever reads it from the device cannot know.
+    #[serde(skip)]
+    pub(crate) stage: Stage,
 }
 
 /// A queued op the server refused (validation, permission): kept on the device, never dropped, until the user
@@ -118,6 +136,11 @@ pub(crate) fn json_string_array(data: &serde_json::Value, key: &str) -> Vec<Stri
 }
 
 impl QueuedOp {
+    /// What it changes: edits of the same cell have the same target.
+    pub(crate) fn target(&self) -> &str {
+        self.op_id.split_once('/').map_or(&self.op_id, |(_, target)| target)
+    }
+
     pub(crate) fn record_id(&self) -> String {
         self.data["id"]
             .as_str()

@@ -221,8 +221,8 @@ impl SyncClient {
         });
     }
 
-    /// Returns a JSON string: `[{ "id": "…", "description": "…" }, …]`
-    /// Returns a JSON string: the changes the server refused, `[{ "id", "description", "reason", "rejected_at", "kind", "data" }, …]`.
+    /// Returns a JSON string: the changes the server refused, `[{ "id", "target", "description", "reason", "rejected_at",
+    /// "kind", "data" }, …]`.
     pub fn get_rejected_summary(&self) -> String {
         let g = self.inner.borrow();
         let items: Vec<serde_json::Value> = g
@@ -231,6 +231,7 @@ impl SyncClient {
             .map(|rejected| {
                 serde_json::json!({
                     "id": rejected.op.op_id,
+                    "target": rejected.op.target(),
                     "description": describe_op(&rejected.op.kind, &rejected.op.data),
                     "reason": rejected.reason,
                     "rejected_at": rejected.rejected_at,
@@ -245,7 +246,7 @@ impl SyncClient {
         })
     }
 
-    /// Sends a refused change again (queued last, as a new change).
+    /// Sends a refused change again (as a new change; before a later edit of the same thing, else last).
     pub fn retry_rejected(&self, op_id: String) -> js_sys::Promise {
         let inner = Rc::clone(&self.inner);
         future_to_promise(async move {
@@ -253,7 +254,7 @@ impl SyncClient {
                 return Err(JsValue::from_str(&format!("no refused change {op_id}")));
             };
             logger::info("sync_core", &format!("retrying refused op: op_id={op_id}"));
-            enqueue(inner, &rejected.op.kind, rejected.op.data).await;
+            enqueue_again(inner, rejected.op).await;
             Ok(JsValue::UNDEFINED)
         })
     }
@@ -277,12 +278,12 @@ impl SyncClient {
         let items: Vec<serde_json::Value> = g
             .queue
             .iter()
-            .enumerate()
-            .map(|(index, op)| {
+            .map(|op| {
                 // kind + data let the UI describe the change with names (rows, columns) it knows.
                 serde_json::json!({
-                    "sending": g.flushing && index == 0,
+                    "sending": g.is_sending(op),
                     "id": op.op_id,
+                    "target": op.target(),
                     "description": describe_op(&op.kind, &op.data),
                     "enqueued_at": op.enqueued_at,
                     "hlc": op.hlc,
@@ -991,6 +992,7 @@ mod tests {
             last_error: None,
             hlc: String::new(),
             operation_id: String::new(),
+            stage: Stage::Waiting,
         }
     }
 
@@ -1195,17 +1197,6 @@ mod tests {
         assert_ne!(json["title"], serde_json::Value::String(String::new()));
     }
 
-    #[test]
-    fn of_two_versions_of_a_change_the_later_is_kept() {
-        let version = |id: &str, enqueued_at: u64| QueuedOp { op_id: id.to_string(), enqueued_at, ..op("patch_cell", serde_json::json!({})) };
-        let ids = |ops: &[QueuedOp]| ops.iter().map(|op| (op.op_id.clone(), op.enqueued_at)).collect::<Vec<_>>();
-        let (in_memory, on_device) = newest_of_each(
-            vec![version("edited_again", 20), version("other_tab_later", 5), version("only_here", 7)],
-            vec![version("edited_again", 10), version("other_tab_later", 9), version("only_stored", 1)],
-        );
-        assert_eq!(ids(&in_memory), vec![("edited_again".to_string(), 20), ("only_here".to_string(), 7)]);
-        assert_eq!(ids(&on_device), vec![("other_tab_later".to_string(), 9), ("only_stored".to_string(), 1)]);
-    }
     // ── Several tabs, one device store ────────────────────────────────────────
 
     fn edit(operation_id: &str, seq: u64, enqueued_at: u64, base: &str, value: &str) -> QueuedOp {
@@ -1229,38 +1220,185 @@ mod tests {
     #[test]
     fn changes_of_several_tabs_go_out_in_the_order_they_were_made() {
         // Each tab counts its own seq: a tab open for long has high ones.
+        let at = |ms: u64, counter: u32| hlc::format(ms, counter, "tab");
         let mut ops = vec![
-            QueuedOp { op_id: "edit_of_new_node".into(), seq: 4, enqueued_at: 200, ..op("upsert_cell_value", serde_json::json!({})) },
-            QueuedOp { op_id: "create_node".into(), seq: 900, enqueued_at: 100, ..op("create_row", serde_json::json!({})) },
-            QueuedOp { op_id: "same_time_second".into(), seq: 6, enqueued_at: 200, ..op("upsert_cell_value", serde_json::json!({})) },
+            QueuedOp { op_id: "edit_of_new_node".into(), seq: 4, hlc: at(200, 0), ..op("upsert_cell_value", serde_json::json!({})) },
+            QueuedOp { op_id: "create_node".into(), seq: 900, hlc: at(100, 0), ..op("create_row", serde_json::json!({})) },
+            QueuedOp { op_id: "same_time_second".into(), seq: 6, hlc: at(200, 1), ..op("upsert_cell_value", serde_json::json!({})) },
         ];
         in_queue_order(&mut ops);
         let order: Vec<&str> = ops.iter().map(|op| op.op_id.as_str()).collect();
         assert_eq!(order, vec!["create_node", "edit_of_new_node", "same_time_second"]);
     }
 
-    #[test]
-    fn an_edit_on_its_way_stays_queued_and_is_the_base_of_the_next() {
-        let mut inner = state::Inner::new(String::new());
-        inner.queue = vec![edit("on_its_way", 1, 10, "a", "a b")];
-        inner.flushing = true;
-        let mut next = serde_json::json!({ "base": "a", "value": "a b c" });
-        keep_edit_base(&inner, "upsert_cell_value:t:r:c", &mut next);
-        // The server has (or will have, sent again) "a b": the next edit started from it.
-        assert_eq!(next["base"], "a b");
-        assert_eq!(in_flight_op(&inner), Some(("upsert_cell_value:t:r:c".to_string(), 1)));
+    // ── Edits of one cell, one after another ───────────────────────────────────
 
-        // A third edit while the second waits: the base stays what the server will have before it.
-        inner.queue.push(edit("waiting", 2, 20, "a b", "a b c"));
-        let mut third = serde_json::json!({ "base": "a", "value": "a b c d" });
-        keep_edit_base(&inner, "upsert_cell_value:t:r:c", &mut third);
-        assert_eq!(third["base"], "a b");
+    /// The user edits cell c again: `base` is what the editor started from.
+    fn edits(inner: &mut state::Inner, operation_id: &str, now: u64, base: &str, value: &str) -> QueuedOp {
+        let data = serde_json::json!({ "table_id": "t", "row_id": "r", "col_id": "c", "base": base, "value": value });
+        queue_change(inner, "upsert_cell_value", data, operation_id.to_string(), now)
+    }
 
-        // Not sending: the waiting version's base is kept.
+    /// What the queue will send, in order: (base, value).
+    fn to_send(inner: &state::Inner) -> Vec<(&str, &str)> {
+        inner.queue.iter().map(|op| (op.data["base"].as_str().unwrap(), op.data["value"].as_str().unwrap())).collect()
+    }
+
+    /// The queue as it is on the device, read back (by another tab, a rescan or after a restart).
+    fn on_device(inner: &state::Inner) -> Vec<QueuedOp> {
+        let records: std::collections::BTreeMap<String, String> =
+            inner.queue.iter().map(|op| (op.op_id.clone(), serde_json::to_string(op).unwrap())).collect();
+        records.values().map(|record| serde_json::from_str(record).unwrap()).collect()
+    }
+
+    /// Sending the first change failed: it waits for the next attempt.
+    fn sending_fails(inner: &mut state::Inner) {
+        begin_sending_first(inner).expect("something to send");
+        inner.sending = None;
         inner.flushing = false;
-        inner.queue = vec![edit("waiting", 2, 20, "x", "x y")];
-        let mut again = serde_json::json!({ "base": "x y", "value": "x y z" });
-        keep_edit_base(&inner, "upsert_cell_value:t:r:c", &mut again);
-        assert_eq!(again["base"], "x");
+    }
+
+    #[test]
+    fn edits_never_sent_collapse_into_one_that_starts_where_the_first_did() {
+        let mut inner = state::Inner::new(String::new());
+        let first = edits(&mut inner, "one", 10, "a", "a b");
+        let second = edits(&mut inner, "two", 20, "a b", "a b c");
+        assert_eq!(to_send(&inner), vec![("a", "a b c")]);
+        assert_eq!(first.op_id, second.op_id, "the same record: a crash leaves one of them, never both or none");
+        assert!(!is_same_op(&first, &second));
+    }
+
+    #[test]
+    fn edits_go_out_in_their_order_even_when_the_devices_clock_steps_back() {
+        let mut inner = state::Inner::new(String::new());
+        edits(&mut inner, "one", 5_000, "a", "a b");
+        begin_sending_first(&mut inner);
+        edits(&mut inner, "two", 1_000, "a", "a b c");
+        let mut read_back = on_device(&inner);
+        read_back.reverse();
+        in_queue_order(&mut read_back);
+        assert_eq!(read_back.iter().map(|op| op.operation_id.as_str()).collect::<Vec<_>>(), ["one", "two"]);
+    }
+
+    #[test]
+    fn an_edit_whose_sending_began_stays_and_the_next_starts_from_it() {
+        let mut inner = state::Inner::new(String::new());
+        edits(&mut inner, "one", 10, "a", "a b");
+        begin_sending_first(&mut inner);
+        edits(&mut inner, "two", 20, "a", "a b c");
+        assert_eq!(to_send(&inner), vec![("a", "a b"), ("a b", "a b c")]);
+        // A third while the second waits takes its place.
+        edits(&mut inner, "three", 30, "a", "a b c d");
+        assert_eq!(to_send(&inner), vec![("a", "a b"), ("a b", "a b c d")]);
+    }
+
+    #[test]
+    fn after_a_failed_sending_no_edit_is_lost_whatever_happens_before_the_next_attempt() {
+        let mut inner = state::Inner::new(String::new());
+        edits(&mut inner, "one", 10, "a", "a b");
+        sending_fails(&mut inner);
+        edits(&mut inner, "two", 20, "a", "a b c");
+
+        // The look at the device store that every tab takes now and then.
+        let stored = on_device(&inner);
+        assert_eq!(take_over(&mut inner, stored), Rescanned::default());
+        assert_eq!(to_send(&inner), vec![("a", "a b"), ("a b", "a b c")]);
+
+        // Another edit.
+        edits(&mut inner, "three", 30, "a", "a b c d");
+        assert_eq!(to_send(&inner), vec![("a", "a b"), ("a b", "a b c d")]);
+
+        // The tab is closed and opened again: both are on the device.
+        let mut opened_again = state::Inner::new(String::new());
+        assert_eq!(take_over(&mut opened_again, on_device(&inner)).taken_over, 2);
+        assert_eq!(to_send(&opened_again), vec![("a", "a b"), ("a b", "a b c d")]);
+    }
+
+    #[test]
+    fn an_edit_follows_those_of_other_tabs_and_starts_from_what_the_user_saw() {
+        let mut other_tab = state::Inner::new(String::new());
+        edits(&mut other_tab, "other", 10, "a", "a b");
+        let mut inner = state::Inner::new(String::new());
+        take_over(&mut inner, on_device(&other_tab));
+        // This tab did not show the other's edit yet.
+        edits(&mut inner, "own", 20, "a", "x a");
+        assert_eq!(to_send(&inner), vec![("a", "a b"), ("a", "x a")]);
+    }
+
+    /// The server refuses the first change of the queue.
+    fn is_refused(inner: &mut state::Inner) -> QueuedOp {
+        begin_sending_first(inner);
+        let refused = inner.queue.remove(0);
+        inner.sending = None;
+        replace_rejected(inner, RejectedOp { op: refused.clone(), reason: "no".into(), rejected_at: 0 });
+        go_on_without(inner, &refused);
+        refused
+    }
+
+    #[test]
+    fn an_edit_after_a_refused_one_includes_it() {
+        // Waiting when the earlier one is refused.
+        let mut inner = state::Inner::new(String::new());
+        edits(&mut inner, "one", 10, "a", "a b");
+        begin_sending_first(&mut inner);
+        edits(&mut inner, "two", 20, "a b", "a b c");
+        is_refused(&mut inner);
+        assert_eq!(to_send(&inner), vec![("a", "a b c")], "the server has neither: the edit starts where the first did");
+        // The same after a restart between the two edits' sending: both come from the device then.
+        let mut restarted = state::Inner::new(String::new());
+        edits(&mut restarted, "one", 10, "a", "a b");
+        begin_sending_first(&mut restarted);
+        edits(&mut restarted, "two", 20, "a b", "a b c");
+        let stored = on_device(&restarted);
+        let mut restarted = state::Inner::new(String::new());
+        take_over(&mut restarted, stored);
+        is_refused(&mut restarted);
+        assert_eq!(to_send(&restarted), vec![("a", "a b c")]);
+        // Made afterwards, from the refused text still on screen.
+        inner.queue.clear();
+        edits(&mut inner, "three", 30, "a b", "a b d");
+        assert_eq!(to_send(&inner), vec![("a", "a b d")]);
+        // Refused too: it stands for both.
+        is_refused(&mut inner);
+        assert_eq!(inner.rejected.len(), 1);
+        assert_eq!(inner.rejected[0].op.data["base"], "a");
+    }
+
+    #[test]
+    fn a_refused_change_sent_again_never_pushes_out_a_later_edit() {
+        let mut inner = state::Inner::new(String::new());
+        edits(&mut inner, "one", 10, "a", "a b");
+        let refused = is_refused(&mut inner);
+        let later = edits(&mut inner, "two", 20, "a", "a c");
+        let again = queue_again(&mut inner, refused.clone(), "again".into(), 30);
+        assert_eq!(to_send(&inner), vec![("a", "a b"), ("a", "a c")]);
+        assert!(again.hlc < later.hlc, "made before the later edit, as its clock says");
+        let mut read_back = on_device(&inner);
+        in_queue_order(&mut read_back);
+        assert_eq!(read_back[0].op_id, again.op_id, "in the same order after a restart");
+        // Nothing later waits: it counts as made now.
+        inner.queue.clear();
+        assert!(queue_again(&mut inner, refused, "once more".into(), 40).hlc > later.hlc);
+    }
+
+    #[test]
+    fn a_taken_over_change_follows_its_owner() {
+        let mut owner = state::Inner::new(String::new());
+        edits(&mut owner, "one", 10, "a", "a b");
+        let mut helper = state::Inner::new(String::new());
+        take_over(&mut helper, on_device(&owner));
+        edits(&mut owner, "two", 20, "a", "a b c");
+
+        // On its way from here: stays as sent.
+        begin_sending_first(&mut helper);
+        take_over(&mut helper, on_device(&owner));
+        assert_eq!(to_send(&helper), vec![("a", "a b")]);
+        // Not on its way: the owner's newer version, which has everything of the older.
+        sending_fails(&mut helper);
+        assert_eq!(take_over(&mut helper, on_device(&owner)), Rescanned { newer_versions: 1, ..Default::default() });
+        assert_eq!(to_send(&helper), vec![("a", "a b c")]);
+        // Gone from the device: its owner sent it.
+        assert_eq!(take_over(&mut helper, vec![]), Rescanned { sent_elsewhere: 1, ..Default::default() });
+        assert!(helper.queue.is_empty());
     }
 }

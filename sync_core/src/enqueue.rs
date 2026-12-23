@@ -1,4 +1,4 @@
-//! Queuing a change: a later edit of the same thing replaces the earlier one while both wait.
+//! Queuing a change: a later edit of the same thing replaces the earlier one while that was never sent.
 
 use super::*;
 
@@ -61,47 +61,95 @@ pub(crate) fn dedup_val(data: &serde_json::Value, fallback: &str) -> String {
     fallback.to_string()
 }
 
-pub(crate) async fn enqueue(inner: Rc<RefCell<Inner>>, kind: &str, data: serde_json::Value) -> String {
-    let operation_id = operations::new_operation_id();
-    let op = {
-        let mut g = inner.borrow_mut();
-        g.operations.made_here(&operation_id);
-        // Replace any existing op with same logical id (idempotent re-enqueue)
-        let logical_id = format!("{kind}:{}", dedup_val(&data, &operation_id));
-        let mut data = data;
-        keep_edit_base(&g, &logical_id, &mut data);
-        // The earlier version waiting is replaced; one on its way stays until the server answers: if sending it fails
-        // it is sent again before this one, whose base (see keep_edit_base) is its value.
-        let in_flight = in_flight_op(&g);
-        g.queue.retain(|q| q.op_id != logical_id || in_flight.as_ref() == Some(&(q.op_id.clone(), q.seq)));
+/// What a change changes (the same for every edit of one cell); `operation_id`: when its data name nothing.
+pub(crate) fn target(kind: &str, data: &serde_json::Value, operation_id: &str) -> String {
+    format!("{kind}:{}", dedup_val(data, operation_id))
+}
 
-        let seq = g.next_seq;
-        g.next_seq += 1;
-        let now = js_sys::Date::now() as u64;
-        let op = QueuedOp {
-            op_id: logical_id.clone(),
-            seq,
-            retries: 0,
-            kind: kind.to_string(),
-            data,
-            enqueued_at: now,
-            last_error: None,
-            hlc: g.clock.tick(now),
-            operation_id,
-        };
-        g.queue.push(op.clone());
-        logger::info(
-            "sync_core",
-            &format!(
-                "queued op: op_id={} operation_id={} kind={} queue_len={}",
-                op.op_id,
-                op.operation_id,
-                op.kind,
-                g.queue.len()
-            ),
-        );
-        op
+/// Puts a change at the end of the queue. An earlier edit of the same thing made in this tab is replaced as long as
+/// it was never sent; once its sending began it stays, and goes out (again) before this one, which starts from it.
+pub(crate) fn queue_change(inner: &mut Inner, kind: &str, mut data: serde_json::Value, operation_id: String, now: u64) -> QueuedOp {
+    inner.operations.made_here(&operation_id);
+    let target = target(kind, &data, &operation_id);
+    let mut op_id = format!("{operation_id}/{target}");
+    let earlier = inner.queue.iter().rposition(|queued| queued.stage != Stage::FromDevice && queued.target() == target);
+    if let Some(earlier) = earlier {
+        keep_edit_base(&inner.queue[earlier], &mut data);
+        if inner.queue[earlier].stage == Stage::Waiting {
+            op_id = inner.queue.remove(earlier).op_id;
+        }
+    }
+    for refused in inner.rejected.iter().filter(|refused| refused.op.target() == target) {
+        start_before(&refused.op, &mut data);
+    }
+    let op = QueuedOp {
+        op_id,
+        seq: next_seq(inner),
+        retries: 0,
+        kind: kind.to_string(),
+        data,
+        enqueued_at: now,
+        last_error: None,
+        hlc: inner.clock.tick(now),
+        operation_id,
+        stage: Stage::Waiting,
     };
+    inner.queue.push(op.clone());
+    op
+}
+
+/// Queues a refused change again. It counts as made now, unless a later edit of the same thing waits: then it goes
+/// before that one, as the earlier edit it is.
+pub(crate) fn queue_again(inner: &mut Inner, refused: QueuedOp, operation_id: String, now: u64) -> QueuedOp {
+    inner.operations.made_here(&operation_id);
+    let later_edit = inner.queue.iter().position(|queued| queued.target() == refused.target());
+    let (enqueued_at, hlc) = match later_edit {
+        Some(_) => (refused.enqueued_at, refused.hlc.clone()),
+        None => (now, inner.clock.tick(now)),
+    };
+    let op = QueuedOp {
+        op_id: format!("{operation_id}/{}", refused.target()),
+        seq: next_seq(inner),
+        retries: 0,
+        enqueued_at,
+        last_error: None,
+        hlc,
+        operation_id,
+        stage: Stage::Waiting,
+        ..refused
+    };
+    inner.queue.insert(later_edit.unwrap_or(inner.queue.len()), op.clone());
+    op
+}
+
+fn next_seq(inner: &mut Inner) -> u64 {
+    inner.next_seq += 1;
+    inner.next_seq - 1
+}
+
+pub(crate) async fn enqueue(inner: Rc<RefCell<Inner>>, kind: &str, data: serde_json::Value) -> String {
+    let op = queue_change(&mut inner.borrow_mut(), kind, data, operations::new_operation_id(), js_sys::Date::now() as u64);
+    store_and_send(inner, op).await
+}
+
+/// Sends a refused change again.
+pub(crate) async fn enqueue_again(inner: Rc<RefCell<Inner>>, refused: QueuedOp) -> String {
+    let op = queue_again(&mut inner.borrow_mut(), refused, operations::new_operation_id(), js_sys::Date::now() as u64);
+    store_and_send(inner, op).await
+}
+
+/// A change just queued: shown as waiting, stored on the device, then sent.
+async fn store_and_send(inner: Rc<RefCell<Inner>>, op: QueuedOp) -> String {
+    logger::info(
+        "sync_core",
+        &format!(
+            "queued op: op_id={} operation_id={} kind={} queue_len={}",
+            op.op_id,
+            op.operation_id,
+            op.kind,
+            inner.borrow().queue.len()
+        ),
+    );
     emit_queue_change(&inner);
 
     // Persist to IDB (fire-and-forget; crash insurance)
@@ -160,34 +208,29 @@ pub(crate) fn log_time(ms: u64) -> String {
     iso.replace('Z', "000Z")
 }
 
-/// A cell edited again before its earlier edit was sent: the two collapse into one op, which must still say
-/// what the text was when the user started (the earlier edit's base), so the server merges against that. If
-/// the earlier edit is already on its way, the server will have it: the new edit started from its value.
-pub(crate) fn keep_edit_base(inner: &Inner, logical_id: &str, data: &mut serde_json::Value) {
+/// The base (what the text was when the user started) of an edit that follows `earlier`, an edit of the same cell made
+/// in this tab. Replacing one that was never sent, it starts where that one did; following one the server will have, it
+/// starts from its value. An edit from elsewhere (`Stage::FromDevice`) says nothing about what the user saw here.
+pub(crate) fn keep_edit_base(earlier: &QueuedOp, data: &mut serde_json::Value) {
     if data.get("base").is_none() {
         return;
     }
-    // The latest earlier version (one waiting, else the one on its way).
-    let Some(earlier) = inner.queue.iter().rev().find(|queued| queued.op_id == logical_id) else { return };
-    let in_flight = in_flight_op(inner).is_some_and(|(op_id, seq)| op_id == earlier.op_id && seq == earlier.seq);
-    let base = if in_flight { earlier.data.get("value") } else { earlier.data.get("base") };
+    let base = if earlier.stage == Stage::Waiting { earlier.data.get("base") } else { earlier.data.get("value") };
     if let Some(base) = base {
         data["base"] = base.clone();
     }
 }
 
-/// The op being sent now (the first of the queue while a flush runs), as (op_id, seq).
-pub(crate) fn in_flight_op(inner: &Inner) -> Option<(String, u64)> {
-    if inner.flushing { inner.queue.first().map(|op| (op.op_id.clone(), op.seq)) } else { None }
-}
-
-/// Changes held in memory and on the device, each kept once: of two versions of one change (the same cell edited
-/// again), the one made later.
-pub(crate) fn newest_of_each(mut in_memory: Vec<QueuedOp>, mut on_device: Vec<QueuedOp>) -> (Vec<QueuedOp>, Vec<QueuedOp>) {
-    let made_at: std::collections::HashMap<String, u64> = on_device.iter().map(|op| (op.op_id.clone(), op.enqueued_at)).collect();
-    in_memory.retain(|op| made_at.get(&op.op_id).is_none_or(|stored| op.enqueued_at > *stored));
-    on_device.retain(|op| !in_memory.iter().any(|newer| newer.op_id == op.op_id));
-    (in_memory, on_device)
+/// An edit that started from what `earlier` made of the cell, while the server does not have `earlier` (it refused
+/// it): the edit starts where `earlier` did, so what it says about the cell includes the words of `earlier`. Returns
+/// whether that changed the edit.
+pub(crate) fn start_before(earlier: &QueuedOp, data: &mut serde_json::Value) -> bool {
+    let (Some(base), Some(earlier_base)) = (data.get("base"), earlier.data.get("base")) else { return false };
+    if Some(base) != earlier.data.get("value") || base == earlier_base {
+        return false;
+    }
+    data["base"] = earlier_base.clone();
+    true
 }
 
 /// Opens the device store and takes over the changes waiting there; those queued in this tab meanwhile follow them.
@@ -195,54 +238,22 @@ pub(crate) async fn open_device_queue(inner: &Rc<RefCell<Inner>>) -> Result<(), 
     let db = Rc::new(DeviceStore::open(Database::Queue).await?);
     let stored = idb_load_all(&db).await?;
     let stored_count = stored.len();
-
-    // Deduplicate: for each (kind, dedup_key) keep only the
-    // latest op by seq. Old builds used random op_ids so the
-    // same logical op could appear multiple times in IDB.
-    let mut seen: std::collections::HashMap<String, usize> =
-        std::collections::HashMap::new();
-    for (i, op) in stored.iter().enumerate() {
-        let key = format!("{}:{}", op.kind, dedup_val(&op.data, &op.op_id));
-        seen.insert(key, i); // last write wins (highest seq)
-    }
-    let mut keep_indices: Vec<usize> = seen.values().copied().collect();
-    keep_indices.sort_unstable();
-    let kept: std::collections::HashSet<&str> = keep_indices
-        .iter()
-        .map(|&i| stored[i].op_id.as_str())
-        .collect();
-
-    // Delete stale duplicates from IDB asynchronously
-    for op in &stored {
-        if !kept.contains(op.op_id.as_str()) {
-            idb_delete(&db, &op.op_id).await;
-            logger::debug(
-                "sync_core",
-                &format!("deleted stale duplicate op from idb: op_id={}", op.op_id),
-            );
-        }
-    }
-    let deduped: Vec<QueuedOp> = keep_indices
-        .into_iter()
-        .map(|i| stored[i].clone())
-        .collect();
-
     let rejected: Vec<RejectedOp> = db.load_all(device_store::REJECTED).await?;
     // Ops queued before the device store opened come after the stored (older) ones, in their
     // order, and are stored now: until this point they lived only in memory.
     let memory_only = {
         let mut g = inner.borrow_mut();
         g.db = Some(Rc::clone(&db));
-        let (mut memory_only, deduped) = newest_of_each(g.queue.drain(..).collect(), deduped);
-        let mut next_seq = deduped.iter().map(|o| o.seq + 1).max().unwrap_or(0);
+        let mut memory_only: Vec<QueuedOp> = g.queue.drain(..).collect();
+        let mut next_seq = stored.iter().map(|op| op.seq + 1).max().unwrap_or(0);
         for op in &mut memory_only {
             op.seq = next_seq;
             next_seq += 1;
         }
-        for op in deduped.iter().chain(memory_only.iter()) {
+        for op in stored.iter().chain(memory_only.iter()) {
             g.clock.observe_hlc(&op.hlc);
         }
-        g.queue = deduped;
+        g.queue = stored;
         g.queue.extend(memory_only.iter().cloned());
         g.next_seq = next_seq;
         let refused_here = std::mem::replace(&mut g.rejected, rejected);

@@ -74,8 +74,8 @@ export class SyncClient {
     fetch_tables(): Promise<any>;
     get_queue_summary(): string;
     /**
-     * Returns a JSON string: `[{ "id": "…", "description": "…" }, …]`
-     * Returns a JSON string: the changes the server refused, `[{ "id", "description", "reason", "rejected_at", "kind", "data" }, …]`.
+     * Returns a JSON string: the changes the server refused, `[{ "id", "target", "description", "reason", "rejected_at",
+     * "kind", "data" }, …]`.
      */
     get_rejected_summary(): string;
     /**
@@ -140,7 +140,7 @@ export class SyncClient {
      */
     restore_row(table_id: string, row_id: string): Promise<any>;
     /**
-     * Sends a refused change again (queued last, as a new change).
+     * Sends a refused change again (as a new change; before a later edit of the same thing, else last).
      */
     retry_rejected(op_id: string): Promise<any>;
     /**

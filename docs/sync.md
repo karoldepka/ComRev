@@ -86,8 +86,11 @@ IndexedDB queue, flushing, the stream), `backend_rs` the server (stores, REST, t
    If IndexedDB is unavailable, keep going in memory but set the status to *needs attention*
    ("changes are not stored on this device").
 3. **Coalesce** while queued: a newer op with the same logical key (same cell, same relation, same
-   hidden column…) replaces the queued one, so a burst of typing sends one write. An op already in
-   flight is never dropped by its successor (ack removes only the exact `(op_id, seq)` it confirms).
+   hidden column…) replaces the queued one made in the same tab, so a burst of typing sends one write,
+   and takes over its record on the device. An op whose sending has begun even once is never replaced:
+   the server may have it or not, so it is sent until answered, and the next edit is a record of its own
+   that starts from its value (`base`). An answer removes only the exact operation it confirms. When the
+   server refuses an op, the edit after it starts where the refused one did.
 4. **Flush** in FIFO order (per-client order keeps "create node" before "edit node"), as **batches**
    (up to ~100 ops or ~256 KB per request) to cut round trips.
 
@@ -227,7 +230,7 @@ per-cell later-edit-wins rule (`cell_hlc`), which is already what a CRDT registe
 | Queue in IndexedDB, FIFO, retry forever with backoff | done (sync_core) |
 | Rows: create / delete / cell edits through the queue | done (were direct REST, lost offline) |
 | String row ids end to end (remark targets, hidden rows) | done (were coerced to numbers → 0) |
-| Coalescing without dropping an in-flight successor | done |
+| Coalescing without losing an edit: one whose sending began is never replaced, also between two attempts, after a reload or in another tab (`sync_core/src/enqueue.rs`, `Stage` in `queued_op.rs`) | done |
 | Pending changes listed in words; offline wording | done |
 | Refused changes kept on the device (IndexedDB `rejected` store), listed in the sync panel with Retry / Discard, status "N changes refused" | done (Copy: **todo**) |
 | `when_created` from the client, `when_last_modified` on every change | done |

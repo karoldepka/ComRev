@@ -32,7 +32,7 @@ describe('when a node was last touched', () => {
   });
 
   const touch = (rowId: string, when: string): QueuedChange => ({
-    id: `touch_row:${rowId}`, description: 'Opened row', enqueued_at: 0, kind: 'touch_row',
+    id: `op/touch_row:${rowId}`, target: `touch_row:${rowId}`, description: 'Opened row', enqueued_at: 0, kind: 'touch_row',
     data: { table_id: 'tbl', row_id: rowId, when },
   });
 
@@ -47,7 +47,7 @@ describe('when a node was last touched', () => {
 
   it('starts a node made here, not sent yet, touched when it was made', () => {
     const made: QueuedChange = {
-      id: 'create_row:n', description: 'Create row', enqueued_at: Date.parse(LATER), kind: 'create_row',
+      id: 'op/create_row:n', target: 'create_row:n', description: 'Create row', enqueued_at: Date.parse(LATER), kind: 'create_row',
       data: { table_id: 'tbl', id: 'n', values: { full_name: 'New', when_created: EARLIER, when_last_modified: EARLIER } },
     };
     const page: PagedResponse = { data: [], total: 0, page: 1, per_page: 50 };

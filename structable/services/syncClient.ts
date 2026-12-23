@@ -17,6 +17,7 @@ import { supabase } from './auth';
 import { reloadIfStreamLeaked, startSharedServerEvents } from './sharedEventStream';
 import { CREATE_TABLE_KIND, supersededByOwnChanges, overlayColumns, overlayFlags, overlayGrants, overlayHiddenColumns, overlayHiddenRows, overlayRemarks, overlayRows, overlayTables } from './queuedOverlay';
 import type { UsedNode } from './recentlyUsed';
+import { recentSent } from './sentChanges';
 import { withOwnEmail, type HistoryEntry, type HistoryPage, type HistoryReader, type HistoryScope } from './history';
 import { askForPersistentStorage } from './persistentStorage';
 import { fetchLiveNodeSharing, sharingPath, type NodeSharing } from './sharing';
@@ -63,7 +64,10 @@ export type RowCreatedData = { table_id: string; row_id: string; row: Record<str
 
 /** A change waiting in the local queue (IndexedDB) to reach the server. */
 export type QueuedChange = {
+  /** This change alone. */
   id: string;
+  /** What it changes: the same for every edit of one cell. */
+  target: string;
   /** Generic wording from sync_core (ids, not names); see describeQueuedChange for the readable one. */
   description: string;
   enqueued_at: number;
@@ -211,8 +215,7 @@ const slot: ClientSlot = ((globalThis as Record<string, unknown>)[SLOT_KEY] as C
 
 const rowClassesPath = (tableId: string) => `/tables/${encodeURIComponent(tableId)}/row-classes`;
 
-/** How long, and how many, sent changes are remembered for laying over older copies. */
-const SENT_MEMORY_MS = 30 * 60_000;
+/** How many sent changes are remembered for laying over older copies. */
 const SENT_MEMORY_LIMIT = 2_000;
 /** Sent changes kept on the device across reloads (the newest; values can be long, so fewer than in RAM). */
 const SENT_MEMORY_STORED_LIMIT = 300;
@@ -221,12 +224,6 @@ const SENT_MEMORY_STORED_LIMIT = 300;
 export type SentChange = { change: QueuedChange; sentAt: number };
 /** How long after sending a change the server's echo of it may still arrive (the event stream lags the reply). */
 const OWN_ECHO_WINDOW_MS = 3_000;
-
-/** Sent changes still worth knowing at `now` (newest `limit`), one per change id. */
-function recentSent(entries: SentChange[], now: number, limit: number): SentChange[] {
-  const byId = new Map(entries.filter((entry) => now - entry.sentAt < SENT_MEMORY_MS).map((entry) => [entry.change.id, entry]));
-  return [...byId.values()].sort((a, b) => a.sentAt - b.sentAt).slice(-limit);
-}
 
 /** A backend read: its REST path (key of the offline copies), the live call, and how queued changes show on it. */
 type ReadOverlay<T> = (value: T, queue: QueuedChange[]) => T;
@@ -627,7 +624,7 @@ export class SyncClient {
   }
   /** Creates a table; lists of tables read meanwhile (e.g. by its page, opened at once) already show it. */
   async createTable(payload: { id: string; title: string; tagline?: string | null; description?: string | null }): Promise<void> {
-    const change: QueuedChange = { id: `create-table:${payload.id}`, description: `Create table ${payload.title}`, kind: CREATE_TABLE_KIND, data: { ...payload }, enqueued_at: Date.now() };
+    const change: QueuedChange = { id: `create-table:${payload.id}`, target: `create-table:${payload.id}`, description: `Create table ${payload.title}`, kind: CREATE_TABLE_KIND, data: { ...payload }, enqueued_at: Date.now() };
     this.creatingTables.set(payload.id, change);
     try {
       await this.inner.create_table(JSON.stringify(payload));
@@ -642,7 +639,7 @@ export class SyncClient {
   }
   async deleteTable(id: string): Promise<void> {
     await this.inner.delete_table(id);
-    const queuedDelete: QueuedChange = { id: `delete-table:${id}`, description: `Delete table ${id}`, kind: 'delete_row', data: { table_id: 'tables', row_id: id }, enqueued_at: Date.now() };
+    const queuedDelete: QueuedChange = { id: `delete-table:${id}`, target: `delete-table:${id}`, description: `Delete table ${id}`, kind: 'delete_row', data: { table_id: 'tables', row_id: id }, enqueued_at: Date.now() };
     this.sent.push({ change: queuedDelete, sentAt: Date.now() });
   }
   async nukeDb(): Promise<void> {

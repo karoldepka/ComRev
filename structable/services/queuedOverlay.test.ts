@@ -3,7 +3,7 @@ import { supersededByOwnChanges } from './queuedOverlay';
 import type { QueuedChange, SentChange, ServerEvent } from './syncClient';
 
 const edit = (id: string, value: boolean, hlc: string): QueuedChange => ({
-  id, description: 'edit', enqueued_at: 0, hlc, kind: 'patch_cell',
+  id, target: 'patch_cell:t:r:done', description: 'edit', enqueued_at: 0, hlc, kind: 'patch_cell',
   data: { table_id: 't', row_id: 'r', col_id: 'done', value },
 });
 const echo = (value: boolean, hlc: string): ServerEvent =>

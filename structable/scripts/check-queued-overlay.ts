@@ -7,7 +7,7 @@ import type { QueuedChange, ServerEvent, SyncClient } from '../services/syncClie
 import type { PagedResponse } from '../types/table';
 
 let count = 0;
-const change = (kind: string, data: Record<string, unknown>): QueuedChange => ({ id: `op${++count}`, description: kind, kind, data, enqueued_at: count });
+const change = (kind: string, data: Record<string, unknown>): QueuedChange => ({ id: `op${++count}`, target: `${kind}:${count}`, description: kind, kind, data, enqueued_at: count });
 const remove = (table_id: string, row_id: string) => change('delete_row', { table_id, row_id });
 const restore = (table_id: string, row_id: string) => change('restore_row', { table_id, row_id });
 const pageOf = (ids: string[], total = ids.length, page = 1): PagedResponse => ({ data: ids.map((id) => ({ id })), total, page, per_page: 200 });

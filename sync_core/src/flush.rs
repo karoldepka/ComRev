@@ -4,14 +4,9 @@ use super::*;
 
 // ── Flush logic ────────────────────────────────────────────────────────────────
 
-/// The same queued op (re-enqueueing an id replaces it with a new seq).
+/// The same queued op, not an edit that took over its record.
 pub(crate) fn is_same_op(queued: &QueuedOp, op: &QueuedOp) -> bool {
-    queued.op_id == op.op_id && queued.seq == op.seq
-}
-
-/// A newer op with the same id was queued while `op` was in flight: its IDB record (same key) must stay.
-pub(crate) fn is_superseded(inner: &Rc<RefCell<Inner>>, op: &QueuedOp) -> bool {
-    inner.borrow().queue.iter().any(|queued| queued.op_id == op.op_id && queued.seq != op.seq)
+    queued.op_id == op.op_id && queued.operation_id == op.operation_id
 }
 
 pub(crate) const RETRY_MAX_DELAY_MS: u32 = 30_000;
@@ -19,10 +14,54 @@ pub(crate) const RETRY_MAX_DELAY_MS: u32 = 30_000;
 /// How often each tab checks the device store for changes still to send that it does not know about.
 pub(crate) const RESCAN_INTERVAL_MS: u32 = 15_000;
 
-/// Brings this tab's queue in line with the device store (shared by all tabs): changes there that this tab does
-/// not have (queued by another tab, or left by one that closed, crashed or got stuck) are taken over and sent;
-/// newer versions of a change replace this tab's copy; taken-over changes gone from the store were sent by
-/// whoever queued them. Sending a change twice is harmless (applying it again gives the same result).
+/// What a look at the device store changed in this tab's queue.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Rescanned {
+    pub(crate) taken_over: usize,
+    pub(crate) sent_elsewhere: usize,
+    pub(crate) newer_versions: usize,
+}
+
+/// Brings this tab's queue in line with what the device store (shared by all tabs) holds: changes there that this tab
+/// does not have (queued by another tab, or left by one that closed, crashed or got stuck) are taken over; newer
+/// versions of a taken-over change replace this tab's copy; taken-over changes gone from the store were sent by whoever
+/// queued them. What was made in this tab stays as it is: only this tab writes its records.
+pub(crate) fn take_over(inner: &mut Inner, stored: Vec<QueuedOp>) -> Rescanned {
+    let mut stored_by_id: std::collections::HashMap<String, QueuedOp> = stored.into_iter().map(|op| (op.op_id.clone(), op)).collect();
+    let adopted = std::mem::take(&mut inner.adopted);
+    let sending = inner.sending.clone();
+    let is_sending = |op: &QueuedOp| sending.as_ref() == Some(&op.op_id);
+    let before = inner.queue.len();
+    inner.queue.retain(|op| !adopted.contains(&op.op_id) || stored_by_id.contains_key(&op.op_id) || is_sending(op));
+    let sent_elsewhere = before - inner.queue.len();
+
+    let mut newer_versions = 0;
+    for op in inner.queue.iter_mut() {
+        let Some(on_device) = stored_by_id.remove(&op.op_id) else { continue };
+        // The copy on its way stays as sent: its answer is about it.
+        if op.stage != Stage::FromDevice || is_sending(op) || on_device.hlc <= op.hlc {
+            continue;
+        }
+        *op = QueuedOp { seq: inner.next_seq, ..on_device };
+        inner.next_seq += 1;
+        newer_versions += 1;
+    }
+
+    let mut missing: Vec<QueuedOp> = stored_by_id.into_values().collect();
+    in_queue_order(&mut missing);
+    let taken_over = missing.len();
+    inner.adopted = inner.queue.iter().filter(|op| adopted.contains(&op.op_id)).map(|op| op.op_id.clone()).collect();
+    for mut op in missing {
+        op.seq = inner.next_seq;
+        inner.next_seq += 1;
+        inner.adopted.insert(op.op_id.clone());
+        inner.queue.push(op);
+    }
+    Rescanned { taken_over, sent_elsewhere, newer_versions }
+}
+
+/// Takes over what the device store has for this tab to send (`take_over`). Sending a change twice is harmless (the
+/// server knows it by its operation id).
 pub(crate) async fn rescan_device_queue(inner: &Rc<RefCell<Inner>>) {
     let db = inner.borrow().db.clone();
     let Some(db) = db else {
@@ -40,61 +79,9 @@ pub(crate) async fn rescan_device_queue(inner: &Rc<RefCell<Inner>>) {
     if store_again_after_reconnect(inner, &db).await {
         return;
     }
-    let (taken_over, finished_elsewhere, updated) = {
-        let mut g = inner.borrow_mut();
-        let stored_by_id: std::collections::HashMap<&str, &QueuedOp> =
-            stored.iter().map(|op| (op.op_id.as_str(), op)).collect();
-        let in_flight = in_flight_op(&g);
-
-        let adopted = std::mem::take(&mut g.adopted);
-        let before = g.queue.len();
-        g.queue.retain(|op| {
-            !adopted.contains(&op.op_id)
-                || stored_by_id.contains_key(op.op_id.as_str())
-                || in_flight.as_ref() == Some(&(op.op_id.clone(), op.seq))
-        });
-        let finished_elsewhere = before - g.queue.len();
-
-        // A newer version of the same change (edited again in another tab) replaces this tab's copy, under a
-        // fresh local seq so an ack of the older copy in flight never counts for it.
-        let mut updated = 0;
-        let mut next_seq = g.next_seq;
-        for op in g.queue.iter_mut() {
-            // The copy on its way stays as sent: its answer is about it (a later version follows it, see enqueue).
-            if in_flight.as_ref() == Some(&(op.op_id.clone(), op.seq)) {
-                continue;
-            }
-            if let Some(newer) = stored_by_id.get(op.op_id.as_str()).filter(|stored| stored.enqueued_at > op.enqueued_at) {
-                *op = (*newer).clone();
-                op.seq = next_seq;
-                next_seq += 1;
-                updated += 1;
-            }
-        }
-
-        let known: std::collections::HashSet<String> = g.queue.iter().map(|op| op.op_id.clone()).collect();
-        let mut missing: Vec<QueuedOp> = stored.iter().filter(|op| !known.contains(&op.op_id)).cloned().collect();
-        missing.sort_by_key(|op| (op.enqueued_at, op.seq));
-        let mut adopted: std::collections::HashSet<String> =
-            adopted.into_iter().filter(|id| known.contains(id)).collect();
-        for op in &mut missing {
-            op.seq = next_seq;
-            next_seq += 1;
-            adopted.insert(op.op_id.clone());
-        }
-        let taken_over = missing.len();
-        g.queue.extend(missing);
-        g.adopted = adopted;
-        g.next_seq = next_seq;
-        (taken_over, finished_elsewhere, updated)
-    };
-    if taken_over + finished_elsewhere + updated > 0 {
-        logger::info(
-            "sync_core",
-            &format!(
-                "device queue rescan: taken over={taken_over} sent elsewhere={finished_elsewhere} newer versions={updated}"
-            ),
-        );
+    let rescanned = take_over(&mut inner.borrow_mut(), stored);
+    if rescanned != Rescanned::default() {
+        logger::info("sync_core", &format!("device queue rescan: {rescanned:?}"));
         emit_queue_change(inner);
     }
 }
@@ -113,6 +100,17 @@ pub(crate) async fn keep_rescanning(inner: Rc<RefCell<Inner>>) {
 /// 1s, 2s, 4s … capped at 30s.
 pub(crate) fn retry_delay_ms(previous_retries: u32) -> u32 {
     1_000u32.saturating_mul(1u32 << previous_retries.min(5)).min(RETRY_MAX_DELAY_MS)
+}
+
+/// Takes the first queued change to send it. From now on the server may have it, whatever comes of this attempt.
+pub(crate) fn begin_sending_first(inner: &mut Inner) -> Option<QueuedOp> {
+    let first = inner.queue.first_mut()?;
+    if first.stage == Stage::Waiting {
+        first.stage = Stage::SendingBegan;
+    }
+    let op = first.clone();
+    inner.sending = Some(op.op_id.clone());
+    Some(op)
 }
 
 pub(crate) async fn do_flush(inner: Rc<RefCell<Inner>>) {
@@ -138,13 +136,11 @@ pub(crate) async fn do_flush(inner: Rc<RefCell<Inner>>) {
     }
 
     loop {
-        // Peek the first op without holding the borrow across await
+        // The first op, without holding the borrow across await
         let (base_url, op, db_ref) = {
-            let g = inner.borrow();
-            if g.queue.is_empty() {
-                break;
-            }
-            (g.base_url.clone(), g.queue[0].clone(), g.db.clone())
+            let mut g = inner.borrow_mut();
+            let Some(op) = begin_sending_first(&mut g) else { break };
+            (g.base_url.clone(), op, g.db.clone())
         };
 
         let Some(client_op) = op.clone().into_client_op() else {
@@ -180,12 +176,9 @@ pub(crate) async fn do_flush(inner: Rc<RefCell<Inner>>) {
                     );
                     // Kept first: after a crash before the next step it is sent and kept again, never missing.
                     keep_sent(&inner, &op).await;
-                    // Persist success: remove this op (not a newer edit queued under the same id
-                    // while it was in flight) from IDB, then from memory.
-                    if !is_superseded(&inner, &op) {
-                        if let Some(db) = &db_ref {
-                            idb_delete_sent(db, &op).await;
-                        }
+                    // Persist success: remove this op from IDB, then from memory.
+                    if let Some(db) = &db_ref {
+                        idb_delete_sent(db, &op).await;
                     }
                     inner.borrow_mut().queue.retain(|q| !is_same_op(q, &op));
                     emit_queue_change(&inner);
@@ -228,10 +221,11 @@ pub(crate) async fn do_flush(inner: Rc<RefCell<Inner>>) {
                 // coming back online triggers an immediate flush (trigger_flush on the 'online' event).
                 let delay_ms = {
                     let mut g = inner.borrow_mut();
-                    if let Some(first) = g.queue.first_mut() {
-                        first.retries += 1;
-                        first.last_error = Some(format!("{:?}: {}", status.code(), status.message()));
+                    if let Some(failed) = g.queue.iter_mut().find(|queued| is_same_op(queued, &op)) {
+                        failed.retries += 1;
+                        failed.last_error = Some(format!("{:?}: {}", status.code(), status.message()));
                     }
+                    g.sending = None;
                     g.flushing = false;
                     retry_delay_ms(op.retries)
                 };
@@ -247,6 +241,7 @@ pub(crate) async fn do_flush(inner: Rc<RefCell<Inner>>) {
 
     {
         let mut g = inner.borrow_mut();
+        g.sending = None;
         g.flushing = false;
         logger::debug(
             "sync_core",
