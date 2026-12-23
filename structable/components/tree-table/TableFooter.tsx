@@ -12,10 +12,11 @@ import ChildClassesSection from './ChildClassesSection';
 import { MAX_CELL_LINES_OPTIONS } from './cellLines';
 import { commandHint } from './tableCommands';
 import type { RowClass } from '../../types/table';
+import { ALL_ROWS } from '../../services/pagedRows';
 import type { Column } from './columns';
 import { DONE_FILTER_OPTIONS, type DoneFilter } from './useNodeCompletion';
 
-const PER_PAGE_OPTIONS = [25, 50, 100, 250, 500, 1000];
+const PER_PAGE_OPTIONS = [25, 50, 100, 250, 500, 1000, ALL_ROWS];
 
 type Jobs = ReturnType<typeof useJobs>;
 
@@ -121,7 +122,7 @@ export default function TableFooter(props: Props) {
               title="Rows per page"
               label="Rows per page:"
               value={perPage}
-              options={PER_PAGE_OPTIONS.map((n) => ({ value: n, text: String(n) }))}
+              options={PER_PAGE_OPTIONS.map((n) => ({ value: n, text: n === ALL_ROWS ? '(All)' : String(n) }))}
               onChange={onPerPageChange}
             />
           </>

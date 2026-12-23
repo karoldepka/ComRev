@@ -1,4 +1,5 @@
-import type { DataRow } from '../types/table';
+import type { DataRow, PagedResponse } from '../types/table';
+import { fetchEveryRow } from './pagedRows';
 import { childIdsOf } from './rowTree';
 
 const rowId = (row: DataRow): string => String(row['id'] ?? '');
@@ -34,15 +35,8 @@ export function nodesToDelete(rootIds: string[], rows: DataRow[]): string[] {
 }
 
 /** Every deleted row of the table (the recycle bin), newest deletion first. */
-export async function fetchDeletedRows(
-  fetchPage: (params: URLSearchParams) => Promise<{ data: DataRow[]; total: number }>,
-): Promise<DataRow[]> {
-  const rows: DataRow[] = [];
-  for (let page = 1; ; page++) {
-    const payload = await fetchPage(new URLSearchParams({ deleted: 'only', page: String(page), per_page: '200' }));
-    rows.push(...payload.data);
-    if (payload.data.length === 0 || rows.length >= payload.total) return rows;
-  }
+export function fetchDeletedRows(fetchPage: (params: URLSearchParams) => Promise<PagedResponse>): Promise<DataRow[]> {
+  return fetchEveryRow(fetchPage, new URLSearchParams({ deleted: 'only' }));
 }
 
 /**

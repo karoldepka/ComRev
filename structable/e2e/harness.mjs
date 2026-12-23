@@ -2,18 +2,21 @@
 // page's sync client, and cleanup that runs (and waits until synced) even when a check throws.
 // Site: E2E_SITE (default the develop deployment). Backend: E2E_BACKEND, by default the tests' own one with its own
 // databases (deploy/vps: backend_test), so the checks never touch the real data; E2E_BACKEND=site: the site's own.
-// Table: E2E_TABLE, made on that backend when it has none. Everything a check makes is named __Test_Claude_… and
-// removed at the end.
+// Table: one per check, named after it and made on that backend by its first run, so that checks running at the same
+// time never change what another one looks at; E2E_TABLE: that one for all. Everything a check makes in it is named
+// __Test_Claude_… and removed at the end.
 import { mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { chromium } from 'playwright';
 
 export const SITE = process.env.E2E_SITE ?? 'https://structable-develop.vercel.app';
-export const TABLE = process.env.E2E_TABLE ?? '__Test_Claude_mxrinib6';
 const backendSetting = process.env.E2E_BACKEND ?? 'https://test.158-101-20-214.sslip.io';
 /** The backend the pages use (services/apiBase.ts BACKEND_OVERRIDE_KEY); null: the site's own. */
 export const BACKEND = backendSetting === 'site' ? null : backendSetting;
+/** `sort-levels.e2e.mjs` → `__Test_Claude_sort_levels`. Among the real data all share one: tables there are few. */
+const ownTable = () => `__Test_Claude_${basename(process.argv[1] ?? 'e2e').split('.')[0].replace(/\W+/g, '_')}`;
+export const TABLE = process.env.E2E_TABLE ?? (BACKEND ? ownTable() : '__Test_Claude_mxrinib6');
 const CLEANUP_SYNC_MS = 120_000;
 /** Set by run.mjs: the address of the browser that all checks of a run use. */
 const SHARED_BROWSER = process.env.E2E_BROWSER;
@@ -50,6 +53,19 @@ export const spokenText = (locator) => locator.evaluate((element) => {
   return (copy.textContent ?? '').replace(/\s+/g, ' ').trim();
 });
 
+/**
+ * Waits until the page is at rest: everything that moves once (a dialog fading out, a slide coming in) has ended.
+ * Before measuring or taking pictures.
+ */
+export async function atRest(page) {
+  for (let quietChecks = 0; quietChecks < 3;) {
+    await page.waitForTimeout(100);
+    const moving = await page.evaluate(() => document.getAnimations().some((animation) =>
+      animation.playState === 'running' && animation.effect.getComputedTiming().iterations !== Infinity));
+    quietChecks = moving ? 0 : quietChecks + 1;
+  }
+}
+
 /** A short id unique to this run, for test ids and names. */
 export const runStamp = () => Date.now().toString(36);
 
@@ -58,7 +74,8 @@ export const runStamp = () => Date.now().toString(36);
  * `body` gets { page, check, client, cleanup, waitFor, openPage, openTab, synced }:
  * - check(name, ok, detail): one named result;
  * - client(code, arg, onPage = page): runs `code` in the page with `c` = the sync client and `a` = arg (JSON);
- * - openPage(): another browser (its own storage, like another device), signed out, on TABLE;
+ * - openPage(options): another browser (its own storage, like another device; Playwright's context options), signed
+ *   out, on TABLE;
  * - openTab(onPage = page): another tab of that page's browser (the same storage: one device), on TABLE;
  * - synced(onPage = page): waits until that page's changes are all on the server;
  * - cleanup(fn): runs at the end, last registered first;
@@ -73,8 +90,8 @@ export async function e2e(title, body) {
     console.log(`${ok ? 'PASS' : 'FAIL'} ${name} ${detail} [${ms()} ms]`);
   };
   const browser = await openBrowser();
-  const newPage = async () => {
-    const context = await newDevice(browser, { viewport: { width: 1600, height: 900 }, permissions: ['clipboard-read', 'clipboard-write'] });
+  const newPage = async (options = {}) => {
+    const context = await newDevice(browser, { viewport: { width: 1600, height: 900 }, permissions: ['clipboard-read', 'clipboard-write'], ...options });
     return watched(await context.newPage());
   };
   const watched = (opened) => {
@@ -103,7 +120,7 @@ export async function e2e(title, body) {
     return made;
   };
   const page = await newPage();
-  const openPage = async () => openTable(await newPage());
+  const openPage = async (options) => openTable(await newPage(options));
   const openTab = async (onPage = page) => openTable(watched(await onPage.context().newPage()));
   const client = (code, arg, onPage = page) =>
     onPage.evaluate(`(async (a) => { const c = globalThis.__structableSyncClient.client; ${code} })(${JSON.stringify(arg)})`);

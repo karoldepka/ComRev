@@ -66,7 +66,7 @@ import { parseTimestampInput } from '../utils/formatting';
 import { useAllRowSearch } from '../hooks/useAllRowSearch';
 import { useRecentSearch } from '../hooks/useRecentSearch';
 import { useRowAnimations } from '../hooks/useRowAnimations';
-import { cachedTablePage, fetchTablePage, peekTablePage } from '../services/pagedRows';
+import { ALL_ROWS, cachedTablePage, fetchTablePage, pageCount, peekTablePage } from '../services/pagedRows';
 import { CLASSES_TABLE_ID, HARDCODED_CLASSES, HARDCODED_CLASS_IDS, isSetInCode } from '../services/hardcodedClasses';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import GlobalSearchDialog from './tree-table/GlobalSearchDialog';
@@ -629,7 +629,6 @@ export default function TreeTable({
   /** Node the view is zoomed into (null = the virtual root: the whole table) and the path down to it. */
   const { zoomRowId, zoomTo } = useNodeZoom(tableId);
   const zoomedNode = zoomRowId ? rows.find((row) => String(row['id'] ?? '') === zoomRowId) : undefined;
-  useDocumentTitle(zoomedNode && rowTitle(zoomedNode), viewTitle);
   const [zoomPath, setZoomPath] = useState<DataRow[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
@@ -751,6 +750,7 @@ export default function TreeTable({
    */
   const slideshowOpenRef = useRef(false);
   slideshowOpenRef.current = slideshow !== null;
+  useDocumentTitle(zoomedNode && rowTitle(zoomedNode), slideshow ? `${viewTitle} - Slideshow` : viewTitle);
   const [importOpen, setImportOpen] = useState(false);
   /**
    * The node picker (searchable, whole table): `move` the nodes `rowIds` into the picked node, or `add-child`:
@@ -966,7 +966,13 @@ export default function TreeTable({
     Object.entries(filters).forEach(([k, v]) => params.set(k, v));
     return params;
   };
-  /** This view from this tab's RAM copies, synchronously (undefined when it was not shown before). */
+  /** The same with the page to show, for `rowCount` rows sorted and filtered here. */
+  const localPageQuery = (columns: ApiCustomColumn[], rowCount: number) => {
+    const params = pageQuery(columns);
+    params.set('page', String(page));
+    params.set('per_page', String(perPage === ALL_ROWS ? Math.max(1, rowCount) : perPage));
+    return params;
+  };
   const rememberSetup = (setup: ColumnsSetupData) => {
     setupDataRef.current = setup;
     setupAllRowsRef.current = setup.rows;
@@ -975,11 +981,9 @@ export default function TreeTable({
   };
   const setupView = (setup: ColumnsSetupData): ViewRows => {
     rememberSetup(setup);
-    const params = pageQuery(customColumnsRef.current);
-    params.set('page', String(page));
-    params.set('per_page', String(perPage));
-    return pagedView(queryColumnsSetupRows(setup.rows, params));
+    return pagedView(queryColumnsSetupRows(setup.rows, localPageQuery(customColumnsRef.current, setup.rows.length)));
   };
+  /** This view from this tab's RAM copies, synchronously (undefined when it was not shown before). */
   const peekViewRows = (client: SyncClient): ViewRows | undefined => {
     if (columnsSetupForTableId) {
       const setup = peekColumnsSetupData(client, columnsSetupForTableId, setupDataRef.current);
@@ -997,9 +1001,7 @@ export default function TreeTable({
   /** This page worked out from the whole table kept here (a filter or sort not asked before): shown at once. */
   const localTablePage = (allRows: DataRow[] | undefined, columns: ApiCustomColumn[]): PagedResponse | undefined => {
     if (!allRows) return undefined;
-    const params = pageQuery(columns);
-    params.set('page', String(page));
-    params.set('per_page', String(perPage));
+    const params = localPageQuery(columns, allRows.length);
     const matching = filterRowsLocally(allRows, params, columns);
     return matching ? pageRowsLocally(matching, params) : undefined;
   };
@@ -1103,13 +1105,13 @@ export default function TreeTable({
     const loadPage = columnsSetupForTableId
       ? fetchColumnsSetupData(api, columnsSetupForTableId).then((setup) => {
           rememberSetup(setup);
-          const params = pageQuery(customColumnsRef.current);
-          params.set('page', String(page));
-          params.set('per_page', String(perPage));
-          return queryColumnsSetupRows(setup.rows, params);
+          return queryColumnsSetupRows(setup.rows, localPageQuery(customColumnsRef.current, setup.rows.length));
         })
       : fetchTablePage(
-          (chunkParams) => api.fetchDataRows(tableId, chunkParams, aborter.signal),
+          (chunkParams) => {
+            aborter.signal.throwIfAborted(); // the view changed: no further pages of this one
+            return api.fetchDataRows(tableId, chunkParams, aborter.signal);
+          },
           (chunkParams) => api.peekDataRows(tableId, chunkParams),
           pageQuery(customColumnsRef.current), page, perPage,
         );
@@ -1993,7 +1995,7 @@ export default function TreeTable({
   // A zoomed view shows the node's whole subtree at once.
   /** One page when every row is shown (zoomed, or the whole outline). */
   const paged = !zoomRowId && !wholeOutline;
-  const totalPages = paged ? Math.max(1, Math.ceil(total / perPage)) : 1;
+  const totalPages = paged ? pageCount(total, perPage) : 1;
 
   // ── Handlers ──────────────────────────────────────────────────────────────
 

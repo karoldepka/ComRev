@@ -61,7 +61,13 @@ const VALUE_CELL_CHOICES: { value: Settings['valueCells']; label: string }[] = [
   { value: 'nodes', label: 'Act on the nodes' },
 ];
 
-function Choice<K extends 'nameEditing' | 'valueCells'>({ name, label, choices }: {
+const TEXT_STYLE_MOTION_CHOICES: { value: Settings['textStyleMotion']; label: string }[] = [
+  { value: 'vibrant', label: 'Vibrates' },
+  { value: 'gentle', label: 'Drifts slowly' },
+  { value: 'still', label: 'Stays still' },
+];
+
+function Choice<K extends 'nameEditing' | 'valueCells' | 'textStyleMotion'>({ name, label, choices }: {
   name: K; label: string; choices: { value: Settings[K]; label: string }[];
 }) {
   const settings = useBehaviorSubject(settings$, DEFAULT_SETTINGS);
@@ -103,6 +109,12 @@ const SETTINGS: SettingEntry[] = [
     description:
       'Moved rows glide to their new place, collapsing folds, the sync status fades. Off: every change shows at once. (Your system\'s “reduce motion” turns them off too.)',
     control: <Toggle name="animations" label="Animations" />,
+  },
+  {
+    label: 'Colours of styled text',
+    description:
+      'Positive, fancy, warning and negative text (Ctrl+Shift+1 to 4): its colours vibrate, drift slowly or stay still. With Animations off they stay still too.',
+    control: <Choice name="textStyleMotion" label="Colours of styled text" choices={TEXT_STYLE_MOTION_CHOICES} />,
   },
   {
     label: 'Say what was undone',

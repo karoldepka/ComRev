@@ -1,5 +1,6 @@
 import { colord, extend } from 'colord';
 import a11yPlugin from 'colord/plugins/a11y';
+import type { CellColor } from './viewColors';
 
 extend([a11yPlugin]);
 
@@ -50,15 +51,17 @@ export function coloredStyle(color: string | null | undefined): { background: st
   return { background: color, color: contrastOf(color) };
 }
 
-/** `color`, moved towards white or black only as far as needed to stand out from `background`. */
-export function readableOn(color: string, background: string, ratio: number): string {
-  const towards = isDarkColor(background) ? WHITE : '#000000';
+/** `color`, moved away from the first of `backgrounds` (towards white or black) only as far as needed to stand out from all of them. */
+function readableOnAll(color: string, backgrounds: string[], ratio: number): string {
+  const towards = isDarkColor(backgrounds[0]) ? WHITE : '#000000';
   for (let amount = 0; amount < 1; amount += MIX_STEP) {
     const candidate = mix(color, towards, amount);
-    if (colord(candidate).contrast(background) >= ratio) return candidate;
+    if (backgrounds.every((background) => colord(candidate).contrast(background) >= ratio)) return candidate;
   }
   return towards;
 }
+
+export const readableOn = (color: string, background: string, ratio: number): string => readableOnAll(color, [background], ratio);
 
 /** `amount` (0–1) of the way from `from` to `to`, as CSS `color-mix(in srgb, …)` (keeps blue blue, not purple). */
 function mix(from: string, to: string, amount: number): string {
@@ -66,10 +69,6 @@ function mix(from: string, to: string, amount: number): string {
   const between = (channel: 'r' | 'g' | 'b') => start[channel] + (end[channel] - start[channel]) * amount;
   return colord({ r: between('r'), g: between('g'), b: between('b') }).toHex();
 }
-
-/** `color` made readable on every one of `backgrounds` (all light, or all dark). */
-const readableOnAll = (color: string, backgrounds: string[], ratio: number): string =>
-  backgrounds.reduce((adjusted, behind) => readableOn(adjusted, behind, ratio), color);
 
 const fade = (color: string, opacity: number): string => colord(color).alpha(opacity).toRgbString();
 
@@ -130,10 +129,15 @@ function statusVars(surface: string, dark: boolean): ThemeVars {
   };
 }
 
-/** The text styles' own colours (utils/textStyles.ts): what they mean stays, their lightness follows the theme. */
+/**
+ * The text styles' own colours (utils/textStyles.ts): what they mean stays, their lightness follows the theme. A
+ * little more contrast than text needs, as they swing around the colour wheel (`--style-turn` in app/globals.css).
+ */
 const TEXT_STYLE_COLORS = { positive: '#16a34a', warning: '#eab308', negative: '#dc2626' } as const;
 /** How strongly each tints its background: a warning is the yellow one. */
 const TEXT_STYLE_TINTS = { positive: 0.12, warning: 0.32, negative: 0.11 } as const;
+const TEXT_STYLE_CONTRAST = 4.75;
+const FANCY_CONTRAST = 5.3;
 const FANCY_HUE_TURN = -50;
 
 function textStyleVars(surface: string, accents: ThemeVars, dark: boolean): ThemeVars {
@@ -141,16 +145,37 @@ function textStyleVars(surface: string, accents: ThemeVars, dark: boolean): Them
   for (const name of ['positive', 'warning', 'negative'] as const) {
     const tint = mix(surface, TEXT_STYLE_COLORS[name], TEXT_STYLE_TINTS[name] * (dark ? 0.75 : 1));
     vars[`--text-${name}-bg`] = tint;
-    vars[`--text-${name}`] = readableOnAll(TEXT_STYLE_COLORS[name], [surface, tint], dark ? BRIGHT_CONTRAST : TEXT_CONTRAST);
+    vars[`--text-${name}`] = readableOnAll(TEXT_STYLE_COLORS[name], [surface, tint], dark ? BRIGHT_CONTRAST : TEXT_STYLE_CONTRAST);
   }
   // Fancy has no background of its own: it is read on the cell, selected or not.
   const behind = [surface, accents['--selection-bg']];
-  const readable = (color: string) => readableOnAll(color, behind, TEXT_CONTRAST);
+  const readable = (color: string) => readableOnAll(color, behind, FANCY_CONTRAST);
   const primary = accents['--color-primary'];
   vars['--text-fancy-from'] = readable(primary);
   vars['--text-fancy-via'] = readable(colord(primary).rotate(FANCY_HUE_TURN).toHex());
   vars['--text-fancy-to'] = readable(accents['--color-secondary']);
   return vars;
+}
+
+/** Cells coloured by their values (services/viewColors.ts): the colour, and how strongly it tints a light and a dark cell. */
+const CELL_TINTS: Record<CellColor, [color: string, light: number, dark: number]> = {
+  red: ['#ef4444', 0.12, 0.2],
+  orange: ['#f97316', 0.14, 0.18],
+  yellow: ['#facc15', 0.2, 0.16],
+  green: ['#16a34a', 0.12, 0.2],
+  blue: ['#2563eb', 0.12, 0.22],
+  purple: ['#7c3aed', 0.12, 0.22],
+  gray: ['#6b7280', 0.13, 0.3],
+};
+
+/** The background of every cell colour, no stronger than `text` stays readable on. */
+function cellColorVars(surface: string, text: string, dark: boolean): ThemeVars {
+  const tint = (color: string, strongest: number): string => {
+    let amount = strongest;
+    while (amount > 0 && colord(text).contrast(mix(surface, color, amount)) < TEXT_CONTRAST) amount -= 0.02;
+    return mix(surface, color, Math.max(amount, 0));
+  };
+  return Object.fromEntries(Object.entries(CELL_TINTS).map(([name, [color, light, inDark]]) => [`--cell-${name}`, tint(color, dark ? inDark : light)]));
 }
 
 /** The marker's yellow behind highlighted text, as strong as `text` stays readable on it. */
@@ -192,14 +217,14 @@ export function themeVars(colors: ThemeColors): ThemeVars {
   const primary = readableOn(colors.primary, surface, PART_CONTRAST);
   const secondary = readableOn(colors.secondary ?? oppositeOf(colors.primary), surface, PART_CONTRAST);
   const accents = accentVars(primary, secondary, surface, softOf(surface, colors.text, dark), dark);
-  const text = [surface, colors.background, accents['--selection-bg'], accents['--header-selection-bg']]
-    .reduce((color, behind) => readableOn(color, behind, TEXT_CONTRAST), colors.text);
+  const text = readableOnAll(colors.text, [surface, colors.background, accents['--selection-bg'], accents['--header-selection-bg']], TEXT_CONTRAST);
   const vars: ThemeVars = {
     '--app-bg': colord(colors.background).toHex(),
     '--app-fg': text,
     ...surfaceVars(surface, text, dark),
     ...accents,
     ...statusVars(surface, dark),
+    ...cellColorVars(surface, text, dark),
     ...textStyleVars(surface, accents, dark),
     ...shadowVars(dark),
     '--text-highlight': highlightOf(surface, text, dark),

@@ -5,7 +5,8 @@ import { useEffect } from 'react';
 const APP_NAME = 'Structable';
 
 /**
- * The browser tab says where you are: "Node · Table — Structable" (parts left to right, blanks skipped). Kept so:
+ * The browser tab says where you are: "Node · Table — Structable", "Table - Slideshow — Structable" (parts left to
+ * right, blanks skipped). Kept so:
  * Next.js puts the layout's title back on navigation (e.g. a filter changing the address), and this restores it.
  */
 export function useDocumentTitle(...parts: (string | null | undefined)[]): void {

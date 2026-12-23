@@ -44,5 +44,6 @@ console.log('\n── browser checks');
 for (const { file, passed, ms } of results) console.log(`${passed ? 'PASS' : 'FAIL'} ${file} [${ms} ms]`);
 const failedCount = results.filter((result) => !result.passed).length;
 console.log(failedCount === 0 ? `all ${results.length} passed` : `${failedCount} of ${results.length} failed`);
-process.exitCode = failedCount === 0 ? 0 : 1;
-await browser?.close();
+// Chrome is gone at once, but Windows may tell so only minutes later: not waited for.
+await Promise.race([browser?.kill(), new Promise((resolve) => setTimeout(resolve, 3_000))]);
+process.exit(failedCount === 0 ? 0 : 1);

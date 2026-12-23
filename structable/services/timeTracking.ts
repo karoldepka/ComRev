@@ -1,4 +1,5 @@
 import { newId } from '../utils/ids';
+import { fetchEveryRow } from './pagedRows';
 import type { SyncClient } from './syncClient';
 import type { DataRow } from '../types/table';
 import logger from '../utils/logger';
@@ -26,7 +27,6 @@ export type TimePeriod = {
   ended: string | null;
 };
 
-const PAGE_SIZE = 200; // server maximum per page
 const RETRY_MAX_DELAY_MS = 30_000;
 
 /** Keep trying a write until it succeeds (data must not be lost on a flaky connection); logs every failure. */
@@ -77,20 +77,11 @@ export function periodFromRow(row: DataRow): TimePeriod | null {
   return { id, nodeTableId, nodeId, started, ended: text(row[TIME_PERIOD_FIELDS.ended]) };
 }
 
-/** Every period tracked on nodes of `nodeTableId` (all pages). */
+/** Every period tracked on nodes of `nodeTableId`. */
 export async function fetchTimePeriods(api: SyncClient, nodeTableId: string): Promise<TimePeriod[]> {
-  const periods: TimePeriod[] = [];
-  for (let page = 1; ; page++) {
-    const params = new URLSearchParams({
-      page: String(page),
-      per_page: String(PAGE_SIZE),
-      sort: `${TIME_PERIOD_FIELDS.started}:asc`,
-      [TIME_PERIOD_FIELDS.nodeTableId]: nodeTableId,
-    });
-    const payload = await api.fetchDataRows(TIME_PERIODS_TABLE_ID, params);
-    periods.push(...payload.data.map(periodFromRow).filter((period): period is TimePeriod => !!period));
-    if (payload.data.length === 0 || page * PAGE_SIZE >= payload.total) return periods;
-  }
+  const params = new URLSearchParams({ sort: `${TIME_PERIOD_FIELDS.started}:asc`, [TIME_PERIOD_FIELDS.nodeTableId]: nodeTableId });
+  const rows = await fetchEveryRow((page) => api.fetchDataRows(TIME_PERIODS_TABLE_ID, page), params);
+  return rows.map(periodFromRow).filter((period): period is TimePeriod => !!period);
 }
 
 /** Start a period on a node now; it is saved in the background (retried until it is). */

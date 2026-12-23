@@ -19,6 +19,8 @@ export type Settings = {
   valueCells: 'sheet' | 'nodes';
   /** Rows glide when moved, fold when collapsed, the sync status fades; off: changes show at once. */
   animations: boolean;
+  /** The colours of styled text (positive, fancy, warning, negative) vibrate, drift slowly or stay still. */
+  textStyleMotion: 'vibrant' | 'gentle' | 'still';
   /** After Ctrl+Z / Ctrl+Y, a short message says what was undone or redone. */
   undoMessages: boolean;
   /** A soft click when an item is tapped or clicked. */
@@ -58,6 +60,7 @@ export const DEFAULT_SETTINGS: Settings = {
   nameEditing: 'sheet',
   valueCells: 'sheet',
   animations: true,
+  textStyleMotion: 'vibrant',
   undoMessages: true,
   tapSound: false,
   ruleWarnings: false,
@@ -127,6 +130,9 @@ if (typeof window !== 'undefined') {
   window.addEventListener('storage', (event) => {
     if (event.key === STORAGE_KEY) settings$.next(load());
   });
-  // CSS transitions and animations follow the setting too (`html.no-animations`).
-  settings$.subscribe((settings) => document.documentElement.classList.toggle('no-animations', !settings.animations));
+  // CSS transitions and animations follow the settings too (`html.no-animations`, `html[data-text-style-motion]`).
+  settings$.subscribe((settings) => {
+    document.documentElement.classList.toggle('no-animations', !settings.animations);
+    document.documentElement.dataset.textStyleMotion = settings.textStyleMotion;
+  });
 }

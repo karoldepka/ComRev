@@ -2,18 +2,20 @@
 // shows only the selected nodes when several are, edits the shown node's name in place (saved to the server),
 // pictures (the picture service is answered here, nothing goes out), full screen, and the bottom bar's
 // "N / M nodes selected", the path above a child's name (its ancestors, not itself, each name whole), toggled by B and by
-// "Name only" (N); a name in a text style gives the slide no scrollbar; focus (H: no controls, no sync status; Esc or a
-// tap brings them back); the address follows the slide (?slide=), opens it (inside a
-// zoom too, the zoomed node in the path) and Back closes it.
+// "Name only" (N); a name in a text style gives the slide no scrollbar, and its box as much room above the words as
+// below; focus (H: no controls, no sync status; Esc or a tap brings them back); the address follows the slide
+// (?slide=), opens it (inside a zoom too, the zoomed node in the path) and Back closes it; the tab's title says that a
+// slideshow is open.
 // Unit tests: tree-table/slideshowModel.test.ts, services/slidePictures.test.ts.
 import { e2e, runStamp, TABLE } from './harness.mjs';
+import { roomAroundText, roomText } from './ink.mjs';
 
 const stamp = runStamp();
 const rows = ['a', 'b', 'c'].map((letter) => ({ id: `__Test_Claude_ss${letter}${stamp}`, name: `__Test_Claude_ss_${letter}_${stamp}` }));
 // The second name long: the path above its child's slide shows it whole.
 rows[1].name += ' with a long name, which the path above a slide shows whole and never cuts short';
-// The third name in a text style (utils/textStyles.ts): its padding must not give the slide a scrollbar.
-const styledName = (row) => (row === rows[2] ? `<span class="text-positive">${row.name}</span>` : row.name);
+// The third name ends in a text style (utils/textStyles.ts): its box must not give the slide a scrollbar.
+const styledName = (row) => (row === rows[2] ? `${row.name} <span class="text-positive">FOCUS</span>` : row.name);
 const renamed = `__Test_Claude_ss_renamed_${stamp}`;
 // A child of the second node: its slide comes after its parent's, with the parent's name above its own.
 const child = { id: `__Test_Claude_ssd${stamp}`, name: `__Test_Claude_ss_d_${stamp}` };
@@ -41,10 +43,13 @@ await e2e('slideshow', async ({ page, check, client, cleanup, waitFor }) => {
   const shownName = async () => ((await page.locator('.slideshow .slideshow-name').first().innerText().catch(() => '')) || '').trim();
   const position = async () => (await page.locator('.slideshow-position').innerText()).trim();
   const showing = (name) => waitFor(async () => (await shownName()).includes(name), true);
+  const title = () => page.title();
+  const tableTitle = await title();
 
   await cell(rows[0]).click();
   await page.keyboard.press('Alt+Shift+S');
   check('Alt+Shift+S opens the slideshow at the cursor’s node', await showing(rows[0].name), await shownName());
+  check('…and the tab’s title says so', await waitFor(title, tableTitle.replace(' — ', ' - Slideshow — ')), `${tableTitle} → ${await title()}`);
   await page.keyboard.press('ArrowRight');
   check('→ shows the next node', await showing(rows[1].name), await shownName());
   const slideInAddress = () => new URL(page.url()).searchParams.get('slide');
@@ -130,6 +135,7 @@ await e2e('slideshow', async ({ page, check, client, cleanup, waitFor }) => {
 
   await page.keyboard.press('Escape');
   check('Escape closes the slideshow', await waitFor(async () => (await show.count()) === 0, true));
+  check('…and the tab’s title is the table’s again', await waitFor(title, tableTitle), await title());
   check('…with the cursor on the node shown last', await waitFor(async () => (await cell(rows[0]).getAttribute('class'))?.includes('cell-selected') ?? false, true));
 
   await cell(rows[0], ROW_NUMBER).click();
@@ -147,6 +153,8 @@ await e2e('slideshow', async ({ page, check, client, cleanup, waitFor }) => {
   check('a name in a text style, shown alone, gives the slide no scrollbar',
     styledShown && await waitFor(async () => { const [scroll, client] = (await stageScroll()).split('/').map(Number); return scroll <= client; }, true),
     `styled shown: ${styledShown}, scroll/client height: ${await stageScroll()}`);
+  const styledRoom = await roomAroundText(page.locator('.slideshow .slideshow-name .text-positive'));
+  check('…and its box has as much room above the words as below', Math.abs(styledRoom.above - styledRoom.below) <= 1, roomText(styledRoom));
   await page.keyboard.press('n');
   await page.locator('.slideshow-close').click();
   check('the ✕ closes it', await waitFor(async () => (await show.count()) === 0, true));

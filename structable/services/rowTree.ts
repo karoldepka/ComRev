@@ -1,11 +1,10 @@
+import { ALL_ROWS, cachedTablePage, fetchTablePage, peekTablePage } from './pagedRows';
 import type { SyncClient } from './syncClient';
-import type { DataRow, PagedResponse } from '../types/table';
+import type { DataRow } from '../types/table';
 import logger from '../utils/logger';
 
 /** Relation field holding a row's ordered child ids (same for data rows and the tables registry). */
 export const PARENT_CHILD_FIELD = 'parent_child';
-
-const PAGE_SIZE = 200; // server maximum per page
 
 const rowId = (row: DataRow): string => String(row['id'] ?? '');
 
@@ -14,15 +13,14 @@ export const childIdsOf = (row: DataRow | undefined): string[] => {
   return Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string') : [];
 };
 
-const allRowsPage = (page: number) =>
-  new URLSearchParams({ page: String(page), per_page: String(PAGE_SIZE), sort: 'when_created:asc' });
+/** In the order they were made: one added while the pages are read comes last, moving none to another page. */
+const OLDEST_FIRST = new URLSearchParams({ page: '1', per_page: '200', sort: 'when_created:asc' });
 
-/** Every row of the table (all pages): moves must see parents that aren't on the loaded page. */
+/** Every row of the table: moves must see parents that aren't on the loaded page. */
 export async function fetchAllRows(api: SyncClient, tableId: string): Promise<DataRow[]> {
-  const rows = (await collectAllRows((params) => api.fetchDataRows(tableId, params)))!;
-  // What was changed here while the later pages were on their way applies to the earlier pages too (a node deleted
-  // meanwhile must not come back): the same pages again, from this tab's copies, with every change made by now.
-  return peekAllRows(api, tableId) ?? rows;
+  const fetchPage = (params: URLSearchParams) => api.fetchDataRows(tableId, params);
+  const peekPage = (params: URLSearchParams) => api.peekDataRows(tableId, params);
+  return (await fetchTablePage(fetchPage, peekPage, OLDEST_FIRST, 1, ALL_ROWS)).data;
 }
 
 /**
@@ -37,19 +35,13 @@ export async function classInstanceRows(api: SyncClient, classId: string): Promi
 }
 
 /** Every row from this device's copies (RAM, else IndexedDB); undefined when a page has no copy. */
-export function cachedAllRows(api: SyncClient, tableId: string): Promise<DataRow[] | undefined> {
-  return collectAllRows((params) => api.cachedDataRows(tableId, params));
+export async function cachedAllRows(api: SyncClient, tableId: string): Promise<DataRow[] | undefined> {
+  return (await cachedTablePage((params) => api.cachedDataRows(tableId, params), OLDEST_FIRST, 1, ALL_ROWS))?.data;
 }
 
 /** Every row from this tab's RAM copies, synchronously; undefined when a page has no copy. */
 export function peekAllRows(api: SyncClient, tableId: string): DataRow[] | undefined {
-  const rows: DataRow[] = [];
-  for (let page = 1; ; page++) {
-    const payload = api.peekDataRows(tableId, allRowsPage(page));
-    if (!payload) return undefined;
-    rows.push(...payload.data);
-    if (payload.data.length === 0 || rows.length >= payload.total) return rows;
-  }
+  return peekTablePage((params) => api.peekDataRows(tableId, params), OLDEST_FIRST, 1, ALL_ROWS)?.data;
 }
 
 /** `rows` with each of `shown` (rows on screen: at least as new, local edits included) in place of its copy. */
@@ -86,16 +78,6 @@ export async function wholeTableRows(api: SyncClient, tableId: string, shown: ()
     return [];
   });
   return withShownRows(fetched, shown());
-}
-
-async function collectAllRows(readPage: (params: URLSearchParams) => Promise<PagedResponse | undefined>): Promise<DataRow[] | undefined> {
-  const rows: DataRow[] = [];
-  for (let page = 1; ; page++) {
-    const payload = await readPage(allRowsPage(page));
-    if (!payload) return undefined;
-    rows.push(...payload.data);
-    if (payload.data.length === 0 || rows.length >= payload.total) return rows;
-  }
 }
 
 /**

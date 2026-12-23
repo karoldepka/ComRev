@@ -1,12 +1,21 @@
 import type { ClassBadge } from './classBadges';
 import { coloredStyle } from '../../services/themeColors';
+import { BADGE_SIZE, glyphPlace } from '../../utils/glyphPlace';
 
-/** A class on a node: its icon (an emoji), else its initial in its colour. */
+/** A name's first letter; a whole emoji where the name starts with one, never half of its code. */
+const initialOf = (name: string): string => ([...name.trim()][0] ?? '?').toUpperCase();
+
+/** A class on a node: its icon (an emoji), else its initial on a disc of its colour. */
 export default function ClassBadgeIcon({ badge }: { badge: ClassBadge }) {
-  if (badge.icon) return <span className="row-handle-icon" aria-hidden>{badge.icon}</span>;
+  const text = badge.icon || initialOf(badge.name);
   return (
-    <span className="row-handle-initial" style={coloredStyle(badge.color)} aria-hidden>
-      {badge.name.trim().charAt(0).toUpperCase() || '?'}
-    </span>
+    <svg
+      className={badge.icon ? 'class-badge' : 'class-badge class-badge-initial'}
+      style={badge.icon ? undefined : coloredStyle(badge.color)}
+      viewBox={`0 0 ${BADGE_SIZE} ${BADGE_SIZE}`}
+      aria-hidden
+    >
+      <text {...glyphPlace(text, badge.icon ? 'icon' : 'initial')}>{text}</text>
+    </svg>
   );
 }

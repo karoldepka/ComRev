@@ -1,12 +1,17 @@
 import type { Config } from 'tailwindcss';
 
 const config: Config = {
-  content: [
-    './app/**/*.{js,ts,jsx,tsx,mdx}',
-    './components/**/*.{js,ts,jsx,tsx,mdx}',
-    './hooks/**/*.{js,ts,jsx,tsx,mdx}',
-    './utils/**/*.{js,ts,jsx,tsx,mdx}',
-  ],
+  content: {
+    files: [
+      './app/**/*.{js,ts,jsx,tsx,mdx}',
+      './components/**/*.{js,ts,jsx,tsx,mdx}',
+      './hooks/**/*.{js,ts,jsx,tsx,mdx}',
+      './utils/**/*.{js,ts,jsx,tsx,mdx}',
+    ],
+    // "!selected" in the code is a "not". Tailwind would read it as its mark for important, which nothing here uses,
+    // and add a copy with !important of every rule that names the class .selected.
+    transform: (code) => code.replace(/!(?=[a-z])/g, ' '),
+  },
   theme: {
     extend: {
       borderRadius: {
