@@ -180,6 +180,61 @@ async fn show_database_activity() {
     }
 }
 
+/// The custom columns of an old table whose values the nodes lack: `column rows/not empty`, most first.
+async fn values_nodes_lack(pool: &sqlx::PgPool, table: &str) -> String {
+    let columns: Vec<(String, i64, i64)> = sqlx::query_as(&format!(
+        "SELECT value.key, COUNT(*), COUNT(*) FILTER (WHERE value.value NOT IN ('null'::jsonb, '\"\"'::jsonb, '[]'::jsonb, '{{}}'::jsonb))
+           FROM public.\"{table}\" old JOIN public.nodes node ON node.id = old.id, jsonb_each(old.custom_vals) AS value
+          WHERE NOT node.custom_vals ? value.key GROUP BY value.key ORDER BY 2 DESC"
+    ))
+    .fetch_all(pool)
+    .await
+    .expect("compares the values");
+    columns.iter().map(|(column, rows, filled)| format!("{column} {rows}/{filled}")).collect::<Vec<_>>().join(", ")
+}
+
+/// Read-only: the tables as they were before their rows became nodes (`migrated_t_*`, kept until someone confirms
+/// they can go) — size, rows, and what of them the nodes lack: whole rows (deleted ones are still nodes), and
+/// values of custom columns that the node has no value for.
+///   cargo test compare_migrated_tables -- --ignored --nocapture
+#[tokio::test]
+#[ignore]
+async fn compare_migrated_tables() {
+    global_test_init();
+    for url in real_db_urls() {
+        let host = host_of(&url);
+        let pool = sqlx::postgres::PgPoolOptions::new().max_connections(1).connect(&url).await.expect("connects");
+        let tables: Vec<(String, String)> = sqlx::query_as(
+            r"SELECT relname::text, pg_size_pretty(pg_total_relation_size(pg_class.oid)) FROM pg_class
+               WHERE relnamespace = 'public'::regnamespace AND relkind = 'r' AND relname LIKE 'migrated\_t\_%'
+               ORDER BY pg_total_relation_size(pg_class.oid) DESC",
+        )
+        .fetch_all(&pool)
+        .await
+        .expect("lists the old tables");
+        eprintln!("{host}: {} old tables", tables.len());
+        for (table, size) in tables {
+            let compared: Result<(i64, i64, i64, Option<chrono::DateTime<chrono::Utc>>), _> = sqlx::query_as(&format!(
+                "SELECT COUNT(*), COUNT(*) FILTER (WHERE node.id IS NULL),
+                        COUNT(*) FILTER (WHERE EXISTS (SELECT 1 FROM jsonb_object_keys(old.custom_vals) AS key WHERE NOT node.custom_vals ? key)),
+                        MAX(old.when_last_modified)
+                   FROM public.\"{table}\" old LEFT JOIN public.nodes node ON node.id = old.id"
+            ))
+            .fetch_one(&pool)
+            .await;
+            match compared {
+                Ok((rows, missing, lacking, newest)) => {
+                    eprintln!("  {table}: {size}, {rows} rows, {missing} not among the nodes, {lacking} with a value the node lacks, last edited {newest:?}");
+                    if lacking > 0 {
+                        eprintln!("    by column (rows, of them not empty): {}", values_nodes_lack(&pool, &table).await);
+                    }
+                }
+                Err(error) => eprintln!("  {table}: {size}, not compared: {error}"),
+            }
+        }
+    }
+}
+
 /// Read-only: test data that reached a database's real (`public`) schema — e.g. through a transaction-mode
 /// pooler that dropped the test's `search_path`. Lists the sync tests' tables and the nodes in them.
 ///   cargo test list_test_data_in_public_schema -- --ignored --nocapture

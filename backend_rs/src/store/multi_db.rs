@@ -283,29 +283,30 @@ impl MergeKey for crate::row_class::RowClass {
 
 // ── Write helpers ─────────────────────────────────────────────────────────────
 
-/// Return the first successful result; if all stores failed, return the last error.
-fn fan_write<T>(results: Vec<Result<T>>, method: &str) -> Result<T> {
-    let mut last_err = anyhow::anyhow!("{method}: no stores configured");
-    let mut success: Option<T> = None;
-    let mut partial_errs: Vec<String> = Vec::new();
-    for r in results {
-        match r {
-            Ok(v) => {
-                success = Some(v);
-            }
-            Err(e) => {
-                partial_errs.push(format!("{method}: {e}"));
-                last_err = e;
+impl MultiStore {
+    /// A write's result from every store, in their order: a successful one, or the last error when all failed.
+    /// A store that refused what another one took is reported, to the request and to every device: the change has
+    /// no second copy until a read finds the difference and repairs it.
+    fn fan_write<T>(&self, results: Vec<Result<T>>, method: &str) -> Result<T> {
+        let mut last_error = anyhow::anyhow!("{method}: no stores configured");
+        let mut success: Option<T> = None;
+        let mut refusals: Vec<String> = Vec::new();
+        for (store_idx, result) in results.into_iter().enumerate() {
+            match result {
+                Ok(value) => success = Some(value),
+                Err(error) => {
+                    let name = self.names.get(store_idx).cloned().unwrap_or_else(|| store_idx.to_string());
+                    refusals.push(format!("{method}: store[{name}] refused: {error}"));
+                    last_error = error;
+                }
             }
         }
-    }
-    if let Some(v) = success {
-        for msg in partial_errs {
-            crate::write_errors::push(msg);
+        let Some(value) = success else { return Err(last_error) };
+        for refusal in refusals {
+            send_store_error(&self.event_tx, method, &refusal);
+            crate::write_errors::push(refusal);
         }
-        Ok(v)
-    } else {
-        Err(last_err)
+        Ok(value)
     }
 }
 
@@ -352,7 +353,7 @@ macro_rules! fan_out {
                 }
             })
         ).await;
-        fan_write(results, stringify!($method))
+        $self.fan_write(results, stringify!($method))
     }};
 }
 
@@ -836,7 +837,7 @@ impl DataStore for MultiStore {
             }
         }))
         .await;
-        fan_write(results, "ensure_schema")
+        self.fan_write(results, "ensure_schema")
     }
 
     async fn set_column_source_path(
@@ -879,7 +880,7 @@ impl DataStore for MultiStore {
             }
         }))
         .await;
-        fan_write(results, "nuke_user_data")
+        self.fan_write(results, "nuke_user_data")
     }
 
     async fn nuke_db(&self) -> Result<()> {
@@ -894,7 +895,7 @@ impl DataStore for MultiStore {
             }
         }))
         .await;
-        fan_write(results, "nuke_db")
+        self.fan_write(results, "nuke_db")
     }
 
     // ── Flags ──────────────────────────────────────────────────────────────────
@@ -1595,7 +1596,7 @@ impl DataStore for MultiStore {
     /// and the client retries until one succeeds).
     async fn put_file(&self, file: &crate::file::StoredFile) -> Result<()> {
         let results = join_all(self.stores.iter().map(|s| s.put_file(file))).await;
-        fan_write(results, "put_file")
+        self.fan_write(results, "put_file")
     }
 
     /// First store that has the file wins.
@@ -2384,6 +2385,25 @@ mod tests {
         let flags = store.list_flags().await.unwrap();
         assert_eq!(flags.len(), 1);
         assert_eq!(flags[0].color, "color-a", "first store (store-a) wins");
+    }
+
+    /// A change that only one store took is a success for the device, and everyone hears which store refused it.
+    #[tokio::test]
+    async fn a_write_one_store_refuses_is_told_to_every_device() {
+        let (events, mut heard) = tokio::sync::broadcast::channel(8);
+        let stores: Vec<Arc<dyn DataStore>> = vec![MockStore::new("takes", false), MockStore::new("refuses", true)];
+        let store = MultiStore::new_named(stores, vec!["takes".into(), "refuses".into()], Some(events.clone()));
+        store.ensure_schema().await.expect("one store took it");
+        let Some(sync_model::proto::server_event::Payload::StoreError(told)) = heard.try_recv().expect("an event").payload else {
+            panic!("a store error")
+        };
+        assert_eq!(told.method, "ensure_schema");
+        assert!(told.message.starts_with("ensure_schema: store[refuses] refused: "), "{}", told.message);
+        assert!(heard.try_recv().is_err(), "told once");
+
+        let none = MultiStore::new_named(vec![MockStore::new("refuses", true) as Arc<dyn DataStore>], vec!["refuses".into()], Some(events));
+        assert!(none.ensure_schema().await.is_err(), "no store took it: the device is told by the answer");
+        assert!(heard.try_recv().is_err());
     }
 
     #[tokio::test]
