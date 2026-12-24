@@ -223,40 +223,97 @@ Next CRDT candidates: the outline tree (only where one-parent placement fits) an
 exchanging updates between the databases. Row fields other than text keep the
 per-cell later-edit-wins rule (`cell_hlc`), which is already what a CRDT register would do.
 
-## 6. Where we are (2026-12-05)
+## 6. Where we are
 
-| Area | Status |
-|---|---|
-| Queue in IndexedDB, FIFO, retry forever with backoff | done (sync_core) |
-| Rows: create / delete / cell edits through the queue | done (were direct REST, lost offline) |
-| String row ids end to end (remark targets, hidden rows) | done (were coerced to numbers → 0) |
-| Coalescing without losing an edit: one whose sending began is never replaced, also between two attempts, after a reload or in another tab (`sync_core/src/enqueue.rs`, `Stage` in `queued_op.rs`) | done |
-| Pending changes listed in words; offline wording | done |
-| Refused changes kept on the device (IndexedDB `rejected` store), listed in the sync panel with Retry / Discard, status "N changes refused" | done (Copy: **todo**) |
-| `when_created` from the client, `when_last_modified` on every change | done |
-| Ops log + crash replay + divergence repair on the server | done |
-| HLC timestamps on ops (`sync_model/src/hlc.rs`; server clamps clocks > 5 min ahead, devices observe the server's time) | done (`tx_id`: **todo**) |
-| Per-cell last-writer-wins by HLC (`cell_hlc` per row; a stale edit is not applied and the winning value is broadcast) | done |
-| Text cells: concurrent edits merge word by word (an edit carries its base, the text when editing started; `sync_model/src/text_merge.rs`, merged in the row lock in Postgres; the same words changed on both: later wins there; both inserted at one place: both kept) | done |
-| Move = one op (`move_relation_item`): atomic, later move of the same node wins (entry keeps `moved_hlc` + `came_from` lineage); moves into its own subtree or into a deleted node refused | done |
-| Whole children lists (`parent_child` cell) only add; the UI sends per-child removes / places | done |
-| Refusals (deleted node, cycle, invalid JSON, missing reference) answered at once as `ok:false`, not retried | done |
-| Integration tests of the corner cases on Supabase + Neon (`backend_rs/src/store/tests_sync.rs`) | done |
-| Divergence between databases, rows: values compared cell by cell; each differing cell goes to the database with the later `cell_hlc`, written there with that clock (`backend_rs/src/store/row_repair.rs`); each clocked cell's value is taken from the same read as its clock (`row_sync_states`), not from the page read just before: a write landing in between once made a stale value look like the later edit and undo it; cells without clocks follow the row edited last; a row deleted in one database and live in the other: the later of the delete and the live copy's last change (a restore counts) wins. Built-in fields (`position`, `when_deleted`, …) are never stored as, nor read from, custom values (stale copies there made 180 rows look different on every read) | done (on every read that both databases answer) |
-| Divergence between databases: relation lists (a removal or move that reached one database only; `moved_hlc` based), periodic replay of pending ops-log entries, a background sweep that does not wait for reads | **todo** |
-| Edit history: every logged op records who (signed-in user), when, the table, node, column and every node it touched (`operations_log`, `ops_log::edit_targets`); `GET /tables/:id/history` (table, `row_id`: node, `+column_id`: cell, `who`: person) and `GET /history` (all tables the reader sees whole); private notes' text only for their readers; History dialog from the cell / node menus and the table footer; an edit sent again (a retry, another tab) is logged once: its log id is its `operation_id` (`with_edit`) ; edits made on this device and not synced yet are listed too, marked, as the entries the server will log for them (same id; `sync_core::history::waiting_entry`), also offline | done |
-| Undo / redo (Ctrl+Z, Ctrl+Y / Ctrl+Shift+Z, touch toolbar): cell edits, renames, moves, indents, reorders, adding, pasting, deleting, completing; each undo is a new edit (queued, synced, in the history), so others' edits made meanwhile stay; a move is undone as an explicit move (`placeAsIn`), not from this device's possibly lagging copy of the lists (`services/undoHistory.ts`) | done (per table and tab; column changes not yet) |
-| Batched apply (`ApplyOps`) | **todo** (one request per op today) |
-| Read path = cache + pending ops replayed | done (`services/queuedOverlay.ts`: every read — rows, columns, hidden rows/columns, remarks, flags — shows the queued changes on top; position-only moves (`place_row`) and restores show after sync) |
-| App opens with no network | done (`public/sw.js` service worker, production builds: pages network-first with a 4 s fallback, hashed assets cache-first) |
-| Children as per-child positioned ops (not whole-list `set_many_to_many`) | done (`place_relation_item` / `remove_relation_item`; integration test with two concurrent adds) |
-| Older values coming back: a cell event carries the device clock of its edit (`hlc`); a value older than this device's queued edit of that cell (e.g. its own previous edit echoed while the next waits) is not shown (`olderThanQueued`, `services/queuedOverlay.ts`) | done (cells and matrix cells) |
-| Operation ids: each operation has a random `operation_id`, the same in the device's queue, the server's log and the events it causes; a page skips events it already showed and the deletions it made itself; the server answers an operation sent again from memory, without applying or announcing it twice (`sync_model/src/operations.rs`) | done |
-| Operations kept on the device forever (section 3b, step 3; `sync_core/src/kept_operations.rs`): its own when the server accepts them, others' from each history page read. History opens at once from them, for any cell, node, table or person, then the server's answer takes their place; offline it says that changes made elsewhere may be missing. The browser is asked not to clear the site's storage (`services/persistentStorage.ts`, at the first change, at most once in 30 days) | done |
-| Operations made elsewhere while the history was not open reach the device too: catch-up since the last received one, background fetching of everything else (section 3b, steps 1, 2, 4, 5) | **todo**, in this order: server `ListOperations(since)` and `as_of` on reads → catch-up into the store (replaces `resync`) → background fetching |
-| One server event stream per browser (Web Lock holder relays on a BroadcastChannel; `services/sharedEventStream.ts`) | done |
-| One flusher per browser (Web Locks + BroadcastChannel) | **todo** (each tab sends the shared queue it loaded; ops are idempotent) |
-| Device storage failures (IndexedDB write / unavailable) logged and reported, never silent; ops queued before IndexedDB opened are stored then, after the older ones | done |
-| Flush when the tab becomes visible | done (focus: **todo**) |
-| Tables, columns frozen/source path: still direct REST | **todo**: move to the queue |
-| Status smoothing + "needs attention" state | **todo** |
+`- [x]` = live and tested, `- [ ]` = not yet.
+
+**The queue on the device**
+
+- [x] Kept in IndexedDB, sent in order, retried forever with back-off (`sync_core`).
+- [x] Rows: creating, deleting and cell edits go through the queue (they were direct REST calls, lost offline).
+- [x] Coalescing without losing an edit: one whose sending began is never replaced, also between two attempts, after a
+      reload or in another tab (`sync_core/src/enqueue.rs`, `Stage` in `queued_op.rs`).
+- [x] Refused changes are kept on the device (IndexedDB `rejected` store) and listed in the sync panel with Retry, Copy
+      and Discard.
+- [x] Device storage failures (IndexedDB write / unavailable) are logged and reported, never silent; changes queued
+      before IndexedDB opened are stored then, after the older ones.
+- [x] Sent at once when the browser comes online and when the tab becomes visible or hidden.
+- [ ] Sent at once when the window gets the focus.
+- [ ] One flusher per browser (Web Locks + BroadcastChannel). Today each tab sends the shared queue it loaded;
+      operations are idempotent.
+- [ ] Batched sending (`ApplyOps`). Today: one request per operation.
+- [ ] `tx_id`: the operations of one action are grouped.
+- [ ] Tables (making, renaming, deleting), frozen columns and source paths through the queue. Today: direct REST.
+
+**The status**
+
+- [x] Pending changes listed in words; offline wording.
+- [x] "Needs attention", with how many changes were refused.
+- [x] A quick save moves nothing on screen: the status keeps its room, and passing states are a dot and a count.
+- [ ] No flicker for round trips under a second: states change smoothly.
+
+**Merging**
+
+- [x] String row ids end to end (remark targets, hidden rows).
+- [x] `when_created` from the client, `when_last_modified` on every change.
+- [x] Hybrid logical clocks on operations (`sync_model/src/hlc.rs`; the server clamps clocks more than 5 min ahead,
+      devices observe the server's time).
+- [x] Per cell the later edit wins (`cell_hlc` per row); a stale edit is not applied and the winning value is broadcast.
+- [x] Text cells: concurrent edits merge word by word (an edit carries its base, the text when editing started;
+      `sync_model/src/text_merge.rs`, merged in the row lock in Postgres; the same words changed on both: later wins
+      there; both inserted at one place: both kept).
+- [x] A move is one operation (`move_relation_item`): atomic, the later move of the same node wins (its entry keeps
+      `moved_hlc` + `came_from`); moves into its own subtree or into a deleted node are refused.
+- [x] Children are placed and removed one by one, never as a whole list (`place_relation_item` /
+      `remove_relation_item`; whole `parent_child` lists only add).
+- [x] Refusals (deleted node, cycle, invalid JSON, missing reference) are answered at once as `ok:false`, not retried.
+- [x] Integration tests of the corner cases (`backend_rs/src/store/tests_sync.rs`).
+
+**The server and its databases**
+
+- [x] Operations log, replay after a crash, repair of differences between the databases.
+- [x] Rows that differ between databases: values compared cell by cell, on every read that both answer; each differing
+      cell goes to the database with the later `cell_hlc`, written there with that clock
+      (`backend_rs/src/store/row_repair.rs`). A cell's value is taken from the same read as its clock
+      (`row_sync_states`), not from the page read just before: a write landing in between once made a stale value look
+      like the later edit and undo it. Cells without clocks follow the row edited last. A row deleted in one database
+      and live in the other: the later of the delete and the live copy's last change (a restore counts) wins. Built-in
+      fields (`position`, `when_deleted`, …) are never stored as, nor read from, custom values.
+- [ ] Relation lists that differ (a removal or move that reached one database only; by `moved_hlc`).
+- [ ] Operations left pending are replayed while the server runs, not only at its start.
+- [ ] A sweep in the background that does not wait for reads.
+
+**Reading and live updates**
+
+- [x] Every read (rows, columns, hidden rows and columns, remarks, flags) shows the queued changes on top, moves and
+      restores included (`services/queuedOverlay.ts`).
+- [x] The app opens with no network (`public/sw.js`, production builds: pages network-first with a 4 s fallback, hashed
+      assets cache-first).
+- [x] One server event stream per browser (the holder of a Web Lock relays on a BroadcastChannel;
+      `services/sharedEventStream.ts`).
+- [x] Older values do not come back: a cell event carries the clock of its edit, and one older than this device's queued
+      edit of that cell is not shown (`olderThanQueued`, `services/queuedOverlay.ts`; cells and matrix cells).
+- [x] Operation ids: each operation has a random `operation_id`, the same in the device's queue, the server's log and
+      the events it causes. A page skips events it already showed and the deletions it made itself; the server answers
+      an operation sent again from memory, without applying or announcing it twice (`sync_model/src/operations.rs`).
+- [ ] `ListOperations(since)` on the server, and `as_of` on reads (section 3b, steps 1, 2).
+- [ ] Catching up: operations made elsewhere while the page was away reach the device (replaces `resync`; step 4).
+- [ ] The rest fetched in the background (step 5).
+
+**History and undo**
+
+- [x] Every logged operation records who, when, the table, node, column and every node it touched (`operations_log`,
+      `ops_log::edit_targets`); `GET /tables/:id/history` (table, `row_id`: node, `+column_id`: cell, `who`: person) and
+      `GET /history`; the text of private notes only for their readers. History opens from the cell and node menus and
+      the table footer. An edit sent again (a retry, another tab) is logged once: its log id is its `operation_id`.
+- [x] Edits made on this device and not synced yet are listed too, marked, as the entries the server will log for them
+      (same id; `sync_core::history::waiting_entry`), also offline.
+- [x] Operations are kept on the device forever (section 3b, step 3; `sync_core/src/kept_operations.rs`): its own when
+      the server accepts them, others' from each history page read. History opens at once from them, then the server's
+      answer takes their place; offline it says that changes made elsewhere may be missing. The browser is asked not to
+      clear the site's storage (`services/persistentStorage.ts`, at the first change, at most once in 30 days).
+- [x] Undo / redo (Ctrl+Z, Ctrl+Y / Ctrl+Shift+Z, touch toolbar), per table and tab: cell edits, renames, moves, indents,
+      reorders, adding, pasting, deleting, completing. Each undo is a new edit (queued, synced, in the history), so
+      others' edits made meanwhile stay; a move is undone as an explicit move (`placeAsIn`), not from this device's
+      possibly lagging copy of the lists (`services/undoHistory.ts`).
+- [ ] Undo of column changes.

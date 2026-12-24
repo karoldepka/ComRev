@@ -71,6 +71,13 @@ The user should always feel confident in the app:
 
 The sync algorithm that delivers this: `docs/sync.md` (UX → model → client → server, and what is still to build).
 
+## Documents with checkboxes
+What the app should do is written in `docs/`, one behaviour per line, each with a checkbox:
+* `- [x]` implemented: live, and covered by a test. `- [ ]` not yet. Half done is not done: split the line in two.
+* New work starts with its lines in the document. A `- [ ]` line added by the user is a request.
+* A box is ticked in the same commit that makes it true, and unticked when that behaviour breaks or is removed.
+* The first unticked line is next, unless the document or the user says otherwise.
+
 ## Code structure
 * de-duplicate code as much as possible
 * keep methods, functions, classes, components small
