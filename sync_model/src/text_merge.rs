@@ -14,11 +14,15 @@ fn tokens(text: &str) -> Vec<&str> {
     let mut rest = text;
     while let Some(first) = rest.chars().next() {
         let length = if first == '<' {
-            rest.find('>').map(|end| end + 1).unwrap_or(first.len_utf8())
+            rest.find('>')
+                .map(|end| end + 1)
+                .unwrap_or(first.len_utf8())
         } else if first.is_alphanumeric() {
-            rest.find(|character: char| !character.is_alphanumeric()).unwrap_or(rest.len())
+            rest.find(|character: char| !character.is_alphanumeric())
+                .unwrap_or(rest.len())
         } else if first.is_whitespace() {
-            rest.find(|character: char| !character.is_whitespace()).unwrap_or(rest.len())
+            rest.find(|character: char| !character.is_whitespace())
+                .unwrap_or(rest.len())
         } else {
             first.len_utf8()
         };
@@ -42,7 +46,11 @@ fn changes<'a>(base: &[&'a str], edited: &[&'a str]) -> Vec<Change<'a>> {
         .into_iter()
         .map(|op| op.as_tag_tuple())
         .filter(|(tag, _, _)| *tag != DiffTag::Equal)
-        .map(|(_, old, new)| Change { start: old.start, end: old.end, replacement: edited[new].to_vec() })
+        .map(|(_, old, new)| Change {
+            start: old.start,
+            end: old.end,
+            replacement: edited[new].to_vec(),
+        })
         .collect()
 }
 
@@ -55,7 +63,12 @@ fn overlap(a: &Change, b: &Change) -> bool {
 }
 
 /// The starting text's tokens `start..end` with `changes` (all inside that range) applied.
-fn apply<'a>(base: &[&'a str], start: usize, end: usize, changes: &[&Change<'a>]) -> Vec<&'a str> {
+fn apply<'a>(
+    base: &[&'a str],
+    start: usize,
+    end: usize,
+    changes: &[&Change<'a>],
+) -> Vec<&'a str> {
     let mut result = Vec::new();
     let mut at = start;
     for change in changes {
@@ -81,7 +94,12 @@ fn both_insertions<'a>(stored: Vec<&'a str>, edited: Vec<&'a str>) -> Vec<&'a st
 
 /// `stored` and `edited` both started from `base`: the text with both edits. Where both changed the same
 /// words, the later edit's words win (`edited_is_later`); text both only inserted at one place is all kept.
-pub fn merge(base: &str, stored: &str, edited: &str, edited_is_later: bool) -> String {
+pub fn merge(
+    base: &str,
+    stored: &str,
+    edited: &str,
+    edited_is_later: bool,
+) -> String {
     merge_texts(base, stored, edited, edited_is_later).text
 }
 
@@ -94,8 +112,16 @@ pub struct MergedText {
 }
 
 /// `merge`, also saying whether one edit's words had to give way.
-pub fn merge_texts(base: &str, stored: &str, edited: &str, edited_is_later: bool) -> MergedText {
-    let whole = |text: &str| MergedText { text: text.to_string(), overlapped: false };
+pub fn merge_texts(
+    base: &str,
+    stored: &str,
+    edited: &str,
+    edited_is_later: bool,
+) -> MergedText {
+    let whole = |text: &str| MergedText {
+        text: text.to_string(),
+        overlapped: false,
+    };
     if stored == base || stored == edited {
         return whole(edited);
     }
@@ -108,8 +134,14 @@ pub fn merge_texts(base: &str, stored: &str, edited: &str, edited_is_later: bool
     let edited_changes = changes(&base_tokens, &tokens(edited));
 
     // Walk the starting text; group changes from either side that touch the same part, and settle each group.
-    let mut all: Vec<(bool, &Change)> = stored_changes.iter().map(|change| (false, change)).chain(edited_changes.iter().map(|change| (true, change))).collect();
-    all.sort_by_key(|(from_edited, change)| (change.start, change.end, *from_edited));
+    let mut all: Vec<(bool, &Change)> = stored_changes
+        .iter()
+        .map(|change| (false, change))
+        .chain(edited_changes.iter().map(|change| (true, change)))
+        .collect();
+    all.sort_by_key(|(from_edited, change)| {
+        (change.start, change.end, *from_edited)
+    });
     let mut result: Vec<&str> = Vec::new();
     let mut at = 0;
     let mut index = 0;
@@ -117,18 +149,29 @@ pub fn merge_texts(base: &str, stored: &str, edited: &str, edited_is_later: bool
         let mut group = vec![all[index]];
         let (mut start, mut end) = (all[index].1.start, all[index].1.end);
         index += 1;
-        while index < all.len() && group.iter().any(|(_, change)| overlap(change, all[index].1)) {
+        while index < all.len()
+            && group
+                .iter()
+                .any(|(_, change)| overlap(change, all[index].1))
+        {
             start = start.min(all[index].1.start);
             end = end.max(all[index].1.end);
             group.push(all[index]);
             index += 1;
         }
         result.extend_from_slice(&base_tokens[at..start]);
-        let side = |edited_side: bool| -> Vec<&Change> { group.iter().filter(|(from_edited, _)| *from_edited == edited_side).map(|(_, change)| *change).collect() };
+        let side = |edited_side: bool| -> Vec<&Change> {
+            group
+                .iter()
+                .filter(|(from_edited, _)| *from_edited == edited_side)
+                .map(|(_, change)| *change)
+                .collect()
+        };
         let (from_stored, from_edited) = (side(false), side(true));
         let stored_version = apply(&base_tokens, start, end, &from_stored);
         let edited_version = apply(&base_tokens, start, end, &from_edited);
-        let both_only_insert = start == end && !from_stored.is_empty() && !from_edited.is_empty();
+        let both_only_insert =
+            start == end && !from_stored.is_empty() && !from_edited.is_empty();
         if from_edited.is_empty() || stored_version == edited_version {
             result.extend(stored_version);
         } else if from_stored.is_empty() {
@@ -137,12 +180,19 @@ pub fn merge_texts(base: &str, stored: &str, edited: &str, edited_is_later: bool
             result.extend(both_insertions(stored_version, edited_version));
         } else {
             overlapped = true;
-            result.extend(if edited_is_later { edited_version } else { stored_version });
+            result.extend(if edited_is_later {
+                edited_version
+            } else {
+                stored_version
+            });
         }
         at = end;
     }
     result.extend_from_slice(&base_tokens[at..]);
-    MergedText { text: result.concat(), overlapped }
+    MergedText {
+        text: result.concat(),
+        overlapped,
+    }
 }
 
 #[cfg(test)]
@@ -152,25 +202,51 @@ mod tests {
     #[test]
     fn edits_of_different_words_both_apply() {
         let base = "The quick brown fox";
-        assert_eq!(merge(base, "The quick red fox", "The quick brown fox jumps", true), "The quick red fox jumps");
-        assert_eq!(merge(base, "The quick brown fox jumps", "The quick red fox", false), "The quick red fox jumps");
-        assert_eq!(merge(base, "A quick brown fox", "The quick brown dog", true), "A quick brown dog");
+        assert_eq!(
+            merge(base, "The quick red fox", "The quick brown fox jumps", true),
+            "The quick red fox jumps"
+        );
+        assert_eq!(
+            merge(
+                base,
+                "The quick brown fox jumps",
+                "The quick red fox",
+                false
+            ),
+            "The quick red fox jumps"
+        );
+        assert_eq!(
+            merge(base, "A quick brown fox", "The quick brown dog", true),
+            "A quick brown dog"
+        );
     }
 
     #[test]
     fn text_added_at_the_same_place_is_all_kept_the_stored_first() {
-        assert_eq!(merge("Buy milk", "Buy milk and eggs", "Buy milk and bread", true), "Buy milk and eggs and bread");
+        assert_eq!(
+            merge("Buy milk", "Buy milk and eggs", "Buy milk and bread", true),
+            "Buy milk and eggs and bread"
+        );
     }
 
     #[test]
     fn the_same_words_changed_on_both_the_later_wins_there() {
-        assert_eq!(merge("my cat sleeps", "my dog sleeps", "my bird sleeps", true), "my bird sleeps");
-        assert_eq!(merge("my cat sleeps", "my dog sleeps", "my bird sleeps", false), "my dog sleeps");
+        assert_eq!(
+            merge("my cat sleeps", "my dog sleeps", "my bird sleeps", true),
+            "my bird sleeps"
+        );
+        assert_eq!(
+            merge("my cat sleeps", "my dog sleeps", "my bird sleeps", false),
+            "my dog sleeps"
+        );
     }
 
     #[test]
     fn the_same_edit_on_both_is_not_doubled() {
-        assert_eq!(merge("Buy milk", "Buy milk today", "Buy milk today", false), "Buy milk today");
+        assert_eq!(
+            merge("Buy milk", "Buy milk today", "Buy milk today", false),
+            "Buy milk today"
+        );
         assert_eq!(merge("a b c", "a X c d", "a X c", true), "a X c d");
     }
 
@@ -191,19 +267,41 @@ mod tests {
 
     #[test]
     fn a_deletion_and_an_edit_elsewhere_both_apply() {
-        assert_eq!(merge("one two three four", "one three four", "one two three four five", true), "one three four five");
+        assert_eq!(
+            merge(
+                "one two three four",
+                "one three four",
+                "one two three four five",
+                true
+            ),
+            "one three four five"
+        );
     }
 
     #[test]
     fn formatting_tags_stay_whole() {
         let base = "a <b>bold</b> c";
-        assert_eq!(merge(base, "a <b>bold</b> c d", "x a <b>bold</b> c", true), "x a <b>bold</b> c d");
-        assert_eq!(merge(base, "a <b>bold</b> c", "a <i>bold</i> c", true), "a <i>bold</i> c");
+        assert_eq!(
+            merge(base, "a <b>bold</b> c d", "x a <b>bold</b> c", true),
+            "x a <b>bold</b> c d"
+        );
+        assert_eq!(
+            merge(base, "a <b>bold</b> c", "a <i>bold</i> c", true),
+            "a <i>bold</i> c"
+        );
     }
 
     #[test]
     fn non_latin_words_merge_by_word() {
-        assert_eq!(merge("Zażółć gęślą jaźń", "Zażółć gęślą jaźń!", "Bardzo zażółć gęślą jaźń", true), "Bardzo zażółć gęślą jaźń!");
+        assert_eq!(
+            merge(
+                "Zażółć gęślą jaźń",
+                "Zażółć gęślą jaźń!",
+                "Bardzo zażółć gęślą jaźń",
+                true
+            ),
+            "Bardzo zażółć gęślą jaźń!"
+        );
     }
 
     #[test]
@@ -211,6 +309,9 @@ mod tests {
         let base = "first line\nsecond line\nthird line";
         let stored = "first line (done)\nsecond line\nthird line";
         let edited = "first line\nsecond line\nthird line\nfourth line";
-        assert_eq!(merge(base, stored, edited, true), "first line (done)\nsecond line\nthird line\nfourth line");
+        assert_eq!(
+            merge(base, stored, edited, true),
+            "first line (done)\nsecond line\nthird line\nfourth line"
+        );
     }
 }

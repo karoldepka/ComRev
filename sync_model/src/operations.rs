@@ -32,7 +32,11 @@ struct Recent<V> {
 
 impl<V> Recent<V> {
     fn new(limit: usize) -> Self {
-        Self { limit, values: HashMap::new(), order: VecDeque::new() }
+        Self {
+            limit,
+            values: HashMap::new(),
+            order: VecDeque::new(),
+        }
     }
 
     /// False when `key` was there already (its value stays).
@@ -86,7 +90,10 @@ pub struct PageOperations {
 
 impl Default for PageOperations {
     fn default() -> Self {
-        Self { own: HashSet::new(), seen: Recent::new(SEEN_EVENTS_LIMIT) }
+        Self {
+            own: HashSet::new(),
+            seen: Recent::new(SEEN_EVENTS_LIMIT),
+        }
     }
 }
 
@@ -103,7 +110,11 @@ impl PageOperations {
         if !self.seen.add(format!("{operation_id}__{part}"), ()) {
             return Acquaintance::Seen;
         }
-        if self.own.contains(operation_id) { Acquaintance::Own } else { Acquaintance::New }
+        if self.own.contains(operation_id) {
+            Acquaintance::Own
+        } else {
+            Acquaintance::New
+        }
     }
 }
 
@@ -136,9 +147,11 @@ mod tests {
 
     #[test]
     fn ids_are_random_letters_and_digits() {
-        let ids: HashSet<String> = (0..1_000).map(|_| new_operation_id()).collect();
+        let ids: HashSet<String> =
+            (0..1_000).map(|_| new_operation_id()).collect();
         assert_eq!(ids.len(), 1_000);
-        assert!(ids.iter().all(|id| id.len() == ID_LENGTH && id.chars().all(|c| c.is_ascii_alphanumeric())));
+        assert!(ids.iter().all(|id| id.len() == ID_LENGTH
+            && id.chars().all(|c| c.is_ascii_alphanumeric())));
     }
 
     #[test]
@@ -151,7 +164,11 @@ mod tests {
         assert_eq!(page.meet("other", 0), Acquaintance::New);
         assert_eq!(page.meet("other", 0), Acquaintance::Seen);
         assert_eq!(page.meet("", 0), Acquaintance::New);
-        assert_eq!(page.meet("", 0), Acquaintance::New, "no id: never taken for a repetition");
+        assert_eq!(
+            page.meet("", 0),
+            Acquaintance::New,
+            "no id: never taken for a repetition"
+        );
     }
 
     #[test]

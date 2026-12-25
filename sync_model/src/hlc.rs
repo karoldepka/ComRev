@@ -20,7 +20,9 @@ pub fn format(ms: u64, counter: u32, device: &str) -> String {
 /// The milliseconds part of a timestamp (None when it is not one).
 pub fn millis(hlc: &str) -> Option<u64> {
     let (ms, rest) = hlc.split_once('-')?;
-    (ms.len() == 13 && rest.len() > 6).then(|| ms.parse().ok()).flatten()
+    (ms.len() == 13 && rest.len() > 6)
+        .then(|| ms.parse().ok())
+        .flatten()
 }
 
 /// The first timestamp after another one: of the server, for a change that has to come after it.
@@ -32,14 +34,18 @@ pub fn just_after(hlc: &str) -> String {
 /// The device that made a timestamp (None when it is not one).
 pub fn device(hlc: &str) -> Option<&str> {
     millis(hlc)?;
-    hlc.splitn(3, '-').nth(2).filter(|device| !device.is_empty())
+    hlc.splitn(3, '-')
+        .nth(2)
+        .filter(|device| !device.is_empty())
 }
 
 /// The timestamp the server records for an op: the device's own, unless it is missing, malformed or too far
 /// ahead of the server's clock (then the server's time).
 pub fn effective(client_hlc: &str, server_now_ms: u64) -> String {
     match millis(client_hlc) {
-        Some(ms) if ms <= server_now_ms + MAX_CLOCK_AHEAD_MS => client_hlc.to_string(),
+        Some(ms) if ms <= server_now_ms + MAX_CLOCK_AHEAD_MS => {
+            client_hlc.to_string()
+        }
         _ => format(server_now_ms, 0, SERVER_DEVICE),
     }
 }
@@ -54,7 +60,11 @@ pub struct Clock {
 
 impl Clock {
     pub fn new(device: impl Into<String>) -> Self {
-        Self { device: device.into(), last_ms: 0, counter: 0 }
+        Self {
+            device: device.into(),
+            last_ms: 0,
+            counter: 0,
+        }
     }
 
     /// A new timestamp, after every one issued or observed before.

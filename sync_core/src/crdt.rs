@@ -39,7 +39,12 @@ impl Outline {
     fn tree_id(&self, node: &str) -> Option<TreeID> {
         let tree = self.tree();
         tree.nodes().into_iter().find(|tree_id| {
-            tree.get_meta(*tree_id).ok().and_then(|meta| meta.get(NODE_ID)).and_then(|value| value.into_value().ok()).and_then(|value| value.into_string().ok()).is_some_and(|id| id.as_str() == node)
+            tree.get_meta(*tree_id)
+                .ok()
+                .and_then(|meta| meta.get(NODE_ID))
+                .and_then(|value| value.into_value().ok())
+                .and_then(|value| value.into_string().ok())
+                .is_some_and(|id| id.as_str() == node)
         })
     }
 
@@ -64,7 +69,11 @@ impl Outline {
     }
 
     /// Moves `node` under `parent` (None: top level), last.
-    pub fn move_into(&self, node: &str, parent: Option<&str>) -> LoroResult<()> {
+    pub fn move_into(
+        &self,
+        node: &str,
+        parent: Option<&str>,
+    ) -> LoroResult<()> {
         let target = self.tree_id(node).expect("node exists");
         let parent = parent.and_then(|parent| self.tree_id(parent));
         self.tree().mov(target, parent)?;
@@ -81,13 +90,29 @@ impl Outline {
     }
 
     pub fn children(&self, node: &str) -> Vec<String> {
-        let parent = self.tree_id(node).map(TreeParentId::Node).unwrap_or(TreeParentId::Root);
-        self.tree().children(parent).unwrap_or_default().into_iter().map(|child| self.node_id(child)).collect()
+        let parent = self
+            .tree_id(node)
+            .map(TreeParentId::Node)
+            .unwrap_or(TreeParentId::Root);
+        self.tree()
+            .children(parent)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|child| self.node_id(child))
+            .collect()
     }
 
     /// Inserts `text` into the cell's text at `index` (characters).
-    pub fn type_into(&self, node: &str, column: &str, index: usize, text: &str) -> LoroResult<()> {
-        self.doc.get_text(format!("{node}/{column}")).insert(index, text)?;
+    pub fn type_into(
+        &self,
+        node: &str,
+        column: &str,
+        index: usize,
+        text: &str,
+    ) -> LoroResult<()> {
+        self.doc
+            .get_text(format!("{node}/{column}"))
+            .insert(index, text)?;
         self.doc.commit();
         Ok(())
     }
@@ -165,9 +190,15 @@ mod tests {
         phone.move_into("x", Some("c")).unwrap();
         exchange(&laptop, &phone);
         let place = laptop.parent("x");
-        assert!(place.as_deref() == Some("b") || place.as_deref() == Some("c"), "{place:?}");
+        assert!(
+            place.as_deref() == Some("b") || place.as_deref() == Some("c"),
+            "{place:?}"
+        );
         assert_eq!(phone.parent("x"), place, "the same place on both");
-        let listed = ["b", "c"].iter().filter(|parent| laptop.children(parent).contains(&"x".to_string())).count();
+        let listed = ["b", "c"]
+            .iter()
+            .filter(|parent| laptop.children(parent).contains(&"x".to_string()))
+            .count();
         assert_eq!(listed, 1, "under one parent, not both");
     }
 
@@ -202,9 +233,12 @@ mod tests {
         laptop.move_into("b", Some("a")).unwrap();
         phone.move_into("a", Some("c")).unwrap();
         tablet.move_into("c", Some("d")).unwrap();
-        tablet.type_into("d", "notes", 0, "from the tablet").unwrap();
+        tablet
+            .type_into("d", "notes", 0, "from the tablet")
+            .unwrap();
         let updates = [laptop.updates(), phone.updates(), tablet.updates()];
-        let (supabase, neon) = (Outline::new(10).unwrap(), Outline::new(11).unwrap());
+        let (supabase, neon) =
+            (Outline::new(10).unwrap(), Outline::new(11).unwrap());
         for index in [0, 1, 2] {
             supabase.receive(&updates[index]).unwrap();
         }
@@ -215,7 +249,10 @@ mod tests {
         assert_eq!(neon.parent("c").as_deref(), Some("d"));
         assert_eq!(neon.parent("a").as_deref(), Some("c"));
         assert_eq!(neon.parent("b").as_deref(), Some("a"));
-        eprintln!("updates for 4 nodes, 3 moves and a note: {} bytes", updates.iter().map(Vec::len).sum::<usize>());
+        eprintln!(
+            "updates for 4 nodes, 3 moves and a note: {} bytes",
+            updates.iter().map(Vec::len).sum::<usize>()
+        );
     }
 }
 
@@ -223,12 +260,17 @@ mod tests {
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen]
 pub fn crdt_probe(note: &str) -> usize {
-    let (laptop, phone) = (Outline::new(1).expect("device"), Outline::new(2).expect("device"));
+    let (laptop, phone) = (
+        Outline::new(1).expect("device"),
+        Outline::new(2).expect("device"),
+    );
     laptop.create("a", None).expect("creates");
     laptop.create("b", None).expect("creates");
     phone.receive(&laptop.updates()).expect("receives");
     laptop.move_into("b", Some("a")).expect("moves");
     phone.type_into("a", "notes", 0, note).expect("types");
     laptop.receive(&phone.updates()).expect("receives");
-    laptop.updates().len() + laptop.children("a").len() + laptop.text("a", "notes").len()
+    laptop.updates().len()
+        + laptop.children("a").len()
+        + laptop.text("a", "notes").len()
 }

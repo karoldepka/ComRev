@@ -764,6 +764,8 @@ export default function TreeTable({
   /** "Move under…" picker; allRows = every row of the table (null while loading). */
   /** Nodes being shared (Share dialog). */
   const [shareRowIds, setShareRowIds] = useState<string[] | null>(null);
+  /** Saved columns being shared (same dialog, column-node scope). */
+  const [shareColumnId, setShareColumnId] = useState<string | null>(null);
   /** The open history: of the table, a node, or a cell (with its subject in words). */
   const [historyView, setHistoryView] = useState<{ scope: HistoryScope; subject: string } | null>(null);
   const [shortcutsHelpOpen, setShortcutsHelpOpen] = useState(false);
@@ -2339,7 +2341,7 @@ export default function TreeTable({
 
   // When a menu closes and focus would be left on nothing, the keyboard goes back to the table
   // (editors and dialogs opened by a menu item take focus themselves and are left alone).
-  const anyMenuOpen = Boolean(rowMenu || rowNumberHeaderMenu || addColumnMenu || openMenuColumn || cellMenu);
+  const anyMenuOpen = Boolean(rowMenu || rowNumberHeaderMenu || addColumnMenu || openMenuColumn || cellMenu || shareColumnId);
   useEffect(() => {
     if (anyMenuOpen) return;
     const timer = window.setTimeout(() => {
@@ -5675,6 +5677,10 @@ export default function TreeTable({
                                     }
                                     closeColumnMenu();
                                   }}
+                                  onShare={!isColumnsSetup && customColumns.some((saved) => saved.id === column.id) ? (colId) => {
+                                    menuActionTakesFocusRef.current = true;
+                                    setShareColumnId(colId);
+                                  } : undefined}
                                   availableClasses={rowClasses}
                                   onClose={() => {
                                     closeColumnMenu();
@@ -6416,6 +6422,16 @@ export default function TreeTable({
           rowIds={shareRowIds}
           subject={shareSubject(shareRowIds)}
           onClose={() => { setShareRowIds(null); wrapperRef.current?.focus({ preventScroll: true }); }}
+        />
+      )}
+      {shareColumnId && api && (
+        <ShareDialog
+          api={api}
+          tableId={tableId}
+          grantTableId={COLUMNS_SCOPE}
+          rowIds={[shareColumnId]}
+          subject={`column “${columnTitle(shareColumnId)}”`}
+          onClose={() => { setShareColumnId(null); wrapperRef.current?.focus({ preventScroll: true }); }}
         />
       )}
       {moveRowState && (() => {
