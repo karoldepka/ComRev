@@ -288,7 +288,7 @@ export interface InitOutput {
     readonly syncclient_rescan: (a: number) => any;
     readonly syncclient_restore_row: (a: number, b: number, c: number, d: number, e: number) => any;
     readonly syncclient_retry_rejected: (a: number, b: number, c: number) => any;
-    readonly syncclient_send_presence: (a: number, b: number, c: number) => any;
+    readonly syncclient_send_presence: (a: number, b: number, c: number) => [number, number, number];
     readonly syncclient_set_links: (a: number, b: number, c: number) => void;
     readonly syncclient_set_many_to_many: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => any;
     readonly syncclient_set_matrix_cell: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => any;

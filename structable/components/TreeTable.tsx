@@ -7,6 +7,7 @@ import { useFrozenColumnAxisLock } from './tree-table/useFrozenColumnAxisLock';
 import { toast } from 'sonner';
 import { newId } from '../utils/ids';
 import { goTo } from '../services/goTo';
+import { madeAt } from '../services/lastTouched';
 import { nodeScope } from '../services/nodeScope';
 import { getSyncClient, isRowDeletedError, peekSyncClient, SyncClient, type TableExtras } from '../services/syncClient';
 import { queuedChangeText, type ChangeNames } from '../services/pendingChanges';
@@ -4680,11 +4681,11 @@ export default function TreeTable({
     const classIds = payload.classIds ?? newNodeClassIds(Boolean(relation?.parentIds.length));
     const newRowValues = {
       ...payload.values,
-      [FULL_NAME_COL_ID]: payload.title, when_created: now, when_last_modified: now,
+      [FULL_NAME_COL_ID]: payload.title, when_created: now,
       ...(tableId === TABLES_TABLE_ID ? {} : { [CLASSES_COL_ID]: classIds }),
     };
     setRows((prev) => {
-      const childRow = { id: payload.id, ...newRowValues, [PARENT_CHILD_FIELD_ID]: [] };
+      const childRow = { id: payload.id, ...newRowValues, ...madeAt(now), [PARENT_CHILD_FIELD_ID]: [] };
       const insertAfterRow = (nextRows: DataRow[]) => {
         if (!relation?.afterSiblingId) return [...nextRows, childRow];
         const idx = nextRows.findIndex((row) => String(row['id'] ?? '') === relation.afterSiblingId);
@@ -4735,8 +4736,8 @@ export default function TreeTable({
   const createReferencedRow = (refTableId: string, { id, label, newClassId }: PickerItem) => {
     if (!newClassId) return;
     const now = new Date().toISOString();
-    const values = { [FULL_NAME_COL_ID]: label, when_created: now, when_last_modified: now, [CLASSES_COL_ID]: [newClassId] };
-    addReferenceRow(refTableId, { id, ...values, [PARENT_CHILD_FIELD_ID]: [] });
+    const values = { [FULL_NAME_COL_ID]: label, when_created: now, [CLASSES_COL_ID]: [newClassId] };
+    addReferenceRow(refTableId, { id, ...values, ...madeAt(now), [PARENT_CHILD_FIELD_ID]: [] });
     if (refTableId === tableId) insertRow({ id, title: label, classIds: [newClassId] }, ROOT_RELATION);
     else api?.createRow(refTableId, id, values);
   };

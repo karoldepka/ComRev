@@ -275,6 +275,9 @@ per-cell later-edit-wins rule (`cell_hlc`), which is already what a CRDT registe
 
 - [x] String row ids end to end (remark targets, hidden rows).
 - [x] `when_created` from the client, `when_last_modified` on every change.
+- [ ] A new node is last changed and last touched (`when_last_modified`, `when_last_touched`) when it was made: at once on
+      screen, and on the server however late it is sent and whatever values it is made with (`finish_row`,
+      `backend_rs/src/store/pg/nodes.rs`). *Built and tested, goes live with the next server.*
 - [x] Hybrid logical clocks on operations (`sync_model/src/hlc.rs`; the server clamps clocks more than 5 min ahead,
       devices observe the server's time).
 - [x] Per cell the later edit wins (`cell_hlc` per row); a stale edit is not applied and the winning value is broadcast.
@@ -324,6 +327,8 @@ per-cell later-edit-wins rule (`cell_hlc`), which is already what a CRDT registe
       (`services/tabLeader.ts`, `services/liveness.ts`). *Built and tested, goes live with the next server.*
 - [ ] Flags, remarks, hidden rows and hidden columns changed elsewhere show at once too (`services/liveExtras.ts`).
       *Built and tested, goes live with the next server.*
+- [ ] Someone's cursor in a table or on a whiteboard goes at once when they close the page, not after 45 s (the last
+      message is sent with `keepalive`, `sync_core/src/transport.rs`). *Built, goes live with the next server.*
 - [ ] `ListOperations(since)` on the server, and `as_of` on reads (section 3b, steps 1, 2).
 - [ ] Catching up: operations made elsewhere while the page was away reach the device (replaces `resync`; step 4).
 - [ ] The rest fetched in the background (step 5).

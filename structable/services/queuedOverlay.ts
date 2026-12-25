@@ -4,7 +4,7 @@ import { parseFrozenField } from './viewColumnOptions';
 import { givenAccess, withDirectGrant, type NodeSharing } from './sharing';
 import { nodeScope, TABLES_TABLE_ID } from './nodeScope';
 import { moveRowInList, POSITION_FIELD } from './rowOrder';
-import { laterTime, WHEN_LAST_TOUCHED } from './lastTouched';
+import { laterTime, madeAt, WHEN_LAST_TOUCHED } from './lastTouched';
 import type { QueuedChange, ServerEvent } from './syncClient';
 
 /**
@@ -141,10 +141,9 @@ export function supersededByOwnChanges(event: ServerEvent, changes: QueuedChange
 /** A row created on this device and not yet synced, as a read would return it. */
 function createdRow(change: QueuedChange): DataRow {
   const values = (change.data['values'] ?? {}) as Record<string, unknown>;
-  const whenCreated = values['when_created'] ?? new Date(change.enqueued_at).toISOString();
-  // As the server starts it: last touched when it was made.
+  const whenCreated = text(values['when_created']) || new Date(change.enqueued_at).toISOString();
   const classes = change.data['table_id'] === TABLES_TABLE_ID ? [TABLES_TABLE_ID] : [];
-  return { classes, parent_child: [], ...values, id: text(change.data['id']), when_created: whenCreated, [WHEN_LAST_TOUCHED]: values[WHEN_LAST_TOUCHED] ?? whenCreated };
+  return { classes, parent_child: [], ...values, id: text(change.data['id']), ...madeAt(whenCreated) };
 }
 
 /** Whether the deletion was undone by a later one of `changes`. */

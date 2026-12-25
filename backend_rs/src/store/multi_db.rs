@@ -427,6 +427,11 @@ impl DataStore for MultiStore {
         self.write("row.create", serde_json::to_value(row)?, |store| store.make_row(row)).await
     }
 
+    async fn finish_row(&self, table_id: &str, row_id: &str, hlc: &str) -> Result<()> {
+        let payload = json!({ "table_id": table_id, "row_id": row_id, "hlc": hlc });
+        self.write("row.finish", payload, |store| store.finish_row(table_id, row_id, hlc)).await
+    }
+
     async fn delete_row(&self, table_id: &str, row_id: &str) -> Result<()> {
         self.write("row.delete", json!({ "table_id": table_id, "row_id": row_id }), |store| store.delete_row(table_id, row_id)).await
     }

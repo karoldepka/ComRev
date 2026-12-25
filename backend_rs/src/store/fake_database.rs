@@ -286,6 +286,9 @@ impl DataStore for FakeDatabase {
         self.asked("make_row", row).await?;
         Ok(json!({ "id": row.row_id, "full_name": row.full_name, "who_created": row.who_created }))
     }
+    async fn finish_row(&self, table_id: &str, row_id: &str, hlc: &str) -> Result<()> {
+        self.asked("finish_row", (table_id, row_id, hlc)).await
+    }
     async fn delete_row(&self, table_id: &str, row_id: &str) -> Result<()> {
         self.asked("delete_row", (table_id, row_id)).await
     }

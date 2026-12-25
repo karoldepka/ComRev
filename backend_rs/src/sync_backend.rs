@@ -15,6 +15,7 @@ use crate::custom_column::CustomColumnInput;
 use crate::hidden::{Hidden, HiddenKind};
 use crate::new_rows::{new_row, remaining_cells, without_kept};
 use crate::reading::{grants_up_from, Reading};
+use crate::store::pg::write_hlc;
 use crate::store::{definite_reason, CellWrite, DataStore, RelationMove, RowDeleted};
 use crate::types::RowQuery;
 
@@ -181,11 +182,16 @@ impl SyncBackend for Backend {
         if stored["when_deleted"].is_string() {
             return Err(RowDeleted { table_id: row.table_id, row_id: row.row_id }.into());
         }
-        for (column_id, value) in remaining_cells(&row.table_id, &stored, values) {
+        let cells = remaining_cells(&row.table_id, &stored, values);
+        let comes_with_cells = !cells.is_empty();
+        for (column_id, value) in cells {
             self.store.patch_row_value(&row.table_id, &row.row_id, &column_id, value.clone()).await?;
             if let Some(fields) = stored.as_object_mut() {
                 fields.insert(column_id, value);
             }
+        }
+        if comes_with_cells {
+            self.store.finish_row(&row.table_id, &row.row_id, &write_hlc()).await?;
         }
         without_kept(&mut stored);
         Ok(stored)

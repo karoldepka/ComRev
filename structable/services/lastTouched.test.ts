@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { laterTime, TOUCH_INTERVAL_MS, touchable, touchDue, WHEN_LAST_TOUCHED } from './lastTouched';
+import { laterTime, madeAt, TOUCH_INTERVAL_MS, touchable, touchDue, WHEN_LAST_TOUCHED } from './lastTouched';
 import { overlayRows } from './queuedOverlay';
 import { queuedChangeText, type ChangeNames } from './pendingChanges';
 import type { QueuedChange } from './syncClient';
@@ -45,14 +45,15 @@ describe('when a node was last touched', () => {
     expect(shown.map((row) => row[WHEN_LAST_TOUCHED])).toEqual([LATER, LATER]);
   });
 
-  it('starts a node made here, not sent yet, touched when it was made', () => {
+  it('starts a node made here, not sent yet, changed and touched when it was made', () => {
     const made: QueuedChange = {
       id: 'op/create_row:n', target: 'create_row:n', description: 'Create row', enqueued_at: Date.parse(LATER), kind: 'create_row',
-      data: { table_id: 'tbl', id: 'n', values: { full_name: 'New', when_created: EARLIER, when_last_modified: EARLIER } },
+      data: { table_id: 'tbl', id: 'n', values: { full_name: 'New', when_created: EARLIER } },
     };
     const page: PagedResponse = { data: [], total: 0, page: 1, per_page: 50 };
     const [shown] = overlayRows(page, 'tbl', new URLSearchParams(), [made]).data;
-    expect(shown?.[WHEN_LAST_TOUCHED]).toBe(EARLIER);
+    expect(shown).toMatchObject(madeAt(EARLIER));
+    expect(madeAt(EARLIER)).toEqual({ when_created: EARLIER, when_last_modified: EARLIER, [WHEN_LAST_TOUCHED]: EARLIER });
   });
 
   it('says in the sync panel which node was opened, by name', () => {

@@ -138,6 +138,10 @@ pub trait DataStore: SharingStore {
     /// Makes a row, or completes one whose making was cut short; one that is there already stays as it is. Returns it
     /// as it is stored.
     async fn make_row(&self, row: &NewRow) -> Result<Value>;
+    /// The cells a row was made with are written: they are part of its making, no edit after it, so its times of the last
+    /// change and touch are when it was made. Unless a cell of it was edited after `hlc`, the clock of its making (it was
+    /// there already).
+    async fn finish_row(&self, table_id: &str, row_id: &str, hlc: &str) -> Result<()>;
     /// It is kept, marked as deleted: the recycle bin has it.
     async fn delete_row(&self, table_id: &str, row_id: &str) -> Result<()>;
     /// Undoes `delete_row`: it comes back where it was (its parents still list it).

@@ -178,6 +178,7 @@ async fn row(store: &dyn DatabaseStore, change: &str, fields: Fields<'_>) -> Res
     let (table_id, row_id) = (fields.text("table_id")?, fields.text("row_id")?);
     match change {
         "create" => store.make_row(&fields.whole::<NewRow>()?).await.map(drop),
+        "finish" => store.finish_row(table_id, row_id, &fields.clock()).await,
         "delete" => store.delete_row(table_id, row_id).await,
         "restore" => store.restore_row(table_id, row_id).await,
         "place" => store.place_row(table_id, row_id, fields.or_empty("after_id"), fields.or_empty("before_id")).await.map(drop),

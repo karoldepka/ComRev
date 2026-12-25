@@ -2216,6 +2216,10 @@ impl DataStore for PgStore {
         }
     }
 
+    async fn finish_row(&self, table_id: &str, row_id: &str, hlc: &str) -> Result<()> {
+        self.count_cells_as_made(table_id, row_id, hlc).await
+    }
+
     async fn stored_row(&self, table_id: &str, row_id: &str) -> Result<Option<serde_json::Value>> {
         self.read_stored_row(table_id, row_id).await
     }

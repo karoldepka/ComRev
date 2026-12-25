@@ -558,33 +558,19 @@ impl SyncClient {
     /// Tells the others on a node (a board) where this page's pointer and selection are: sent at once, never
     /// queued or stored (a lost one is replaced by the next). `presence_json`: session_id, table_id, row_id, name,
     /// color, x, y, selected_ids, gone.
-    pub fn send_presence(&self, presence_json: String) -> js_sys::Promise {
+    pub fn send_presence(&self, presence_json: String) -> Result<js_sys::Promise, JsValue> {
         let base_url = self.inner.borrow().base_url.clone();
-        future_to_promise(async move {
-            let value: serde_json::Value = serde_json::from_str(&presence_json).map_err(|e| JsValue::from_str(&e.to_string()))?;
-            let text = |key: &str| value[key].as_str().unwrap_or_default().to_string();
-            let presence = Presence {
-                session_id: text("session_id"),
-                table_id: text("table_id"),
-                row_id: text("row_id"),
-                name: text("name"),
-                color: text("color"),
-                x: value["x"].as_f64().unwrap_or_default(),
-                y: value["y"].as_f64().unwrap_or_default(),
-                selected_ids: value["selected_ids"]
-                    .as_array()
-                    .map(|ids| ids.iter().filter_map(|id| id.as_str().map(str::to_string)).collect())
-                    .unwrap_or_default(),
-                gone: value["gone"].as_bool().unwrap_or_default(),
-                user_id: String::new(),
-                elements_json: text("elements_json"),
-            };
+        let presence = presence_of(&serde_json::from_str(&presence_json).map_err(js_error)?);
+        if presence.gone {
+            return send_while_leaving(&base_url, "/structable.Sync/SendPresence", &presence);
+        }
+        Ok(future_to_promise(async move {
             grpc_client(&base_url)
                 .send_presence(tonic::Request::new(presence))
                 .await
                 .map_err(|e| JsValue::from_str(&e.to_string()))?;
             Ok(JsValue::UNDEFINED)
-        })
+        }))
     }
 
     pub fn fetch_remarks(&self) -> js_sys::Promise {
@@ -909,6 +895,25 @@ impl SyncClient {
 //
 // These test pure-Rust logic that does not require WASM or a live browser.
 // Run with: `cargo test -p sync_core`
+
+/// Someone's place on a node, as the app tells it. (Who they are, the server adds.)
+fn presence_of(told: &serde_json::Value) -> Presence {
+    let text = |key: &str| told[key].as_str().unwrap_or_default().to_string();
+    let selected = told["selected_ids"].as_array().into_iter().flatten();
+    Presence {
+        session_id: text("session_id"),
+        table_id: text("table_id"),
+        row_id: text("row_id"),
+        name: text("name"),
+        color: text("color"),
+        x: told["x"].as_f64().unwrap_or_default(),
+        y: told["y"].as_f64().unwrap_or_default(),
+        selected_ids: selected.filter_map(|id| id.as_str().map(str::to_string)).collect(),
+        gone: told["gone"].as_bool().unwrap_or_default(),
+        user_id: String::new(),
+        elements_json: text("elements_json"),
+    }
+}
 
 #[cfg(test)]
 mod tests {

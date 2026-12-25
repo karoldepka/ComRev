@@ -8,6 +8,9 @@ import { isVirtualTableId } from './virtualTables';
 /** The node's column: when it was last opened or edited. */
 export const WHEN_LAST_TOUCHED = 'when_last_touched';
 
+/** The times of a node made at `when`: it is last changed and last touched when it is made, as the server starts it. */
+export const madeAt = (when: string) => ({ when_created: when, when_last_modified: when, [WHEN_LAST_TOUCHED]: when });
+
 /** Touches of one node closer together than this are sent once. */
 export const TOUCH_INTERVAL_MS = 60_000;
 

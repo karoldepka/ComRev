@@ -6,7 +6,7 @@ use sqlx::PgConnection;
 
 use super::listing::matrix_cells_sql;
 use super::registry::TABLES_ROW_JSON;
-use super::{actor_id, page_row_json_sql, unique_item_ids, validate_many_to_many_items, PgStore, NODES_SCOPE, TABLES_REGISTRY_ID};
+use super::{actor_id, page_row_json_sql, row_table_ident, unique_item_ids, validate_many_to_many_items, PgStore, NODES_SCOPE, TABLES_REGISTRY_ID};
 use crate::store::{NewRow, CLASSES_FIELD};
 
 impl PgStore {
@@ -40,6 +40,25 @@ impl PgStore {
         let stored = read_row(&mut transaction, &node.table_id, &node.row_id).await?;
         transaction.commit().await?;
         stored.ok_or_else(|| anyhow::anyhow!("node {} was made but is not stored", node.row_id))
+    }
+
+    /// See `DataStore::finish_row`. (Opened meanwhile, a node keeps the time of that.)
+    pub(super) async fn count_cells_as_made(&self, table_id: &str, row_id: &str, hlc: &str) -> Result<()> {
+        let touched = match table_id {
+            TABLES_REGISTRY_ID => "",
+            _ => ", when_last_touched = CASE WHEN when_last_touched > when_last_modified THEN when_last_touched ELSE when_created END",
+        };
+        sqlx::query(&format!(
+            "UPDATE {} SET when_last_modified = when_created{touched}
+              WHERE id = $1 AND when_last_modified > when_created
+                AND NOT EXISTS (SELECT 1 FROM jsonb_each_text(cell_hlc) AS cell(column_id, edited) WHERE edited COLLATE \"C\" > $2::text COLLATE \"C\")",
+            row_table_ident(table_id),
+        ))
+        .bind(row_id)
+        .bind(hlc)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
     }
 
     /// A row as the lists show it, wherever it is shown and also when it is deleted.

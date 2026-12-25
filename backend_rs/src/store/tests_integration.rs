@@ -2021,6 +2021,44 @@ async fn integration_place_row_orders_top_level_with_one_key() {
     assert_eq!(order().await, "c,b,a,d");
 }
 
+/// Made on a device that was offline, with values, and sent much later: last changed and touched when it was made. An edit
+/// after that counts, also when the device sends its making once more.
+#[tokio::test]
+async fn integration_what_a_row_is_made_with_is_no_edit_after_it() {
+    use sync_model::proto::{CreateRowOp, PatchCellOp};
+    use sync_model::service::{with_edit, Announcer, SyncBackend};
+    let store = make_test_store().await;
+    let backend = crate::sync_backend::Backend::new(std::sync::Arc::clone(&store.inner), Announcer::default());
+    let made_at = "2026-01-02T03:04:05.678+00:00";
+    let made_ms = chrono::DateTime::parse_from_rfc3339(made_at).unwrap().timestamp_millis() as u64;
+    let clock = |ms_later: u64| sync_model::hlc::format(made_ms + ms_later, 0, "device01");
+    let make = async |table_id: &str, row_id: &str, values: serde_json::Value| {
+        let mut values = values;
+        values["when_created"] = made_at.into();
+        let op = CreateRowOp { table_id: table_id.into(), row_id: row_id.into(), values_json: values.to_string(), ..Default::default() };
+        with_edit(&format!("make_{row_id}"), &clock(0), backend.create_row(op)).await.unwrap()
+    };
+    let times = async |table_id: &str, row_id: &str| {
+        let row = store.stored_row(table_id, row_id).await.unwrap().expect("stored");
+        ["when_created", "when_last_modified", "when_last_touched"].map(|field| row[field].as_str().unwrap_or_default().to_string())
+    };
+
+    make("tables", "trips", serde_json::json!({ "full_name": "Trips", "tagline": "Where to" })).await;
+    make("trips", "rome", serde_json::json!({ "full_name": "Rome", "notes": "In spring", "days": 4 })).await;
+    make("classes", "city", serde_json::json!({ "full_name": "City", "classes": ["classes"], "icon": "x" })).await;
+    for (table_id, row_id) in [("trips", "rome"), ("classes", "city"), ("classes", "trips")] {
+        assert_eq!(times(table_id, row_id).await, [made_at; 3], "{row_id}");
+    }
+    assert_eq!(times("tables", "trips").await, [made_at, made_at, ""], "a table has no time of the last touch");
+
+    let edit = PatchCellOp { table_id: "trips".into(), row_id: "rome".into(), col_id: "notes".into(), value_json: "\"In autumn\"".into(), ..Default::default() };
+    with_edit("edit_rome", &clock(1_000), backend.patch_cell(edit, &clock(1_000))).await.unwrap();
+    let edited = times("trips", "rome").await;
+    assert!(edited[1].as_str() > made_at && edited[1] == edited[2], "an edit is a change and a touch: {edited:?}");
+    make("trips", "rome", serde_json::json!({ "full_name": "Rome", "notes": "In spring" })).await;
+    assert_eq!(times("trips", "rome").await, edited, "sent again, its making undoes no edit");
+}
+
 /// When Last Touched: opening a node stamps it and is no edit; an edit stamps it too; the later touch stays.
 #[tokio::test]
 async fn integration_opening_a_node_touches_it_without_modifying_it() {

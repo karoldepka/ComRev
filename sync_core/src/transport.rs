@@ -54,6 +54,33 @@ pub(crate) fn grpc_client(
     GrpcSyncClient::with_interceptor(WasmTransport::new(base_url.to_string()), add_auth as AddAuth)
 }
 
+/// Sends one message that the browser delivers also when the page closes right after: a call of the gRPC client would be
+/// cut off with the page (it has no `keepalive`). `method`: `/<service>/<method>`.
+pub(crate) fn send_while_leaving(base_url: &str, method: &str, message: &impl prost::Message) -> Result<js_sys::Promise, JsValue> {
+    let headers = web_sys::Headers::new()?;
+    headers.set("content-type", "application/grpc-web+proto")?;
+    headers.set("x-grpc-web", "1")?;
+    for (name, value) in [("authorization", auth_header()), (sync_model::access::LINKS_HEADER, links_header())] {
+        if let Some(value) = value {
+            headers.set(name, &value)?;
+        }
+    }
+    let request = web_sys::RequestInit::new();
+    request.set_method("POST");
+    request.set_headers(&headers);
+    request.set_body(&js_sys::Uint8Array::from(&grpc_frame(message)[..]));
+    js_sys::Reflect::set(&request, &"keepalive".into(), &JsValue::TRUE)?;
+    let window = web_sys::window().ok_or("there is no page")?;
+    Ok(window.fetch_with_str_and_init(&format!("{base_url}{method}"), &request))
+}
+
+/// A message as gRPC-Web sends it: not compressed (0), its length, itself.
+fn grpc_frame(message: &impl prost::Message) -> Vec<u8> {
+    let encoded = message.encode_to_vec();
+    let length = (encoded.len() as u32).to_be_bytes();
+    [&[0][..], &length, &encoded].concat()
+}
+
 /// REST requests carry them too.
 pub(crate) fn with_auth(builder: gloo_net::http::RequestBuilder) -> gloo_net::http::RequestBuilder {
     let headers = [("Authorization", auth_header()), (sync_model::access::LINKS_HEADER, links_header())];
@@ -129,4 +156,18 @@ pub(crate) async fn http_get_text(url: &str) -> Result<JsValue, JsValue> {
 
 pub(crate) async fn http_delete(url: &str) -> Result<JsValue, JsValue> {
     http_send(gloo_net::http::Request::delete, "DELETE", url).await.map(|_| JsValue::UNDEFINED)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_message_is_framed_as_grpc_web_reads_it() {
+        let gone = Presence { gone: true, session_id: "s1".into(), ..Default::default() };
+        let framed = grpc_frame(&gone);
+        let encoded = prost::Message::encode_to_vec(&gone);
+        assert_eq!(framed[..5], [0, 0, 0, 0, encoded.len() as u8]);
+        assert_eq!(framed[5..], encoded);
+    }
 }

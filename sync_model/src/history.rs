@@ -57,8 +57,9 @@ pub enum HistoryScope<'a> {
     Everything,
 }
 
-/// Operations that are bookkeeping, not someone's edit (store repairs, sign-in records, opening a node).
-pub const NOT_EDITS: &[&str] = &["rows.batch_reconcile", "user.upsert", "row.touch"];
+/// Operations that are bookkeeping, not someone's edit (store repairs, sign-in records, the end of making a row, opening a
+/// node).
+pub const NOT_EDITS: &[&str] = &["rows.batch_reconcile", "user.upsert", "row.finish", "row.touch"];
 
 /// Most entries one page holds.
 pub const MAX_PAGE_SIZE: i64 = 500;

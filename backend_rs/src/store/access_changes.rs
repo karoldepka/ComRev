@@ -31,7 +31,7 @@ fn of_known_write(operation: &str, payload: &Value) -> Option<AccessChange> {
     use AccessChange::*;
     let (scope, _) = operation.split_once('.')?;
     Some(match operation {
-        "row.touch" | "row.place" | "matrix_cell.set" => Nothing,
+        "row.finish" | "row.touch" | "row.place" | "matrix_cell.set" => Nothing,
         "custom_column.upsert" | "custom_column.delete" => Columns,
         "row.create" if names_no_class_or_makes_one(payload) => Everything,
         "row.create" | "row.delete" | "row.restore" => of_row(payload),
@@ -148,6 +148,7 @@ mod tests {
     fn an_ordinary_edit_changes_nothing_of_access() {
         assert_eq!(of_write("row.patch", &json!({ "table_id": "tasks", "row_id": "t1", "col_id": "full_name", "value": "A" })), Nothing);
         assert_eq!(of_write("row.touch", &json!({ "table_id": "tasks", "row_id": "t1" })), Nothing);
+        assert_eq!(of_write("row.finish", &json!({ "table_id": "tasks", "row_id": "t1" })), Nothing);
         assert_eq!(of_write("many_to_many.add", &json!({ "table_id": "tasks", "row_id": "t1", "field_id": "people", "item_ids": ["ana"] })), Nothing);
         assert_eq!(of_write("remark.upsert", &json!({ "id": "r1" })), Nothing);
     }

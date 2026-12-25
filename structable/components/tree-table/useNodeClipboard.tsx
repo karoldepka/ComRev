@@ -11,6 +11,7 @@ import {
   appClipboard$, clipboardTitles, cutWasPasted, parentIdsOf, setAppClipboard, writeSystemClipboard, type NodeClipboard,
 } from '../../services/appClipboard';
 import { applyChildEdits, childIdsOf, copySubtrees, creationsOf, fetchAllRows, subtreeRows, wholeTableRowsNow } from '../../services/rowTree';
+import { madeAt } from '../../services/lastTouched';
 import type { SyncClient } from '../../services/syncClient';
 import type { TableAccess } from './useTableAccess';
 import { newId } from '../../utils/ids';
@@ -116,7 +117,8 @@ export function useNodeClipboard({
     ]);
     const copy = copySubtrees(nodes, rootIds, newId, skip);
     const now = new Date().toISOString();
-    const created: DataRow[] = copy.rows.map((row) => ({ ...row, when_created: now, when_last_modified: now }));
+    const created: DataRow[] = copy.rows.map((row) => ({ ...row, when_created: now }));
+    const shown = created.map((row) => ({ ...row, ...madeAt(now) }));
     setRows((prev) => {
       const withParent = parentId === null ? prev : prev.map((row) => {
         if (idOf(row) !== parentId) return row;
@@ -126,7 +128,7 @@ export function useNodeClipboard({
       });
       // Top level: the copies show right after `afterId` until the server's order arrives.
       const after = parentId === null && afterId ? withParent.findIndex((row) => idOf(row) === afterId) : -1;
-      return after < 0 ? [...withParent, ...created] : [...withParent.slice(0, after + 1), ...created, ...withParent.slice(after + 1)];
+      return after < 0 ? [...withParent, ...shown] : [...withParent.slice(0, after + 1), ...shown, ...withParent.slice(after + 1)];
     });
     setTotal((count) => count + created.length);
     const { creations, places } = creationsOf(created, copy.rootIds, parentId, afterId);

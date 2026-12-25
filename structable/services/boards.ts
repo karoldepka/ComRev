@@ -161,7 +161,7 @@ export async function fetchBoard(api: SyncClient, boardId: string): Promise<Boar
 export function createBoard(api: SyncClient, name: string): string {
   const id = newId();
   const now = new Date().toISOString();
-  api.createRow(BOARD_CLASS_ID, id, { full_name: name, classes: [BOARD_CLASS_ID], when_created: now, when_last_modified: now })
+  api.createRow(BOARD_CLASS_ID, id, { full_name: name, classes: [BOARD_CLASS_ID], when_created: now })
     .catch((error: unknown) => logger.error({ error: String(error), id }, 'boards: could not queue the new board'));
   return id;
 }
@@ -172,7 +172,7 @@ export function createBoard(api: SyncClient, name: string): string {
  */
 export async function addBoardItem(api: SyncClient, boardId: string, item: BoardItem, afterId: string): Promise<void> {
   const now = new Date().toISOString();
-  const values: Record<string, unknown> = { classes: [BOARD_ITEM_CLASS_ID], when_created: now, when_last_modified: now };
+  const values: Record<string, unknown> = { classes: [BOARD_ITEM_CLASS_ID], when_created: now };
   for (const field of Object.keys(FIELD_COLUMNS) as (keyof BoardItemFields)[]) {
     const value = item[field];
     if (value !== null && value !== '') values[FIELD_COLUMNS[field]] = cellValue(field, value);

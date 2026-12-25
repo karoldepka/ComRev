@@ -55,6 +55,7 @@ async fn write_everything(store: &MultiStore) {
     let _ = store.upsert_custom_column("tasks", "due", &column).await;
     let _ = store.delete_custom_column("done").await;
     let _ = store.make_row(&NewRow { table_id: "tasks".into(), row_id: "t7".into(), full_name: Some("Milk".into()), ..Default::default() }).await;
+    let _ = store.finish_row("tasks", "t1", "1796640074140-00000-I3S5qbFf").await;
     let _ = store.delete_row("tasks", "t8").await;
     let _ = store.restore_row("tasks", "t9").await;
     let _ = store.place_row("tasks", "t1", "t2", "").await;
