@@ -89,6 +89,8 @@ type Props = {
   dark: boolean;
   /** Where the board's design tools go (the header bar): the canvas's own corners stay Excalidraw's. */
   toolsSlot: HTMLElement | null;
+  /** To look at only: nothing drawn here is saved, so nothing can be drawn. */
+  isReadOnly: boolean;
   /** Hands over what places things on the board from outside (the "Place a table" picker). */
   onReady: (place: (tableId: string, nodeId: string | null) => void) => void;
 };
@@ -97,7 +99,7 @@ type Props = {
  * The drawing of a board (Excalidraw), kept in step with its nodes: what is drawn here is saved as board items, one
  * changed cell at a time, and what others change arrives live (cells at once, new items in a moment).
  */
-export default function BoardCanvas({ api, boardId, items, dark, toolsSlot, onReady }: Props) {
+export default function BoardCanvas({ api, boardId, items, dark, toolsSlot, isReadOnly, onReady }: Props) {
   const excalidrawRef = useRef<ExcalidrawImperativeAPI | null>(null);
   /** What each item is as last saved or received: a drawn change is saved only where it differs. */
   const knownRef = useRef(new Map<string, BoardItemFields>());
@@ -388,7 +390,7 @@ export default function BoardCanvas({ api, boardId, items, dark, toolsSlot, onRe
 
   const handleChange = useCallback((elements: readonly ExcalidrawElement[], appState: AppState, files: BinaryFiles) => {
     track(elements, appState);
-    if (storePictures(elements, files)) return;
+    if (isReadOnly || storePictures(elements, files)) return;
     const changedHere = elements.filter((element) => element.id !== BORDER_ELEMENT_ID
       && seenVersionRef.current.get(element.id) !== element.version
       && draftedVersionRef.current.get(element.id) !== element.version
@@ -405,7 +407,7 @@ export default function BoardCanvas({ api, boardId, items, dark, toolsSlot, onRe
       pendingRef.current = null;
       if (latest) save(latest);
     }, SAVE_EVERY_MS);
-  }, [drafted, save, storePictures, track]);
+  }, [drafted, isReadOnly, save, storePictures, track]);
 
   // Saved before leaving: a change drawn in the last moment is not lost.
   useEffect(() => () => {
@@ -523,7 +525,7 @@ export default function BoardCanvas({ api, boardId, items, dark, toolsSlot, onRe
   const selected = scene.elements.filter((element) => scene.selectedIds.has(element.id) && !element.isDeleted);
   return (
     <div className="board-workspace">
-      {panels.layers && (
+      {panels.layers && !isReadOnly && (
         <BoardLayers elements={scene.elements} selectedIds={scene.selectedIds} onSelect={boardScene.select} onRename={boardScene.rename} onToggleLock={boardScene.toggleLock} remarkCount={(elementId) => remarksOfElement(elementId).length} />
       )}
       <div className="board-excalidraw">
@@ -537,13 +539,14 @@ export default function BoardCanvas({ api, boardId, items, dark, toolsSlot, onRe
       // Keys go to the board at once (R for a rectangle…), on its page and in a drawing opened from a cell.
       autoFocus
       isCollaborating
+      viewModeEnabled={isReadOnly}
       onPointerUpdate={({ pointer }) => presence.pointerMoved(pointer.x, pointer.y)}
       theme={dark ? 'dark' : 'light'}
       validateEmbeddable={(link) => (ownLinkTarget(link, origin) ? true : undefined)}
       renderEmbeddable={renderEmbeddable}
     />
       </div>
-      {toolsSlot && createPortal(
+      {toolsSlot && !isReadOnly && createPortal(
         <BoardTools
           layersOpen={panels.layers}
           designOpen={panels.design}
@@ -557,7 +560,7 @@ export default function BoardCanvas({ api, boardId, items, dark, toolsSlot, onRe
         />,
         toolsSlot,
       )}
-      {panels.design && (
+      {panels.design && !isReadOnly && (
         <BoardDesign selected={selected} onChange={boardScene.design} onArrange={boardScene.arrange}>
           {selected.length === 1 && (
             <BoardComments nodeId={nodeOfElementRef.current.get(selected[0].id)} remarks={remarksOfElement(selected[0].id)} onComment={addComment} />

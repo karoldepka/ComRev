@@ -3,6 +3,7 @@ import { keyToCursor, lineKeys, type Layout } from './useTableSelection';
 
 const rowIds = ['r1', 'r2', 'r3'];
 const layout: Layout = {
+  hasAddRow: true,
   cols: [{ id: '#' }, { id: 'name' }, { id: 'price' }, { id: 'add' }],
   headerKeys: new Map([['#', 'header:#:0'], ['name', 'header:name:0'], ['price', 'header:price:0'], ['add', 'header:add:0']]),
   rowIds,

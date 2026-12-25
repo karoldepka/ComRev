@@ -24,6 +24,7 @@ import type { AddRowPayload } from '../AddRowDialog';
 import { applyChildEdits, childEditsForItem } from '../../services/rowTree';
 import type { MoveDelta } from '../../services/rowOrder';
 import type { SyncClient } from '../../services/syncClient';
+import type { TableAccess } from './useTableAccess';
 import type { DataRow } from '../../types/table';
 import logger from '../../utils/logger';
 import { showProblem } from '../problemToast';
@@ -33,6 +34,7 @@ type CursorPos = { row: number; col: number };
 
 type Deps = {
   api: SyncClient | null;
+  access: TableAccess;
   /** Applies indent / outdent / move itself instead of moving nodes (e.g. the columns setup: columns and groups). */
   applyTreeEditInstead: ((edit: TreeEdit, description: string) => void) | null;
   tableId: string;
@@ -144,6 +146,7 @@ export function useOutliner(deps: Deps) {
     .filter((index) => index >= 0);
 
   const addNode = (relation: RowRelation, viaDialog: boolean) => {
+    if (!deps.access.allowAdding(relation.parentIds)) return;
     if (viaDialog) {
       deps.openAddRowDialog(relation);
       return;
@@ -229,6 +232,7 @@ export function useOutliner(deps: Deps) {
     // Several nodes selected (not typing in one): they all move, together.
     const group = fromEditor ? [] : selectedSiblingGroup(treeRows, selectedIndexes(), rowIndex);
     const indexes = group.length > 1 ? group : [rowIndex];
+    if (!deps.access.allow('edit', indexes.map((index) => treeRows[index].rowId))) return false;
     const edits = command.type === 'indent'
       ? planGroupIndent(treeRows, indexes, deps.rows, childIdsOf)
       : planGroupOutdent(treeRows, indexes, childIdsOf);

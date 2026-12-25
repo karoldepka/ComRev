@@ -46,7 +46,8 @@ type Props = {
   formulaFields: FormulaFieldChoice[];
   /** The classes: what a reference column can be limited to, and what a column can be an attribute of. */
   classes: PickerItem[];
-  onSave: (columnId: string, payload: ColumnPropertiesPayload) => void;
+  /** Without it they are only shown. */
+  onSave?: (columnId: string, payload: ColumnPropertiesPayload) => void;
   onClose: () => void;
 };
 
@@ -111,7 +112,7 @@ export default function ColumnPropertiesDialog({ column, formulaFields, classes,
   if (typeof document === 'undefined') return null;
 
   const handleSave = () => {
-    onSave(column.id, {
+    onSave?.(column.id, {
       source_path: stringToPath(pathStr),
       title: titleStr !== (column.title ?? '') ? titleStr : undefined,
       description: description.trim() !== savedDescription.trim() ? description.trim() : undefined,
@@ -141,69 +142,74 @@ export default function ColumnPropertiesDialog({ column, formulaFields, classes,
       >
         <DialogCloseButton onClose={onClose} />
         <h2 className="dialog-title">Column properties</h2>
+        {!onSave && <p className="dialog-context">You can look at them, not change them.</p>}
 
-        <label className="dialog-field">
-          <span className="dialog-label">Full Name</span>
-          <CellEditor
-            value={titleStr}
-            className="dialog-cell-editor"
-            aria-label="Full Name"
-            placeholder="Column display name"
-            imagesRefused="A column's name can't hold images."
-            onInput={(text) => setTitleStr(plainText(text))}
-            onCommit={() => { if (isDirty) handleSave(); }}
-            onCancel={onClose}
-          />
-        </label>
+        <fieldset className="dialog-fields" disabled={!onSave}>
+          <label className="dialog-field">
+            <span className="dialog-label">Full Name</span>
+            {onSave ? (
+              <CellEditor
+                value={titleStr}
+                className="dialog-cell-editor"
+                aria-label="Full Name"
+                placeholder="Column display name"
+                imagesRefused="A column's name can't hold images."
+                onInput={(text) => setTitleStr(plainText(text))}
+                onCommit={() => { if (isDirty) handleSave(); }}
+                onCancel={onClose}
+              />
+            ) : <input value={plainText(titleStr)} readOnly />}
+          </label>
 
-        {isFormula && (
-          <FormulaField
-            value={formula}
-            onChange={setFormula}
-            fields={formulaFields.filter((field) => field.id !== column.id)}
-            onSubmit={() => { if (isDirty) handleSave(); }}
-          />
-        )}
-
-        {!isFormula && (
-          <div className="dialog-field">
-            <span className="dialog-label">Data type</span>
-            <SearchableSelect label="Data type" value={columnType} options={VALUE_TYPE_CHOICES} onChange={setColumnType} />
-          </div>
-        )}
-
-        {columnType === 'freeform' && <label className="dialog-field"><span className="dialog-label">Type label</span><input value={freeformType} onChange={(e) => setFreeformType(e.target.value)} placeholder="e.g. email, ISBN, status code" /></label>}
-
-        {savedOwnerIds.length > 0 && (
-          <>
-            <ClassesField
-              label="Attribute of"
-              hint="nodes of these classes (and of their subclasses) have it; others show it greyed"
-              classIds={ownerClassIds}
-              classes={classes}
-              onChange={setOwnerClassIds}
+          {isFormula && (
+            <FormulaField
+              value={formula}
+              onChange={setFormula}
+              fields={formulaFields.filter((field) => field.id !== column.id)}
+              onSubmit={() => { if (isDirty) handleSave(); }}
             />
-            {!ownersOk && <span className="dialog-hint dialog-error">A column belongs to at least one class.</span>}
-          </>
-        )}
-        {isReference && !isFormula && <ClassesField label="Only nodes of classes" hint="subclasses included; none picked = any node" classIds={refClassIds} classes={classes} onChange={setRefClassIds} />}
+          )}
 
-        {columnType === 'matrix' && <label className="dialog-field"><span className="dialog-label">Matrix value type</span><select value={matrixValueType} onChange={(e) => setMatrixValueType(e.target.value as MatrixValueType)}>{MATRIX_VALUE_TYPES.map(({ type, label }) => <option key={type} value={type}>{label}</option>)}</select></label>}
+          {!isFormula && (
+            <div className="dialog-field">
+              <span className="dialog-label">Data type</span>
+              <SearchableSelect label="Data type" value={columnType} options={VALUE_TYPE_CHOICES} onChange={setColumnType} />
+            </div>
+          )}
 
-        <label className="dialog-field">
-          <span className="dialog-label">
-            Description
-            <span className="dialog-hint"> — optional</span>
-          </span>
-          <textarea
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            placeholder="What does this column represent?"
-            rows={2}
-          />
-        </label>
+          {columnType === 'freeform' && <label className="dialog-field"><span className="dialog-label">Type label</span><input value={freeformType} onChange={(e) => setFreeformType(e.target.value)} placeholder="e.g. email, ISBN, status code" /></label>}
 
-        {!isFormula && columnType !== 'group' && <RequiredCheckbox checked={required} onChange={setRequired} />}
+          {savedOwnerIds.length > 0 && (
+            <>
+              <ClassesField
+                label="Attribute of"
+                hint="nodes of these classes (and of their subclasses) have it; others show it greyed"
+                classIds={ownerClassIds}
+                classes={classes}
+                onChange={setOwnerClassIds}
+              />
+              {!ownersOk && <span className="dialog-hint dialog-error">A column belongs to at least one class.</span>}
+            </>
+          )}
+          {isReference && !isFormula && <ClassesField label="Only nodes of classes" hint="subclasses included; none picked = any node" classIds={refClassIds} classes={classes} onChange={setRefClassIds} />}
+
+          {columnType === 'matrix' && <label className="dialog-field"><span className="dialog-label">Matrix value type</span><select value={matrixValueType} onChange={(e) => setMatrixValueType(e.target.value as MatrixValueType)}>{MATRIX_VALUE_TYPES.map(({ type, label }) => <option key={type} value={type}>{label}</option>)}</select></label>}
+
+          <label className="dialog-field">
+            <span className="dialog-label">
+              Description
+              <span className="dialog-hint"> — optional</span>
+            </span>
+            <textarea
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder="What does this column represent?"
+              rows={2}
+            />
+          </label>
+
+          {!isFormula && columnType !== 'group' && <RequiredCheckbox checked={required} onChange={setRequired} />}
+        </fieldset>
 
         <button type="button" className="dialog-advanced-toggle" onClick={() => setShowAdvanced((shown) => !shown)}>
           {showAdvanced ? '▾' : '▸'} Advanced
@@ -224,6 +230,7 @@ export default function ColumnPropertiesDialog({ column, formulaFields, classes,
             </span>
             <input
               value={pathStr}
+              readOnly={!onSave}
               onChange={(e) => setPathStr(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter' && isDirty) handleSave(); }}
               placeholder="e.g. stars_diff.6h"
@@ -233,16 +240,18 @@ export default function ColumnPropertiesDialog({ column, formulaFields, classes,
 
         <div className="dialog-actions">
           <button type="button" className="dialog-btn-secondary" onClick={onClose}>
-            Cancel
+            {onSave ? 'Cancel' : 'Close'}
           </button>
-          <button
-            type="button"
-            className="dialog-btn-primary"
-            disabled={!isDirty}
-            onClick={handleSave}
-          >
-            Save
-          </button>
+          {onSave && (
+            <button
+              type="button"
+              className="dialog-btn-primary"
+              disabled={!isDirty}
+              onClick={handleSave}
+            >
+              Save
+            </button>
+          )}
         </div>
       </div>
     </div>,

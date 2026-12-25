@@ -6,16 +6,16 @@ import TableToolbar from './TableToolbar';
 import TreeTable from './TreeTable';
 import { columnsSetupTableId } from '../services/columnsSetup';
 import { columnOwnerClasses } from './tree-table/newColumn';
-import { useTables } from '../hooks/useTables';
+import { useTableHere } from '../hooks/useTableHere';
+import ClosedNotice from './ClosedNotice';
 import { useSearchNavigation } from '../hooks/useSearchNavigation';
 
 export default function ColumnsSetupPage({ tableId }: { tableId: string }) {
   const router = useRouter();
   const goToSearchTarget = useSearchNavigation();
-  const [tables, setTables] = useTables();
+  const { tables, table: targetTable, state } = useTableHere(tableId);
   const [searchOpenRequest, setSearchOpenRequest] = useState(0);
 
-  const targetTable = tables.find((t) => t.id === tableId);
   const targetTitle = targetTable?.title || (tableId === 'tables' ? 'Tables' : tableId);
   const viewClassIds = targetTable?.class_ids ?? [tableId];
   const childClassIds = targetTable?.view_options?.child_class_ids ?? viewClassIds;
@@ -35,7 +35,7 @@ export default function ColumnsSetupPage({ tableId }: { tableId: string }) {
       />
       <div className="table-chat-layout">
         <div className="table-main">
-          <TreeTable
+          {state !== 'open' ? <ClosedNotice what="table" /> : <TreeTable
             tableId={columnsSetupTableId(tableId)}
             searchTables={tables}
             onNavigateSearchTarget={goToSearchTarget}
@@ -45,7 +45,7 @@ export default function ColumnsSetupPage({ tableId }: { tableId: string }) {
             childClassIds={childClassIds}
             viewTitle={viewTitle}
             searchOpenRequest={searchOpenRequest}
-          />
+          />}
         </div>
       </div>
     </>

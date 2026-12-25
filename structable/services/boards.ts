@@ -1,6 +1,5 @@
-import type { RejectedChange, SyncClient } from './syncClient';
+import type { SyncClient } from './syncClient';
 import type { DataRow } from '../types/table';
-import { CLASSES_TABLE_ID, CLASS_ICON_COLUMN_ID } from './hardcodedClasses';
 import { cachedAllRows, childIdsOf, fetchAllRows, peekAllRows, PARENT_CHILD_FIELD } from './rowTree';
 import { newId } from '../utils/ids';
 import logger from '../utils/logger';
@@ -10,6 +9,7 @@ import logger from '../utils/logger';
  * children, nodes of class Board item (a shape's text is the node's name). Where an item sits is in plain cells
  * (moving it changes two of them), how it looks in one JSON text cell. So a board opens as a tree table too
  * (`/t/board/<board>`), and its items are nodes like any other: searchable, commentable, linkable.
+ * Both classes, their tables and columns are the app's own: the server makes them (backend_rs/src/own_tables.rs).
  */
 export const BOARD_CLASS_ID = 'board';
 export const BOARD_ITEM_CLASS_ID = 'board_item';
@@ -56,57 +56,18 @@ const FIELD_COLUMNS: { [K in keyof BoardItemFields]: string } = {
   tableId: BOARD_FIELDS.table,
 };
 
-const COLUMNS: { id: string; title: string; types: string[]; dataTypes: string[] }[] = [
-  { id: BOARD_FIELDS.x, title: 'Board X', types: ['numeric'], dataTypes: ['numeric'] },
-  { id: BOARD_FIELDS.y, title: 'Board Y', types: ['numeric'], dataTypes: ['numeric'] },
-  { id: BOARD_FIELDS.width, title: 'Board Width', types: ['numeric'], dataTypes: ['numeric'] },
-  { id: BOARD_FIELDS.height, title: 'Board Height', types: ['numeric'], dataTypes: ['numeric'] },
-  { id: BOARD_FIELDS.look, title: 'Board Look', types: ['text'], dataTypes: ['text'] },
-  { id: BOARD_FIELDS.node, title: 'Board Node', types: ['text'], dataTypes: ['text'] },
-  { id: BOARD_FIELDS.table, title: 'Board Table', types: ['text'], dataTypes: ['text'] },
-];
+const COLUMN_TITLES: Readonly<Record<string, string>> = {
+  [BOARD_FIELDS.x]: 'Board X',
+  [BOARD_FIELDS.y]: 'Board Y',
+  [BOARD_FIELDS.width]: 'Board Width',
+  [BOARD_FIELDS.height]: 'Board Height',
+  [BOARD_FIELDS.look]: 'Board Look',
+  [BOARD_FIELDS.node]: 'Board Node',
+  [BOARD_FIELDS.table]: 'Board Table',
+};
 
 /** A board column's name in words ("Board Look"), for what speaks of changes; undefined for other columns. */
-export const boardColumnTitle = (columnId: string): string | undefined => COLUMNS.find((column) => column.id === columnId)?.title;
-
-let classesReady: Promise<void> | null = null;
-
-/** The board item columns there are already (the server's list, else this device's copy; none known: none). */
-async function existingColumnIds(api: SyncClient): Promise<Set<string>> {
-  const columns = await api.fetchCustomColumns(BOARD_ITEM_CLASS_ID)
-    .catch(async () => (await api.cachedCustomColumns(BOARD_ITEM_CLASS_ID)) ?? []);
-  return new Set(columns.map((column) => column.id));
-}
-
-/**
- * The Board and Board item classes, their tables and columns, made once (queued, so offline too); later page loads
- * find them and queue nothing. Boards and items never wait for this: a cell is kept before its column is described.
- */
-export function ensureBoardClasses(api: SyncClient): Promise<void> {
-  classesReady ??= (async () => {
-    const started = performance.now();
-    const existing = await existingColumnIds(api);
-    const missing = COLUMNS.filter((column) => !existing.has(column.id));
-    if (missing.length === 0) return;
-    await api.createRowClass(CLASSES_TABLE_ID, BOARD_CLASS_ID, 'Board', '#f97316');
-    await api.createRowClass(CLASSES_TABLE_ID, BOARD_ITEM_CLASS_ID, 'Board item', '#0ea5e9');
-    await api.upsertCellValue(BOARD_CLASS_ID, CLASS_ICON_COLUMN_ID, '🧩', CLASSES_TABLE_ID);
-    await api.upsertCellValue(BOARD_ITEM_CLASS_ID, CLASS_ICON_COLUMN_ID, '🔷', CLASSES_TABLE_ID);
-    await api.createTable({ id: BOARD_CLASS_ID, title: 'Boards', tagline: 'Whiteboards: what is drawn on one is its nodes' });
-    await api.createTable({ id: BOARD_ITEM_CLASS_ID, title: 'Board items', tagline: 'Shapes, notes and placed nodes of the boards' });
-    // A board's children are its items: the Boards table lists them under it.
-    await api.setViewChildClasses(BOARD_CLASS_ID, [BOARD_ITEM_CLASS_ID]);
-    for (const column of missing) {
-      const after = COLUMNS[COLUMNS.indexOf(column) - 1]?.id ?? 'full_name';
-      await api.createCustomColumn(BOARD_ITEM_CLASS_ID, { title: column.title, types: column.types, data_types: column.dataTypes, position_after: after }, column.id);
-    }
-    logger.info({ missing: missing.length, ms: Math.round(performance.now() - started) }, 'boards: classes, tables and missing columns queued');
-  })().catch((error: unknown) => {
-    classesReady = null;
-    throw error;
-  });
-  return classesReady;
-}
+export const boardColumnTitle = (columnId: string): string | undefined => COLUMN_TITLES[columnId];
 
 const numberOf = (value: unknown): number => (typeof value === 'number' ? value : Number(value) || 0);
 const textOf = (value: unknown): string | null => (typeof value === 'string' && value ? value : null);
@@ -180,7 +141,14 @@ export function peekBoard(api: SyncClient, boardId: string): Board | undefined {
 
 /** The board as this device keeps it (IndexedDB), for a fresh page load; undefined when it has no copy. */
 export async function cachedBoard(api: SyncClient, boardId: string): Promise<Board | undefined> {
-  return boardOfTables(await Promise.all(BOARD_TABLES.map((tableId) => cachedAllRows(api, tableId))), boardId);
+  const kept = boardOfTables(await Promise.all(BOARD_TABLES.map((tableId) => cachedAllRows(api, tableId))), boardId);
+  return kept ?? boardMadeHere(api, boardId);
+}
+
+/** A board that is only in the changes of this device so far (the boards were never read here, or there are none yet). */
+function boardMadeHere(api: SyncClient, boardId: string): Board | undefined {
+  const made = boardOfTables(BOARD_TABLES.map((tableId) => api.rowsMadeHere(tableId)), boardId);
+  return made?.board ? made : undefined;
 }
 
 /** The board from the server (with the changes not sent yet). */
@@ -195,73 +163,7 @@ export function createBoard(api: SyncClient, name: string): string {
   const now = new Date().toISOString();
   api.createRow(BOARD_CLASS_ID, id, { full_name: name, classes: [BOARD_CLASS_ID], when_created: now, when_last_modified: now })
     .catch((error: unknown) => logger.error({ error: String(error), id }, 'boards: could not queue the new board'));
-  void ensureBoardClasses(api).catch((error: unknown) => logger.error({ error: String(error) }, 'boards: could not set up the classes'));
   return id;
-}
-
-/** Whether this device still has the board's creation to send (then the server lacking it is no loss). */
-const creationQueued = (api: SyncClient, boardId: string): boolean =>
-  api.getQueueSummary().some((change) => change.kind === 'create_row' && change.data['id'] === boardId);
-
-/**
- * A board the server lacks, though not waiting to be sent from here (its creation was lost, e.g. by an early
- * version of boards): made again, and the changes refused for lack of it (its items' placement) sent again after
- * it. Nothing drawn on it is lost. True when it was healed.
- */
-export async function healMissingBoard(api: SyncClient, boardId: string): Promise<boolean> {
-  if (!/^[A-Za-z0-9_]{1,64}$/.test(boardId) || creationQueued(api, boardId)) return false;
-  const now = new Date().toISOString();
-  await api.createRow(BOARD_CLASS_ID, boardId, { full_name: 'Recovered board', classes: [BOARD_CLASS_ID], when_created: now, when_last_modified: now });
-  const refused = api.rejected$.value.filter((change) => change.data['row_id'] === boardId);
-  for (const change of refused) await api.retryRejected(change.id);
-  logger.warn({ boardId, retried: refused.length }, 'boards: the server lacked this board; made it again and sent its refused changes again');
-  return true;
-}
-
-/** The server's refusal of a change to a node it does not have. */
-const MISSING_NODE = /does not exist/i;
-
-/**
- * Wherever the app is open, not only on the board's page: a refused placement under a board the server lacks
- * makes the board again (healMissingBoard), so its items land on it and the refusal goes away by itself.
- */
-export function recoverMissingBoards(api: SyncClient): () => void {
-  const tried = new Set<string>();
-  const retried = new Set<string>();
-  const isBoardPlacement = (change: RejectedChange) =>
-    change.kind === 'place_relation_item' && change.data['table_id'] === BOARD_CLASS_ID && MISSING_NODE.test(change.reason);
-  // Once the board is there (made here, in another tab or on another device), what was refused for lack of it
-  // goes out again: once each, so a board still missing does not make them go round and round.
-  const retryRefusedUnder = (boardId: string) => {
-    for (const change of api.rejected$.value) {
-      if (!isBoardPlacement(change) || change.data['row_id'] !== boardId || retried.has(change.target)) continue;
-      retried.add(change.target);
-      api.retryRejected(change.id).catch((error: unknown) => logger.error({ error: String(error), boardId }, 'boards: could not send a refused placement again'));
-    }
-  };
-  const refusals = api.rejected$.subscribe((refused) => {
-    for (const change of refused) {
-      const boardId = String(change.data['row_id'] ?? '');
-      if (!isBoardPlacement(change) || tried.has(boardId)) continue;
-      tried.add(boardId);
-      healMissingBoard(api, boardId).catch((error: unknown) => {
-        tried.delete(boardId);
-        logger.error({ error: String(error), boardId }, 'boards: could not make a missing board again; its refused changes stay kept');
-      });
-    }
-  });
-  const creations = api.events$.subscribe((event) => {
-    if ('row_created' in event && tried.has(event.row_created.row_id)) retryRefusedUnder(event.row_created.row_id);
-  });
-  const acknowledged = api.events$.subscribe((event) => {
-    // This page's own creation of the board was taken (its event may not come back here): the same.
-    if ('ack' in event) for (const boardId of tried) if (!creationQueued(api, boardId)) retryRefusedUnder(boardId);
-  });
-  return () => {
-    refusals.unsubscribe();
-    creations.unsubscribe();
-    acknowledged.unsubscribe();
-  };
 }
 
 /**
@@ -270,15 +172,13 @@ export function recoverMissingBoards(api: SyncClient): () => void {
  */
 export async function addBoardItem(api: SyncClient, boardId: string, item: BoardItem, afterId: string): Promise<void> {
   const now = new Date().toISOString();
-  const values: Record<string, unknown> = { classes: [BOARD_ITEM_CLASS_ID], when_created: now, when_last_modified: now, [PARENT_CHILD_FIELD]: [] };
+  const values: Record<string, unknown> = { classes: [BOARD_ITEM_CLASS_ID], when_created: now, when_last_modified: now };
   for (const field of Object.keys(FIELD_COLUMNS) as (keyof BoardItemFields)[]) {
     const value = item[field];
     if (value !== null && value !== '') values[FIELD_COLUMNS[field]] = cellValue(field, value);
   }
   // Made in its own class's table (so it gets that class, not the Board class a node made in the Boards table gets).
-  const created = api.createRow(BOARD_ITEM_CLASS_ID, item.id, values);
-  const placed = placeBoardItem(api, boardId, item.id, afterId, '');
-  await Promise.all([created, placed]);
+  await api.createRow(BOARD_ITEM_CLASS_ID, item.id, values, { parentId: boardId, afterId, parentTableId: BOARD_CLASS_ID });
 }
 
 /** Saves what changed of an item: one cell per changed field (a move is two). */

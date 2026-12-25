@@ -33,13 +33,16 @@ export const HAS_BACKEND = Boolean(BACKEND_OVERRIDE) || Boolean(process.env.NEXT
 
 /**
  * fetch() to this app's backend as the signed-in user: adds the session's access token (none when signed
- * out), so the backend applies that user's access. Every backend call goes through here.
+ * out) and the links this device has, so the backend applies that user's access. Every backend call goes through here.
  */
 export async function backendFetch(url: string, init: RequestInit = {}): Promise<Response> {
-  const { supabase } = await import('./auth');
-  const { data } = await supabase.auth.getSession();
-  const token = data.session?.access_token;
+  const [{ accessToken, renewRefusedToken }, { LINKS_HEADER, linksHeader }] = await Promise.all([import('./auth'), import('./links')]);
+  const token = await accessToken();
   const headers = new Headers(init.headers);
   if (token) headers.set('Authorization', `Bearer ${token}`);
-  return fetch(url, { ...init, headers });
+  const links = linksHeader();
+  if (links) headers.set(LINKS_HEADER, links);
+  const response = await fetch(url, { ...init, headers });
+  if (response.status === 401 && token) void renewRefusedToken();
+  return response;
 }

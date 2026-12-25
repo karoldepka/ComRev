@@ -35,6 +35,10 @@ export type StoredRunningTimer = {
   nodeTitle: string;
 };
 
+const LINKS_KEY = `${PREFIX}:links:`;
+/** Whether something kept (or changed by another tab) under `key` is someone's links. */
+export const isLinksKey = (key: string): boolean => key.startsWith(LINKS_KEY);
+
 export const localStore = {
   /**
    * Changes this device sent lately (sync client): a copy read before them still shows them after a reload,
@@ -42,6 +46,14 @@ export const localStore = {
    */
   getSentChanges: <T>(): T[] => parse(`${PREFIX}:sent-changes`, []),
   setSentChanges: (v: unknown[]) => store(`${PREFIX}:sent-changes`, v),
+
+  /** What a visitor hid on this device (services/hiddenHere.ts). */
+  getHiddenHere: (kind: string): string[] => parse(`${PREFIX}:hidden-here:${kind}`, []),
+  setHiddenHere: (kind: string, v: string[]) => store(`${PREFIX}:hidden-here:${kind}`, v),
+
+  /** The links a person opened on this device (services/links.ts). */
+  getLinks: (person: string): string[] => parse(`${LINKS_KEY}${person}`, []),
+  setLinks: (person: string, v: string[]) => store(`${LINKS_KEY}${person}`, v),
 
   /** When the browser was last asked to keep this site's storage (ms; 0: never). */
   getAskedToPersist: (): number => parse(`${PREFIX}:asked-to-persist`, 0),
@@ -57,6 +69,10 @@ export const localStore = {
 
   getRunningTimer: (): StoredRunningTimer | null => parse(`${PREFIX}:running-timer`, null),
   setRunningTimer: (v: StoredRunningTimer | null) => store(`${PREFIX}:running-timer`, v),
+
+  /** The code of an opened setup link, until it is used (services/ownership.ts). */
+  getSetupCode: (): string | null => parse(`${PREFIX}:setup-code`, null),
+  setSetupCode: (v: string | null) => store(`${PREFIX}:setup-code`, v),
 
   getColumnWidths: (tableId: string): Record<string, number>  => parse(tableKey(tableId, 'column-widths'), {}),
   setColumnWidths: (tableId: string, v: Record<string, number>) => store(tableKey(tableId, 'column-widths'), v),

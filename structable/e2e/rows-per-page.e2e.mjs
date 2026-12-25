@@ -1,13 +1,11 @@
 // "Rows per page" of a sorted view (services/pagedRows.ts): "(All)" shows every row on one page, read from the server
 // in pages of its own size, also after a reload; back to 50 it shows pages again. It needs a table with more rows than
-// the server gives at once: made on the tests' backend by the first run and kept there, as making it takes a while.
+// the server gives at once: made on the tests' backend by the first run and kept there.
 // Unit tests: services/pagedRows.test.ts.
 import { BACKEND, e2e, SITE } from './harness.mjs';
 
 const BIG_TABLE = '__Test_Claude_450_rows';
 const ROW_COUNT = 450;
-/** Rows made at once: each waits until the one before it is with the server. */
-const MADE_AT_ONCE = 50;
 
 await e2e('rows per page', async ({ page, check, client, synced, waitFor }) => {
   if (!BACKEND) {
@@ -26,12 +24,15 @@ await e2e('rows per page', async ({ page, check, client, synced, waitFor }) => {
       }
       return Array.from({ length: a.count }, (_, index) => String(index + 1).padStart(3, '0')).filter((number) => !there.has(a.table + '_' + number));
     `, { table: BIG_TABLE, count: ROW_COUNT });
-    for (let from = 0; from < missing.length; from += MADE_AT_ONCE) {
-      await client(`for (const number of a.numbers) await c.createRow(a.table, a.table + '_' + number, { full_name: '__Test_Claude_rpp_' + number });`,
-        { table: BIG_TABLE, numbers: missing.slice(from, from + MADE_AT_ONCE) });
-      await synced();
-    }
-    if (missing.length > 0) console.log(`(made ${missing.length} rows of ${BIG_TABLE})`);
+    if (missing.length === 0) return;
+    await synced();
+    // As an import: all in one request.
+    const rows = missing.map((number) => ({ id: `${BIG_TABLE}_${number}`, full_name: `__Test_Claude_rpp_${number}` }));
+    const answer = await fetch(`${BACKEND}/tables/${BIG_TABLE}/rows/batch-upsert`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ rows }),
+    });
+    if (!answer.ok) throw new Error(`the rows could not be made: ${answer.status} ${await answer.text()}`);
+    console.log(`(made ${missing.length} rows of ${BIG_TABLE})`);
   };
   await makeMissingRows();
   await page.goto(`${SITE}/t/${BIG_TABLE}`, { waitUntil: 'domcontentloaded' });

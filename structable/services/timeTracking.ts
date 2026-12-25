@@ -8,6 +8,7 @@ import logger from '../utils/logger';
  * Time tracking on nodes. Each tracked period is an object of its own: a row of the `time_periods` table
  * (so it syncs, repairs across stores and can be viewed/corrected like any table) pointing at the node.
  * A running period has no end yet. At most one period runs at a time (starting another ends it).
+ * The table is the app's own (backend_rs/src/own_tables.rs); everyone sees only the time they tracked.
  */
 export const TIME_PERIODS_TABLE_ID = 'time_periods';
 
@@ -43,29 +44,6 @@ async function retryUntilDone(what: string, write: () => Promise<unknown>): Prom
   }
 }
 
-let tableReady: Promise<void> | null = null;
-
-/** Register the periods table and its typed columns (idempotent; once per page load). */
-function ensureTimePeriodsTable(api: SyncClient): Promise<void> {
-  tableReady ??= retryUntilDone('creating the time periods table', async () => {
-    await api.createTable({ id: TIME_PERIODS_TABLE_ID, title: 'Time Periods', tagline: 'Time tracked on nodes' });
-    const columns: { id: string; title: string; types: string[]; after: string }[] = [
-      { id: TIME_PERIOD_FIELDS.started, title: 'Started', types: ['timestamptz'], after: 'full_name' },
-      { id: TIME_PERIOD_FIELDS.ended, title: 'Ended', types: ['timestamptz'], after: TIME_PERIOD_FIELDS.started },
-      { id: TIME_PERIOD_FIELDS.nodeId, title: 'Node', types: ['text'], after: TIME_PERIOD_FIELDS.ended },
-      { id: TIME_PERIOD_FIELDS.nodeTableId, title: 'Node table', types: ['text'], after: TIME_PERIOD_FIELDS.nodeId },
-    ];
-    for (const column of columns) {
-      await api.createCustomColumn(TIME_PERIODS_TABLE_ID, {
-        title: column.title,
-        types: column.types,
-        position_after: column.after,
-      }, column.id);
-    }
-  });
-  return tableReady;
-}
-
 const text = (value: unknown): string | null => (typeof value === 'string' && value ? value : null);
 
 export function periodFromRow(row: DataRow): TimePeriod | null {
@@ -87,20 +65,20 @@ export async function fetchTimePeriods(api: SyncClient, nodeTableId: string): Pr
 /** Start a period on a node now; it is saved in the background (retried until it is). */
 export function startPeriod(api: SyncClient, nodeTableId: string, nodeId: string, nodeTitle: string): TimePeriod {
   const period: TimePeriod = { id: newId(), nodeTableId, nodeId, started: new Date().toISOString(), ended: null };
-  void ensureTimePeriodsTable(api).then(() => retryUntilDone('saving a started period', () => api.createRow(TIME_PERIODS_TABLE_ID, period.id, {
+  void retryUntilDone('saving a started period', () => api.createRow(TIME_PERIODS_TABLE_ID, period.id, {
     full_name: nodeTitle,
     [TIME_PERIOD_FIELDS.nodeTableId]: nodeTableId,
     [TIME_PERIOD_FIELDS.nodeId]: nodeId,
     [TIME_PERIOD_FIELDS.started]: period.started,
-  })));
+  }));
   return period;
 }
 
 /** End a running period now; saved in the background (retried until it is). */
 export function endPeriod(api: SyncClient, period: TimePeriod): TimePeriod {
   const ended: TimePeriod = { ...period, ended: new Date().toISOString() };
-  void ensureTimePeriodsTable(api).then(() => retryUntilDone('saving an ended period', () =>
-    api.upsertCellValue(period.id, TIME_PERIOD_FIELDS.ended, ended.ended, TIME_PERIODS_TABLE_ID)));
+  void retryUntilDone('saving an ended period', () =>
+    api.upsertCellValue(period.id, TIME_PERIOD_FIELDS.ended, ended.ended, TIME_PERIODS_TABLE_ID));
   return ended;
 }
 

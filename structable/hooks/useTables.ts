@@ -9,11 +9,13 @@ import logger from '../utils/logger';
 const RETRY_MS = 3_000;
 
 /**
- * Every table (view) of the app: this tab's copy at once (browser Back), else this device's while the server
- * answers; a failed read is tried again until it works.
+ * Every table (view) in the list of whoever uses the app: this tab's copy at once (browser Back), else this device's
+ * while the server answers; a failed read is tried again until it works. The third: whether the list is known (what is
+ * missing from it is not theirs, or was opened by a link).
  */
-export function useTables(): [ApiTable[], Dispatch<SetStateAction<ApiTable[]>>] {
+export function useTables(): [ApiTable[], Dispatch<SetStateAction<ApiTable[]>>, boolean] {
   const [tables, setTables] = useState<ApiTable[]>(() => peekSyncClient()?.peekTables() ?? []);
+  const [isKnown, setIsKnown] = useState(() => peekSyncClient()?.peekTables() !== undefined);
 
   useEffect(() => {
     let active = true;
@@ -22,7 +24,8 @@ export function useTables(): [ApiTable[], Dispatch<SetStateAction<ApiTable[]>>] 
     getSyncClient()
       .then((client) => client.cachedTables())
       .then((cached) => { if (active && cached && !liveShown) setTables(cached); })
-      .catch((error: unknown) => logger.warn({ error: String(error) }, 'could not read the offline copy of the tables'));
+      .catch((error: unknown) => logger.warn({ error: String(error) }, 'could not read the offline copy of the tables'))
+      .finally(() => { if (active) setIsKnown(true); });
     const load = () => {
       getSyncClient()
         .then((client) => client.fetchTables())
@@ -34,8 +37,14 @@ export function useTables(): [ApiTable[], Dispatch<SetStateAction<ApiTable[]>>] 
         });
     };
     load();
-    return () => { active = false; clearTimeout(retryTimer); };
+    // Someone shared a table with them, or stopped sharing it.
+    const access = getSyncClient().then((client) => client.accessChanged$.subscribe(load));
+    return () => {
+      active = false;
+      clearTimeout(retryTimer);
+      access.then((subscription) => subscription.unsubscribe()).catch(() => { /* the client did not start: nothing to end */ });
+    };
   }, []);
 
-  return [tables, setTables];
+  return [tables, setTables, isKnown];
 }

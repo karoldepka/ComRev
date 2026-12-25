@@ -10,6 +10,7 @@ import { useClampedMenuPosition } from '../hooks/useClampedMenuPosition';
 import { useMenuKeyboard } from '../hooks/useMenuKeyboard';
 import FlagSubmenu from './FlagSubmenu';
 import CellEditor from './CellEditor';
+import { IfMay } from './AccessScope';
 import { useMenuFilter } from './MenuFilter';
 import type { ApiRemark, CellTarget, RemarkTarget, RowClass } from '../types/table';
 import { remarkQuoteOn } from './tree-table/remarkQuotes';
@@ -270,14 +271,16 @@ export default function ContextMenu(props: ContextMenuProps) {
         {filterSection}
         <div className="menu-divider" />
         <>
-          {!column.readOnly && isLeaf && (
-            <button
-              type="button"
-              onClick={(e) => { e.stopPropagation(); onDeleteCol(column.id); }}
-            >
-              <MenuIcon icon={X} />Delete column
-            </button>
-          )}
+          <IfMay level="edit">
+            {!column.readOnly && isLeaf && (
+              <button
+                type="button"
+                onClick={(e) => { e.stopPropagation(); onDeleteCol(column.id); }}
+              >
+                <MenuIcon icon={X} />Delete column
+              </button>
+            )}
+          </IfMay>
           {onProperties && (
             <button
               type="button"
@@ -287,48 +290,50 @@ export default function ContextMenu(props: ContextMenuProps) {
               <MenuIcon icon={Info} />Column properties…
             </button>
           )}
-          {onValidationRule && (
-            <button
-              type="button"
-              data-rare="true"
-              onClick={(e) => { e.stopPropagation(); onValidationRule(column.id); onClose(); }}
-            >
-              <MenuIcon icon={ShieldCheck} />Validation rule…
-            </button>
-          )}
-          {onColumnOption && (
-            <>
+          <IfMay level="edit">
+            {onValidationRule && (
               <button
                 type="button"
-                data-rare={hasColorRules ? undefined : 'true'}
-                onClick={(e) => { e.stopPropagation(); onColumnOption('column_colors', column.id); onClose(); }}
+                data-rare="true"
+                onClick={(e) => { e.stopPropagation(); onValidationRule(column.id); onClose(); }}
               >
-                <MenuIcon icon={Palette} />Color cells…
+                <MenuIcon icon={ShieldCheck} />Validation rule…
               </button>
-              <button
-                type="button"
-                data-rare={hasNumberFormat ? undefined : 'true'}
-                onClick={(e) => { e.stopPropagation(); onColumnOption('column_formats', column.id); onClose(); }}
-              >
-                <MenuIcon icon={Hash} />Number format…
-              </button>
-            </>
-          )}
-          <button
-            type="button"
-            onClick={(e) => { e.stopPropagation(); onAddColClick(column.id); }}
-          >
-            <MenuIcon icon={Plus} />{isGroup ? 'New Sub-Column' : 'New column'}
-          </button>
-          {isLeaf && onToggleFrozen && (
+            )}
+            {onColumnOption && (
+              <>
+                <button
+                  type="button"
+                  data-rare={hasColorRules ? undefined : 'true'}
+                  onClick={(e) => { e.stopPropagation(); onColumnOption('column_colors', column.id); onClose(); }}
+                >
+                  <MenuIcon icon={Palette} />Color cells…
+                </button>
+                <button
+                  type="button"
+                  data-rare={hasNumberFormat ? undefined : 'true'}
+                  onClick={(e) => { e.stopPropagation(); onColumnOption('column_formats', column.id); onClose(); }}
+                >
+                  <MenuIcon icon={Hash} />Number format…
+                </button>
+              </>
+            )}
             <button
               type="button"
-              data-rare={column.isFrozen ? undefined : 'true'}
-              onClick={(e) => { e.stopPropagation(); onToggleFrozen(column.id, !column.isFrozen); onClose(); }}
+              onClick={(e) => { e.stopPropagation(); onAddColClick(column.id); }}
             >
-              <MenuIcon icon={Snowflake} />{column.isFrozen ? 'Unfreeze column' : 'Freeze column'}
+              <MenuIcon icon={Plus} />{isGroup ? 'New Sub-Column' : 'New column'}
             </button>
-          )}
+            {isLeaf && onToggleFrozen && (
+              <button
+                type="button"
+                data-rare={column.isFrozen ? undefined : 'true'}
+                onClick={(e) => { e.stopPropagation(); onToggleFrozen(column.id, !column.isFrozen); onClose(); }}
+              >
+                <MenuIcon icon={Snowflake} />{column.isFrozen ? 'Unfreeze column' : 'Freeze column'}
+              </button>
+            )}
+          </IfMay>
           {allColsToHide.length > 0 && (
             <>
               <div className="menu-divider" />
@@ -364,34 +369,40 @@ export default function ContextMenu(props: ContextMenuProps) {
           )}
         </>
         <div className="menu-divider" />
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            onSetMode('note');
-            setDraftText(existingNote?.body ?? '');
-          }}
-        >
-          <MenuIcon icon={StickyNote} />{existingNote ? 'Edit note' : 'Add note'}
-        </button>
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            onSetMode('comment');
-            setDraftText(existingComment?.body ?? '');
-          }}
-        >
-          <MenuIcon icon={MessageSquare} />{existingComment ? 'Edit comment' : 'Add comment'}
-        </button>
-        <div className="menu-divider" />
-        <button
-          type="button"
-          data-rare={cellFlags[flagKey] ? undefined : 'true'}
-          onClick={(e) => { e.stopPropagation(); onSetMode('flag'); }}
-        >
-          <MenuIcon icon={Flag} />{cellFlags[flagKey] ? `Flag: ${cellFlags[flagKey]} →` : 'Flag →'}
-        </button>
+        <IfMay level="note">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onSetMode('note');
+              setDraftText(existingNote?.body ?? '');
+            }}
+          >
+            <MenuIcon icon={StickyNote} />{existingNote ? 'Edit note' : 'Add note'}
+          </button>
+        </IfMay>
+        <IfMay level="comment">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onSetMode('comment');
+              setDraftText(existingComment?.body ?? '');
+            }}
+          >
+            <MenuIcon icon={MessageSquare} />{existingComment ? 'Edit comment' : 'Add comment'}
+          </button>
+        </IfMay>
+        <IfMay level="edit">
+          <div className="menu-divider" />
+          <button
+            type="button"
+            data-rare={cellFlags[flagKey] ? undefined : 'true'}
+            onClick={(e) => { e.stopPropagation(); onSetMode('flag'); }}
+          >
+            <MenuIcon icon={Flag} />{cellFlags[flagKey] ? `Flag: ${cellFlags[flagKey]} →` : 'Flag →'}
+          </button>
+        </IfMay>
       </>
     );
 
@@ -452,38 +463,44 @@ export default function ContextMenu(props: ContextMenuProps) {
               </button>
             )}
             {isSingle && rowActions?.map((action) => <ActionButton key={action.id} action={action} onClose={onClose} />)}
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onSetMode('note');
-                setDraftText(existingNote?.body ?? '');
-              }}
-            >
-              <MenuIcon icon={StickyNote} />{isSingle
-                ? (existingNote ? 'Edit note' : 'Add note')
-                : `Add note to ${n} cells`}
-            </button>
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onSetMode('comment');
-                setDraftText(existingComment?.body ?? '');
-              }}
-            >
-              <MenuIcon icon={MessageSquare} />{isSingle
-                ? (existingComment ? 'Edit comment' : 'Add comment')
-                : `Comment ${n} cells`}
-            </button>
-            <button
-              type="button"
-              onClick={(e) => { e.stopPropagation(); onSetMode('flag'); }}
-            >
-              <MenuIcon icon={Flag} />{isSingle
-                ? (cellFlags[firstKey] ? `Flag: ${cellFlags[firstKey]}` : 'Flag cell')
-                : `Flag ${n} cells`}
-            </button>
+            <IfMay level="note">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onSetMode('note');
+                  setDraftText(existingNote?.body ?? '');
+                }}
+              >
+                <MenuIcon icon={StickyNote} />{isSingle
+                  ? (existingNote ? 'Edit note' : 'Add note')
+                  : `Add note to ${n} cells`}
+              </button>
+            </IfMay>
+            <IfMay level="comment">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onSetMode('comment');
+                  setDraftText(existingComment?.body ?? '');
+                }}
+              >
+                <MenuIcon icon={MessageSquare} />{isSingle
+                  ? (existingComment ? 'Edit comment' : 'Add comment')
+                  : `Comment ${n} cells`}
+              </button>
+            </IfMay>
+            <IfMay level="edit">
+              <button
+                type="button"
+                onClick={(e) => { e.stopPropagation(); onSetMode('flag'); }}
+              >
+                <MenuIcon icon={Flag} />{isSingle
+                  ? (cellFlags[firstKey] ? `Flag: ${cellFlags[firstKey]}` : 'Flag cell')
+                  : `Flag ${n} cells`}
+              </button>
+            </IfMay>
             {colsToHide.length > 0 && (
               <>
                 <div className="menu-divider" />

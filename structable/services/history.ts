@@ -1,7 +1,9 @@
 import { backendFetch, REST_BASE } from './apiBase';
 import { columnOfConflictField, companionFieldName } from './cellConflict';
 import { nodeMention, type FindNode, type NamedNode } from './nodeMentions';
-import { principalLabel } from './sharing';
+import { principalLabel, TABLES_REGISTRY } from './sharing';
+import { COLUMN_OPTION_WORDS, parseColumnOptionField, parseFrozenField } from './viewColumnOptions';
+import { parseViewRuleField } from './viewRules';
 import { plainText } from '../utils/richText';
 
 /**
@@ -172,6 +174,18 @@ function describeRelation(op: string, p: Record<string, unknown>, words: Words):
   }
 }
 
+/** A setting a table keeps for one of its columns or rows, in words; undefined: another cell of the table. */
+function describeViewSetting(field: string, p: Record<string, unknown>, words: Words): string | undefined {
+  const frozen = parseFrozenField(field);
+  if (frozen) return `${p.value ? 'Froze' : 'Unfroze'} the column ${words.column(frozen)} of ${words.node(p.row_id)}`;
+  const option = parseColumnOptionField(field);
+  if (option) return `${p.value ? 'Set' : 'Removed'} ${COLUMN_OPTION_WORDS[option.key]} of the column ${words.column(option.columnId)} of ${words.node(p.row_id)}`;
+  const rule = parseViewRuleField(field);
+  if (!rule) return undefined;
+  const target = rule.scope === 'row' ? words.node(rule.targetId) : `the column ${words.column(rule.targetId)}`;
+  return `${p.value ? 'Set' : 'Removed'} the validation rule of ${target} of ${words.node(p.row_id)}`;
+}
+
 /**
  * One edit in plain words; nodes are mentions (see nodeMentions.ts), shown as links with their names.
  * `columnTitle` names a column by id.
@@ -185,13 +199,17 @@ export function describeEdit(entry: HistoryEntry, nodes: Record<string, NamedNod
   };
   switch (entry.op) {
     case 'row.patch':
+      if (p.table_id === TABLES_REGISTRY) {
+        const setting = describeViewSetting(String(p.col_id), p, words);
+        if (setting) return setting;
+      }
       if (columnOfConflictField(String(p.col_id))) return `${p.value ? 'Reopened' : 'Settled'} ${words.column(p.col_id)} of ${words.node(p.row_id)}`;
       return p.col_id === 'full_name' ? `Renamed ${words.node(p.row_id)} to ${words.value(p.value)}`
         : `Set ${words.column(p.col_id)} of ${words.node(p.row_id)} to ${words.value(p.value)}`;
     case 'matrix_cell.set':
       return `Set ${words.column(p.col_id)} of ${words.node(p.row_id)} to ${words.value(p.value)}`;
     case 'row.create':
-      return `Created ${p.title ? words.value(p.title) : 'a node'}`;
+      return `Created ${p.title ? words.value(p.title) : 'a node'}${p.parent_id ? ` under ${words.node(p.parent_id)}` : ''}`;
     case 'row.delete':
       return `Deleted ${words.node(p.row_id)}`;
     case 'row.restore':

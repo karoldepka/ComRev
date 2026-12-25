@@ -1,10 +1,9 @@
 import { ALL_ROWS, cachedTablePage, fetchTablePage, peekTablePage } from './pagedRows';
 import type { SyncClient } from './syncClient';
-import type { DataRow } from '../types/table';
+import { PARENT_CHILD_FIELD, type ChildPlace, type DataRow } from '../types/table';
 import logger from '../utils/logger';
 
-/** Relation field holding a row's ordered child ids (same for data rows and the tables registry). */
-export const PARENT_CHILD_FIELD = 'parent_child';
+export { PARENT_CHILD_FIELD };
 
 const rowId = (row: DataRow): string => String(row['id'] ?? '');
 
@@ -129,6 +128,41 @@ export function copySubtrees(
     return copy;
   });
   return { rows, rootIds: rootIds.map((id) => ids.get(id)).filter((id): id is string => Boolean(id)), idOfCopy: ids };
+}
+
+/** A node to make, and where (nowhere: at the top level). */
+export type Creation = { row: DataRow; under?: ChildPlace };
+
+/**
+ * How to make copied subtrees under `parentId` (null: at the top level) after `afterId` ('': first): each node in the
+ * one it stands in, parents first, so that none is ever without its place, or open to others than its parent is.
+ * `places`: of the nodes that stand in several, their further places.
+ */
+export function creationsOf(rows: DataRow[], rootIds: string[], parentId: string | null, afterId: string): { creations: Creation[]; places: ChildEdit[] } {
+  const rowById = new Map(rows.map((row) => [rowId(row), row]));
+  const inParent = (parent: string, ids: string[], before: string) => ids.map((id, at) => ({ id, under: { parentId: parent, afterId: ids[at - 1] ?? before } }));
+  const waiting: { id: string; under?: ChildPlace }[] = parentId === null ? rootIds.map((id) => ({ id })) : inParent(parentId, rootIds, afterId);
+  const made = new Set<string>();
+  const creations: Creation[] = [];
+  const places: ChildEdit[] = [];
+  for (const { id, under } of waiting) {
+    const row = rowById.get(id);
+    if (!row) continue;
+    if (made.has(id)) {
+      if (under) places.push({ kind: 'place', parentId: under.parentId, itemId: id, afterId: under.afterId ?? '', beforeId: '' });
+      continue;
+    }
+    made.add(id);
+    creations.push({ row, under });
+    waiting.push(...inParent(id, childIdsOf(row), ''));
+  }
+  return { creations, places };
+}
+
+/** Where a new node goes that stands among `childIds` (its parent's children, with it). */
+export function placeAmong(parentId: string, childIds: readonly string[], id: string): ChildPlace {
+  const at = childIds.indexOf(id);
+  return { parentId, afterId: childIds[at - 1], beforeId: childIds[at + 1] };
 }
 
 /** Ids of all rows below `id` in the tree (cycle-safe). */

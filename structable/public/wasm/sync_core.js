@@ -143,6 +143,12 @@ export class SyncClient {
         return ret;
     }
     /**
+     * Another tab holds the stream from now on.
+     */
+    close_event_stream() {
+        wasm.syncclient_close_event_stream(this.__wbg_ptr);
+    }
+    /**
      * Returns Promise<string> — the column id.
      * @param {string} payload_json
      * @returns {Promise<any>}
@@ -156,19 +162,30 @@ export class SyncClient {
     /**
      * Create a row (node). Queued like every mutation: stored in IndexedDB first, so it survives being
      * offline and reloads, then sent (retried until the server answers). `values_json` = initial cells.
+     * `parent_id`: the node it is made under, in the same operation (so it is shared like its parent from the
+     * start), after `after_id` there, else before `before_id`, else first (last when `after_id` is given but gone).
      * @param {string} table_id
      * @param {string} row_id
      * @param {string} values_json
+     * @param {string | null} [parent_id]
+     * @param {string | null} [after_id]
+     * @param {string | null} [before_id]
      * @returns {Promise<any>}
      */
-    create_row(table_id, row_id, values_json) {
+    create_row(table_id, row_id, values_json, parent_id, after_id, before_id) {
         const ptr0 = passStringToWasm0(table_id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
         const len0 = WASM_VECTOR_LEN;
         const ptr1 = passStringToWasm0(row_id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
         const len1 = WASM_VECTOR_LEN;
         const ptr2 = passStringToWasm0(values_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
         const len2 = WASM_VECTOR_LEN;
-        const ret = wasm.syncclient_create_row(this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2);
+        var ptr3 = isLikeNone(parent_id) ? 0 : passStringToWasm0(parent_id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        var len3 = WASM_VECTOR_LEN;
+        var ptr4 = isLikeNone(after_id) ? 0 : passStringToWasm0(after_id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        var len4 = WASM_VECTOR_LEN;
+        var ptr5 = isLikeNone(before_id) ? 0 : passStringToWasm0(before_id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        var len5 = WASM_VECTOR_LEN;
+        const ret = wasm.syncclient_create_row(this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3, ptr4, len4, ptr5, len5);
         return ret;
     }
     /**
@@ -337,6 +354,8 @@ export class SyncClient {
         return ret;
     }
     /**
+     * Returns a JSON string: the changes waiting to be sent, `[{ "id", "target", "description", "enqueued_at", "hlc",
+     * "kind", "data", "retries", "last_error", "sending", "only_here" }, …]`, in the order they go out.
      * @returns {string}
      */
     get_queue_summary() {
@@ -352,8 +371,7 @@ export class SyncClient {
         }
     }
     /**
-     * Returns a JSON string: the changes the server refused, `[{ "id", "target", "description", "reason", "rejected_at",
-     * "kind", "data" }, …]`.
+     * Returns a JSON string: the changes the server refused, `[{ …as in the queue's summary, "reason", "rejected_at" }, …]`.
      * @returns {string}
      */
     get_rejected_summary() {
@@ -367,6 +385,12 @@ export class SyncClient {
         } finally {
             wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
         }
+    }
+    /**
+     * The network may be back (or the tab awake again): connects and sends now, not at the end of a pause.
+     */
+    hurry() {
+        wasm.syncclient_hurry(this.__wbg_ptr);
     }
     /**
      * Open IDB, load any persisted ops and start sending them (without waiting for that).
@@ -411,14 +435,6 @@ export class SyncClient {
         var len4 = WASM_VECTOR_LEN;
         const ret = wasm.syncclient_kept_history(this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3, ptr4, len4);
         return ret;
-    }
-    /**
-     * Register the event callback without opening the server stream: this client's own events (acks of its
-     * ops) still reach it. For a browser tab whose server events come from the one tab holding the stream.
-     * @param {Function} on_event
-     */
-    listen(on_event) {
-        wasm.syncclient_listen(this.__wbg_ptr, on_event);
     }
     /**
      * Whether this tab knows the operation behind a server event: "own" (made here), "seen" (this event came
@@ -494,6 +510,23 @@ export class SyncClient {
         return ret;
     }
     /**
+     * Follows the server's events in this tab, as whoever is signed in, until `close_event_stream`. After every break
+     * (and when someone else signs in) the page gets `{"resync":{}}`: what changed meanwhile is not told.
+     * `missed`: another tab held the stream until now, so something may have passed unheard already.
+     * @param {boolean} missed
+     */
+    open_event_stream(missed) {
+        wasm.syncclient_open_event_stream(this.__wbg_ptr, missed);
+    }
+    /**
+     * How many changes others made on this device: they wait until those sign in here again.
+     * @returns {number}
+     */
+    others_waiting() {
+        const ret = wasm.syncclient_others_waiting(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
      * @param {string} id
      * @param {string} patch_json
      * @returns {Promise<any>}
@@ -553,6 +586,7 @@ export class SyncClient {
         return ret;
     }
     /**
+     * How many changes of whoever is signed in wait to be sent.
      * @returns {number}
      */
     queue_length() {
@@ -689,6 +723,15 @@ export class SyncClient {
         return ret;
     }
     /**
+     * The links this device has (as the header that shows them): the server's events come with what those open.
+     * @param {string} header
+     */
+    set_links(header) {
+        const ptr0 = passStringToWasm0(header, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        wasm.syncclient_set_links(this.__wbg_ptr, ptr0, len0);
+    }
+    /**
      * @param {string} table_id
      * @param {string} row_id
      * @param {string} field_id
@@ -732,14 +775,16 @@ export class SyncClient {
     }
     /**
      * Share a node (table_id "tables" + row_id = a whole table) with a principal at a level; an empty
-     * level stops sharing. Queued, so it works offline; the server refuses it without admin access.
+     * level stops sharing. `share_up_to`: an editor may share it further, up to that level (empty: not).
+     * Queued, so it works offline; the server refuses what `grant_refusal` says no to.
      * @param {string} table_id
      * @param {string} row_id
      * @param {string} principal
      * @param {string} level
+     * @param {string} share_up_to
      * @returns {Promise<any>}
      */
-    set_node_grant(table_id, row_id, principal, level) {
+    set_node_grant(table_id, row_id, principal, level, share_up_to) {
         const ptr0 = passStringToWasm0(table_id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
         const len0 = WASM_VECTOR_LEN;
         const ptr1 = passStringToWasm0(row_id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
@@ -748,14 +793,18 @@ export class SyncClient {
         const len2 = WASM_VECTOR_LEN;
         const ptr3 = passStringToWasm0(level, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
         const len3 = WASM_VECTOR_LEN;
-        const ret = wasm.syncclient_set_node_grant(this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3);
+        const ptr4 = passStringToWasm0(share_up_to, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len4 = WASM_VECTOR_LEN;
+        const ret = wasm.syncclient_set_node_grant(this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3, ptr4, len4);
         return ret;
     }
     /**
+     * Called with each event (a JSON string): this tab's own (acks of its changes), and the server's while its
+     * stream is held here (`open_event_stream`).
      * @param {Function} cb
      */
-    set_on_error(cb) {
-        wasm.syncclient_set_on_error(this.__wbg_ptr, cb);
+    set_on_event(cb) {
+        wasm.syncclient_set_on_event(this.__wbg_ptr, cb);
     }
     /**
      * @param {Function} cb
@@ -764,9 +813,29 @@ export class SyncClient {
         wasm.syncclient_set_on_queue_change(this.__wbg_ptr, cb);
     }
     /**
-     * Kick off a flush without awaiting it — safe to call from JS event handlers.
-     * The signed-in user and their access token (None when signed out); later requests carry it. Does not flush
-     * (it may be called before init); the app triggers a flush when the token changes afterwards.
+     * Called with the id of each change the server refuses.
+     * @param {Function} cb
+     */
+    set_on_refused(cb) {
+        wasm.syncclient_set_on_refused(this.__wbg_ptr, cb);
+    }
+    /**
+     * Called with each change the server took (a JSON string, as in the queue's summary).
+     * @param {Function} cb
+     */
+    set_on_sent(cb) {
+        wasm.syncclient_set_on_sent(this.__wbg_ptr, cb);
+    }
+    /**
+     * Called when the server does not take the access token given (`set_signed_in`): a new one is needed.
+     * @param {Function} cb
+     */
+    set_on_token_refused(cb) {
+        wasm.syncclient_set_on_token_refused(this.__wbg_ptr, cb);
+    }
+    /**
+     * The signed-in user and their access token (None when signed out); later requests carry it, and the server's
+     * events come as they are for them. Does not send what waits (it may be called before init).
      * @param {string | null} [user_id]
      * @param {string | null} [token]
      */
@@ -778,14 +847,18 @@ export class SyncClient {
         wasm.syncclient_set_signed_in(this.__wbg_ptr, ptr0, len0, ptr1, len1);
     }
     /**
-     * Register an event callback; called with a JSON string for each ServerEvent.
-     * Returns a `() => void` unsubscribe function.
-     * @param {Function} on_event
-     * @returns {Function}
+     * Why this device can't store changes now, in plain words (undefined: it can). Those it could not store say so
+     * (`only_here` in the summaries); storing them is tried again every now and then.
+     * @returns {string | undefined}
      */
-    subscribe(on_event) {
-        const ret = wasm.syncclient_subscribe(this.__wbg_ptr, on_event);
-        return ret;
+    storage_fault() {
+        const ret = wasm.syncclient_storage_fault(this.__wbg_ptr);
+        let v1;
+        if (ret[0] !== 0) {
+            v1 = getStringFromWasm0(ret[0], ret[1]).slice();
+            wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        }
+        return v1;
     }
     /**
      * The row was opened (or worked in) at `when` (RFC 3339): its When Last Touched; queued, a later touch of the
@@ -805,6 +878,9 @@ export class SyncClient {
         const ret = wasm.syncclient_touch_row(this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2);
         return ret;
     }
+    /**
+     * Kick off a flush without awaiting it — safe to call from JS event handlers.
+     */
     trigger_flush() {
         wasm.syncclient_trigger_flush(this.__wbg_ptr);
     }
@@ -900,6 +976,26 @@ export class SyncClient {
     }
 }
 if (Symbol.dispose) SyncClient.prototype[Symbol.dispose] = SyncClient.prototype.free;
+
+/**
+ * Why the server would refuse this change of who has access (None: it would not).
+ * @param {string} change_json
+ * @returns {string | undefined}
+ */
+export function grant_refusal(change_json) {
+    const ptr0 = passStringToWasm0(change_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.grant_refusal(ptr0, len0);
+    if (ret[3]) {
+        throw takeFromExternrefTable0(ret[2]);
+    }
+    let v2;
+    if (ret[0] !== 0) {
+        v2 = getStringFromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+    }
+    return v2;
+}
 function __wbg_get_imports() {
     const import0 = {
         __proto__: null,
@@ -948,9 +1044,6 @@ function __wbg_get_imports() {
         __wbg_abort_2ec46222bf378517: function(arg0) {
             arg0.abort();
         },
-        __wbg_advance_a8800222bddf6532: function() { return handleError(function (arg0, arg1) {
-            arg0.advance(arg1 >>> 0);
-        }, arguments); },
         __wbg_append_e1746995edcb0170: function() { return handleError(function (arg0, arg1, arg2, arg3, arg4) {
             arg0.append(getStringFromWasm0(arg1, arg2), getStringFromWasm0(arg3, arg4));
         }, arguments); },
@@ -1245,10 +1338,6 @@ function __wbg_get_imports() {
             const ret = arg0.keyPath;
             return ret;
         }, arguments); },
-        __wbg_key_63e57879317ccaf5: function() { return handleError(function (arg0) {
-            const ret = arg0.key;
-            return ret;
-        }, arguments); },
         __wbg_length_4a591ecaa01354d9: function(arg0) {
             const ret = arg0.length;
             return ret;
@@ -1297,6 +1386,24 @@ function __wbg_get_imports() {
             const ret = new Date(arg0);
             return ret;
         },
+        __wbg_new_b682b81e8eaaf027: function(arg0, arg1) {
+            try {
+                var state0 = {a: arg0, b: arg1};
+                var cb0 = (arg0, arg1) => {
+                    const a = state0.a;
+                    state0.a = 0;
+                    try {
+                        return wasm_bindgen__convert__closures_____invoke__h0531559c0ca93e11(a, state0.b, arg0, arg1);
+                    } finally {
+                        state0.a = a;
+                    }
+                };
+                const ret = new Promise(cb0);
+                return ret;
+            } finally {
+                state0.a = 0;
+            }
+        },
         __wbg_new_b733f187b7a8b317: function() { return handleError(function (arg0, arg1) {
             const ret = new URL(getStringFromWasm0(arg0, arg1));
             return ret;
@@ -1315,10 +1422,6 @@ function __wbg_get_imports() {
         }, arguments); },
         __wbg_new_from_slice_18fa1f71286d66b8: function(arg0, arg1) {
             const ret = new Uint8Array(getArrayU8FromWasm0(arg0, arg1));
-            return ret;
-        },
-        __wbg_new_no_args_67747f9e48367a42: function(arg0, arg1) {
-            const ret = new Function(getStringFromWasm0(arg0, arg1));
             return ret;
         },
         __wbg_new_typed_bf31d18f92484486: function(arg0, arg1) {
@@ -1383,10 +1486,6 @@ function __wbg_get_imports() {
             const ret = arg0.ok;
             return ret;
         },
-        __wbg_only_acd7154d876a5426: function() { return handleError(function (arg0) {
-            const ret = IDBKeyRange.only(arg0);
-            return ret;
-        }, arguments); },
         __wbg_openCursor_b7ad5ea771741551: function() { return handleError(function (arg0) {
             const ret = arg0.openCursor();
             return ret;
@@ -1615,8 +1714,8 @@ function __wbg_get_imports() {
             const ret = arg0.toString();
             return ret;
         },
-        __wbg_transaction_899fcf600fcd9c24: function() { return handleError(function (arg0, arg1, arg2) {
-            const ret = arg0.transaction(arg1, __wbindgen_enum_IdbTransactionMode[arg2]);
+        __wbg_transaction_5565a6ba43ae8c27: function() { return handleError(function (arg0, arg1, arg2, arg3, arg4, arg5) {
+            const ret = arg0.transaction(getStringFromWasm0(arg1, arg2), getStringFromWasm0(arg3, arg4), arg5);
             return ret;
         }, arguments); },
         __wbg_transaction_bdba82c3079602fc: function(arg0) {
@@ -1658,32 +1757,32 @@ function __wbg_get_imports() {
             console.warn(arg0);
         },
         __wbindgen_cast_0000000000000001: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 493, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 512, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen__convert__closures_____invoke__hab0dd23d867ed9a1);
             return ret;
         },
         __wbindgen_cast_0000000000000002: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 759, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 778, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen__convert__closures_____invoke__hbeecec0f4f776524);
             return ret;
         },
         __wbindgen_cast_0000000000000003: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("Event")], shim_idx: 400, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("Event")], shim_idx: 417, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen__convert__closures_____invoke__h5aca8bfea67682f4);
             return ret;
         },
         __wbindgen_cast_0000000000000004: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("Event")], shim_idx: 740, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("Event")], shim_idx: 759, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen__convert__closures_____invoke__hb03734a26f0dbfa7);
             return ret;
         },
         __wbindgen_cast_0000000000000005: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("IDBVersionChangeEvent")], shim_idx: 309, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
-            const ret = makeMutClosure(arg0, arg1, wasm_bindgen__convert__closures_____invoke__h855767aa5f088e99);
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("IDBVersionChangeEvent")], shim_idx: 384, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+            const ret = makeMutClosure(arg0, arg1, wasm_bindgen__convert__closures_____invoke__hb6b719a906d2beaf);
             return ret;
         },
         __wbindgen_cast_0000000000000006: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [], shim_idx: 666, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [], shim_idx: 688, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen__convert__closures_____invoke__h1d8ad3d6f57141da);
             return ret;
         },
@@ -1734,8 +1833,8 @@ function wasm_bindgen__convert__closures_____invoke__hb03734a26f0dbfa7(arg0, arg
     wasm.wasm_bindgen__convert__closures_____invoke__hb03734a26f0dbfa7(arg0, arg1, arg2);
 }
 
-function wasm_bindgen__convert__closures_____invoke__h855767aa5f088e99(arg0, arg1, arg2) {
-    wasm.wasm_bindgen__convert__closures_____invoke__h855767aa5f088e99(arg0, arg1, arg2);
+function wasm_bindgen__convert__closures_____invoke__hb6b719a906d2beaf(arg0, arg1, arg2) {
+    wasm.wasm_bindgen__convert__closures_____invoke__hb6b719a906d2beaf(arg0, arg1, arg2);
 }
 
 function wasm_bindgen__convert__closures_____invoke__hbeecec0f4f776524(arg0, arg1, arg2) {
@@ -1751,9 +1850,6 @@ function wasm_bindgen__convert__closures_____invoke__h0531559c0ca93e11(arg0, arg
 
 
 const __wbindgen_enum_IdbCursorDirection = ["next", "nextunique", "prev", "prevunique"];
-
-
-const __wbindgen_enum_IdbTransactionMode = ["readonly", "readwrite", "versionchange", "readwriteflush", "cleanup"];
 
 
 const __wbindgen_enum_ReadableStreamType = ["bytes"];

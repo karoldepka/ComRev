@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { DataRow } from '../types/table';
 import {
-  ancestorIds, ancestorPaths, childEditsForItem, childEditsForList, copySubtrees, descendantIds, matchesInTree, planMove, subtreeRows, subtreeView,
+  ancestorIds, ancestorPaths, childEditsForItem, childEditsForList, copySubtrees, creationsOf, descendantIds, matchesInTree, placeAmong, planMove, subtreeRows, subtreeView,
   type ChildEdit,
 } from './rowTree';
 
@@ -75,6 +75,42 @@ describe('copying subtrees', () => {
       { full_name: 'B1', id: 'new2', parent_child: [] },
     ]);
     expect(copy.idOfCopy.get('b1')).toBe('new2');
+  });
+});
+
+describe('making nodes', () => {
+  const made = (rows: DataRow[], rootIds: string[], parentId: string | null, afterId = '') => {
+    const { creations, places } = creationsOf(rows, rootIds, parentId, afterId);
+    return { creations: creations.map(({ row, under }) => [row.id, under?.parentId ?? null, under?.afterId ?? '']), places };
+  };
+
+  it('makes each in the one it stands in, parents first', () => {
+    expect(made(tree(), ['root'], 'home', 'before')).toEqual({
+      creations: [['root', 'home', 'before'], ['a', 'root', ''], ['b', 'root', 'a'], ['a1', 'a', ''], ['b1', 'b', ''], ['b2', 'b', 'b1']],
+      places: [],
+    });
+  });
+
+  it('several side by side, at the top level without a parent', () => {
+    expect(made(tree(), ['a', 'b1'], 'home').creations).toEqual([['a', 'home', ''], ['b1', 'home', 'a'], ['a1', 'a', '']]);
+    expect(made(tree(), ['a', 'b1'], null).creations).toEqual([['a', null, ''], ['b1', null, ''], ['a1', 'a', '']]);
+  });
+
+  it('makes one that stands in several once, and places it in the others', () => {
+    const shared = [node('x', ['both']), node('y', ['first', 'both']), node('both'), node('first')];
+    expect(made(shared, ['x', 'y'], null)).toEqual({
+      creations: [['x', null, ''], ['y', null, ''], ['both', 'x', ''], ['first', 'y', '']],
+      places: [{ kind: 'place', parentId: 'y', itemId: 'both', afterId: 'first', beforeId: '' }],
+    });
+  });
+
+  it('ends on nodes under each other in a circle', () => {
+    expect(made([node('x', ['y']), node('y', ['x'])], ['x'], null).creations).toEqual([['x', null, ''], ['y', 'x', '']]);
+  });
+
+  it('says between which children a new one stands', () => {
+    expect(placeAmong('p', ['a', 'new', 'b'], 'new')).toEqual({ parentId: 'p', afterId: 'a', beforeId: 'b' });
+    expect(placeAmong('p', ['new'], 'new')).toEqual({ parentId: 'p', afterId: undefined, beforeId: undefined });
   });
 });
 

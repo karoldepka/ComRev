@@ -42,9 +42,12 @@ mod device_queue;
 use device_queue::*;
 mod transport;
 use transport::*;
+mod event_stream;
+use event_stream::*;
 mod flush;
 use flush::*;
 mod enqueue;
+mod sharing;
 use enqueue::*;
 
 // ── Public SyncClient ──────────────────────────────────────────────────────────
@@ -76,9 +79,8 @@ impl SyncClient {
             if let Err(e) = open_device_queue(&inner).await {
                 // Unavailable (private browsing etc.): the queue is memory-only, and the user must know.
                 logger::error("sync_core", &format!("device store unavailable, queue is memory-only: {e}"));
-                emit_error(&inner,
-                    "This device cannot store changes (browser storage unavailable): changes are kept only until they reach the server; keep this tab open.",
-                );
+                note_unavailable(&mut inner.borrow_mut(), &e);
+                emit_queue_change(&inner);
             }
             // Send anything already queued in the background: the client is ready as soon as the queue is
             // restored, so the views can read (and show this device's copies) without waiting for the network.
@@ -95,89 +97,51 @@ impl SyncClient {
         self.inner.borrow_mut().on_queue_change = Some(cb);
     }
 
-    pub fn set_on_error(&self, cb: js_sys::Function) {
-        logger::debug("sync_core", "registered error callback");
-        self.inner.borrow_mut().on_error = Some(cb);
+    /// Called with each change the server took (a JSON string, as in the queue's summary).
+    pub fn set_on_sent(&self, cb: js_sys::Function) {
+        self.inner.borrow_mut().on_sent = Some(cb);
     }
 
-    /// Register the event callback without opening the server stream: this client's own events (acks of its
-    /// ops) still reach it. For a browser tab whose server events come from the one tab holding the stream.
-    pub fn listen(&self, on_event: js_sys::Function) {
-        logger::info("sync_core", "listening for own events (server stream held by another tab)");
-        self.inner.borrow_mut().on_event = Some(on_event);
+    /// Called with the id of each change the server refuses.
+    pub fn set_on_refused(&self, cb: js_sys::Function) {
+        self.inner.borrow_mut().on_refused = Some(cb);
     }
 
-    /// Register an event callback; called with a JSON string for each ServerEvent.
-    /// Returns a `() => void` unsubscribe function.
-    pub fn subscribe(&self, on_event: js_sys::Function) -> js_sys::Function {
-        logger::info("sync_core", "starting subscribe stream");
-        self.inner.borrow_mut().on_event = Some(on_event);
+    /// Why this device can't store changes now, in plain words (undefined: it can). Those it could not store say so
+    /// (`only_here` in the summaries); storing them is tried again every now and then.
+    pub fn storage_fault(&self) -> Option<String> {
+        self.inner.borrow().storage_fault.clone()
+    }
 
-        // Start the gRPC Subscribe stream in the background
-        let inner = Rc::clone(&self.inner);
-        wasm_bindgen_futures::spawn_local(async move {
-            let mut connected_before = false;
-            loop {
-                let (base_url, client_id) = {
-                    let g = inner.borrow();
-                    (g.base_url.clone(), nanoid::nanoid!())
-                };
-                let mut client = grpc_client(&base_url);
-                let req = tonic::Request::new(SubscribeRequest { client_id });
-                match client.subscribe(req).await {
-                    Ok(response) => {
-                        logger::info("sync_core", "subscribe stream connected");
-                        // Back after a break (offline, server restart): changes made elsewhere meanwhile were
-                        // not streamed here, so the page reloads what it shows (its own pending changes stay on top).
-                        if connected_before {
-                            logger::info("sync_core", "subscribe stream reconnected: asking the page to catch up");
-                            emit_event(&inner, RESYNC_EVENT_JSON);
-                        }
-                        connected_before = true;
-                        let mut stream = response.into_inner();
-                        loop {
-                            match stream.message().await {
-                                Ok(Some(event)) => {
-                                    if let Ok(json) = serde_json::to_string(&event) {
-                                        logger::debug(
-                                            "sync_core",
-                                            &format!("received server event: {json}"),
-                                        );
-                                        emit_event(&inner, &json);
-                                    }
-                                }
-                                Ok(None) => {
-                                    logger::info("sync_core", "subscribe stream ended");
-                                    break;
-                                }
-                                Err(e) => {
-                                    logger::warn(
-                                        "sync_core",
-                                        &format!("subscribe stream error: {e}"),
-                                    );
-                                    break;
-                                }
-                            }
-                        }
-                    }
-                    Err(e) => {
-                        logger::warn("sync_core", &format!("subscribe connection failed: {e}"));
-                    }
-                }
-                // Reconnect after 2s
-                TimeoutFuture::new(2_000).await;
-                // Stop if on_event was cleared
-                if inner.borrow().on_event.is_none() {
-                    logger::info("sync_core", "subscribe stream stopped");
-                    break;
-                }
-                // After reconnect, flush any ops that accumulated while offline
-                do_flush(Rc::clone(&inner)).await;
-            }
-        });
+    /// Called with each event (a JSON string): this tab's own (acks of its changes), and the server's while its
+    /// stream is held here (`open_event_stream`).
+    pub fn set_on_event(&self, cb: js_sys::Function) {
+        self.inner.borrow_mut().on_event = Some(cb);
+    }
 
-        // Return a no-op unsubscribe closure (subscriber clears on_event itself if needed)
-        js_sys::Function::new_no_args("return undefined")
+    /// Called when the server does not take the access token given (`set_signed_in`): a new one is needed.
+    pub fn set_on_token_refused(&self, cb: js_sys::Function) {
+        ON_TOKEN_REFUSED.with(|current| *current.borrow_mut() = Some(cb));
+    }
+
+    /// Follows the server's events in this tab, as whoever is signed in, until `close_event_stream`. After every break
+    /// (and when someone else signs in) the page gets `{"resync":{}}`: what changed meanwhile is not told.
+    /// `missed`: another tab held the stream until now, so something may have passed unheard already.
+    pub fn open_event_stream(&self, missed: bool) {
+        if self.inner.borrow_mut().event_stream.want(missed) {
+            wasm_bindgen_futures::spawn_local(follow_server_events(Rc::clone(&self.inner)));
+        }
+    }
+
+    /// Another tab holds the stream from now on.
+    pub fn close_event_stream(&self) {
+        self.inner.borrow_mut().event_stream.stop();
+    }
+
+    /// The network may be back (or the tab awake again): connects and sends now, not at the end of a pause.
+    pub fn hurry(&self) {
+        self.inner.borrow_mut().event_stream.hurry(js_sys::Date::now());
+        self.trigger_flush();
     }
 
     /// Whether this tab knows the operation behind a server event: "own" (made here), "seen" (this event came
@@ -191,16 +155,41 @@ impl SyncClient {
         inner.operations.meet(operation_id, part).as_str().to_string()
     }
 
+    /// How many changes of whoever is signed in wait to be sent.
     pub fn queue_length(&self) -> u32 {
-        self.inner.borrow().queue.len() as u32
+        self.inner.borrow().own_queue().count() as u32
     }
 
-    /// Kick off a flush without awaiting it — safe to call from JS event handlers.
-    /// The signed-in user and their access token (None when signed out); later requests carry it. Does not flush
-    /// (it may be called before init); the app triggers a flush when the token changes afterwards.
+    /// How many changes others made on this device: they wait until those sign in here again.
+    pub fn others_waiting(&self) -> u32 {
+        self.inner.borrow().others_waiting() as u32
+    }
+
+    /// The signed-in user and their access token (None when signed out); later requests carry it, and the server's
+    /// events come as they are for them. Does not send what waits (it may be called before init).
     pub fn set_signed_in(&self, user_id: Option<String>, token: Option<String>) {
-        AUTH_TOKEN.with(|current| *current.borrow_mut() = token);
-        self.inner.borrow_mut().user_id = user_id;
+        let is_new_token = AUTH_TOKEN.with(|current| current.replace(token.clone()) != token);
+        let is_someone_else = {
+            let mut inner = self.inner.borrow_mut();
+            let is_someone_else = inner.user_id != user_id;
+            inner.user_id = user_id;
+            if is_someone_else {
+                inner.event_stream.reopen();
+            } else if is_new_token {
+                inner.event_stream.hurry(js_sys::Date::now());
+            }
+            is_someone_else
+        };
+        if is_someone_else {
+            emit_queue_change(&self.inner);
+        }
+    }
+
+    /// The links this device has (as the header that shows them): the server's events come with what those open.
+    pub fn set_links(&self, header: String) {
+        if LINKS.with(|current| current.replace(header.clone()) != header) {
+            self.inner.borrow_mut().event_stream.reopen();
+        }
     }
 
     /// Check the device store for changes still to send (another tab's, an earlier session's), then send.
@@ -213,6 +202,7 @@ impl SyncClient {
         })
     }
 
+    /// Kick off a flush without awaiting it — safe to call from JS event handlers.
     pub fn trigger_flush(&self) {
         logger::debug("sync_core", "manual flush triggered");
         let inner = Rc::clone(&self.inner);
@@ -221,23 +211,17 @@ impl SyncClient {
         });
     }
 
-    /// Returns a JSON string: the changes the server refused, `[{ "id", "target", "description", "reason", "rejected_at",
-    /// "kind", "data" }, …]`.
+    /// Returns a JSON string: the changes the server refused, `[{ …as in the queue's summary, "reason", "rejected_at" }, …]`.
     pub fn get_rejected_summary(&self) -> String {
         let g = self.inner.borrow();
         let items: Vec<serde_json::Value> = g
-            .rejected
-            .iter()
+            .own_rejected()
             .map(|rejected| {
-                serde_json::json!({
-                    "id": rejected.op.op_id,
-                    "target": rejected.op.target(),
-                    "description": describe_op(&rejected.op.kind, &rejected.op.data),
-                    "reason": rejected.reason,
-                    "rejected_at": rejected.rejected_at,
-                    "kind": rejected.op.kind,
-                    "data": rejected.op.data,
-                })
+                let mut change = rejected.op.as_json();
+                change["reason"] = rejected.reason.as_str().into();
+                change["rejected_at"] = rejected.rejected_at.into();
+                change["only_here"] = (!rejected.on_device).into();
+                change
             })
             .collect();
         serde_json::to_string(&items).unwrap_or_else(|e| {
@@ -273,25 +257,17 @@ impl SyncClient {
         })
     }
 
+    /// Returns a JSON string: the changes waiting to be sent, `[{ "id", "target", "description", "enqueued_at", "hlc",
+    /// "kind", "data", "retries", "last_error", "sending", "only_here" }, …]`, in the order they go out.
     pub fn get_queue_summary(&self) -> String {
         let g = self.inner.borrow();
         let items: Vec<serde_json::Value> = g
-            .queue
-            .iter()
+            .own_queue()
             .map(|op| {
-                // kind + data let the UI describe the change with names (rows, columns) it knows.
-                serde_json::json!({
-                    "sending": g.is_sending(op),
-                    "id": op.op_id,
-                    "target": op.target(),
-                    "description": describe_op(&op.kind, &op.data),
-                    "enqueued_at": op.enqueued_at,
-                    "hlc": op.hlc,
-                    "kind": op.kind,
-                    "data": op.data,
-                    "retries": op.retries,
-                    "last_error": op.last_error,
-                })
+                let mut change = op.as_json();
+                change["sending"] = g.is_sending(op).into();
+                change["only_here"] = op.only_here.into();
+                change
             })
             .collect();
         serde_json::to_string(&items).unwrap_or_else(|_| "[]".to_string())
@@ -308,7 +284,7 @@ impl SyncClient {
     ) -> Result<String, JsValue> {
         let query = history::HistoryQuery { table_ids: table_id.map(|id| vec![id]), row_id, column_id, who, ..Default::default() };
         let inner = self.inner.borrow();
-        let entries = inner.queue.iter().map(|op| log_entry(op, inner.user_id.as_deref()));
+        let entries = inner.own_queue().map(|op| log_entry(op, inner.user_id.as_deref()));
         serde_json::to_string(&query.all(entries)).map_err(|e| JsValue::from_str(&format!("could not list waiting edits: {e}")))
     }
 
@@ -337,7 +313,7 @@ impl SyncClient {
         let (kept, reader) = self.kept_and_reader();
         let query = history::UsesQuery { who: reader.clone(), table_id, limit };
         let waiting: Vec<history::UsedNode> =
-            self.inner.borrow().queue.iter().filter_map(|op| query.use_in(&log_entry(op, reader.as_deref()))).collect();
+            self.inner.borrow().own_queue().filter_map(|op| query.use_in(&log_entry(op, reader.as_deref()))).collect();
         future_to_promise(async move {
             let used = kept.recently_used(&query, waiting, reader.as_deref()).await.map_err(js_error)?;
             serde_json::to_string(&used).map(JsValue::from).map_err(js_error)
@@ -711,16 +687,28 @@ impl SyncClient {
 
     /// Create a row (node). Queued like every mutation: stored in IndexedDB first, so it survives being
     /// offline and reloads, then sent (retried until the server answers). `values_json` = initial cells.
+    /// `parent_id`: the node it is made under, in the same operation (so it is shared like its parent from the
+    /// start), after `after_id` there, else before `before_id`, else first (last when `after_id` is given but gone).
+    #[allow(clippy::too_many_arguments)]
     pub fn create_row(
         &self,
         table_id: String,
         row_id: String,
         values_json: String,
+        parent_id: Option<String>,
+        after_id: Option<String>,
+        before_id: Option<String>,
     ) -> js_sys::Promise {
         let inner = Rc::clone(&self.inner);
         future_to_promise(async move {
             let values = serde_json::from_str::<serde_json::Value>(&values_json).unwrap_or_default();
-            enqueue(inner, "create_row", serde_json::json!({ "id": row_id, "table_id": table_id, "values": values })).await;
+            let mut data = serde_json::json!({ "id": row_id, "table_id": table_id, "values": values });
+            for (field, id) in [("parent_id", parent_id), ("after_id", after_id), ("before_id", before_id)] {
+                if let Some(id) = id.filter(|id| !id.is_empty()) {
+                    data[field] = id.into();
+                }
+            }
+            enqueue(inner, "create_row", data).await;
             Ok(JsValue::UNDEFINED)
         })
     }
@@ -844,14 +832,15 @@ impl SyncClient {
     }
 
     /// Share a node (table_id "tables" + row_id = a whole table) with a principal at a level; an empty
-    /// level stops sharing. Queued, so it works offline; the server refuses it without admin access.
-    pub fn set_node_grant(&self, table_id: String, row_id: String, principal: String, level: String) -> js_sys::Promise {
+    /// level stops sharing. `share_up_to`: an editor may share it further, up to that level (empty: not).
+    /// Queued, so it works offline; the server refuses what `grant_refusal` says no to.
+    pub fn set_node_grant(&self, table_id: String, row_id: String, principal: String, level: String, share_up_to: String) -> js_sys::Promise {
         let inner = Rc::clone(&self.inner);
         future_to_promise(async move {
             enqueue(
                 inner,
                 "set_node_grant",
-                serde_json::json!({ "table_id": table_id, "row_id": row_id, "principal": principal, "level": level }),
+                serde_json::json!({ "table_id": table_id, "row_id": row_id, "principal": principal, "level": level, "share_up_to": share_up_to }),
             )
             .await;
             Ok(JsValue::UNDEFINED)
@@ -992,7 +981,9 @@ mod tests {
             last_error: None,
             hlc: String::new(),
             operation_id: String::new(),
+            user_id: None,
             stage: Stage::Waiting,
+            only_here: false,
         }
     }
 
@@ -1199,22 +1190,52 @@ mod tests {
 
     // ── Several tabs, one device store ────────────────────────────────────────
 
-    fn edit(operation_id: &str, seq: u64, enqueued_at: u64, base: &str, value: &str) -> QueuedOp {
-        QueuedOp {
-            op_id: "upsert_cell_value:t:r:c".into(),
-            seq,
-            enqueued_at,
-            operation_id: operation_id.into(),
-            ..op("upsert_cell_value", serde_json::json!({ "base": base, "value": value }))
-        }
+    #[test]
+    fn an_answer_removes_its_own_copy_from_the_store_but_no_later_edit() {
+        let mut inner = state::Inner::new(String::new());
+        let first = edits(&mut inner, "one", 10, "a", "a b");
+        assert!(is_no_later(&first, &first));
+        // The tab that made it edited again and stored that under the same id: it stays to be sent.
+        let second = edits(&mut inner, "two", 20, "a", "a b c");
+        assert_eq!(first.op_id, second.op_id);
+        assert!(!is_no_later(&second, &first));
+        assert!(is_no_later(&first, &second), "sent before it was stored: what is there is the edit it replaced");
+    }
+
+    /// The changes that are in this tab only, by their op_ids.
+    fn only_here(inner: &Inner) -> Vec<&str> {
+        inner.queue.iter().filter(|op| op.only_here).map(|op| op.op_id.as_str()).collect()
     }
 
     #[test]
-    fn an_answer_removes_only_its_own_copy_from_the_store() {
-        let sent = edit("first", 1, 10, "a", "b");
-        assert!(is_stored_copy(&sent.clone(), &sent));
-        // Another tab edited the same cell again and stored that under the same id: it stays to be sent.
-        assert!(!is_stored_copy(&edit("later_in_other_tab", 3, 20, "a", "c"), &sent));
+    fn a_change_the_device_cannot_store_is_known_to_be_in_this_tab_only_until_it_can() {
+        let mut inner = Inner::new("http://localhost:3000".into());
+        let named = |id: &str| QueuedOp { op_id: id.into(), ..op("patch_cell", serde_json::json!({})) };
+        let (small, large) = (named("small"), named("large"));
+        inner.queue = vec![named("before"), small.clone(), large.clone()];
+        let full = LeftOut::from([("large".to_owned(), "the browser took the write back: JsValue(QuotaExceededError)".to_owned())]);
+
+        assert!(note_left_out(&mut inner, &[&small, &large], &full), "that is news");
+        assert_eq!(only_here(&inner), ["large"]);
+        assert_eq!(inner.storage_fault.as_deref(), Some("the browser's storage is full"));
+        assert!(!note_left_out(&mut inner, &[&large], &full), "tried again, the same: no news");
+
+        assert!(note_left_out(&mut inner, &[&large], &LeftOut::new()));
+        assert!(only_here(&inner).is_empty() && inner.storage_fault.is_none());
+    }
+
+    #[test]
+    fn without_a_device_store_every_change_is_in_this_tab_only() {
+        let mut inner = Inner::new("http://localhost:3000".into());
+        let edit = |cell: &str, inner: &mut Inner| {
+            queue_change(inner, "patch_cell", serde_json::json!({ "table_id": "t", "row_id": "r", "col_id": cell, "value": 1 }), cell.into(), 10).only_here
+        };
+        assert!(!edit("while_it_opens", &mut inner), "not known yet");
+        note_unavailable(&mut inner, device_store::NO_ANSWER);
+        assert_eq!(only_here(&inner).len(), 1, "now it is known");
+        assert!(edit("later", &mut inner));
+        assert_eq!(inner.storage_fault.as_deref(), Some("the browser's storage does not answer"));
+        assert_eq!(plain_fault("InvalidStateError"), "the browser's storage does not work");
     }
 
     #[test]
@@ -1222,9 +1243,9 @@ mod tests {
         // Each tab counts its own seq: a tab open for long has high ones.
         let at = |ms: u64, counter: u32| hlc::format(ms, counter, "tab");
         let mut ops = vec![
-            QueuedOp { op_id: "edit_of_new_node".into(), seq: 4, hlc: at(200, 0), ..op("upsert_cell_value", serde_json::json!({})) },
+            QueuedOp { op_id: "edit_of_new_node".into(), seq: 4, hlc: at(200, 0), ..op("patch_cell", serde_json::json!({})) },
             QueuedOp { op_id: "create_node".into(), seq: 900, hlc: at(100, 0), ..op("create_row", serde_json::json!({})) },
-            QueuedOp { op_id: "same_time_second".into(), seq: 6, hlc: at(200, 1), ..op("upsert_cell_value", serde_json::json!({})) },
+            QueuedOp { op_id: "same_time_second".into(), seq: 6, hlc: at(200, 1), ..op("patch_cell", serde_json::json!({})) },
         ];
         in_queue_order(&mut ops);
         let order: Vec<&str> = ops.iter().map(|op| op.op_id.as_str()).collect();
@@ -1236,7 +1257,7 @@ mod tests {
     /// The user edits cell c again: `base` is what the editor started from.
     fn edits(inner: &mut state::Inner, operation_id: &str, now: u64, base: &str, value: &str) -> QueuedOp {
         let data = serde_json::json!({ "table_id": "t", "row_id": "r", "col_id": "c", "base": base, "value": value });
-        queue_change(inner, "upsert_cell_value", data, operation_id.to_string(), now)
+        queue_change(inner, "patch_cell", data, operation_id.to_string(), now)
     }
 
     /// What the queue will send, in order: (base, value).
@@ -1251,10 +1272,22 @@ mod tests {
         records.values().map(|record| serde_json::from_str(record).unwrap()).collect()
     }
 
+    /// What the next request takes.
+    fn begin_request(inner: &mut state::Inner) -> Vec<QueuedOp> {
+        match begin_sending(inner) {
+            Next::Batch(batch) => batch.into_iter().map(|(op, _)| op).collect(),
+            Next::Nothing | Next::Unknown(_) => vec![],
+        }
+    }
+
+    fn begin_sending_first(inner: &mut state::Inner) -> Option<QueuedOp> {
+        begin_request(inner).into_iter().next()
+    }
+
     /// Sending the first change failed: it waits for the next attempt.
     fn sending_fails(inner: &mut state::Inner) {
         begin_sending_first(inner).expect("something to send");
-        inner.sending = None;
+        inner.sending.clear();
         inner.flushing = false;
     }
 
@@ -1266,6 +1299,54 @@ mod tests {
         assert_eq!(to_send(&inner), vec![("a", "a b c")]);
         assert_eq!(first.op_id, second.op_id, "the same record: a crash leaves one of them, never both or none");
         assert!(!is_same_op(&first, &second));
+    }
+
+    fn edit_of(inner: &mut state::Inner, cell: &str, value: &str) -> QueuedOp {
+        let data = serde_json::json!({ "table_id": "t", "row_id": cell, "col_id": "name", "value": value });
+        queue_change(inner, "patch_cell", data, operations::new_operation_id(), 10)
+    }
+
+    #[test]
+    fn a_request_takes_as_many_changes_as_went_well_before_each_of_something_else() {
+        let mut inner = state::Inner::new(String::new());
+        for cell in ["a", "b", "c", "d"] {
+            edit_of(&mut inner, cell, "1");
+        }
+        assert_eq!(begin_request(&mut inner).len(), 1, "nothing is known of the server yet");
+        assert_eq!(inner.queue.iter().filter(|op| op.stage == Stage::SendingBegan).count(), 1, "the others were never sent: a later edit may take their place");
+
+        inner.batch_size = 8;
+        edit_of(&mut inner, "a", "2");
+        edit_of(&mut inner, "e", "1");
+        let request = begin_request(&mut inner);
+        let targets: Vec<&str> = request.iter().map(|op| op.data["row_id"].as_str().unwrap()).collect();
+        assert_eq!(targets, ["a", "b", "c", "d"], "not the second edit of a cell with the first, nor what follows it");
+        assert!(request.iter().all(|op| inner.is_sending(op)));
+
+        // One larger than a request may be goes alone.
+        let mut inner = state::Inner::new(String::new());
+        inner.batch_size = 8;
+        for (cell, length) in [("a", 1), ("large", 600_000), ("b", 1)] {
+            edit_of(&mut inner, cell, &"x".repeat(length));
+        }
+        let sizes: Vec<usize> = std::iter::from_fn(|| {
+            let sent = begin_request(&mut inner);
+            inner.queue.retain(|queued| !sent.iter().any(|op| is_same_op(queued, op)));
+            (!sent.is_empty()).then_some(sent.len())
+        })
+        .collect();
+        assert_eq!(sizes, [1, 1, 1]);
+    }
+
+    #[test]
+    fn a_change_this_version_cannot_send_is_dealt_with_when_its_turn_comes() {
+        let mut inner = state::Inner::new(String::new());
+        inner.batch_size = 8;
+        edit_of(&mut inner, "a", "1");
+        queue_change(&mut inner, "of_a_later_version", serde_json::json!({ "id": "x" }), "later".into(), 20);
+        assert_eq!(begin_request(&mut inner).len(), 1);
+        inner.queue.remove(0);
+        assert!(matches!(begin_sending(&mut inner), Next::Unknown(op) if op.operation_id == "later"));
     }
 
     #[test]
@@ -1301,7 +1382,7 @@ mod tests {
 
         // The look at the device store that every tab takes now and then.
         let stored = on_device(&inner);
-        assert_eq!(take_over(&mut inner, stored), Rescanned::default());
+        assert!(take_over(&mut inner, stored).is_nothing());
         assert_eq!(to_send(&inner), vec![("a", "a b"), ("a b", "a b c")]);
 
         // Another edit.
@@ -1329,8 +1410,8 @@ mod tests {
     fn is_refused(inner: &mut state::Inner) -> QueuedOp {
         begin_sending_first(inner);
         let refused = inner.queue.remove(0);
-        inner.sending = None;
-        replace_rejected(inner, RejectedOp { op: refused.clone(), reason: "no".into(), rejected_at: 0 });
+        inner.sending.clear();
+        replace_rejected(inner, RejectedOp { op: refused.clone(), reason: "no".into(), rejected_at: 0, on_device: true });
         go_on_without(inner, &refused);
         refused
     }
@@ -1382,6 +1463,54 @@ mod tests {
     }
 
     #[test]
+    fn what_someone_made_goes_out_as_them_only() {
+        let mut inner = state::Inner::new(String::new());
+        inner.user_id = Some("ana".into());
+        edits(&mut inner, "of ana", 10, "a", "a b");
+        inner.user_id = None;
+        assert_eq!((inner.own_queue().count(), inner.others_waiting()), (0, 1));
+        assert!(begin_sending_first(&mut inner).is_none(), "signed out: it would go out as nobody's");
+
+        inner.user_id = Some("ben".into());
+        edits(&mut inner, "of ben", 20, "a", "x a");
+        assert_eq!(inner.queue.len(), 2, "an edit of the same cell by someone else replaces nothing");
+        assert_eq!(begin_sending_first(&mut inner).unwrap().operation_id, "of ben");
+        inner.sending.clear();
+        inner.queue.retain(|op| op.operation_id != "of ben");
+
+        // Ana signs in again, after a restart.
+        let stored = on_device(&inner);
+        let mut inner = state::Inner::new(String::new());
+        inner.user_id = Some("ana".into());
+        take_over(&mut inner, stored);
+        assert_eq!(begin_sending_first(&mut inner).unwrap().operation_id, "of ana");
+    }
+
+    #[test]
+    fn what_was_made_signed_out_goes_out_as_whoever_signs_in() {
+        let mut inner = state::Inner::new(String::new());
+        edits(&mut inner, "signed out", 10, "a", "a b");
+        inner.user_id = Some("ana".into());
+        assert_eq!(inner.own_queue().count(), 1);
+        assert_eq!(begin_sending_first(&mut inner).unwrap().operation_id, "signed out");
+    }
+
+    #[test]
+    fn a_refused_change_stays_when_someone_else_is_refused_the_same() {
+        let mut inner = state::Inner::new(String::new());
+        inner.user_id = Some("ana".into());
+        edits(&mut inner, "of ana", 10, "a", "a b");
+        is_refused(&mut inner);
+        inner.user_id = Some("ben".into());
+        assert_eq!(inner.own_rejected().count(), 0, "not shown to someone else");
+        edits(&mut inner, "of ben", 20, "a b", "a b c");
+        assert_eq!(to_send(&inner), vec![("a b", "a b c")], "started from what the server has, not from Ana's");
+        is_refused(&mut inner);
+        assert_eq!(inner.rejected.len(), 2);
+        assert_eq!(inner.others_waiting(), 1);
+    }
+
+    #[test]
     fn a_taken_over_change_follows_its_owner() {
         let mut owner = state::Inner::new(String::new());
         edits(&mut owner, "one", 10, "a", "a b");
@@ -1395,10 +1524,33 @@ mod tests {
         assert_eq!(to_send(&helper), vec![("a", "a b")]);
         // Not on its way: the owner's newer version, which has everything of the older.
         sending_fails(&mut helper);
-        assert_eq!(take_over(&mut helper, on_device(&owner)), Rescanned { newer_versions: 1, ..Default::default() });
+        assert_eq!(take_over(&mut helper, on_device(&owner)).newer_versions, 1);
         assert_eq!(to_send(&helper), vec![("a", "a b c")]);
         // Gone from the device: its owner sent it.
-        assert_eq!(take_over(&mut helper, vec![]), Rescanned { sent_elsewhere: 1, ..Default::default() });
+        assert_eq!(take_over(&mut helper, vec![]).gone[0].operation_id, "two");
         assert!(helper.queue.is_empty());
+    }
+
+    #[test]
+    fn a_change_refused_in_another_tab_shows_here_until_it_is_dealt_with() {
+        let refused = |op_id: &str, on_device: bool| RejectedOp {
+            op: QueuedOp { op_id: op_id.into(), ..op("patch_cell", serde_json::json!({})) },
+            reason: "no".into(),
+            rejected_at: 0,
+            on_device,
+        };
+        let shown = |inner: &state::Inner| inner.rejected.iter().map(|refused| refused.op.op_id.clone()).collect::<Vec<_>>();
+        let mut inner = state::Inner::new(String::new());
+        // Refused here, but the device could not store it: it stays whatever the store holds.
+        inner.rejected.push(refused("only_here", false));
+        assert!(follow_rejected(&mut inner, vec![refused("elsewhere", false)]));
+        assert_eq!(shown(&inner), ["only_here", "elsewhere"]);
+        assert!(!follow_rejected(&mut inner, vec![refused("elsewhere", false)]), "nothing new");
+        // Sent again or discarded in the other tab.
+        assert!(follow_rejected(&mut inner, vec![]));
+        assert_eq!(shown(&inner), ["only_here"]);
+        // Being discarded here, read just before it left the store.
+        inner.leaving_rejected.insert("leaving".into());
+        assert!(!follow_rejected(&mut inner, vec![refused("leaving", false)]));
     }
 }

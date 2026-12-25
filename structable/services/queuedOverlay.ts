@@ -1,13 +1,13 @@
 import type { ApiCustomColumn, ApiFlag, ApiHiddenColumn, ApiHiddenRow, ApiRemark, ApiTable, ColumnSetting, DataRow, PagedResponse, ViewOptions } from '../types/table';
-import { COLUMN_SETTING_FIELDS, COLUMNS_SCOPE, withColumnOwner, withColumnSetting } from '../types/table';
+import { COLUMN_SETTING_FIELDS, COLUMNS_SCOPE, PARENT_CHILD_FIELD, withColumnOwner, withColumnSetting } from '../types/table';
 import { parseViewRuleField, withViewRule } from './viewRules';
 import { parseViewSummaryField, withViewSummary } from './viewSummaries';
 import { parseColumnOptionField, withColumnOption } from './viewColumnOptions';
-import { withDirectGrant, type AccessLevel, type NodeSharing } from './sharing';
+import { givenAccess, withDirectGrant, type NodeSharing } from './sharing';
 import { nodeScope } from './nodeScope';
 import { moveRowInList, POSITION_FIELD } from './rowOrder';
 import { laterTime, WHEN_LAST_TOUCHED } from './lastTouched';
-import type { QueuedChange, SentChange, ServerEvent } from './syncClient';
+import type { QueuedChange, ServerEvent } from './syncClient';
 
 /**
  * Reads + the device's queued (not yet synced) changes. A queued change is newer than anything the server
@@ -34,9 +34,16 @@ function placeItem(list: string[], itemId: string, afterId: string, beforeId: st
   return afterId ? [...rest, itemId] : [itemId, ...rest]; // as the server: no neighbour found = first, unless it came after one
 }
 
+/** The node a queued creation makes its node under ('': none, or no creation). */
+const parentOfNew = (change: QueuedChange): string => (change.kind === 'create_row' ? text(change.data['parent_id']) : '');
+
 /** One queued change applied to one row (the row is returned unchanged when the change is about another row). */
 function applyToRow(row: DataRow, change: QueuedChange): DataRow {
   const data = change.data ?? {};
+  if (change.kind === 'create_row') {
+    if (parentOfNew(change) !== idOf(row)) return row;
+    return { ...row, [PARENT_CHILD_FIELD]: placeItem(listOf(row[PARENT_CHILD_FIELD]), text(data['id']), text(data['after_id']), text(data['before_id'])) };
+  }
   if (change.kind === 'move_relation_item' && text(data['from_row_id']) === idOf(row)) {
     // Moved out of this row (and into data.row_id, handled below as a place).
     const field = text(data['field_id']);
@@ -99,10 +106,11 @@ const RELATION_CHANGE_KINDS = new Set(['set_many_to_many', 'place_relation_item'
 export function relationEditedBy(event: ServerEvent, changes: QueuedChange[]): boolean {
   if (!('many_to_many' in event)) return false;
   const { table_id: tableId, row_id: rowId, field_id: fieldId } = event.many_to_many.data;
-  return changes.some((change) => RELATION_CHANGE_KINDS.has(change.kind)
-    && inScopeOf(change.data?.['table_id'], tableId)
+  const editsList = (change: QueuedChange) => RELATION_CHANGE_KINDS.has(change.kind)
     && text(change.data?.['field_id']) === fieldId
-    && (text(change.data?.['row_id']) === rowId || text(change.data?.['from_row_id']) === rowId));
+    && (text(change.data?.['row_id']) === rowId || text(change.data?.['from_row_id']) === rowId);
+  const makesChild = (change: QueuedChange) => fieldId === PARENT_CHILD_FIELD && parentOfNew(change) === rowId;
+  return changes.some((change) => inScopeOf(change.data?.['table_id'], tableId) && (editsList(change) || makesChild(change)));
 }
 
 /**
@@ -121,14 +129,13 @@ export function existenceEditedBy(event: ServerEvent, changes: QueuedChange[]): 
 }
 
 /**
- * Whether a server event is this device's own earlier state coming back after a newer change of the same thing:
- * one still queued, or one sent since `sentSince` (ms; the event stream lags the replies). Showing it would undo
- * the newer change on screen, e.g. quick toggles of a checkbox, the echo of the one before arriving after the next
- * one was already answered (it showed the older value, and kept it); an indent then an outdent at once; a node
+ * Whether a server event is this device's own earlier state coming back after a newer change of the same thing, one
+ * of `changes`: those sent just now (the event stream lags the replies), then those still queued. Showing it would
+ * undo the newer change on screen, e.g. quick toggles of a checkbox, the echo of the one before arriving after the
+ * next one was already answered (it showed the older value, and kept it); an indent then an outdent at once; a node
  * made and deleted at once.
  */
-export function supersededByOwnChanges(event: ServerEvent, sent: SentChange[], sentSince: number, queue: QueuedChange[]): boolean {
-  const changes = [...sent.filter((entry) => entry.sentAt >= sentSince).map((entry) => entry.change), ...queue];
+export function supersededByOwnChanges(event: ServerEvent, changes: QueuedChange[]): boolean {
   return olderThanQueued(event, changes) || relationEditedBy(event, changes) || existenceEditedBy(event, changes);
 }
 
@@ -146,10 +153,10 @@ const restoredAfter = (deletion: QueuedChange, changes: QueuedChange[]) => chang
 
 /** A page of a table's rows with this device's queued row changes applied, in queue order. */
 export function overlayRows(page: PagedResponse, tableId: string, params: URLSearchParams, queue: QueuedChange[]): PagedResponse {
-  // Cells, lists and deletions are the node's, whichever view they were made in; new rows and places are the view's.
-  const changes = queue.filter((change) => (change.kind === 'create_row' || change.kind === 'place_row'
-    ? text(change.data?.['table_id']) === tableId
-    : inScopeOf(change.data?.['table_id'], tableId)));
+  // Cells, lists and deletions are the node's, whichever view they were made in; new rows and places are the view's
+  // (a row made under a node is in the list of its children everywhere).
+  const isViews = (change: QueuedChange) => change.kind === 'place_row' || (change.kind === 'create_row' && !parentOfNew(change));
+  const changes = queue.filter((change) => (isViews(change) ? text(change.data?.['table_id']) === tableId : inScopeOf(change.data?.['table_id'], tableId)));
   if (changes.length === 0) return page;
   const deletedOnly = params.get('deleted') === 'only';
   let rows = page.data;
@@ -165,7 +172,9 @@ export function overlayRows(page: PagedResponse, tableId: string, params: URLSea
     }
     if (change.kind === 'create_row') {
       const rowId = text(change.data['id']);
-      if (deletedOnly || !plainPage || rows.some((row) => idOf(row) === rowId)) continue;
+      if (parentOfNew(change)) rows = rows.map((row) => applyToRow(row, change));
+      const isShownHere = text(change.data['table_id']) === tableId && !deletedOnly && plainPage;
+      if (!isShownHere || rows.some((row) => idOf(row) === rowId)) continue;
       total += 1;
       if (isLastPage) rows = [...rows, createdRow(change)];
     } else if (change.kind === 'delete_row') {
@@ -336,7 +345,7 @@ export function overlayGrants(sharing: NodeSharing, tableId: string, rowId: stri
   for (const change of queue) {
     const data = change.data ?? {};
     if (change.kind !== 'set_node_grant' || text(data['table_id']) !== tableId || text(data['row_id']) !== rowId) continue;
-    grants = withDirectGrant(grants, tableId, rowId, text(data['principal']), text(data['level']) as AccessLevel | '');
+    grants = withDirectGrant(grants, tableId, rowId, text(data['principal']), givenAccess(data));
   }
   return { ...sharing, grants };
 }

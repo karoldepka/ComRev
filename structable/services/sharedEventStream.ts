@@ -2,20 +2,27 @@
 //
 // Every tab used to hold its own gRPC Subscribe stream. Over plain HTTP/1.1 (the local backend) the browser allows
 // only 6 connections per host, so a few open tabs used them all up and every other request waited forever.
-// Now the tab holding a Web Lock keeps the one stream and relays its events to the other tabs on a
-// BroadcastChannel. When that tab closes, the browser releases the lock and another tab takes over the stream.
+// Now the leading tab (tabLeader.ts) keeps the one stream and relays its events to the other tabs on a
+// BroadcastChannel. When that tab closes, or no longer answers, another one takes over the stream.
 
 import logger from '../utils/logger';
+import { TabLeader } from './tabLeader';
 
 const STREAM_LOCK = 'structable-sync-stream';
 const EVENTS_CHANNEL = 'structable-sync-events';
+const LEADER_CHANNEL = 'structable-sync-leader';
+
+/** The leading tab passes on the server's heartbeat, every 20 s: silent for so long, it may be frozen. */
+const SILENCE_MS = 50_000;
+const CHECK_EVERY_MS = 10_000;
 
 /** The parts of the WASM sync client this needs. */
 type EventSource = {
-  /** Opens the server stream; `onEvent` also gets this tab's own events. */
-  subscribe(onEvent: (json: string) => void): () => void;
-  /** Only this tab's own events (acks of its changes), no server stream. */
-  listen(onEvent: (json: string) => void): void;
+  /** Who gets this tab's own events (acks of its changes) and, while the stream is held here, the server's. */
+  set_on_event(onEvent: (json: string) => void): void;
+  /** Holds the server stream here (as whoever is signed in) until closed. `missed`: another tab held it until now. */
+  open_event_stream(missed: boolean): void;
+  close_event_stream(): void;
 };
 
 /** Events about this tab's own changes (acks, refusals): never relayed to other tabs. */
@@ -30,34 +37,38 @@ function isOwnChangeEvent(json: string): boolean {
 export function startSharedServerEvents(source: EventSource, onEvent: (json: string) => void): void {
   if (typeof navigator === 'undefined' || !navigator.locks || typeof BroadcastChannel === 'undefined') {
     logger.info('no Web Locks or BroadcastChannel: this tab keeps its own server stream');
-    source.subscribe(onEvent);
+    source.set_on_event(onEvent);
+    source.open_event_stream(false);
     return;
   }
-  const channel = new BroadcastChannel(EVENTS_CHANNEL);
-  let leading = false;
+  const events = new BroadcastChannel(EVENTS_CHANNEL);
+  const leader = new TabLeader(STREAM_LOCK, {
+    begin: (isSuccessor) => {
+      logger.info({ isSuccessor }, 'this tab now holds the server event stream for all tabs');
+      source.open_event_stream(isSuccessor);
+    },
+    end: () => source.close_event_stream(),
+  }, { locks: navigator.locks, channel: new BroadcastChannel(LEADER_CHANNEL) });
 
   // Until this tab holds the stream, server events come from the tab that does.
-  source.listen(onEvent);
-  channel.onmessage = (message: MessageEvent<string>) => {
-    if (!leading) onEvent(message.data);
+  let heardAt = Date.now();
+  source.set_on_event((json) => {
+    onEvent(json);
+    if (leader.isLeading && !isOwnChangeEvent(json)) events.postMessage(json);
+  });
+  events.onmessage = (message: MessageEvent<string>) => {
+    heardAt = Date.now();
+    if (!leader.isLeading) onEvent(message.data);
   };
 
-  navigator.locks.request(STREAM_LOCK, () => {
-    leading = true;
-    logger.info('this tab now holds the server event stream for all tabs');
-    source.subscribe((json) => {
-      onEvent(json);
-      if (!isOwnChangeEvent(json)) channel.postMessage(json);
-    });
-    // Never resolves: held until this tab closes, when the browser hands it to the next tab.
-    return new Promise<void>(() => {});
-  }).catch((error: unknown) => {
-    logger.error({ error: String(error) }, 'could not take the shared server stream; this tab opens its own');
-    if (!leading) {
-      leading = true;
-      source.subscribe(onEvent);
-    }
-  });
+  const missLeader = () => {
+    if (document.visibilityState !== 'visible' || Date.now() - heardAt < SILENCE_MS) return;
+    // Also when it answers (the server is what is silent): asked again after another while.
+    heardAt = Date.now();
+    void leader.check();
+  };
+  setInterval(missLeader, CHECK_EVERY_MS);
+  document.addEventListener('visibilitychange', missLeader);
 }
 
 /**

@@ -48,6 +48,8 @@ type Props = {
   onHideAllExceptTree?: () => void;
   /** Open the Columns setup TreeTable view for the current table. */
   onOpenColumnsSetup?: () => void;
+  /** Whether the table may be changed: offers what changes it, and its history and bin. */
+  mayEdit: boolean;
   onAiFill: () => void;
   onAiFillClasses: () => void;
   jobs: Jobs['jobs'];
@@ -148,11 +150,15 @@ function TableActionButtons({ props, onClose }: { props: Props; onClose: () => v
   };
   return (
     <>
-      <AiMenu onAiFill={props.onAiFill} onAiFillClasses={props.onAiFillClasses} onActionSelected={onClose} />
+      {props.mayEdit && <AiMenu onAiFill={props.onAiFill} onAiFillClasses={props.onAiFillClasses} onActionSelected={onClose} />}
       <ViewSettings {...props} />
-      <FooterAction label="Recycle bin" title={`Recycle bin: deleted nodes (${commandHint('recycleBin')})`} Icon={Trash2} onClick={run(props.onOpenRecycleBin)} />
-      <FooterAction label="History" title="History: who changed what, and when" Icon={History} onClick={run(props.onOpenHistory)} />
-      <FooterAction label="Find and replace" title="Find and replace (Ctrl+H)" Icon={Replace} onClick={run(props.onOpenFindReplace)} />
+      {props.mayEdit && (
+        <>
+          <FooterAction label="Recycle bin" title={`Recycle bin: deleted nodes (${commandHint('recycleBin')})`} Icon={Trash2} onClick={run(props.onOpenRecycleBin)} />
+          <FooterAction label="History" title="History: who changed what, and when" Icon={History} onClick={run(props.onOpenHistory)} />
+          <FooterAction label="Find and replace" title="Find and replace (Ctrl+H)" Icon={Replace} onClick={run(props.onOpenFindReplace)} />
+        </>
+      )}
       {props.onOpenImport && <FooterAction label="Import" title={`Import a file: CSV, TSV, OPML, Markdown or text (${commandHint('import')})`} Icon={FileUp} onClick={run(props.onOpenImport)} />}
       <FooterAction label="Export" title={`Export: download or copy as CSV, Markdown, OPML or text (${commandHint('export')})`} Icon={Download} onClick={run(props.onOpenExport)} />
       <HiddenColumnsControls {...props} />

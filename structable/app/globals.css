@@ -361,8 +361,10 @@
   .sync-indicator--uploading .sync-dot { background: var(--color-secondary); }
   .sync-indicator--downloading .sync-spinner { @apply h-2.5 w-2.5 border-[1.5px]; color: var(--cyan); }
   .sync-indicator--offline .sync-dot { background: var(--danger); }
-  .sync-indicator--attention { color: var(--warning); }
-  .sync-indicator--attention .sync-dot { background: var(--warning); }
+  .sync-indicator--attention,
+  .sync-indicator--unstored { color: var(--warning); }
+  .sync-indicator--attention .sync-dot,
+  .sync-indicator--unstored .sync-dot { background: var(--warning); }
   .sync-indicator--icon-only {
     @apply w-7 justify-center p-0 text-app-subtle;
     transition: color 0.4s ease;
@@ -602,6 +604,23 @@
     @apply flex w-full max-w-sm flex-col gap-3 rounded-lg bg-app-raised p-6 text-app-fg shadow-panel;
   }
 
+  /* The setup link's page: it may list many tables, which scroll within the screen. */
+  .take-over-card {
+    @apply max-h-full max-w-lg overflow-y-auto;
+  }
+
+  .take-over-tables {
+    @apply m-0 flex min-w-0 flex-col gap-2 border-0 p-0;
+  }
+
+  .take-over-list {
+    @apply m-0 flex max-h-[40vh] list-none flex-col overflow-y-auto p-0 text-sm;
+  }
+
+  .take-over-list label {
+    @apply flex min-h-11 cursor-pointer items-center gap-2;
+  }
+
   .sign-in-title {
     @apply m-0 text-lg font-semibold;
   }
@@ -612,6 +631,19 @@
 
   .sign-in-form {
     @apply flex flex-col gap-3;
+  }
+
+  /* In place of a table or board that can't be opened. */
+  .closed-notice {
+    @apply flex h-full items-start justify-center overflow-auto p-4 pt-16;
+  }
+
+  .access-globe {
+    @apply inline-flex flex-shrink-0 items-center text-app-muted;
+  }
+
+  .access-limited {
+    @apply flex-shrink-0 whitespace-nowrap rounded-app border border-app-border bg-app-soft px-1.5 py-0.5 text-xs text-app-muted;
   }
 
   .sign-in-skip {
@@ -1686,6 +1718,11 @@
   .dialog {
     @apply flex max-h-full w-full max-w-[480px] flex-col gap-3 overflow-y-auto rounded-lg bg-app-raised p-4 text-app-fg shadow-panel backdrop-blur-md md:min-w-[360px] md:p-6;
     position: relative; /* for the close button */
+  }
+
+  /* The fields of a dialog as a group that can be turned off as one. */
+  .dialog-fields {
+    @apply m-0 flex min-w-0 flex-col gap-3 border-0 p-0;
   }
 
   .dialog-title {
@@ -4873,8 +4910,43 @@ html.no-animations *::after {
   color: var(--color-primary-text);
 }
 
-.share-general-warning {
-  flex-basis: 100%;
+.share-globe {
+  display: inline;
+  margin-right: 5px;
+  vertical-align: -2px;
+}
+
+/* What becomes visible, before something is opened to anyone with the link. */
+.share-preview {
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--color-primary);
+  border-radius: 5px;
+  font-size: 0.875rem;
+}
+
+.share-preview p {
+  margin: 0 0 6px;
+}
+
+.share-preview-heading {
+  font-weight: 600;
+}
+
+.share-preview-list {
+  max-height: min(30dvh, 14rem);
+  overflow-y: auto;
+  margin: 0 0 6px;
+  padding-left: 1.2em;
+  list-style: disc;
+  overflow-wrap: anywhere;
+}
+
+.share-preview-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
 }
 
 .share-copy-link {

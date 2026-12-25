@@ -3,12 +3,16 @@
 //! A browser may close a page's connection at any time (site data cleared, a storage fault, another tab replacing
 //! the database). Everything here then connects again and repeats the work once, so one closed connection does not
 //! leave every later change unstored. What was in the database may be gone by then: see `take_reconnected`.
+//!
+//! Written means: the browser says the whole transaction is. One it took back (the storage is full, say) is an error,
+//! though no single write in it failed.
 
 use std::cell::{Cell, RefCell};
 use std::future::Future;
 use std::rc::Rc;
 
-use rexie::{Direction, Index, KeyRange, ObjectStore, Rexie, TransactionMode};
+use idb::builder::{DatabaseBuilder, IndexBuilder, ObjectStoreBuilder};
+use idb::{CursorDirection, KeyPath, KeyRange, ObjectStore, Query, Transaction, TransactionResult};
 use serde::{de::DeserializeOwned, Serialize};
 use structable_logger as logger;
 use wasm_bindgen::prelude::*;
@@ -28,8 +32,23 @@ pub const BY_NODE: &str = "node_ids";
 
 /// Some browsers never answer an open request.
 const OPEN_DEADLINE_MS: u32 = 5_000;
-/// Entries read at once while looking for a page of the newest ones.
-const SCAN_CHUNK: u32 = 400;
+/// Nor do some answer what is asked of an open one (a disk that hangs). Changes go out once they are stored, so the
+/// queue can't wait for that forever.
+const QUEUE_DEADLINE_MS: u32 = 10_000;
+/// After that the storage is left alone this long: asking it for every change would delay each by the deadline.
+const SILENCE_MS: f64 = 30_000.0;
+/// The error when it passed.
+pub const NO_ANSWER: &str = "the browser's storage does not answer";
+/// In the error when there is no room.
+pub const FULL: &str = "QuotaExceededError";
+
+/// Written once the system has taken it over: enough for a removal (a change sent twice is harmless).
+const RELAXED: &str = "relaxed";
+
+/// Whether an error stands for now: on another connection it would be the same.
+fn is_lasting(error: &str) -> bool {
+    error == NO_ANSWER || error.contains(FULL)
+}
 
 /// The databases. Two, because a new store needs a version upgrade, which any tab still open on the older version
 /// blocks: the queue must never wait for that.
@@ -53,33 +72,47 @@ impl Database {
         }
     }
 
-    fn stores(&self) -> Vec<ObjectStore> {
+    fn stores(&self) -> Vec<ObjectStoreBuilder> {
+        let store = |name: &str, key: &str| ObjectStoreBuilder::new(name).key_path(Some(KeyPath::new_single(key)));
+        let index = |name: &str, key: &str| IndexBuilder::new(name.to_owned(), KeyPath::new_single(key));
         match self {
-            Self::Queue => vec![
-                ObjectStore::new(QUEUE).key_path("op_id").add_index(Index::new("seq", "seq")),
-                ObjectStore::new(REJECTED).key_path("op_id"),
-            ],
+            Self::Queue => vec![store(QUEUE, "op_id").add_index(index("seq", "seq")), store(REJECTED, "op_id")],
             Self::Operations => vec![
-                ObjectStore::new(OPERATIONS)
-                    .key_path("id")
-                    .add_index(Index::new(BY_TIME, "when"))
-                    .add_index(Index::new(BY_NODE, "node_ids").multi_entry(true)),
-                ObjectStore::new(NODES).key_path("id"),
+                store(OPERATIONS, "id").add_index(index(BY_TIME, "when")).add_index(index(BY_NODE, "node_ids").multi_entry(true)),
+                store(NODES, "id"),
             ],
+        }
+    }
+
+    /// Unsent changes are nowhere else: they count as written when they are on the disk, not when the system has taken
+    /// them over (a power cut would lose those). What is kept only to look at can be read again.
+    fn durability(&self) -> &'static str {
+        match self {
+            Self::Queue => "strict",
+            Self::Operations => RELAXED,
+        }
+    }
+
+    fn deadline_ms(&self) -> Option<u32> {
+        match self {
+            Self::Queue => Some(QUEUE_DEADLINE_MS),
+            Self::Operations => None,
         }
     }
 }
 
 pub struct DeviceStore {
     database: Database,
-    connection: RefCell<Rc<Rexie>>,
+    connection: RefCell<Rc<Connection>>,
     reconnected: Cell<bool>,
+    /// Until when it is left alone, as it did not answer (milliseconds since the epoch).
+    silent_until: Cell<f64>,
 }
 
 impl DeviceStore {
     pub async fn open(database: Database) -> Result<Self, String> {
         let connection = RefCell::new(connect(&database).await?);
-        Ok(Self { database, connection, reconnected: Cell::new(false) })
+        Ok(Self { database, connection, reconnected: Cell::new(false), silent_until: Cell::new(0.0) })
     }
 
     /// Whether the connection was replaced since the last call: the database may have been emptied, so what must be
@@ -166,21 +199,32 @@ impl DeviceStore {
         Ok(all_understood(store_name, &values))
     }
 
-    fn connection(&self) -> Rc<Rexie> {
+    fn connection(&self) -> Rc<Connection> {
         self.connection.borrow().clone()
     }
 
-    /// Does `work` on the connection; if that fails, once more on a new one.
-    async fn connected<T, F: Future<Output = Result<T, String>>>(&self, work: impl Fn(Rc<Rexie>) -> F) -> Result<T, String> {
+    /// Does `work` on the connection; if that fails, once more on a new one (where that may help).
+    async fn connected<T, F: Future<Output = Result<T, String>>>(&self, work: impl Fn(Rc<Connection>) -> F) -> Result<T, String> {
         let used = self.connection();
-        match work(Rc::clone(&used)).await {
-            Ok(done) => Ok(done),
-            Err(error) => work(self.reconnect(&used, &error).await?).await,
+        match self.in_time(work(Rc::clone(&used))).await {
+            Err(error) if !is_lasting(&error) => self.in_time(work(self.reconnect(&used, &error).await?)).await,
+            done => done,
         }
     }
 
+    async fn in_time<T>(&self, work: impl Future<Output = Result<T, String>>) -> Result<T, String> {
+        let Some(deadline_ms) = self.database.deadline_ms() else { return work.await };
+        if js_sys::Date::now() < self.silent_until.get() {
+            return Err(NO_ANSWER.to_owned());
+        }
+        crate::within(deadline_ms, "use the device store", work).await.unwrap_or_else(|| {
+            self.silent_until.set(js_sys::Date::now() + SILENCE_MS);
+            Err(NO_ANSWER.to_owned())
+        })
+    }
+
     /// A new connection in place of `failed`, unless other work already replaced it.
-    async fn reconnect(&self, failed: &Rc<Rexie>, error: &str) -> Result<Rc<Rexie>, String> {
+    async fn reconnect(&self, failed: &Rc<Connection>, error: &str) -> Result<Rc<Connection>, String> {
         let current = self.connection();
         if !Rc::ptr_eq(&current, failed) {
             return Ok(current);
@@ -193,21 +237,74 @@ impl DeviceStore {
     }
 }
 
-async fn connect(database: &Database) -> Result<Rc<Rexie>, String> {
-    let builder = Rexie::builder(database.name()).version(database.version());
+#[wasm_bindgen]
+extern "C" {
+    /// `IDBDatabase`, for a transaction with options (web-sys has that as unstable only).
+    type DatabaseHandle;
+
+    #[wasm_bindgen(method, catch)]
+    fn transaction(this: &DatabaseHandle, store_name: &str, mode: &str, options: &JsValue) -> Result<JsValue, JsValue>;
+}
+
+struct Connection {
+    database: DatabaseHandle,
+    /// How sure what is written is to be on the disk (`IDBTransactionOptions.durability`).
+    durability: &'static str,
+}
+
+async fn connect(database: &Database) -> Result<Rc<Connection>, String> {
+    let builder = DatabaseBuilder::new(database.name()).version(database.version());
     let opening = database.stores().into_iter().fold(builder, |builder, store| builder.add_object_store(store)).build();
     let opened = crate::within(OPEN_DEADLINE_MS, "open the device store", opening).await;
-    opened.ok_or("the browser's storage does not answer")?.map(Rc::new).map_err(in_words)
+    let opened = opened.ok_or(NO_ANSWER)?.map_err(in_words)?;
+    Ok(Rc::new(Connection { database: JsValue::from(opened).unchecked_into(), durability: database.durability() }))
 }
 
 fn in_words(error: impl std::fmt::Debug) -> String {
     format!("{error:?}")
 }
 
-fn open_store(connection: &Rexie, store_name: &str, mode: TransactionMode) -> Result<(rexie::Transaction, rexie::Store), String> {
-    let transaction = connection.transaction(&[store_name], mode).map_err(in_words)?;
-    let store = transaction.store(store_name).map_err(in_words)?;
-    Ok((transaction, store))
+/// A transaction on one store.
+struct Work {
+    /// The browser's own object behind `transaction`.
+    handle: JsValue,
+    transaction: Transaction,
+    store: ObjectStore,
+}
+
+impl Connection {
+    fn read(&self, store_name: &str) -> Result<ObjectStore, String> {
+        Ok(self.begin(store_name, "readonly", RELAXED)?.store)
+    }
+
+    fn write(&self, store_name: &str) -> Result<Work, String> {
+        self.begin(store_name, "readwrite", self.durability)
+    }
+
+    fn remove(&self, store_name: &str) -> Result<Work, String> {
+        self.begin(store_name, "readwrite", RELAXED)
+    }
+
+    fn begin(&self, store_name: &str, mode: &str, durability: &str) -> Result<Work, String> {
+        let options = as_object(&serde_json::json!({ "durability": durability }))?;
+        let handle = self.database.transaction(store_name, mode, &options).map_err(in_words)?;
+        let transaction = Transaction::try_from(handle.clone()).map_err(in_words)?;
+        let store = transaction.object_store(store_name).map_err(in_words)?;
+        Ok(Work { handle, transaction, store })
+    }
+}
+
+impl Work {
+    /// Waits until everything in it is written. An error means that nothing is.
+    async fn written(self) -> Result<(), String> {
+        match self.transaction.await.map_err(in_words)? {
+            TransactionResult::Committed => Ok(()),
+            TransactionResult::Aborted => {
+                let reason = js_sys::Reflect::get(&self.handle, &"error".into()).unwrap_or(JsValue::NULL);
+                Err(format!("the browser took the write back: {reason:?}"))
+            }
+        }
+    }
 }
 
 // The work on the database is on plain JS values, not on each type anew: compiled per type, it made the WASM a sixth
@@ -241,94 +338,91 @@ fn all_understood<T: DeserializeOwned>(store_name: &str, values: &[JsValue]) -> 
 /// What to store in place of the value number `index` of those given and the one stored under its key.
 type Merge<'a> = dyn Fn(usize, Option<JsValue>) -> Result<JsValue, String> + 'a;
 
-async fn put_all(connection: &Rexie, store_name: &str, values: &[JsValue]) -> Result<(), String> {
-    let (transaction, store) = open_store(connection, store_name, TransactionMode::ReadWrite)?;
+/// A request to the database, asked and answered.
+macro_rules! ask {
+    ($request:expr) => {
+        $request.map_err(in_words)?.await.map_err(in_words)?
+    };
+}
+
+async fn put_all(connection: &Connection, store_name: &str, values: &[JsValue]) -> Result<(), String> {
+    let work = connection.write(store_name)?;
     for value in values {
-        store.put(value, None).await.map_err(in_words)?;
+        // Not waited for one by one: if one fails, the whole transaction does.
+        work.store.put(value, None).map_err(in_words)?;
     }
-    transaction.done().await.map_err(in_words)?;
-    Ok(())
+    work.written().await
 }
 
-async fn merge_all(connection: &Rexie, store_name: &str, keys: &[JsValue], merged: &Merge<'_>) -> Result<(), String> {
-    let (transaction, store) = open_store(connection, store_name, TransactionMode::ReadWrite)?;
+async fn merge_all(connection: &Connection, store_name: &str, keys: &[JsValue], merged: &Merge<'_>) -> Result<(), String> {
+    let work = connection.write(store_name)?;
     for (index, key) in keys.iter().enumerate() {
-        let stored = store.get(key.clone()).await.map_err(in_words)?;
-        store.put(&merged(index, stored)?, None).await.map_err(in_words)?;
+        let stored = ask!(work.store.get(key.clone()));
+        ask!(work.store.put(&merged(index, stored)?, None));
     }
-    transaction.done().await.map_err(in_words)?;
-    Ok(())
+    work.written().await
 }
 
-async fn delete(connection: &Rexie, store_name: &str, key: &str) -> Result<(), String> {
-    let (transaction, store) = open_store(connection, store_name, TransactionMode::ReadWrite)?;
-    store.delete(JsValue::from_str(key)).await.map_err(in_words)?;
-    transaction.done().await.map_err(in_words)?;
-    Ok(())
+async fn delete(connection: &Connection, store_name: &str, key: &str) -> Result<(), String> {
+    let work = connection.remove(store_name)?;
+    ask!(work.store.delete(JsValue::from_str(key)));
+    work.written().await
 }
 
-async fn delete_if(connection: &Rexie, store_name: &str, key: &str, wanted: &dyn Fn(&JsValue) -> bool) -> Result<bool, String> {
-    let (transaction, store) = open_store(connection, store_name, TransactionMode::ReadWrite)?;
+async fn delete_if(connection: &Connection, store_name: &str, key: &str, wanted: &dyn Fn(&JsValue) -> bool) -> Result<bool, String> {
+    let work = connection.remove(store_name)?;
     let key = JsValue::from_str(key);
-    let stored = store.get(key.clone()).await.map_err(in_words)?;
-    let delete = stored.as_ref().is_some_and(wanted);
+    let delete = ask!(work.store.get(key.clone())).as_ref().is_some_and(wanted);
     if delete {
-        store.delete(key).await.map_err(in_words)?;
+        ask!(work.store.delete(key));
     }
-    transaction.done().await.map_err(in_words)?;
+    work.written().await?;
     Ok(delete)
 }
 
-async fn clear(connection: &Rexie, store_name: &str) -> Result<(), String> {
-    let (transaction, store) = open_store(connection, store_name, TransactionMode::ReadWrite)?;
-    store.clear().await.map_err(in_words)?;
-    transaction.done().await.map_err(in_words)?;
-    Ok(())
+async fn clear(connection: &Connection, store_name: &str) -> Result<(), String> {
+    let work = connection.write(store_name)?;
+    ask!(work.store.clear());
+    work.written().await
 }
 
-async fn load_all(connection: &Rexie, store_name: &str) -> Result<Vec<JsValue>, String> {
-    let (_transaction, store) = open_store(connection, store_name, TransactionMode::ReadOnly)?;
-    store.get_all(None, None).await.map_err(in_words)
+async fn load_all(connection: &Connection, store_name: &str) -> Result<Vec<JsValue>, String> {
+    Ok(ask!(connection.read(store_name)?.get_all(None, None)))
 }
 
-async fn load_each(connection: &Rexie, store_name: &str, keys: &[String]) -> Result<Vec<JsValue>, String> {
-    let (_transaction, store) = open_store(connection, store_name, TransactionMode::ReadOnly)?;
+async fn load_each(connection: &Connection, store_name: &str, keys: &[String]) -> Result<Vec<JsValue>, String> {
+    let store = connection.read(store_name)?;
     let mut values = Vec::new();
     for key in keys {
-        values.extend(store.get(JsValue::from_str(key)).await.map_err(in_words)?);
+        values.extend(ask!(store.get(JsValue::from_str(key))));
     }
     Ok(values)
 }
 
-async fn load_indexed(connection: &Rexie, store_name: &str, index: &str, key: &str) -> Result<Vec<JsValue>, String> {
-    let (_transaction, store) = open_store(connection, store_name, TransactionMode::ReadOnly)?;
-    let range = KeyRange::only(&JsValue::from_str(key)).map_err(in_words)?;
-    store.index(index).map_err(in_words)?.get_all(Some(range), None).await.map_err(in_words)
+async fn load_indexed(connection: &Connection, store_name: &str, index: &str, key: &str) -> Result<Vec<JsValue>, String> {
+    let index = connection.read(store_name)?.index(index).map_err(in_words)?;
+    Ok(ask!(index.get_all(Some(Query::from(JsValue::from_str(key))), None)))
 }
 
 async fn load_last(
-    connection: &Rexie,
+    connection: &Connection,
     store_name: &str,
     index: &str,
     before: Option<&str>,
     limit: usize,
     wanted: &dyn Fn(&JsValue) -> bool,
 ) -> Result<Vec<JsValue>, String> {
-    let (_transaction, store) = open_store(connection, store_name, TransactionMode::ReadOnly)?;
-    let index = store.index(index).map_err(in_words)?;
+    let index = connection.read(store_name)?.index(index).map_err(in_words)?;
+    let below = before.map(|before| KeyRange::upper_bound(&JsValue::from_str(before), Some(true))).transpose().map_err(in_words)?;
     let mut found = Vec::new();
-    let mut passed = 0;
+    let Some(cursor) = ask!(index.open_cursor(below.map(Query::from), Some(CursorDirection::Prev))) else { return Ok(found) };
+    let mut cursor = cursor.into_managed();
     while found.len() < limit {
-        let range = before.map(|before| KeyRange::upper_bound(&JsValue::from_str(before), Some(true))).transpose().map_err(in_words)?;
-        let offset = (passed > 0).then_some(passed);
-        let chunk = index.scan(range, Some(SCAN_CHUNK), offset, Some(Direction::Prev)).await.map_err(in_words)?;
-        let read = chunk.len() as u32;
-        passed += read;
-        found.extend(chunk.into_iter().map(|(_key, value)| value).filter(wanted));
-        if read < SCAN_CHUNK {
-            break;
+        let Some(value) = cursor.value().map_err(in_words)? else { break };
+        if wanted(&value) {
+            found.push(value);
         }
+        cursor.next(None).await.map_err(in_words)?;
     }
-    found.truncate(limit);
     Ok(found)
 }

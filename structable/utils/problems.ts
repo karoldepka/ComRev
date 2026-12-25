@@ -13,6 +13,8 @@ const NO_ANSWER = /failed to fetch|networkerror|network error|network request fa
 const HTTP_STATUS = /\bHTTP (\d{3})\b|\(([45]\d{2})\)/;
 /** Statuses of a server (or the proxy before it) that cannot answer now: the same request works later. */
 const BUSY_STATUSES = new Set([408, 429, 502, 503, 504]);
+/** gRPC statuses that are a definite no (sync_core writes errors out as 'status: PermissionDenied, message: "…"'). */
+const GRPC_REFUSED = /^status: (InvalidArgument|NotFound|AlreadyExists|PermissionDenied|FailedPrecondition|OutOfRange|Unauthenticated)\b/;
 const REASON_MAX_CHARS = 240;
 
 const textOf = (error: unknown): string => (error instanceof Error ? error.message : typeof error === 'string' ? error : String(error));
@@ -26,6 +28,7 @@ function kindOf(text: string): ProblemKind {
   const status = statusOf(text);
   if (status !== null && BUSY_STATUSES.has(status)) return 'connection';
   if (status !== null && status >= 400 && status < 500) return 'refused';
+  if (GRPC_REFUSED.test(text)) return 'refused';
   return NO_ANSWER.test(text) ? 'connection' : 'unexpected';
 }
 

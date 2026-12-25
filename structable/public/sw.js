@@ -9,7 +9,9 @@
  *   A page's query (filters, `?code=` after signing in) only tells the app what to show: pages are kept
  *   by their path, so a filtered address opens offline (or on a slow network) like the plain one.
  * - /_next/static (content-hashed, immutable): cache first.
- * - /wasm and other files: network first, cached copy (ignoring ?v=) when offline.
+ * - /wasm (asked for by its content's version, ?v=): cache first; only the newest version is kept, and answers for
+ *   any other when offline.
+ * - Other files: network first, cached copy when offline.
  */
 const CACHE = 'structable-shell-v1';
 const NETWORK_TIMEOUT_MS = 4000;
@@ -44,14 +46,14 @@ function withTimeout(promise, ms) {
   });
 }
 
-async function networkFirst(request, { ignoreSearch = false } = {}) {
+async function networkFirst(request) {
   const network = fetch(request);
   // Whatever arrives (even after the timeout) refreshes the cache for next time.
   network.then((response) => put(request, response.clone())).catch(() => {});
   try {
     return await withTimeout(network, NETWORK_TIMEOUT_MS);
   } catch (error) {
-    const cached = await caches.match(cacheKey(request), { ignoreSearch }) ?? await cachedTablePage(request);
+    const cached = await caches.match(cacheKey(request)) ?? await cachedTablePage(request);
     if (cached) return cached;
     return network; // nothing cached: let the network (or its error) decide
   }
@@ -75,6 +77,28 @@ async function cacheFirst(request) {
   return response;
 }
 
+/** A file whose address names its version: the copy of that version, else the network's (the older ones go), else any. */
+async function versionFirst(request) {
+  const cached = await caches.match(request);
+  if (cached) return cached;
+  try {
+    const response = await fetch(request);
+    await put(request, response.clone());
+    if (response.ok) await dropOtherVersions(request);
+    return response;
+  } catch (error) {
+    const other = await caches.match(request, { ignoreSearch: true });
+    if (other) return other;
+    throw error;
+  }
+}
+
+async function dropOtherVersions(request) {
+  const cache = await caches.open(CACHE);
+  const versions = await cache.keys(request, { ignoreSearch: true });
+  await Promise.all(versions.filter((version) => version.url !== request.url).map((version) => cache.delete(version)));
+}
+
 self.addEventListener('fetch', (event) => {
   const { request } = event;
   if (request.method !== 'GET') return;
@@ -82,9 +106,11 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith('/_next/static/')) {
     event.respondWith(cacheFirst(request));
+  } else if (url.pathname.startsWith('/wasm/') && url.searchParams.has('v')) {
+    event.respondWith(versionFirst(request));
   } else if (url.pathname.startsWith('/_next/webpack-hmr') || url.pathname === '/sw.js') {
     // never cached
   } else {
-    event.respondWith(networkFirst(request, { ignoreSearch: url.pathname.startsWith('/wasm/') }));
+    event.respondWith(networkFirst(request));
   }
 });

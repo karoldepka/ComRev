@@ -10,21 +10,28 @@ import SettingsDialog from './SettingsDialog';
 import ThemeDialog from './ThemeDialog';
 import AboutDialog from './AboutDialog';
 import { TABLE_BAR_SLOT_ID } from './tableBarSlot';
+import AccessMark from './AccessMark';
+import ShareButton from './ShareButton';
 import ToolbarPins from './ToolbarPins';
 import { useMenuFilter } from './MenuFilter';
 import { useAppCommands } from '../hooks/useAppCommands';
 import { commandHint } from './tree-table/tableCommands';
 import { installTapSound } from '../services/tapSound';
-import { setSignInSkipped, signOut, useSession } from '../services/auth';
+import { askToSignIn, signOut, useSession } from '../services/auth';
+import { allows } from '../services/access';
+import { useAccessOfTable } from '../services/knownAccess';
 import { toast } from 'sonner';
 import { showProblem } from './problemToast';
 import { BOARD_CLASS_ID } from '../services/boards';
 import { tablePath } from '../services/nodeAddress';
+import { TABLES_REGISTRY } from '../services/sharing';
 
 type Props = {
   tableId?: string;
   title?: string;
   tables?: ApiTable[];
+  /** Whether it is a table that people are given access to (not a list that everyone has). */
+  isShareable?: boolean;
   onAddTable?: () => void;
   onAddColumn?: () => void;
   onOpenSearch?: () => void;
@@ -44,13 +51,16 @@ const TABLE_IMPLS = [
 ];
 
 export default function TableToolbar({
-  tableId, title, tables = [], onAddTable, onAddColumn, onOpenSearch, onShowAllTables, onRenameTable,
+  tableId, title, tables = [], isShareable = false, onAddTable, onAddColumn, onOpenSearch, onShowAllTables, onRenameTable,
   onNukeUserData, onNukeDb, onToggleChat, chatOpen, backHref, backLabel,
 }: Props) {
   const path = usePathname();
   const current = tableId ? tables.find((t) => t.id === tableId) : undefined;
   const displayTitle = title ?? current?.title ?? (tableId === 'tables' ? 'Tables' : tableId) ?? 'Table';
-  const canRename = !!tableId && !!onRenameTable;
+  const myAccess = useAccessOfTable(tableId ?? '');
+  const canRename = !!tableId && !!onRenameTable && allows(myAccess, 'edit');
+  // Everything of everyone: only for the owner of the list of tables (who is known to be: where that list is read).
+  const ownsEverything = useAccessOfTable('tables') === 'owner';
   const hasTableActions = !!(onAddTable || onAddColumn || onShowAllTables || tables.length > 0);
 
   const [menuOpen, setMenuOpen]         = useState(false);
@@ -144,7 +154,7 @@ export default function TableToolbar({
           {session === null && (
             <>
               <div className="menu-section-label">Not signed in</div>
-              <button type="button" onClick={() => { setMenuOpen(false); setSignInSkipped(false); }}>
+              <button type="button" onClick={() => { setMenuOpen(false); askToSignIn(); }}>
                 Sign in
               </button>
               <div className="menu-divider" />
@@ -248,7 +258,7 @@ export default function TableToolbar({
                   </button>
                 </>
               )}
-              {onNukeUserData && (
+              {ownsEverything && onNukeUserData && (
                 <>
                   <div className="menu-divider" />
                   <button
@@ -260,7 +270,7 @@ export default function TableToolbar({
                   </button>
                 </>
               )}
-              {onNukeDb && (
+              {ownsEverything && onNukeDb && (
                 <>
                   <div className="menu-divider" />
                   <button
@@ -308,6 +318,8 @@ export default function TableToolbar({
           {displayTitle}
         </span>
       )}
+      <AccessMark mine={myAccess} everyones={current?.public_level} />
+      {isShareable && tableId && <ShareButton tableId={TABLES_REGISTRY} rowId={tableId} what="table" name={displayTitle} />}
       {onOpenSearch && (
         <button
           type="button"

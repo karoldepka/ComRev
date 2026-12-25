@@ -1,3 +1,5 @@
+import type { Access } from '../services/access';
+
 /** A cell; `quote`: the chunk of its text meant (a remark on it), unset = the whole cell. */
 export type CellTarget = { rowId: string; colId: string; quote?: string };
 
@@ -46,6 +48,15 @@ export type ApiTable = {
   class_ids?: string[] | null;
   /** View options: `child_class_ids` = classes allowed as children of its nodes (unset: its own classes). */
   view_options?: ViewOptions | null;
+} & Partial<TableLevels>;
+
+/** What may be done with a table, as the server tells its reader. */
+export type TableLevels = {
+  my_level: Access;
+  /** The most they may give others. */
+  my_share_up_to: Access;
+  /** What anyone with the link may do. */
+  public_level: Access;
 };
 
 /** Validation rules of a view (services/validation.ts syntax, e.g. ">0"), by column id and by row id. */
@@ -150,6 +161,15 @@ export type ApiHiddenColumn = {
   column_id: string;
 };
 
+/** Relation field holding a row's ordered child ids (same for data rows and the tables registry). */
+export const PARENT_CHILD_FIELD = 'parent_child';
+
+/**
+ * Where a new node is made: among the children of `parentId`, right after `afterId` there, else right before
+ * `beforeId`; neither: first. `parentTableId`: the table the parent is shown in, when it is another one.
+ */
+export type ChildPlace = { parentId: string; afterId?: string; beforeId?: string; parentTableId?: string };
+
 export type DataRow = Record<string, unknown>;
 
 export type PagedResponse = {
@@ -159,6 +179,9 @@ export type PagedResponse = {
   per_page: number;
   /** Non-empty when stores have conflicting data or a fan-out write partially failed. */
   errors?: string[];
+  /** What the reader may do with the table (a row says so itself where it differs: services/access.ts). */
+  my_level?: Access;
+  my_share_up_to?: Access;
 };
 
 /** The columns with `columnId` given to class `classId` (or, with `given` false, taken from it again). */

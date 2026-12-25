@@ -7,6 +7,10 @@ use super::*;
 thread_local! {
     /// Access token of the signed-in user (set by the app on sign-in / refresh, cleared on sign-out).
     pub(crate) static AUTH_TOKEN: RefCell<Option<String>> = const { RefCell::new(None) };
+    /// The links this device has, as the header shows them (set by the app; empty: none).
+    pub(crate) static LINKS: RefCell<String> = const { RefCell::new(String::new()) };
+    /// Told when the server does not take that token: the app gets a new one.
+    pub(crate) static ON_TOKEN_REFUSED: RefCell<Option<js_sys::Function>> = const { RefCell::new(None) };
 }
 
 /// `Bearer <token>` while someone is signed in.
@@ -14,12 +18,32 @@ pub(crate) fn auth_header() -> Option<String> {
     AUTH_TOKEN.with(|token| token.borrow().as_ref().map(|token| format!("Bearer {token}")))
 }
 
+/// The header with this device's links (ids of what is open to anyone with the link), when it has any.
+fn links_header() -> Option<String> {
+    LINKS.with(|links| Some(links.borrow().clone()).filter(|links| !links.is_empty()))
+}
+
+/// The access token expired while this tab slept, or this device's clock is wrong: a new one is needed.
+pub(crate) fn tell_token_refused() {
+    let cb = ON_TOKEN_REFUSED.with(|cb| cb.borrow().clone());
+    call_js("token refused", cb, &JsValue::UNDEFINED);
+}
+
+pub(crate) fn tell_if_token_refused(status: &tonic::Status) {
+    if status.code() == tonic::Code::Unauthenticated {
+        tell_token_refused();
+    }
+}
+
 pub(crate) type AddAuth = fn(tonic::Request<()>) -> Result<tonic::Request<()>, tonic::Status>;
 
-/// Every gRPC call carries the current token (read when the call is made, so a refreshed token is used).
+/// Every gRPC call carries the current token and links (read when the call is made, so a refreshed token is used).
 pub(crate) fn add_auth(mut request: tonic::Request<()>) -> Result<tonic::Request<()>, tonic::Status> {
     if let Some(value) = auth_header().and_then(|header| header.parse().ok()) {
         request.metadata_mut().insert("authorization", value);
+    }
+    if let Some(value) = links_header().and_then(|links| links.parse().ok()) {
+        request.metadata_mut().insert(sync_model::access::LINKS_HEADER, value);
     }
     Ok(request)
 }
@@ -30,12 +54,13 @@ pub(crate) fn grpc_client(
     GrpcSyncClient::with_interceptor(WasmTransport::new(base_url.to_string()), add_auth as AddAuth)
 }
 
-/// REST requests carry the current token too.
+/// REST requests carry them too.
 pub(crate) fn with_auth(builder: gloo_net::http::RequestBuilder) -> gloo_net::http::RequestBuilder {
-    match auth_header() {
-        Some(header) => builder.header("Authorization", &header),
+    let headers = [("Authorization", auth_header()), (sync_model::access::LINKS_HEADER, links_header())];
+    headers.into_iter().fold(builder, |builder, (name, value)| match value {
+        Some(value) => builder.header(name, &value),
         None => builder,
-    }
+    })
 }
 
 // ── REST HTTP helpers (browser fetch via gloo-net) ────────────────────────────
@@ -93,6 +118,9 @@ pub(crate) async fn http_send(
         return Err(JsValue::from_str(&format!("{what} — no answer after {} s", READ_DEADLINE_MS / 1000)));
     };
     let (ok, status, text) = result?;
+    if status == 401 {
+        tell_token_refused();
+    }
     if !ok {
         let detail: String = text.chars().take(500).collect();
         return Err(JsValue::from_str(&format!("{what} — HTTP {status}: {detail}")));

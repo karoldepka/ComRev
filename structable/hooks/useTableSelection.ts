@@ -10,7 +10,14 @@ type ArrowDirection = 'ArrowUp' | 'ArrowDown' | 'ArrowLeft' | 'ArrowRight';
  * So adding, deleting, moving, filtering or completing rows never shifts the selection onto other rows.
  * Positions ({row, col}) are derived from the current rows, for arrow-key arithmetic only.
  */
-export type Layout = { cols: Column[]; headerKeys: Map<string, string>; rowIds: string[]; rowIndexById: Map<string, number> };
+export type Layout = {
+  cols: Column[];
+  headerKeys: Map<string, string>;
+  rowIds: string[];
+  rowIndexById: Map<string, number>;
+  /** Whether the line to add a row follows the rows (not where none may be added). */
+  hasAddRow: boolean;
+};
 
 /** A whole column (its header and every cell) or a whole row (every cell, the first `lastCol + 1` columns). */
 /** A whole column (header click), row ('#' cell click), or everything (the '#' header, as Sheets' corner). */
@@ -36,7 +43,7 @@ function cursorToKey(pos: CursorPos, layout: Layout): string | null {
   if (pos.col < 0 || pos.col >= layout.cols.length) return null;
   const col = layout.cols[pos.col];
   if (pos.row === -1) return layout.headerKeys.get(col.id) ?? null;
-  if (pos.row === layout.rowIds.length) return `add-row:${col.id}`;
+  if (pos.row === layout.rowIds.length) return layout.hasAddRow ? `add-row:${col.id}` : null;
   if (pos.row < 0 || pos.row > layout.rowIds.length) return null;
   return `cell:${layout.rowIds[pos.row]}:${col.id}`;
 }
@@ -81,13 +88,15 @@ export function useTableSelection(
   visibleLeafColumns: Column[],
   leafHeaderKey: Map<string, string>,
   rowIds: string[],
+  hasAddRow: boolean,
 ) {
   const layout = useMemo<Layout>(() => ({
     cols: visibleLeafColumns,
     headerKeys: leafHeaderKey,
     rowIds,
     rowIndexById: new Map(rowIds.map((id, index) => [id, index])),
-  }), [visibleLeafColumns, leafHeaderKey, rowIds]);
+    hasAddRow,
+  }), [visibleLeafColumns, leafHeaderKey, rowIds, hasAddRow]);
   const layoutRef = useRef(layout);
   layoutRef.current = layout;
 

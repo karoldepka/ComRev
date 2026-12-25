@@ -17,6 +17,7 @@ sync_model = { path = "../sync_model" }
 
 # Proto + gRPC
 tonic = { version = "0.12", default-features = false, features = ["prost", "codegen"] }
+prost = "0.13"
 tonic-web-wasm-client = "0.6"
 
 # WASM bindings
@@ -29,9 +30,10 @@ web-sys               = { version = "0.3", features = ["Window", "console", "Abo
 gloo-timers           = { version = "0.3", features = ["futures"] }
 gloo-net              = { version = "0.6", features = ["http", "json"] }
 futures-util          = { version = "0.3", default-features = false }
+futures-channel       = { version = "0.3", default-features = false, features = ["alloc"] }
 
 # IDB persistence
-rexie                 = "0.6"
+idb                   = "0.6"
 
 # Utilities
 serde                 = { version = "1", features = ["derive"] }

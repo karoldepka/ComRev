@@ -10,13 +10,15 @@ import { useAppClipboard } from '../../hooks/useAppClipboard';
 import {
   appClipboard$, clipboardTitles, cutWasPasted, parentIdsOf, setAppClipboard, writeSystemClipboard, type NodeClipboard,
 } from '../../services/appClipboard';
-import { childIdsOf, copySubtrees, fetchAllRows, subtreeRows, wholeTableRowsNow } from '../../services/rowTree';
+import { applyChildEdits, childIdsOf, copySubtrees, creationsOf, fetchAllRows, subtreeRows, wholeTableRowsNow } from '../../services/rowTree';
 import type { SyncClient } from '../../services/syncClient';
+import type { TableAccess } from './useTableAccess';
 import { newId } from '../../utils/ids';
 import logger from '../../utils/logger';
 
 type Options = {
   api: SyncClient | null;
+  access: TableAccess;
   tableId: string;
   rows: DataRow[];
   /** The table's rows now (event handlers outlive renders). */
@@ -47,7 +49,7 @@ const idOf = (row: DataRow) => String(row['id'] ?? '');
  * What is pasted or duplicated gets the cursor and focus, all of it selected.
  */
 export function useNodeClipboard({
-  api, tableId, rows, rowsRef, treeRowsRef, allLeafColumns, setRows, setTotal, setCollapsedRowIds, placeTopLevelRow,
+  api, access, tableId, rows, rowsRef, treeRowsRef, allLeafColumns, setRows, setTotal, setCollapsedRowIds, placeTopLevelRow,
   moveRowsInto, wholeTableRows, putCursorOnRow, pushCreatedUndo, putRemarkRef, rowClassBadges,
 }: Options) {
   const appClipboard = useAppClipboard();
@@ -74,7 +76,7 @@ export function useNodeClipboard({
    * write has started: browsers allow it only during the key press / click.
    */
   const copyNodes = useCallback((rowIds: string[], mode: NodeClipboard['mode']) => {
-    if (!api || rowIds.length === 0) return;
+    if (!api || rowIds.length === 0 || (mode === 'cut' && !access.allow('edit', rowIds))) return;
     const content = (async () => {
       let source = rowsRef.current;
       let { nodes, complete } = subtreeRows(source, rowIds);
@@ -100,7 +102,7 @@ export function useNodeClipboard({
         logger.error({ error: String(error), rowIds }, 'clipboard: could not read the nodes to copy');
         showProblem(`Could not ${mode} the nodes`, error);
       });
-  }, [api, tableId, rowsRef]);
+  }, [api, access, tableId, rowsRef]);
 
   /**
    * Fresh copies of `rootIds` (with everything under them, from `nodes`) under `parentId` (null: the top level),
@@ -127,20 +129,16 @@ export function useNodeClipboard({
       return after < 0 ? [...withParent, ...created] : [...withParent.slice(0, after + 1), ...created, ...withParent.slice(after + 1)];
     });
     setTotal((count) => count + created.length);
-    for (const row of created) {
-      const { id, ...values } = row;
-      api?.createRow(tableId, String(id), values)
+    const { creations, places } = creationsOf(created, copy.rootIds, parentId, afterId);
+    for (const { row: { id, [PARENT_CHILD_FIELD_ID]: _children, ...values }, under } of creations) {
+      api?.createRow(tableId, String(id), values, under)
         .catch((error: unknown) => logger.error({ error: String(error), rowId: id }, 'copy: could not queue a copied node'));
     }
-    let previousId = afterId;
-    for (const rootId of copy.rootIds) {
-      if (parentId === null) placeTopLevelRow(rootId, previousId, '');
-      else {
-        api?.placeRelationItem(tableId, parentId, PARENT_CHILD_FIELD_ID, rootId, previousId, '')
-          .catch((error: unknown) => logger.error({ error: String(error), rootId }, 'copy: could not queue placing a copied node'));
-      }
-      previousId = rootId;
+    if (api) {
+      applyChildEdits(api, tableId, places)
+        .catch((error: unknown) => logger.error({ error: String(error), places: places.length }, 'copy: could not queue the further places of copied nodes'));
     }
+    if (parentId === null) copy.rootIds.forEach((rootId, at) => placeTopLevelRow(rootId, copy.rootIds[at - 1] ?? afterId, ''));
     return { rootIds: copy.rootIds, ids: created.map(idOf), idOfCopy: copy.idOfCopy };
   }, [api, tableId, allLeafColumns, placeTopLevelRow, setRows, setTotal]);
 
@@ -188,6 +186,7 @@ export function useNodeClipboard({
    */
   const duplicateNodes = useCallback((rowIds: string[]) => {
     if (!api || rowIds.length === 0) return;
+    if (!access.allowAdding(rowIds.map((rowId) => treeRowsRef.current.find((treeRow) => treeRow.rowId === rowId)?.parentId ?? null))) return;
     const duplicate = (allRows: DataRow[]) => {
       const { nodes } = subtreeRows(allRows, rowIds);
       const created: string[] = [];
@@ -208,7 +207,7 @@ export function useNodeClipboard({
     const now = wholeTableRowsNow(api, tableId, rowsRef.current);
     if (now) duplicate(now);
     else void wholeTableRows('duplicate nodes').then(duplicate);
-  }, [api, tableId, rowsRef, treeRowsRef, addCopies, wholeTableRows, pushCreatedUndo, putCursorOnRow]);
+  }, [api, access, tableId, rowsRef, treeRowsRef, addCopies, wholeTableRows, pushCreatedUndo, putCursorOnRow]);
 
   /**
    * Nodes brought in from a file (services/importFile.ts) or found by the AI fill: the last children of `parentId`, or
@@ -216,7 +215,7 @@ export function useNodeClipboard({
    * selected. The new nodes' ids, in order.
    */
   const importNodes = useCallback((clipboard: NodeClipboard, parentId: string | null, label: string): string[] => {
-    if (!api) return [];
+    if (!api || !access.allowAdding([parentId])) return [];
     const parent = parentId === null ? undefined : rowsRef.current.find((row) => idOf(row) === parentId);
     const afterId = parent
       ? childIdsOf(parent).at(-1) ?? ''
@@ -226,7 +225,7 @@ export function useNodeClipboard({
     pushCreatedUndo(label, copy.ids);
     putCursorOnRow(copy.rootIds[0], parent ? parentId ?? undefined : undefined, copy.rootIds);
     return copy.rootIds;
-  }, [api, rowsRef, treeRowsRef, addCopies, addCopiedNotes, pushCreatedUndo, putCursorOnRow]);
+  }, [api, access, rowsRef, treeRowsRef, addCopies, addCopiedNotes, pushCreatedUndo, putCursorOnRow]);
 
   /**
    * Paste, but first warn when the target already has a pasted node (the same node, or, for a copy, a child of the
@@ -234,7 +233,7 @@ export function useNodeClipboard({
    * offers "Paste anyway".
    */
   const pasteInsideChecked = (targetId: string, clipboard: NodeClipboard | null = appClipboard$.value) => {
-    if (!clipboard) return;
+    if (!clipboard || !access.allowAdding([targetId])) return;
     const rowById = new Map(rowsRef.current.map((row) => [idOf(row), row]));
     const target = rowById.get(targetId);
     const children = (target ? childIdsOf(target) : []).map((id) => rowById.get(id)).filter((row): row is DataRow => Boolean(row));

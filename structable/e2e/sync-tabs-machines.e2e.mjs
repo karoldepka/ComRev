@@ -1,6 +1,6 @@
 // Sync corner cases, end to end: two tabs of one browser (one device store), several machines (own storage each),
 // offline edits meeting, a delete meeting an edit, and a send that fails half-way. A third machine reads what the
-// server holds. Sending is cut or held per page (page.route on ApplyOp), as on a bad connection.
+// server holds. Sending is cut or held per page (page.route on ApplyOps), as on a bad connection.
 // Unit tests of the same rules: sync_core (cargo test: tabs, queue order, edit bases), sync_model conflict/text_merge.
 import { e2e, runStamp, TABLE } from './harness.mjs';
 
@@ -10,7 +10,7 @@ const amount = `__Test_Claude_amount_${stamp}`;
 const node = (key) => ({ id: `__Test_Claude_sy${key}${stamp}`, name: `__Test_Claude_sync_${key}_${stamp}` });
 const rows = { tabs: node('t'), words: node('w'), numbers: node('n'), cells: node('c'), deleted: node('d'), flight: node('f'), rescanned: node('r'), third: node('h'), closed: node('l') };
 
-const APPLY_OP = '**/structable.Sync/ApplyOp';
+const APPLY_OP = '**/structable.Sync/ApplyOps';
 const SETTLE_MS = 45_000;
 
 await e2e('sync: tabs, machines, conflicts', async ({ page, check, client, cleanup, waitFor, openPage, openTab, synced }) => {

@@ -359,6 +359,9 @@ export function queryColumnsSetupRows(allRows: DataRow[], params: URLSearchParam
   return pageRowsLocally(filterRowsLocally(allRows, params, COLUMNS_SETUP_COLUMNS) ?? allRows, params);
 }
 
+/** What everyone sets for themselves, whatever they may do with the table: whether a column shows, and how wide. */
+export const isOwnColumnSetting = (colId: string): boolean => colId === VISIBLE_COL_ID || colId === WIDTH_COL_ID;
+
 export function isColumnSetupCellEditable(
   rowId: string,
   colId: string,

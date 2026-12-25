@@ -1,19 +1,24 @@
 'use client';
 
+import { useEffect } from 'react';
 import SyncIndicator from './SyncIndicator';
 import type { SyncClient } from '../services/syncClient';
-import type { SyncChanges } from '../hooks/useSyncChanges';
+import { useOnline } from '../hooks/useOnline';
+import { useIsLive } from '../hooks/useIsLive';
+import { useSyncChanges } from '../hooks/useSyncChanges';
+import { useUnloadWarning } from '../hooks/useUnloadWarning';
 import { deletedNodeOf, shownQueuedChange, shownRefusedChange, shownSyncedChange, shownUpload, type ChangeNames } from '../services/pendingChanges';
 import type { ClassBadge } from './tree-table/classBadges';
-import { showProblem } from './problemToast';
+import { clearStorageFault, showProblem, showStorageFault } from './problemToast';
 
-/** How many changes that reached the server the panel lists. */
+/** How many changes that reached the server the panel lists, and of those waiting the first how many. */
 const SHOWN_SYNCED_CHANGES = 30;
+const SHOWN_PENDING_CHANGES = 200;
 
 type Props = {
   api: SyncClient | null;
-  /** From useSyncChanges (the page also counts them, e.g. to warn before closing). */
-  changes: SyncChanges;
+  /** Something typed is not even a change yet (an open editor): closing the page asks first. */
+  hasUnsavedInput?: boolean;
   isDownloading: boolean;
   /** The page's table: where nodes of changes that name no table are. */
   tableId: string;
@@ -22,8 +27,29 @@ type Props = {
   names: ChangeNames;
 };
 
-/** The one sync status of a page (top right), with its panel of pending, refused and synced changes. */
-export default function SyncStatus({ api, changes, isDownloading, tableId, badgesFor, names }: Props) {
+/**
+ * The one sync status of a page (top right), with its panel of pending, refused and synced changes. It follows the
+ * queue by itself, so the page around it is not rendered again for every change sent. While a change is not on the
+ * server yet (kept on this device, but only sent while a tab is open), closing the page asks first.
+ */
+export default function SyncStatus({ api, hasUnsavedInput = false, isDownloading, tableId, badgesFor, names }: Props) {
+  const changes = useSyncChanges(api);
+  const isOnline = useOnline();
+  const isLive = useIsLive(api);
+  const pendingCount = changes.queued.length + changes.uploads.length;
+  const onlyHereCount = [...changes.queued, ...changes.refused].filter((change) => change.only_here).length;
+  useUnloadWarning(hasUnsavedInput || pendingCount > 0 || onlyHereCount > 0);
+  const fault = onlyHereCount > 0 ? changes.storageFault : null;
+  useEffect(() => {
+    if (!fault) return;
+    showStorageFault(fault);
+    return clearStorageFault;
+  }, [fault]);
+  const listChanges = () => ({
+    pending: [...changes.queued.slice(0, SHOWN_PENDING_CHANGES).map((change) => shownQueuedChange(change, names)), ...changes.uploads.map(shownUpload)],
+    synced: (api?.recentlySynced(SHOWN_SYNCED_CHANGES) ?? []).map((change) => shownSyncedChange(change, names)),
+    refused: changes.refused.map((change) => shownRefusedChange(change, names)),
+  });
   const handleRefused = (action: 'retry' | 'discard') => (id: string) => {
     if (!api) return;
     (action === 'retry' ? api.retryRejected(id) : api.discardRejected(id))
@@ -44,12 +70,15 @@ export default function SyncStatus({ api, changes, isDownloading, tableId, badge
   };
   return (
     <SyncIndicator
+      connection={!isOnline ? 'offline' : isLive ? 'live' : 'silent'}
       isDownloading={isDownloading}
       tableId={tableId}
       badgesFor={badgesFor}
-      pendingChanges={[...changes.queued.map((change) => shownQueuedChange(change, names)), ...changes.uploads.map(shownUpload)]}
-      syncedChanges={changes.synced.slice(0, SHOWN_SYNCED_CHANGES).map((change) => shownSyncedChange(change, names))}
-      refusedChanges={changes.refused.map((change) => shownRefusedChange(change, names))}
+      pendingCount={pendingCount}
+      refusedCount={changes.refused.length}
+      onlyHereCount={onlyHereCount}
+      storageFault={changes.storageFault}
+      listChanges={listChanges}
       onRetryRefused={handleRefused('retry')}
       onDiscardRefused={handleRefused('discard')}
       onRestoreRefused={handleRestore}

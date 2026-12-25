@@ -1,26 +1,53 @@
+import { ACCESS_LEVELS, type Access, type AccessLevel } from './access';
 import { backendFetch, REST_BASE } from './apiBase';
 import { nodeAddress, tablePath } from './nodeAddress';
 
-/** Access levels, lowest first; each includes the ones before it (same order as sync_core::access). */
-export const ACCESS_LEVELS = ['view', 'note', 'comment', 'edit', 'admin', 'owner'] as const;
-export type AccessLevel = (typeof ACCESS_LEVELS)[number];
+/** What a grant gives: a level and, for an editor, up to which level they may share it further ('none': not). */
+export type GivenAccess = { level: AccessLevel; shareUpTo: AccessLevel | 'none' };
 
-export const ACCESS_LEVEL_LABELS: Record<AccessLevel, string> = {
+const ACCESS_LEVEL_LABELS: Record<AccessLevel, string> = {
   view: 'Can view',
-  note: 'Can add notes',
-  comment: 'Can comment (and add notes)',
+  comment: 'Can comment',
+  note: 'Can comment and add notes',
   edit: 'Can edit',
-  admin: 'Can edit and share',
+  admin: 'Admin: edits, and shares with anyone',
   owner: 'Owner',
 };
 
-export const rankOf = (level: string): number => ACCESS_LEVELS.indexOf(level as AccessLevel) + 1;
+/** An access in words, as the Share dialog lists it. */
+export function accessLabel({ level, shareUpTo }: GivenAccess): string {
+  if (level !== 'edit' || shareUpTo === 'none') return ACCESS_LEVEL_LABELS[level];
+  return `Can edit, and share ${SHARED_FOR[shareUpTo]}`;
+}
+
+const SHARED_FOR: Record<AccessLevel, string> = {
+  view: 'for viewing',
+  comment: 'for commenting',
+  note: 'for notes',
+  edit: 'for editing',
+  admin: 'for editing',
+  owner: 'for editing',
+};
+
+/** Every access the dialog offers, the least first. */
+export const GIVABLE: readonly GivenAccess[] = ACCESS_LEVELS.flatMap((level): GivenAccess[] => (level === 'edit'
+  ? [{ level, shareUpTo: 'none' }, { level, shareUpTo: 'view' }, { level, shareUpTo: 'edit' }]
+  : [{ level, shareUpTo: 'none' }]));
+
+/** An access as one text (a choice of the dialog's lists): "edit", "edit+view". */
+export const accessKey = ({ level, shareUpTo }: GivenAccess): string => (level === 'edit' && shareUpTo !== 'none' ? `${level}+${shareUpTo}` : level);
+
+export function accessOfKey(key: string): GivenAccess {
+  const [level, shareUpTo = 'none'] = key.split('+');
+  return { level: level as AccessLevel, shareUpTo: shareUpTo as GivenAccess['shareUpTo'] };
+}
 
 /** Anyone, signed in or not. */
 export const PUBLIC_PRINCIPAL = 'public';
 /** Registry whose rows are the tables: sharing a whole table shares row `<table id>` of it. */
 export const TABLES_REGISTRY = 'tables';
 
+export const userPrincipal = (userId: string): string => `user:${userId}`;
 export const emailPrincipal = (email: string): string => `email:${email.trim().toLowerCase()}`;
 
 export const isEmail = (text: string): boolean => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(text.trim());
@@ -34,8 +61,8 @@ export function emailsIn(text: string): string[] {
 /** What a level lets someone do, to end a sentence "You can …". */
 const LEVEL_ABILITIES: Record<AccessLevel, string> = {
   view: 'view it',
-  note: 'view it and add notes',
-  comment: 'view it, add notes and comment',
+  comment: 'view it and comment',
+  note: 'view it, comment and add notes',
   edit: 'view, comment on and edit it',
   admin: 'view, comment on and edit it, and share it with others',
   owner: 'do anything with it, as an owner',
@@ -62,6 +89,12 @@ export type SharedGrant = {
   row_id: string;
   principal: string;
   level: AccessLevel;
+  /** For an editor: up to which level they may share it further. */
+  share_up_to?: AccessLevel | 'none';
+  /** The user who gave it (null: not known, or signed out). */
+  who_created?: string | null;
+  /** Their email, for who manages the sharing. */
+  given_by_email?: string | null;
   /** Granted on a node above (or the table), not on this node. */
   inherited: boolean;
   /** For user: principals of known users. */
@@ -69,8 +102,15 @@ export type SharedGrant = {
   when_created: string;
 };
 
+/** What a grant gives. */
+export const givenBy = (grant: SharedGrant): GivenAccess => ({ level: grant.level, shareUpTo: grant.share_up_to ?? 'none' });
+
 export type NodeSharing = {
   my_level: AccessLevel | 'none';
+  /** The most the reader may give others. */
+  my_share_up_to?: AccessLevel | 'none';
+  /** What anyone with the link may do. */
+  public_level?: Access;
   /** Principals the viewer acts as (to mark "you"). */
   me: string[];
   grants: SharedGrant[];
@@ -87,20 +127,79 @@ export async function fetchLiveNodeSharing(tableId: string, rowId: string): Prom
   return response.json();
 }
 
-/** `grants` with this node's grant for `principal` set to `level` ('' removes it). */
-export function withDirectGrant(grants: SharedGrant[], tableId: string, rowId: string, principal: string, level: AccessLevel | ''): SharedGrant[] {
+/** What a change of a grant (its operation's data) gives; null: it takes the access away. */
+export function givenAccess(data: Record<string, unknown>): GivenAccess | null {
+  const level = String(data['level'] ?? '');
+  return level ? { level: level as AccessLevel, shareUpTo: (String(data['share_up_to'] ?? '') || 'none') as GivenAccess['shareUpTo'] } : null;
+}
+
+/** `grants` with this node's grant for `principal` set to `given` (null removes it). */
+export function withDirectGrant(grants: SharedGrant[], tableId: string, rowId: string, principal: string, given: GivenAccess | null): SharedGrant[] {
   const others = grants.filter((grant) => grant.inherited || grant.principal !== principal);
-  if (!level) return others;
+  if (!given) return others;
   const previous = grants.find((grant) => !grant.inherited && grant.principal === principal);
   return [...others, {
     table_id: tableId,
     row_id: rowId,
     principal,
-    level,
+    level: given.level,
+    share_up_to: given.shareUpTo,
+    who_created: previous?.who_created,
     inherited: false,
     email: previous?.email ?? null,
     when_created: previous?.when_created ?? new Date().toISOString(),
   }];
+}
+
+// ── What may be offered (the shared rule: sync_model::access::grant_change_refusal) ───────────────────────────
+
+/** Asks the rule why the server would refuse a change (null: it would not); see SyncClient.grantRefusal. */
+export type AskRefusal = (change: GrantQuestion) => string | null;
+
+/** One change of who has access, as the rule is asked about it. */
+export type GrantQuestion = {
+  /** What whoever changes it may do with the table or node. */
+  actor: GivenAccess;
+  principal: string;
+  current: GivenAccess | null;
+  wanted: GivenAccess | null;
+  /** Whoever changes it gave it. */
+  givenByActor: boolean;
+  /** It is the access of whoever changes it. */
+  own: boolean;
+  anotherOwner: boolean;
+};
+
+/** What `sharing` lets its reader change about `principal`'s own grant there. */
+export function changesOffered(sharing: NodeSharing, principal: string, ask: AskRefusal): { offered: GivenAccess[]; removable: boolean } {
+  const direct = sharing.grants.find((grant) => !grant.inherited && grant.principal === principal);
+  const myId = sharing.me.find((mine) => mine.startsWith('user:'))?.slice('user:'.length);
+  const question: Omit<GrantQuestion, 'wanted'> = {
+    actor: { level: sharing.my_level as AccessLevel, shareUpTo: sharing.my_share_up_to ?? 'none' },
+    principal,
+    current: direct ? givenBy(direct) : null,
+    givenByActor: Boolean(myId && direct?.who_created === myId),
+    own: principal !== PUBLIC_PRINCIPAL && sharing.me.includes(principal),
+    anotherOwner: sharing.grants.some((grant) => grant.level === 'owner' && grant !== direct),
+  };
+  const allowed = (wanted: GivenAccess | null) => ask({ ...question, wanted }) === null;
+  return { offered: GIVABLE.filter(allowed), removable: Boolean(direct) && allowed(null) };
+}
+
+/** Whom `principal` gave access here, and whom those did (the link for everyone too); not who has it from elsewhere. */
+export function broughtInBy(grants: readonly SharedGrant[], principal: string): SharedGrant[] {
+  const direct = grants.filter((grant) => !grant.inherited);
+  const gave = (giver: string, grant: SharedGrant) => giver === userPrincipal(grant.who_created ?? '') || giver === emailPrincipal(grant.given_by_email ?? '');
+  const found = new Set<SharedGrant>();
+  const givers = [principal];
+  for (const giver of givers) {
+    for (const grant of direct) {
+      if (grant.principal === principal || found.has(grant) || !gave(giver, grant)) continue;
+      found.add(grant);
+      givers.push(grant.principal);
+    }
+  }
+  return [...found];
 }
 
 /** A principal in words: "Anyone with the link", an email, or "a person" (an id we have no email for). */

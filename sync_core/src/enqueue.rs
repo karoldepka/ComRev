@@ -72,14 +72,15 @@ pub(crate) fn queue_change(inner: &mut Inner, kind: &str, mut data: serde_json::
     inner.operations.made_here(&operation_id);
     let target = target(kind, &data, &operation_id);
     let mut op_id = format!("{operation_id}/{target}");
-    let earlier = inner.queue.iter().rposition(|queued| queued.stage != Stage::FromDevice && queued.target() == target);
+    let is_earlier = |queued: &QueuedOp| queued.stage != Stage::FromDevice && queued.target() == target && !inner.is_others(queued);
+    let earlier = inner.queue.iter().rposition(is_earlier);
     if let Some(earlier) = earlier {
         keep_edit_base(&inner.queue[earlier], &mut data);
         if inner.queue[earlier].stage == Stage::Waiting {
             op_id = inner.queue.remove(earlier).op_id;
         }
     }
-    for refused in inner.rejected.iter().filter(|refused| refused.op.target() == target) {
+    for refused in inner.own_rejected().filter(|refused| refused.op.target() == target) {
         start_before(&refused.op, &mut data);
     }
     let op = QueuedOp {
@@ -92,7 +93,9 @@ pub(crate) fn queue_change(inner: &mut Inner, kind: &str, mut data: serde_json::
         last_error: None,
         hlc: inner.clock.tick(now),
         operation_id,
+        user_id: inner.user_id.clone(),
         stage: Stage::Waiting,
+        only_here: inner.has_no_store(),
     };
     inner.queue.push(op.clone());
     op
@@ -116,6 +119,7 @@ pub(crate) fn queue_again(inner: &mut Inner, refused: QueuedOp, operation_id: St
         hlc,
         operation_id,
         stage: Stage::Waiting,
+        only_here: inner.has_no_store(),
         ..refused
     };
     inner.queue.insert(later_edit.unwrap_or(inner.queue.len()), op.clone());
@@ -153,9 +157,9 @@ async fn store_and_send(inner: Rc<RefCell<Inner>>, op: QueuedOp) -> String {
     emit_queue_change(&inner);
 
     // Persist to IDB (fire-and-forget; crash insurance)
-    let db = inner.borrow().db.clone();
-    if let Some(db) = &db {
-        idb_put(&inner, db, &op).await;
+    let has_store = inner.borrow().db.is_some();
+    if has_store {
+        idb_put(&inner, &op).await;
         logger::debug(
             "sync_core",
             &format!("persisted queued op to idb: op_id={}", op.op_id),
@@ -175,7 +179,7 @@ async fn store_and_send(inner: Rc<RefCell<Inner>>, op: QueuedOp) -> String {
     op.op_id
 }
 
-/// A queued change as the entry the server logs for it. `user_id`: who is signed in.
+/// A queued change as the entry the server logs for it. `user_id`: who is signed in (and sends what was made signed out).
 pub(crate) fn log_entry(op: &QueuedOp, user_id: Option<&str>) -> history::HistoryEntry {
     let made_at = log_time(op.enqueued_at);
     let change = history::WaitingChange {
@@ -185,7 +189,7 @@ pub(crate) fn log_entry(op: &QueuedOp, user_id: Option<&str>) -> history::Histor
         hlc: &op.hlc,
         made_at: &made_at,
     };
-    history::waiting_entry(change, user_id)
+    history::waiting_entry(change, op.user_id.as_deref().or(user_id))
 }
 
 /// Keeps a change the server accepted on this device for good.
@@ -195,10 +199,8 @@ pub(crate) async fn keep_sent(inner: &Rc<RefCell<Inner>>, op: &QueuedOp) {
         let entry = log_entry(op, g.user_id.as_deref());
         (g.kept.clone(), KeptOperation::made_here(entry, &op.hlc, js_sys::Date::now() as u64))
     };
-    let Err(error) = kept_operations::keep_sent(&kept, operation).await else { return };
-    let told = std::mem::replace(&mut inner.borrow_mut().told_not_kept, true);
-    if !told {
-        emit_error(inner, &format!("This device can't keep the history of your changes (they are safe on the server). Reason: {error}"));
+    if let Err(error) = kept_operations::keep_sent(&kept, operation).await {
+        logger::warn("sync_core", &format!("this device can't keep the history of changes (they are safe on the server): {error}"));
     }
 }
 
@@ -244,6 +246,7 @@ pub(crate) async fn open_device_queue(inner: &Rc<RefCell<Inner>>) -> Result<(), 
     let memory_only = {
         let mut g = inner.borrow_mut();
         g.db = Some(Rc::clone(&db));
+        g.storage_fault = None;
         let mut memory_only: Vec<QueuedOp> = g.queue.drain(..).collect();
         let mut next_seq = stored.iter().map(|op| op.seq + 1).max().unwrap_or(0);
         for op in &mut memory_only {
@@ -256,12 +259,7 @@ pub(crate) async fn open_device_queue(inner: &Rc<RefCell<Inner>>) -> Result<(), 
         g.queue = stored;
         g.queue.extend(memory_only.iter().cloned());
         g.next_seq = next_seq;
-        let refused_here = std::mem::replace(&mut g.rejected, rejected);
-        for refused in refused_here {
-            if !g.rejected.iter().any(|known| known.op.op_id == refused.op.op_id) {
-                g.rejected.push(refused);
-            }
-        }
+        follow_rejected(&mut g, rejected);
         logger::info(
             "sync_core",
             &format!(
@@ -274,8 +272,7 @@ pub(crate) async fn open_device_queue(inner: &Rc<RefCell<Inner>>) -> Result<(), 
         memory_only
     };
     emit_queue_change(inner);
-    for op in &memory_only {
-        idb_put(inner, &db, op).await;
-    }
+    let storing = memory_only.iter().map(|op| idb_put(inner, op));
+    futures_util::future::join_all(storing).await;
     Ok(())
 }

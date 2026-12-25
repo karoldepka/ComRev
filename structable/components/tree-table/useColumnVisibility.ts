@@ -1,5 +1,6 @@
 import { useCallback, useRef, type Dispatch, type SetStateAction } from 'react';
 import type { Column } from './columns';
+import type { Access } from '../../services/access';
 import type { SyncClient } from '../../services/syncClient';
 import type { UndoHistory } from '../../services/undoHistory';
 
@@ -8,6 +9,8 @@ const FOLD_MS = 380;
 
 type Options = {
   api: SyncClient | null;
+  /** What whoever uses the app may do with the table. */
+  access: Access;
   allLeafColumns: Column[];
   visibleLeafColumns: Column[];
   /** The column with the tree's controls: it stays when all others are hidden. */
@@ -30,7 +33,7 @@ type Options = {
  * sent to the server), '#' and the "+" column, Show all, Hide all except the tree. Each is an undo step.
  */
 export function useColumnVisibility({
-  api, allLeafColumns, visibleLeafColumns, treeColumnId, hiddenColumns, setHiddenColumns, setDeletingCols,
+  api, access, allLeafColumns, visibleLeafColumns, treeColumnId, hiddenColumns, setHiddenColumns, setDeletingCols,
   showRowNumbers, setShowRowNumbers, showAddColumn, setShowAddColumn, undoHistory, closeMenus,
 }: Options) {
   const hiddenColumnsRef = useRef(hiddenColumns);
@@ -45,13 +48,13 @@ export function useColumnVisibility({
   /** Hides columns (they fold away, then leave the layout); no undo step. */
   const hideColumnsNow = useCallback((ids: string[]) => {
     if (!api || ids.length === 0) return;
-    ids.forEach((id) => api.addHiddenColumn(id));
+    ids.forEach((id) => api.addHiddenColumn(id, access));
     setDeletingCols((d) => new Set([...d, ...ids]));
     setTimeout(() => {
       setHiddenColumns((h) => [...h, ...ids.filter((id) => !h.includes(id))]);
       setDeletingCols((d) => { const next = new Set(d); ids.forEach((id) => next.delete(id)); return next; });
     }, FOLD_MS);
-  }, [api, setDeletingCols, setHiddenColumns]);
+  }, [api, access, setDeletingCols, setHiddenColumns]);
   const showColumnsNow = useCallback((ids: string[]) => {
     if (ids.length === 0) return;
     setHiddenColumns((prev) => prev.filter((c) => !ids.includes(c)));

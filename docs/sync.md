@@ -92,7 +92,11 @@ IndexedDB queue, flushing, the stream), `backend_rs` the server (stores, REST, t
    that starts from its value (`base`). An answer removes only the exact operation it confirms. When the
    server refuses an op, the edit after it starts where the refused one did.
 4. **Flush** in FIFO order (per-client order keeps "create node" before "edit node"), as **batches**
-   (up to ~100 ops or ~256 KB per request) to cut round trips.
+   (`ApplyOps`: up to 64 ops or 512 KB per request) to cut round trips. The server does them in order and answers each
+   as soon as it is done, on one stream; the first it cannot do now ends the stream, and that one and those after it are
+   sent again. A batch starts with one op and doubles while all goes well, so a device without a connection marks only
+   its first op as "the server may have it". Two edits of one cell never share a batch: if the first is refused, the
+   second starts from what the server has instead.
 
 **Retry:** network/server errors → exponential backoff 1 s, 2 s, 4 s … 30 s with jitter, forever.
 Flush immediately on `online`, on tab focus/visibility, and when the subscription reconnects.

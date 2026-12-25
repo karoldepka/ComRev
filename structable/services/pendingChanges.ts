@@ -1,5 +1,5 @@
 import { descriptionParts, descriptionText, nodeMention, type FindNode, type NamedNode } from './nodeMentions';
-import { principalLabel, TABLES_REGISTRY } from './sharing';
+import { accessLabel, givenAccess, principalLabel, TABLES_REGISTRY } from './sharing';
 import type { PendingUpload } from './fileStore';
 import type { QueuedChange, RejectedChange, SentChange } from './syncClient';
 import type { RuleScope } from './validation';
@@ -102,7 +102,8 @@ function describeQueuedChange(change: QueuedChange, names: ChangeNames): string 
   switch (change.kind) {
     case 'create_row': {
       const id = text(data['id']);
-      return nodeTitle(namesWith(change, names), id) ? `Add ${nodeMention(id)}` : 'Add a new node (no name yet)';
+      const under = text(data['parent_id']) ? ` under ${nodeMention(text(data['parent_id']))}` : '';
+      return nodeTitle(namesWith(change, names), id) ? `Add ${nodeMention(id)}${under}` : `Add a new node (no name yet)${under}`;
     }
     case 'restore_row':
       return `Restore ${nodeMention(rowId)}`;
@@ -191,9 +192,9 @@ function describeQueuedChange(change: QueuedChange, names: ChangeNames): string 
       return `Show column ${columnName(names, text(data['column_id']))} again`;
     case 'set_node_grant': {
       const who = principalLabel(text(data['principal']));
-      const level = text(data['level']);
+      const given = givenAccess(data);
       const node = text(data['table_id']) === TABLES_REGISTRY ? 'the table' : nodeMention(rowId);
-      return level ? `Share ${node} with ${who} (${level})` : `Stop sharing ${node} with ${who}`;
+      return given ? `Share ${node} with ${who} (${accessLabel(given).toLowerCase()})` : `Stop sharing ${node} with ${who}`;
     }
     default:
       return change.description;

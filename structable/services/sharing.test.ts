@@ -1,0 +1,37 @@
+import { describe, expect, it } from 'vitest';
+import { broughtInBy, type SharedGrant } from './sharing';
+
+const grant = (principal: string, given: Partial<SharedGrant> = {}): SharedGrant => ({
+  table_id: 'nodes', row_id: 'plan', principal, level: 'view', inherited: false, email: null, when_created: '2026-12-25T00:00:00Z', ...given,
+});
+const names = (grants: SharedGrant[]) => grants.map((each) => each.principal);
+
+describe('whom someone brought in', () => {
+  const grants = [
+    grant('user:ana', { level: 'owner' }),
+    grant('user:bob', { who_created: 'ana' }),
+    grant('email:cid@x.org', { who_created: 'bob', given_by_email: 'bob@x.org' }),
+    grant('user:dan', { who_created: 'cid', given_by_email: 'cid@x.org' }),
+    grant('public', { who_created: 'dan' }),
+    grant('user:eve', { who_created: 'ana', given_by_email: 'ana@x.org' }),
+    grant('user:far', { who_created: 'bob', inherited: true }),
+  ];
+
+  it('is everyone they gave access here, and whom those did', () => {
+    expect(names(broughtInBy(grants, 'user:bob'))).toEqual(['email:cid@x.org', 'user:dan', 'public']);
+  });
+
+  it('is known by their email too', () => {
+    expect(names(broughtInBy(grants, 'email:Bob@x.org'.toLowerCase()))).toEqual(['email:cid@x.org', 'user:dan', 'public']);
+  });
+
+  it('is nobody when they gave nothing, or it is not known who gave it', () => {
+    expect(broughtInBy(grants, 'user:eve')).toEqual([]);
+    expect(broughtInBy([grant('user:ana'), grant('public')], 'user:ana')).toEqual([]);
+  });
+
+  it('does not go round in circles', () => {
+    const circle = [grant('user:ana', { who_created: 'bob' }), grant('user:bob', { who_created: 'ana' })];
+    expect(names(broughtInBy(circle, 'user:ana'))).toEqual(['user:bob']);
+  });
+});

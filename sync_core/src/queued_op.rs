@@ -40,9 +40,16 @@ pub(crate) struct QueuedOp {
     /// This one operation.
     #[serde(default)]
     pub(crate) operation_id: String,
+    /// Who was signed in when it was made: it is sent, and shown, as them only. None: nobody was (then it is of
+    /// whoever signs in next, who made it signed out).
+    #[serde(default)]
+    pub(crate) user_id: Option<String>,
     /// Not stored: whoever reads it from the device cannot know.
     #[serde(skip)]
     pub(crate) stage: Stage,
+    /// This device could not store it: it is in this tab only, and lost if that closes before the server has it.
+    #[serde(skip)]
+    pub(crate) only_here: bool,
 }
 
 /// A queued op the server refused (validation, permission): kept on the device, never dropped, until the user
@@ -54,6 +61,9 @@ pub(crate) struct RejectedOp {
     pub(crate) reason: String,
     /// Milliseconds since Unix epoch.
     pub(crate) rejected_at: u64,
+    /// It is in the device store: gone from there, another tab sent it again or discarded it. (Else it is only here.)
+    #[serde(skip)]
+    pub(crate) on_device: bool,
 }
 
 pub(crate) fn describe_op(kind: &str, data: &serde_json::Value) -> String {
@@ -136,9 +146,30 @@ pub(crate) fn json_string_array(data: &serde_json::Value, key: &str) -> Vec<Stri
 }
 
 impl QueuedOp {
+    /// Whether someone else than `user_id` (who is signed in now) made it on this device: it waits for them.
+    pub(crate) fn is_of_someone_else(&self, user_id: Option<&str>) -> bool {
+        self.user_id.is_some() && self.user_id.as_deref() != user_id
+    }
+
     /// What it changes: edits of the same cell have the same target.
     pub(crate) fn target(&self) -> &str {
         self.op_id.split_once('/').map_or(&self.op_id, |(_, target)| target)
+    }
+
+    /// The change as the page gets it: with kind and data it can describe it by the names (rows, columns) it knows.
+    pub(crate) fn as_json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "id": self.op_id,
+            "operation_id": self.operation_id,
+            "target": self.target(),
+            "description": describe_op(&self.kind, &self.data),
+            "enqueued_at": self.enqueued_at,
+            "hlc": self.hlc,
+            "kind": self.kind,
+            "data": self.data,
+            "retries": self.retries,
+            "last_error": self.last_error,
+        })
     }
 
     pub(crate) fn record_id(&self) -> String {

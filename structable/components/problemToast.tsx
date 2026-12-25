@@ -68,6 +68,20 @@ export function showRefusedChange(change: string, reason: string): void {
   showUnexpectedToast(`The server refused a change: ${change}`, `${problemOf(reason).reason} It is kept: click the sync status (top right) to send it again or discard it.`, reason);
 }
 
+const STORAGE_TOAST_ID = 'device-storage';
+
+/** This device can't store changes: closing the tab would lose them. Told until it can again, or the server has them. */
+export function showStorageFault(fault: string): void {
+  toast.warning('This device can’t save your changes', {
+    id: STORAGE_TOAST_ID,
+    description: `${fault[0].toUpperCase()}${fault.slice(1)}. They are in this tab only: keep it open until the sync status (top right) says they are synced.`,
+    duration: Infinity,
+    closeButton: true,
+  });
+}
+
+export const clearStorageFault = () => { toast.dismiss(STORAGE_TOAST_ID); };
+
 /** The same trouble with a database is told again only after this long: it is found anew by every read. */
 const STORE_PROBLEM_AGAIN_MS = 10 * 60_000;
 const storeProblemsToldAt = new Map<string, number>();

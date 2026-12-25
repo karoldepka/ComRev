@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { newId } from '../utils/ids';
+import { first, firstValueFrom } from 'rxjs';
 import { toast } from 'sonner';
 import TableToolbar from './TableToolbar';
 import AddTableDialog, { type AddTablePayload } from './AddTableDialog';
@@ -19,7 +20,11 @@ import { COLUMN_OPTION_WORDS, withColumnOption, type ColumnOptionKey } from '../
 import { columnOwnerClasses } from './tree-table/newColumn';
 import logger from '../utils/logger';
 import { showProblem } from './problemToast';
-import { useTables } from '../hooks/useTables';
+import { useTableHere } from '../hooks/useTableHere';
+import { rankOf } from '../services/access';
+import { accessOfNode, OPEN_LISTS } from '../services/knownAccess';
+import { CLASSES_TABLE_ID } from '../services/hardcodedClasses';
+import ClosedNotice, { DeletedNotice } from './ClosedNotice';
 import { useSearchNavigation } from '../hooks/useSearchNavigation';
 
 type Props = { tableId: string };
@@ -32,7 +37,7 @@ function classDefaultViewTitle(className: string): string {
 export default function TablePage({ tableId }: Props) {
   const router = useRouter();
   const goToSearchTarget = useSearchNavigation();
-  const [tables, setTables] = useTables();
+  const { tables, changeTables: setTables, table: view, state, recheck } = useTableHere(tableId);
   const [showAddTable, setShowAddTable] = useState(false);
   const [searchOpenRequest, setSearchOpenRequest] = useState(0);
   const [chatOpen, setChatOpen] = useState(false);
@@ -57,10 +62,11 @@ export default function TablePage({ tableId }: Props) {
     }]);
     setShowAddTable(false);
     router.push(`/t/${id}`);
-  }, [router]);
+  }, [router, setTables]);
 
-  /** This table's view: which classes its nodes may have as children (by default its own class). */
-  const view = tables.find((table) => table.id === tableId);
+  /** Its settings are cells of its row in the list of tables: a class without a table has none. */
+  const hasSettings = view !== undefined && !('registered' in view && !view.registered);
+  /** Which classes its nodes may have as children (by default its own class). */
   const summaries = useMemo(() => viewSummaries(view?.view_options), [view?.view_options]);
   const childClassIds = view?.view_options?.child_class_ids ?? view?.class_ids ?? [tableId];
   const handleChildClassIdsChange = useCallback((classIds: string[] | null) => {
@@ -113,9 +119,10 @@ export default function TablePage({ tableId }: Props) {
       });
   }, [tableId]);
 
-  /** A class's instances live in the table with the class's id; create it on first open. */
+  /** A class's instances live in the table with the class's id: whoever manages the class makes it on first open. */
   const openClassAsTable = useCallback((classId: string, className: string) => {
-    if (!tables.some((t) => t.id === classId)) {
+    const mayMakeTable = rankOf(accessOfNode(CLASSES_TABLE_ID, classId) ?? 'none') >= rankOf('admin');
+    if (mayMakeTable && !tables.some((t) => t.id === classId)) {
       const title = classDefaultViewTitle(className);
       getSyncClient()
         .then((c) => c.createTable({ id: classId, title }))
@@ -123,7 +130,17 @@ export default function TablePage({ tableId }: Props) {
       setTables((prev) => [...prev, { id: classId, title, tagline: null, description: null }]);
     }
     router.push(`/t/${classId}`);
-  }, [router, tables]);
+  }, [router, setTables, tables]);
+
+  const restoreTable = () => {
+    getSyncClient()
+      .then(async (client) => {
+        await client.restoreRow('tables', tableId);
+        await firstValueFrom(client.queueLength$.pipe(first((waiting) => waiting === 0)));
+        recheck();
+      })
+      .catch((error: unknown) => showProblem('Could not restore the table', error));
+  };
 
   const handleRenameTable = useCallback((id: string, title: string) => {
     getSyncClient()
@@ -158,16 +175,17 @@ export default function TablePage({ tableId }: Props) {
     toast.success('Database nuked. Reload to start fresh.');
   }, []);
 
-  const currentTable = tables.find((t) => t.id === tableId);
-  const chatSystemPrompt = currentTable
-    ? `You are a helpful assistant for a table called "${currentTable.title ?? tableId}" in Structable, an open-source alternative to Airtable. Help the user understand, analyze, and work with their data.`
+  const chatSystemPrompt = view
+    ? `You are a helpful assistant for a table called "${view.title ?? tableId}" in Structable, an open-source alternative to Airtable. Help the user understand, analyze, and work with their data.`
     : undefined;
 
   return (
     <>
       {!embedded && <TableToolbar
         tableId={tableId}
+        title={state === 'closed' ? 'Not available' : undefined}
         tables={tables}
+        isShareable={state === 'open' && hasSettings && !OPEN_LISTS.has(tableId)}
         onAddTable={() => setShowAddTable(true)}
         onOpenSearch={() => setSearchOpenRequest((request) => request + 1)}
         onShowAllTables={() => router.push('/')}
@@ -185,7 +203,9 @@ export default function TablePage({ tableId }: Props) {
       )}
       <div className="table-chat-layout">
         <div className="table-main">
-          <TreeTable
+          {state === 'closed' && <ClosedNotice what="table" />}
+          {state === 'deleted' && <DeletedNotice name={view?.title || 'This table'} onRestore={restoreTable} />}
+          {state === 'open' && <TreeTable
             tableId={tableId}
             searchTables={tables}
             onNavigateSearchTarget={goToSearchTarget}
@@ -200,15 +220,15 @@ export default function TablePage({ tableId }: Props) {
             viewTitle={view?.title || (tableId === 'tables' ? 'Tables' : tableId)}
             onChildClassIdsChange={handleChildClassIdsChange}
             viewRules={view?.view_options ?? undefined}
-            onViewRuleChange={view ? handleViewRuleChange : undefined}
+            onViewRuleChange={hasSettings ? handleViewRuleChange : undefined}
             columnColors={columnColors}
             numberFormats={numberFormats}
-            onColumnOptionChange={view ? handleColumnOptionChange : undefined}
+            onColumnOptionChange={hasSettings ? handleColumnOptionChange : undefined}
             summaries={summaries}
             pivots={view?.view_options?.pivots}
-            onSummaryChange={view ? handleSummaryChange : undefined}
+            onSummaryChange={hasSettings ? handleSummaryChange : undefined}
             onOpenColumnsSetup={() => router.push(`/t/${tableId}/columns`)}
-          />
+          />}
         </div>
         {chatOpen && (
           <ChatPanel

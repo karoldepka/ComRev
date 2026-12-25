@@ -11,6 +11,8 @@ export const COLUMN_OPTION_PREFIXES = {
   /** How the column's numbers are shown (services/viewFormats.ts). */
   column_formats: 'column_format__',
 } as const;
+/** Whether a column stays in sight at the left (the backend's COLUMN_FROZEN). */
+const FROZEN_PREFIX = 'column_frozen__';
 export type ColumnOptionKey = keyof typeof COLUMN_OPTION_PREFIXES;
 
 const KEYS = Object.keys(COLUMN_OPTION_PREFIXES) as ColumnOptionKey[];
@@ -43,6 +45,11 @@ export function columnOptionsOf<T>(
     if (value !== undefined) result.set(columnId, value);
   }
   return result;
+}
+
+/** Which column a registry cell keeps at the left of a view; undefined for any other cell. */
+export function parseFrozenField(field: string): string | undefined {
+  return field.startsWith(FROZEN_PREFIX) ? field.slice(FROZEN_PREFIX.length) || undefined : undefined;
 }
 
 /** What a setting change is, in the sync panel's words ("the colors of", "the number format of"). */
