@@ -7,10 +7,11 @@
 //!
 //! `TEST_DATABASES=real cargo test …` runs on the server's databases instead (`databases.toml` and its secrets:
 //! Supabase and Neon), for what shows only there: far away, behind poolers. A few tests at a time.
-use super::{pg::PgStore, DataStore};
+use super::{pg::PgStore, DataStore, DatabaseStore, MultiStore};
 use anyhow::Context;
 use sqlx::{postgres::PgConnectOptions, Connection};
 use std::{ops::Deref, sync::Arc, time::Duration, time::Instant};
+use sync_model::service::Announcer;
 use tokio::sync::{Semaphore, SemaphorePermit};
 
 // ── Which databases ───────────────────────────────────────────────────────────
@@ -128,8 +129,11 @@ fn unique_test_schema() -> String {
 }
 
 /// A store in a schema of its own, dropped with it: also when the test panicked.
-pub(super) struct TestStore {
-    pub(super) inner: Arc<dyn DataStore>,
+pub(crate) struct TestStore {
+    /// As the server has it.
+    pub(crate) inner: Arc<dyn DataStore>,
+    /// The database itself, without what several of them need around it.
+    pub(super) database: Arc<dyn DatabaseStore>,
     pg_url: String,
     schema: String,
     /// Given back after the schema is dropped (fields are dropped after `Drop::drop`).
@@ -181,21 +185,18 @@ impl TestStore {
 }
 
 /// A store on one database, as the server has it (a multi-store around it, which logs the operations).
-pub(super) async fn make_test_store() -> TestStore {
-    let mut store = make_access_checked_store().await;
-    store.inner = Arc::new(super::multi_db::MultiStore::new(vec![store.inner.clone()], None));
-    store
-}
-
-/// The store without the multi-store around it, which lets everyone do everything while
-/// `EVERYONE_EDITS_EVERYTHING` is on: the sharing rules stay tested.
-pub(super) async fn make_access_checked_store() -> TestStore {
+pub(crate) async fn make_test_store() -> TestStore {
     open_test_store("test", &test_db_urls()[0], ONE_TEST, permit_to_connect(ONE_TEST).await).await
 }
 
 /// Every database, each in its own schema, written in parallel like the server writes them. The schemas are
 /// dropped with the returned guards.
-pub(super) async fn make_multi_test_store() -> (Arc<dyn DataStore>, Vec<TestStore>) {
+pub(super) async fn make_multi_test_store() -> (Arc<MultiStore>, Vec<TestStore>) {
+    make_telling_multi_test_store(Announcer::default()).await
+}
+
+/// It tells its problems through `announcer`.
+pub(super) async fn make_telling_multi_test_store(announcer: Announcer) -> (Arc<MultiStore>, Vec<TestStore>) {
     let started = Instant::now();
     let mut permit = permit_to_connect(MANY_SCENARIOS).await;
     let names: Vec<String> = (0..test_db_urls().len()).map(|index| format!("db{index}")).collect();
@@ -207,8 +208,8 @@ pub(super) async fn make_multi_test_store() -> (Arc<dyn DataStore>, Vec<TestStor
     });
     let databases = futures::future::join_all(opening).await;
     eprintln!("multi test store: {} databases ready in {} ms", databases.len(), started.elapsed().as_millis());
-    let stores = databases.iter().map(|database| database.inner.clone()).collect();
-    (Arc::new(super::multi_db::MultiStore::new_named(stores, names, None)), databases)
+    let stores = databases.iter().map(|database| database.database.clone()).collect();
+    (Arc::new(MultiStore::new_named(stores, names, announcer)), databases)
 }
 
 /// Opens a store in a fresh schema. A database that cannot be opened or set up fails the test: returning
@@ -219,8 +220,10 @@ async fn open_test_store(name: &str, url: &str, connections: u32, permit: Option
     let store = PgStore::connect_with_schema(name, url, &schema, connections)
         .await
         .unwrap_or_else(|error| panic!("could not open the test store {name} (schema {schema}): {error:#}"));
+    let database: Arc<dyn DatabaseStore> = Arc::new(store);
+    let inner = Arc::new(MultiStore::new(vec![Arc::clone(&database)]));
     // Made before ensure_schema: if that fails, what it did create is dropped too.
-    let store = TestStore { inner: Arc::new(store), pg_url: url.to_string(), schema, _permit: permit };
+    let store = TestStore { inner, database, pg_url: url.to_string(), schema, _permit: permit };
     if let Err(error) = store.ensure_schema().await {
         panic!("ensure_schema failed (store {name}, schema {}): {error:#}", store.schema);
     }

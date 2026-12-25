@@ -7,8 +7,10 @@ use std::time::{Duration, Instant};
 
 use axum::{extract::State, http::StatusCode, Json};
 use serde::{Deserialize, Serialize};
+use sync_model::access::AccessLevel;
 
-use crate::data_row::AppState;
+use crate::app_state::AppState;
+use crate::error::{ApiError, ApiResult};
 use crate::file::{FileRef, StoredFile};
 
 const DEFAULT_VOICEBOX_URL: &str = "http://127.0.0.1:17493";
@@ -73,10 +75,8 @@ struct History {
     items: Vec<Generation>,
 }
 
-type ApiError = (StatusCode, String);
-
 fn bad_gateway(message: String) -> ApiError {
-    (StatusCode::BAD_GATEWAY, message)
+    ApiError::new(StatusCode::BAD_GATEWAY, message)
 }
 
 /// Split at sentence/line boundaries into chunks of at most `max_chars` characters.
@@ -218,7 +218,7 @@ impl Voicebox {
                 .and_then(|h| h.items.into_iter().find(|g| g.status == "completed"))
                 .map(|g| g.profile_id),
         };
-        choose_profile(&profiles, voice, last_used.as_deref()).map_err(|e| (StatusCode::BAD_REQUEST, e))
+        choose_profile(&profiles, voice, last_used.as_deref()).map_err(|e| ApiError::new(StatusCode::BAD_REQUEST, e))
     }
 
     /// Start a generation and wait for it; returns the WAV and its length in seconds.
@@ -261,17 +261,18 @@ impl Voicebox {
     }
 }
 
-/// `POST /voicebox/render` — render `text`, store the WAV, return its file ref and timings.
-pub async fn render(State(state): State<AppState>, Json(request): Json<RenderRequest>) -> Result<Json<RenderResponse>, ApiError> {
+/// `POST /voicebox/render` — render `text`, store the WAV, return its file ref and timings. For who may edit something.
+pub async fn render(State(state): State<AppState>, Json(request): Json<RenderRequest>) -> ApiResult<Json<RenderResponse>> {
+    state.needs_somewhere(AccessLevel::Edit).await?;
     let text = request.text.trim();
     if text.is_empty() {
-        return Err((StatusCode::BAD_REQUEST, "Script text is empty".to_string()));
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "Script text is empty"));
     }
     let voicebox = Voicebox {
         client: reqwest::Client::builder()
             .timeout(REQUEST_TIMEOUT)
             .build()
-            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("http client: {e}")))?,
+            .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, format!("http client: {e}")))?,
         base: std::env::var("VOICEBOX_URL").unwrap_or_else(|_| DEFAULT_VOICEBOX_URL.to_string()),
     };
     let voice = request.voice.as_deref().map(str::trim).filter(|v| !v.is_empty());
@@ -296,10 +297,10 @@ pub async fn render(State(state): State<AppState>, Json(request): Json<RenderReq
         mime_type: "audio/wav".to_string(),
         content: wav,
     };
-    state.store.put_file(&file).await.map_err(|e| crate::error::db_err("file", e))?;
+    state.put_file(&file).await?;
     tracing::info!(file_id = %file.id, duration_seconds, audio_seconds, "voicebox render stored");
     Ok(Json(RenderResponse {
-        file: FileRef { size_bytes: file.content.len(), id: file.id, name: file.name, mime_type: file.mime_type },
+        file: FileRef::from(&file),
         duration_seconds,
         audio_seconds: (audio_seconds * 10.0).round() / 10.0,
         chunks: chunks.len(),

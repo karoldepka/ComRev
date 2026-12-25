@@ -37,8 +37,11 @@ impl Default for ViewColumns {
 }
 
 impl ViewColumns {
+    /// (A path to what the `nodes` table keeps itself is none: its columns are found by their own ids only, so what is
+    /// kept from a reader can't be looked for under another name.)
     pub fn add(&mut self, id: String, types: Vec<String>, source_path: Option<Vec<String>>) {
-        if let Some(path) = source_path.filter(|path| !path.is_empty()).map(|path| path.join(".")) {
+        let path = source_path.filter(|path| !path.is_empty()).map(|path| path.join("."));
+        if let Some(path) = path.filter(|path| !OWN_COLUMNS.contains(&path.as_str())) {
             self.types.insert(path.clone(), types.clone());
             self.paths.insert(id.clone(), path);
         }
@@ -245,6 +248,15 @@ mod tests {
     fn a_column_kept_deeper_is_found_by_its_id() {
         assert_eq!(sql_of(&[("stars_diff__7d_min", "5")]), "TRUE AND (custom_vals->'stars_diff'->>'7d')::numeric >= $1");
         assert_eq!(sql_of(&[("stars_diff.7d_min", "5")]), sql_of(&[("stars_diff__7d_min", "5")]), "or by its path");
+    }
+
+    #[test]
+    fn who_made_a_row_is_not_found_under_another_name() {
+        let mut columns = columns();
+        columns.add("maker".into(), vec!["text".into()], Some(vec!["who_created".into()]));
+        assert_eq!(columns.path("maker"), "maker");
+        assert_eq!(columns.text_sql("maker").as_deref(), Some("custom_vals->>'maker'"));
+        assert_eq!(columns.text_sql("who_created").as_deref(), Some("who_created::text"));
     }
 
     #[test]

@@ -4,14 +4,17 @@
 
 use std::time::Instant;
 
-use axum::{extract::Query, http::StatusCode, Json};
+use axum::extract::{Query, State};
+use axum::http::StatusCode;
+use axum::Json;
 use reqwest::Url;
 use scraper::{Html, Node, Selector};
 use serde::{Deserialize, Serialize};
+use sync_model::access::AccessLevel;
 
-use crate::url_preview::fetch_public;
-
-type ApiError = (StatusCode, String);
+use crate::app_state::AppState;
+use crate::error::{ApiError, ApiResult};
+use crate::url_preview::{fetch_public, FetchError};
 
 const DEFAULT_RESULTS: usize = 5;
 const MAX_RESULTS: usize = 10;
@@ -69,40 +72,43 @@ pub struct PageText {
     pub truncated: bool,
 }
 
-/// `GET /web-search?q=…&limit=…`: the first results of a web search (DuckDuckGo; Wikipedia when it fails).
-pub async fn search(Query(params): Query<SearchParams>) -> Result<Json<SearchAnswer>, ApiError> {
+/// `GET /web-search?q=…&limit=…`: the first results of a web search (DuckDuckGo; Wikipedia when it fails), for who
+/// may edit something.
+pub async fn search(State(state): State<AppState>, Query(params): Query<SearchParams>) -> ApiResult<Json<SearchAnswer>> {
+    state.needs_somewhere(AccessLevel::Edit).await?;
     let started = Instant::now();
     let query: String = params.q.trim().chars().take(MAX_QUERY_CHARS).collect();
     if query.is_empty() {
-        return Err((StatusCode::BAD_REQUEST, "nothing to search for".to_string()));
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "nothing to search for"));
     }
     let limit = params.limit.unwrap_or(DEFAULT_RESULTS).clamp(1, MAX_RESULTS);
-    let answer = match duckduckgo(&query, limit).await {
-        Ok(results) if !results.is_empty() => SearchAnswer { engine: "duckduckgo", results },
-        outcome => {
-            if let Err((status, reason)) = &outcome {
-                tracing::warn!("web search: DuckDuckGo failed ({status}): {reason}; asking Wikipedia");
-            }
-            SearchAnswer { engine: "wikipedia", results: wikipedia(&query, limit).await? }
-        }
-    };
-    tracing::info!("web search {:?}: {} results from {} in {:?}", query, answer.results.len(), answer.engine, started.elapsed());
+    let answer = find(&query, limit).await?;
+    tracing::info!("web search: {} results from {} in {:?}", answer.results.len(), answer.engine, started.elapsed());
     Ok(Json(answer))
 }
 
-/// `GET /page-text?url=…&max_chars=…`: what a page says, as plain text (its menus, scripts and forms left out).
-pub async fn page_text(Query(params): Query<PageParams>) -> Result<Json<PageText>, ApiError> {
-    let started = Instant::now();
-    let max_chars = params.max_chars.unwrap_or(DEFAULT_PAGE_CHARS).clamp(200, MAX_PAGE_CHARS);
-    let result = read_page(&params.url, max_chars).await;
-    match &result {
-        Ok(page) => tracing::info!("page text {}: {} chars in {:?}", params.url, page.text.chars().count(), started.elapsed()),
-        Err((status, reason)) => tracing::warn!("page text {} refused ({status}) in {:?}: {reason}", params.url, started.elapsed()),
+/// The first results DuckDuckGo has; those of Wikipedia when it has none, or does not answer.
+pub async fn find(query: &str, limit: usize) -> Result<SearchAnswer, FetchError> {
+    match duckduckgo(query, limit).await {
+        Ok(results) if !results.is_empty() => return Ok(SearchAnswer { engine: "duckduckgo", results }),
+        Ok(_) => {}
+        Err((status, _)) => tracing::warn!("web search: DuckDuckGo failed ({status}), so Wikipedia is asked"),
     }
-    result.map(Json)
+    Ok(SearchAnswer { engine: "wikipedia", results: wikipedia(query, limit).await? })
 }
 
-async fn read_page(address: &str, max_chars: usize) -> Result<PageText, ApiError> {
+/// `GET /page-text?url=…&max_chars=…`: what a page says, as plain text (its menus, scripts and forms left out), for who
+/// may edit something.
+pub async fn page_text(State(state): State<AppState>, Query(params): Query<PageParams>) -> ApiResult<Json<PageText>> {
+    state.needs_somewhere(AccessLevel::Edit).await?;
+    let started = Instant::now();
+    let max_chars = params.max_chars.unwrap_or(DEFAULT_PAGE_CHARS).clamp(200, MAX_PAGE_CHARS);
+    let page = read_page(&params.url, max_chars).await?;
+    tracing::info!("page text: {} chars in {:?}", page.text.chars().count(), started.elapsed());
+    Ok(Json(page))
+}
+
+async fn read_page(address: &str, max_chars: usize) -> Result<PageText, FetchError> {
     let (url, response) = fetch_public(address, "text/html,application/xhtml+xml,text/plain;q=0.9,application/json;q=0.8").await?;
     let kind = response
         .headers()
@@ -120,7 +126,7 @@ async fn read_page(address: &str, max_chars: usize) -> Result<PageText, ApiError
     Ok(PageText { url: url.to_string(), title, text, truncated })
 }
 
-async fn read_limited(mut response: reqwest::Response) -> Result<String, ApiError> {
+async fn read_limited(mut response: reqwest::Response) -> Result<String, FetchError> {
     let mut bytes = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(|e| (StatusCode::BAD_GATEWAY, format!("reading the page: {e}")))? {
         bytes.extend_from_slice(&chunk);
@@ -131,7 +137,7 @@ async fn read_limited(mut response: reqwest::Response) -> Result<String, ApiErro
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
-async fn duckduckgo(query: &str, limit: usize) -> Result<Vec<SearchResult>, ApiError> {
+async fn duckduckgo(query: &str, limit: usize) -> Result<Vec<SearchResult>, FetchError> {
     let mut url = Url::parse("https://html.duckduckgo.com/html/").expect("a valid address");
     url.query_pairs_mut().append_pair("q", query);
     let (_, response) = fetch_public(url.as_str(), "text/html").await?;
@@ -170,7 +176,7 @@ fn result_address(href: &str) -> Option<String> {
     matches!(target.scheme(), "http" | "https").then(|| target.to_string())
 }
 
-async fn wikipedia(query: &str, limit: usize) -> Result<Vec<SearchResult>, ApiError> {
+async fn wikipedia(query: &str, limit: usize) -> Result<Vec<SearchResult>, FetchError> {
     let mut url = Url::parse("https://en.wikipedia.org/w/api.php").expect("a valid address");
     url.query_pairs_mut()
         .append_pair("action", "query")

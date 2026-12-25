@@ -57,10 +57,10 @@ async fn is_within(transaction: &mut sqlx::Transaction<'_, Postgres>, table_id: 
     Ok(within)
 }
 
-/// A node's name for messages (its id when it has none or is unknown).
+/// The name of a node, table or column for messages (its id when it has none or is unknown).
 async fn node_name(transaction: &mut sqlx::Transaction<'_, Postgres>, table_id: &str, row_id: &str) -> String {
-    let tname = row_table_ident(table_id);
-    sqlx::query_scalar::<_, String>(&format!("SELECT full_name FROM {tname} WHERE id = $1"))
+    let name_field = if table_id == TABLES_REGISTRY_ID { "title" } else { "full_name" };
+    sqlx::query_scalar::<_, String>(&format!("SELECT {name_field} FROM {} WHERE id = $1", row_table_ident(table_id)))
         .bind(row_id)
         .fetch_optional(&mut **transaction)
         .await
@@ -110,20 +110,7 @@ pub(super) async fn position_between(
     before_id: &str,
 ) -> Result<String> {
     let items = positioned_relation_items(transaction, table_id, row_id, field_id).await?;
-    let others: Vec<&(String, String)> = items.iter().filter(|(id, _)| id != item_id).collect();
-    let index_of = |id: &str| (!id.is_empty()).then(|| others.iter().position(|(other, _)| other == id)).flatten();
-    let slot = match (index_of(after_id), index_of(before_id)) {
-        (Some(after), _) => after + 1,
-        (None, Some(before)) => before,
-        (None, None) if after_id.is_empty() => 0,
-        (None, None) => others.len(),
-    };
-    let key_at = |index: usize| others.get(index).and_then(|(_, key)| FractionalIndex::from_string(key).ok());
-    let lower = slot.checked_sub(1).and_then(key_at);
-    let upper = key_at(slot);
-    Ok(FractionalIndex::new(lower.as_ref(), upper.as_ref())
-        .ok_or_else(|| anyhow::anyhow!("cannot order {item_id} between its neighbours in {field_id} of {row_id}"))?
-        .to_string())
+    ordering::key_between(&items, item_id, after_id, before_id)
 }
 
 /// The item's entry that a move from `from_row_id` is about: the one still there, else the one an earlier
@@ -241,17 +228,7 @@ impl PgStore {
     pub(super) async fn column_in_view(&self, view_id: &str, id: &str) -> Result<CustomColumn> {
         self.saved_column_in_view(view_id, id)
             .await?
-            .ok_or_else(|| anyhow::anyhow!("column {id} not found"))
-    }
-
-    /// The saved column, or a built-in one (Full Name, When Created…) that has no saved copy, as `view_id` shows it.
-    pub(super) async fn column_or_builtin_in_view(&self, view_id: &str, id: &str, is_frozen: bool) -> Result<CustomColumn> {
-        if let Some(column) = self.saved_column_in_view(view_id, id).await? {
-            return Ok(column);
-        }
-        let mut column = super::super::builtin_row_column(id).ok_or_else(|| anyhow::anyhow!("column {id} not found"))?;
-        column.is_frozen = is_frozen;
-        Ok(column)
+            .ok_or_else(|| no_such_column(id))
     }
 
     async fn saved_column_in_view(&self, view_id: &str, id: &str) -> Result<Option<CustomColumn>> {
@@ -365,7 +342,8 @@ impl PgStore {
         Ok(())
     }
 
-    /// Writes a cell (full name or a custom value) unless a later edit of it is stored.
+    /// Writes a cell (full name or a custom value) unless a later edit of it is stored. (It never makes a row: one with
+    /// a single cell would have no class, so it would be in no table.)
     pub(super) async fn write_cell_at(
         &self,
         table_id: &str,
@@ -383,23 +361,21 @@ impl PgStore {
         }
         let tname = row_table_ident(table_id);
         let is_full_name = col_id == "full_name";
-        let (insert_columns, insert_value, set_value) = if is_full_name {
-            ("full_name", "$3::jsonb #>> '{}'", format!("full_name = COALESCE(EXCLUDED.full_name, '')"))
+        let set_value = if is_full_name {
+            "full_name = $3::jsonb #>> '{}'"
         } else {
-            ("custom_vals", "jsonb_build_object($2::text, $3::jsonb)", format!("custom_vals = {tname}.custom_vals || jsonb_build_object($2::text, $3::jsonb)"))
+            "custom_vals = custom_vals || jsonb_build_object($2::text, $3::jsonb)"
         };
         let value = if is_full_name && !value.is_string() { serde_json::Value::String(String::new()) } else { value };
         let result = sqlx::query(&format!(
-            "INSERT INTO {tname} (id, {insert_columns}, who_created, who_last_modified, cell_hlc)
-             VALUES ($1, {insert_value}, $4, $4, jsonb_build_object($2::text, $5::text))
-             ON CONFLICT (id) DO UPDATE
-               SET {set_value},
-                   cell_hlc = {tname}.cell_hlc || jsonb_build_object($2::text, $5::text),
-                   when_last_modified = NOW(),
-                   who_last_modified = COALESCE(EXCLUDED.who_last_modified, {tname}.who_last_modified),
-                   modify_count = {tname}.modify_count + 1
-             WHERE {tname}.when_deleted IS NULL
-               AND COALESCE({tname}.cell_hlc ->> $2::text, '') COLLATE \"C\" < $5::text COLLATE \"C\"",
+            "UPDATE {tname}
+                SET {set_value},
+                    cell_hlc = cell_hlc || jsonb_build_object($2::text, $5::text),
+                    when_last_modified = NOW(),
+                    who_last_modified = COALESCE($4, who_last_modified),
+                    modify_count = modify_count + 1
+              WHERE id = $1 AND when_deleted IS NULL
+                AND COALESCE(cell_hlc ->> $2::text, '') COLLATE \"C\" < $5::text COLLATE \"C\"",
         ))
         .bind(row_id)
         .bind(col_id)
@@ -411,7 +387,7 @@ impl PgStore {
         if result.rows_affected() > 0 {
             return Ok(CellWrite::Written);
         }
-        // Not written: the row was deleted, or a later edit of the cell is stored.
+        // Not written: there is no such row (any more), or a later edit of the cell is stored.
         let current: Option<(bool, serde_json::Value)> = sqlx::query_as(&format!(
             "SELECT when_deleted IS NOT NULL,
                     CASE WHEN $2::text = 'full_name' THEN to_jsonb(full_name) ELSE COALESCE(custom_vals -> $2::text, 'null'::jsonb) END
@@ -423,14 +399,15 @@ impl PgStore {
         .await?;
         match current {
             Some((false, current)) => Ok(CellWrite::Older { current }),
-            _ => Err(crate::store::RowDeleted { table_id: table_id.to_string(), row_id: row_id.to_string() }.into()),
+            Some((true, _)) => Err(crate::store::RowDeleted { table_id: table_id.to_string(), row_id: row_id.to_string() }.into()),
+            None => Err(MissingReference(format!("there is no row '{row_id}' in table '{table_id}'")).into()),
         }
     }
 
     /// An edit that knows its base (the cell's value when the user started): if the stored value changed since,
     /// the two are settled (sync_model conflict: texts merged word by word, else the later edit is shown), and what
     /// cannot both stand is kept in the cell's conflict field until someone chooses. The row is locked meanwhile,
-    /// so concurrent edits see each other. None: no row yet, written the usual way.
+    /// so concurrent edits see each other. None: there is no such row.
     async fn settle_cell(
         &self,
         table_id: &str,
@@ -540,6 +517,10 @@ impl PgStore {
     }
 }
 
+fn no_such_column(id: &str) -> anyhow::Error {
+    MissingReference(format!("there is no column '{id}'")).into()
+}
+
 /// A row's relation lists (classes, children) are its assignments; the JSONB on the row is their cache. A repair
 /// that copied a row from the other store set the cache only, so the row was there but in no view (no class).
 /// For the repaired rows, every item this store's own cached list names gets its missing assignment (only
@@ -560,21 +541,20 @@ pub(super) async fn reconcile_relation_assignments(
         return Ok(());
     }
     let scope = node_scope(table_id);
-    let tname = user_table_ident(table_id);
+    let rows_of = row_table_ident(table_id);
     let mut transaction = pool.begin().await?;
-    let adopted = adopt_missed_relation_items(&mut transaction, scope, &tname, incoming).await?;
+    let adopted = adopt_missed_relation_items(&mut transaction, scope, &rows_of, incoming).await?;
     let repaired: Vec<(String, String)> = sqlx::query_as(&format!(
         "INSERT INTO many_to_many_assignments (table_id, row_id, field_id, item_id, position, when_created)
-         SELECT $1, t.id, field, item.value, NULL, clock_timestamp() + item.ordinality * interval '1 microsecond'
-         FROM {tname} AS t
-         CROSS JOIN unnest(ARRAY['classes', 'parent_child']) AS field
-         CROSS JOIN LATERAL jsonb_array_elements_text(
-           CASE field WHEN 'classes' THEN t.classes ELSE t.parent_child END
-         ) WITH ORDINALITY AS item(value, ordinality)
+         SELECT $1, t.id, list.field, item.value, NULL, clock_timestamp() + item.ordinality * interval '1 microsecond'
+         FROM {rows_of} AS t
+         CROSS JOIN LATERAL jsonb_each(jsonb_build_object({lists})) AS list(field, items)
+         CROSS JOIN LATERAL jsonb_array_elements_text(list.items) WITH ORDINALITY AS item(value, ordinality)
          WHERE t.id = ANY($2)
-           AND (field = 'classes' OR EXISTS (SELECT 1 FROM {tname} AS child WHERE child.id = item.value))
+           AND (list.field = 'classes' OR EXISTS (SELECT 1 FROM {rows_of} AS child WHERE child.id = item.value))
          ON CONFLICT (table_id, row_id, field_id, item_id) DO NOTHING
-         RETURNING row_id, field_id"
+         RETURNING row_id, field_id",
+        lists = relation_lists(scope).iter().map(|field| format!("'{field}', t.{field}")).collect::<Vec<_>>().join(", "),
     ))
     .bind(scope)
     .bind(row_ids)
@@ -584,7 +564,7 @@ pub(super) async fn reconcile_relation_assignments(
     changed.extend(adopted);
     changed.sort();
     changed.dedup();
-    rebuild_relation_lists(&mut transaction, scope, &tname, &changed).await?;
+    rebuild_relation_lists(&mut transaction, scope, &rows_of, &changed).await?;
     transaction.commit().await?;
     if !changed.is_empty() {
         tracing::warn!(table_id, repaired = ?changed, "reconcile: relation assignments were missing for listed items; added");
@@ -592,12 +572,21 @@ pub(super) async fn reconcile_relation_assignments(
     Ok(())
 }
 
+/// The relation lists a scope's rows keep a copy of: tables and columns have no classes.
+fn relation_lists(scope: &str) -> &'static [&'static str] {
+    if scope == NODES_SCOPE {
+        &RELATION_FIELDS
+    } else {
+        &[TREE_FIELD]
+    }
+}
+
 /// Rebuilds the cached lists (classes, children) of the rows in `changed` from their assignments, all in one
 /// statement: one at a time, thousands of repaired rows took half an hour of round trips.
 async fn rebuild_relation_lists(
     transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     scope: &str,
-    tname: &str,
+    rows_of: &str,
     changed: &[(String, String)],
 ) -> Result<()> {
     let mut row_ids: Vec<&str> = changed.iter().map(|(row_id, _)| row_id.as_str()).collect();
@@ -605,14 +594,16 @@ async fn rebuild_relation_lists(
     if row_ids.is_empty() {
         return Ok(());
     }
+    let of_each = |sql: fn(&str) -> String| relation_lists(scope).iter().map(|field| sql(field)).collect::<Vec<_>>().join(", ");
+    let assigned = of_each(|field| {
+        format!("COALESCE(jsonb_agg(item_id ORDER BY position NULLS LAST, when_created) FILTER (WHERE field_id = '{field}'), '[]'::jsonb) AS {field}")
+    });
+    let set_lists = of_each(|field| format!("{field} = lists.{field}"));
     sqlx::query(&format!(
-        "UPDATE {tname} AS t
-            SET classes = lists.classes, parent_child = lists.parent_child,
-                when_last_modified = NOW(), modify_count = t.modify_count + 1
+        "UPDATE {rows_of} AS t
+            SET {set_lists}, when_last_modified = NOW(), modify_count = t.modify_count + 1
            FROM (
-             SELECT row_id,
-                    COALESCE(jsonb_agg(item_id ORDER BY position NULLS LAST, when_created) FILTER (WHERE field_id = 'classes'), '[]'::jsonb) AS classes,
-                    COALESCE(jsonb_agg(item_id ORDER BY position NULLS LAST, when_created) FILTER (WHERE field_id = 'parent_child'), '[]'::jsonb) AS parent_child
+             SELECT row_id, {assigned}
                FROM many_to_many_assignments
               WHERE table_id = $1 AND row_id = ANY($2)
               GROUP BY row_id
@@ -632,7 +623,7 @@ async fn rebuild_relation_lists(
 async fn adopt_missed_relation_items(
     transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     scope: &str,
-    tname: &str,
+    rows_of: &str,
     incoming: &[serde_json::Value],
 ) -> Result<Vec<(String, String)>> {
     if incoming.is_empty() {
@@ -642,7 +633,7 @@ async fn adopt_missed_relation_items(
         "WITH incoming AS (
            SELECT r->>'id' AS row_id, field, item.value AS item_id, item.ordinality
            FROM jsonb_array_elements($2::jsonb) AS r
-           CROSS JOIN unnest(ARRAY['classes', 'parent_child']) AS field
+           CROSS JOIN unnest($3::text[]) AS field
            CROSS JOIN LATERAL jsonb_array_elements_text(
              CASE WHEN jsonb_typeof(r->field) = 'array' THEN r->field ELSE '[]'::jsonb END
            ) WITH ORDINALITY AS item(value, ordinality)
@@ -650,8 +641,8 @@ async fn adopt_missed_relation_items(
          ),
          candidates AS (
            SELECT i.* FROM incoming AS i
-           WHERE EXISTS (SELECT 1 FROM {tname} AS t WHERE t.id = i.row_id)
-             AND (i.field = 'classes' OR EXISTS (SELECT 1 FROM {tname} AS child WHERE child.id = i.item_id))
+           WHERE EXISTS (SELECT 1 FROM {rows_of} AS t WHERE t.id = i.row_id)
+             AND (i.field = 'classes' OR EXISTS (SELECT 1 FROM {rows_of} AS child WHERE child.id = i.item_id))
              AND NOT EXISTS (
                SELECT 1 FROM many_to_many_assignments AS a
                WHERE a.table_id = $1 AND a.row_id = i.row_id AND a.field_id = i.field AND a.item_id = i.item_id
@@ -686,6 +677,7 @@ async fn adopt_missed_relation_items(
     ))
     .bind(scope)
     .bind(serde_json::Value::Array(incoming.to_vec()))
+    .bind(relation_lists(scope))
     .fetch_all(&mut **transaction)
     .await?;
     if !adopted.is_empty() {

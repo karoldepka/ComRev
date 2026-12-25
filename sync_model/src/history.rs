@@ -307,14 +307,12 @@ pub fn is_redacted(entry: &HistoryEntry) -> bool {
     entry.op.starts_with("remark.") && entry.payload["body"] == PRIVATE_TEXT
 }
 
-/// A private note or comment shows its text only to who wrote it and who it was shared with.
+/// A private note or comment, or one for some people only, shows its text only to who wrote it and to those people.
 pub fn redacted(mut entry: HistoryEntry, reader: Option<&str>) -> HistoryEntry {
     let payload = &entry.payload;
-    let private = entry.op.starts_with("remark.") && payload.get("is_private").and_then(|p| p.as_bool()).unwrap_or(false);
-    let may_read = |reader: &str| {
-        entry.who.as_deref() == Some(reader)
-            || payload.get("user_ids_can_read").and_then(|ids| ids.as_array()).is_some_and(|ids| ids.iter().any(|id| id.as_str() == Some(reader)))
-    };
+    let readers = payload.get("user_ids_can_read").and_then(Value::as_array).filter(|ids| !ids.is_empty());
+    let private = entry.op.starts_with("remark.") && (payload["is_private"] == true || readers.is_some());
+    let may_read = |reader: &str| entry.who.as_deref() == Some(reader) || readers.is_some_and(|ids| ids.iter().any(|id| id == reader));
     if private && !reader.is_some_and(may_read) {
         if let Some(payload) = entry.payload.as_object_mut() {
             payload.insert("body".into(), Value::String(PRIVATE_TEXT.into()));
@@ -376,7 +374,9 @@ mod tests {
         assert_eq!(redacted(note(), Some("bo")).payload["body"], "secret");
         assert_eq!(redacted(note(), Some("cy")).payload["body"], "(private)");
         assert_eq!(redacted(note(), None).payload["body"], "(private)");
-        let public = remark("ana", json!({"body": "hello", "is_private": false}));
+        let for_bo = || remark("ana", json!({"body": "secret", "is_private": false, "user_ids_can_read": ["bo"]}));
+        assert_eq!((redacted(for_bo(), Some("bo")).payload["body"].clone(), redacted(for_bo(), Some("cy")).payload["body"].clone()), (json!("secret"), json!("(private)")));
+        let public = remark("ana", json!({"body": "hello", "is_private": false, "user_ids_can_read": []}));
         assert_eq!(redacted(public, Some("cy")).payload["body"], "hello");
     }
 

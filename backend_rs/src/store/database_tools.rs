@@ -543,7 +543,7 @@ async fn write_cell_as_another_device() {
         stores.push(super::open(&format!("manual_db{index}"), &url).await.expect("opens"));
     }
     let names = (0..stores.len()).map(|index| format!("db{index}")).collect();
-    let store = super::multi_db::MultiStore::new_named(stores, names, None);
+    let store = super::MultiStore::new_named(stores, names, sync_model::service::Announcer::default());
     let value = serde_json::Value::String(setting("CELL_VALUE"));
     let written = store
         .patch_cell_at(&setting("CELL_TABLE"), &setting("CELL_ROW"), &setting("CELL_COLUMN"), value, None, &super::pg::write_hlc())

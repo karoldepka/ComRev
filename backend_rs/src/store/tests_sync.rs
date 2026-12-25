@@ -7,32 +7,34 @@
 //!
 //!   cargo test tests_sync -- --nocapture
 
-use super::{test_databases::make_multi_test_store, tests_integration::fetch_row};
-use super::DataStore;
-use crate::data_row::AppState;
+use super::{test_databases::make_telling_multi_test_store, tests_integration::fetch_row};
+use super::{DataStore, DatabaseStore};
+use crate::app_state::AppState;
+use crate::sync_backend::Backend;
 use std::sync::Arc;
+use sync_model::access::AccessLevel;
 use sync_model::hlc::Clock;
 use sync_model::proto::{
     client_op::Payload, server_event, sync_server::Sync, ClientOp, CreateRowOp, DeleteRowOp, MoveRelationItemOp, OpResult,
     PatchCellOp, PlaceRelationItemOp, ServerEvent, TouchRowOp,
 };
-use sync_model::service::{make_channel, SyncServiceImpl};
+use sync_model::service::{Announced, Announcer, SyncService};
 
 const CHILDREN: &str = "parent_child";
 /// Scenarios running at once (each holds a database connection while it applies an op).
 const CONCURRENT_SCENARIOS: usize = 4;
 
 /// Each database on its own, for scenarios that make them diverge on purpose (set before scenarios run).
-static DATABASES: std::sync::OnceLock<Vec<Arc<dyn DataStore>>> = std::sync::OnceLock::new();
+static DATABASES: std::sync::OnceLock<Vec<Arc<dyn DatabaseStore>>> = std::sync::OnceLock::new();
 
 /// One scenario: its own table (open for editing to everyone; access is tested elsewhere) in the shared store.
 /// Node ids are global (all tables share one node store), so a scenario's node "plan" is `plan_<suffix>`.
 struct Scenario {
     table: String,
     suffix: String,
-    service: SyncServiceImpl<AppState>,
+    service: SyncService<Backend>,
     store: Arc<dyn DataStore>,
-    events: tokio::sync::broadcast::Receiver<ServerEvent>,
+    events: tokio::sync::broadcast::Receiver<Arc<Announced>>,
 }
 
 impl Scenario {
@@ -40,15 +42,15 @@ impl Scenario {
         let started = std::time::Instant::now();
         let suffix = nanoid::nanoid!(6, &ALPHANUMERIC);
         let table = format!("sync_{name}_{suffix}");
-        store.create_table(&table, name, None, None, None).await.unwrap();
-        store.set_node_grant("tables", &table, "public", Some("edit")).await.unwrap();
+        store.create_table(&table, name).await.unwrap();
+        store.set_node_grant("tables", &table, "public", AccessLevel::Edit.into(), &super::pg::write_hlc()).await.unwrap();
         for node in nodes {
             store.create_row(&table, &format!("{node}_{suffix}"), Some(node), None).await.unwrap();
         }
         eprintln!("[{name}] table + {} nodes in {} ms", nodes.len(), started.elapsed().as_millis());
-        let event_tx = make_channel();
-        let events = event_tx.subscribe();
-        let service = SyncServiceImpl::new(AppState { store: store.clone(), event_tx });
+        let announcer = Announcer::default();
+        let events = announcer.listen();
+        let service = AppState::new(store.clone(), announcer).sync_service();
         Self { table, suffix, service, store, events }
     }
 
@@ -181,15 +183,20 @@ impl Scenario {
         parents
     }
 
-    /// The operation (and which of its events) of each event broadcast since the last look.
+    /// The events announced since the last look.
+    fn announced(&mut self) -> Vec<ServerEvent> {
+        std::iter::from_fn(|| self.events.try_recv().ok()).map(|announced| announced.event.clone()).collect()
+    }
+
+    /// The operation (and which of its events) of each event announced since the last look.
     fn announced_operations(&mut self) -> Vec<(String, u32)> {
-        std::iter::from_fn(|| self.events.try_recv().ok()).map(|event| (event.operation_id, event.operation_part)).collect()
+        self.announced().into_iter().map(|event| (event.operation_id, event.operation_part)).collect()
     }
 
     /// The last cell value broadcast for `node`'s `column`.
     fn last_cell_event(&mut self, node: &str, column: &str) -> Option<String> {
         let mut last = None;
-        while let Ok(event) = self.events.try_recv() {
+        for event in self.announced() {
             if let Some(server_event::Payload::CellValue(value)) = event.payload {
                 if value.table_id == self.table && value.row_id == self.id(node) && value.col_id == column {
                     last = Some(value.value_json);
@@ -236,8 +243,11 @@ type ScenarioFuture = std::pin::Pin<Box<dyn std::future::Future<Output = ()> + S
 /// Every scenario, concurrently, in one shared schema; then one report naming each that failed.
 #[tokio::test]
 async fn sync_corner_cases() {
-    let (store, databases) = make_multi_test_store().await;
-    let _ = DATABASES.set(databases.iter().map(|database| database.inner.clone()).collect());
+    let problems = Announcer::default();
+    let mut told_problems = problems.listen();
+    let (store, databases) = make_telling_multi_test_store(problems).await;
+    let store: Arc<dyn DataStore> = store;
+    let _ = DATABASES.set(databases.iter().map(|database| database.database.clone()).collect());
     let started = std::time::Instant::now();
     let scenarios: Vec<(&str, fn(Arc<dyn DataStore>) -> ScenarioFuture)> = vec![
         ("later_edit_wins_when_the_earlier_arrives_last", |store| Box::pin(later_edit_of_a_cell_wins_when_the_earlier_arrives_last(store))),
@@ -287,7 +297,11 @@ async fn sync_corner_cases() {
     }
     eprintln!("sync corner cases: {count} scenarios ({} failed) in {} ms", failed.len(), started.elapsed().as_millis());
     // A write that one database took and another did not is a divergence, even when the op reported ok.
-    let partial_failures = crate::write_errors::take();
+    let told = std::iter::from_fn(|| told_problems.try_recv().ok()).filter_map(|announced| match &announced.event.payload {
+        Some(server_event::Payload::StoreError(problem)) => Some(problem.message.clone()),
+        _ => None,
+    });
+    let partial_failures: Vec<String> = told.filter(|message| message.contains(" refused: ")).collect();
     for failure in &partial_failures {
         eprintln!("partial write failure: {failure}");
     }
@@ -534,7 +548,7 @@ async fn a_created_nodes_values_carry_the_devices_clock(store: Arc<dyn DataStore
     let h = Scenario::new(store, "a_created_nodes_values_carry_the_devices_clock", &[]).await;
     let mut phone = Device::new("phone");
     let values_json = serde_json::json!({ "full_name": "Book", "price": 5 }).to_string();
-    let create = phone.op(60_000, Payload::CreateRow(CreateRowOp { table_id: h.table.clone(), row_id: h.id("book"), values_json }));
+    let create = phone.op(60_000, Payload::CreateRow(CreateRowOp { table_id: h.table.clone(), row_id: h.id("book"), values_json, ..Default::default() }));
     let hlc = create.hlc.clone();
     assert!(h.applied(create).await);
     for database in DATABASES.get().expect("databases set before the scenarios") {
@@ -597,7 +611,7 @@ async fn databases_that_diverged_converge_on_the_next_read(store: Arc<dyn DataSt
     let h = Scenario::new(store, "databases_that_diverged_converge_on_the_next_read", &["task", "gone"]).await;
     let (task, gone) = (h.id("task"), h.id("gone"));
     let (mut phone, mut laptop) = (Device::new("phone"), Device::new("laptop"));
-    let write = |database: &Arc<dyn DataStore>, column: &str, value: &str, hlc: String| {
+    let write = |database: &Arc<dyn DatabaseStore>, column: &str, value: &str, hlc: String| {
         let (database, table, task, column, value) = (database.clone(), h.table.clone(), task.clone(), column.to_string(), value.to_string());
         async move {
             let written = database.patch_cell_at(&table, &task, &column, serde_json::json!(value), None, &hlc).await.unwrap();

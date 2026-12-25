@@ -267,6 +267,9 @@ impl QueuedOp {
                 table_id: self.data["table_id"].as_str().unwrap_or("").to_string(),
                 row_id: self.data["id"].as_str().unwrap_or("").to_string(),
                 values_json: self.data["values"].to_string(),
+                parent_id: self.data["parent_id"].as_str().unwrap_or("").to_string(),
+                after_id: self.data["after_id"].as_str().unwrap_or("").to_string(),
+                before_id: self.data["before_id"].as_str().unwrap_or("").to_string(),
             })),
             "delete_row" => Some(OpPayload::DeleteRow(DeleteRowOp {
                 table_id: self.data["table_id"].as_str().unwrap_or("").to_string(),
@@ -315,6 +318,7 @@ impl QueuedOp {
                 row_id: self.data["row_id"].as_str().unwrap_or("").to_string(),
                 principal: self.data["principal"].as_str().unwrap_or("").to_string(),
                 level: self.data["level"].as_str().unwrap_or("").to_string(),
+                share_up_to: self.data["share_up_to"].as_str().unwrap_or("").to_string(),
             })),
             "set_matrix_cell" => Some(OpPayload::SetMatrixCell(SetMatrixCellOp {
                 table_id: self.data["table_id"].as_str().unwrap_or("").to_string(),

@@ -23,6 +23,12 @@ pub fn millis(hlc: &str) -> Option<u64> {
     (ms.len() == 13 && rest.len() > 6).then(|| ms.parse().ok()).flatten()
 }
 
+/// The first timestamp after another one: of the server, for a change that has to come after it.
+pub fn just_after(hlc: &str) -> String {
+    let counter = hlc.split('-').nth(1).and_then(|counter| counter.parse::<u32>().ok()).unwrap_or_default();
+    format(millis(hlc).unwrap_or_default(), counter + 1, SERVER_DEVICE)
+}
+
 /// The device that made a timestamp (None when it is not one).
 pub fn device(hlc: &str) -> Option<&str> {
     millis(hlc)?;
@@ -117,5 +123,12 @@ mod tests {
         assert_eq!(millis(&good), Some(now - 60_000));
         assert_eq!(device(&good), Some("dev"));
         assert_eq!(device("garbage"), None);
+    }
+
+    #[test]
+    fn just_after_a_stamp_comes_the_servers_own() {
+        let stamp = format(1_000, 7, "zoe");
+        assert!(just_after(&stamp) > stamp && just_after(&stamp) < format(1_001, 0, "a"));
+        assert!(just_after("") > String::new());
     }
 }

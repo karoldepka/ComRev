@@ -13,7 +13,7 @@ const TABLE: &str = "filtered";
 
 async fn store_with_rows() -> TestStore {
     let store = make_test_store().await;
-    store.create_table(TABLE, "Filtered", None, None, None).await.unwrap();
+    store.create_table(TABLE, "Filtered").await.unwrap();
     for (id, kind) in [("done", "boolean"), ("about", "text"), ("tags", "array"), ("person", "reference")] {
         let column = CustomColumnInput {
             types: Some(vec![kind.to_owned()]),

@@ -15,7 +15,7 @@ use axum::{
 use jsonwebtoken::{decode, decode_header, jwk::JwkSet, Algorithm, DecodingKey, Validation};
 use serde::Deserialize;
 
-pub use sync_model::service::{current_actor, with_actor, Actor};
+pub use sync_model::service::{with_actor, Actor};
 
 use crate::store::DataStore;
 

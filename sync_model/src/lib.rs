@@ -20,6 +20,9 @@ pub mod service;
 /// Sharing levels and principals (server enforcement and browser controls).
 pub mod access;
 
+/// What each operation needs, and whether someone's access covers it.
+pub mod permissions;
+
 /// Hybrid logical clock: which of two edits of the same thing came later.
 pub mod hlc;
 

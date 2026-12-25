@@ -5,8 +5,10 @@
 ///
 /// Each test gets its own schema `_test_{nanoseconds}_…`, dropped at its end (also when it panics), so tests run
 /// in parallel without seeing each other's data.
-use super::test_databases::{make_access_checked_store, make_multi_test_store, make_test_store};
-use super::DataStore;
+use super::test_databases::{make_multi_test_store, make_test_store};
+use super::{DataStore, NewRow};
+use crate::hidden::{Hidden, HiddenKind};
+use crate::remark::{Remark, RemarkTarget};
 use crate::types::RowQuery;
 
 // ── Test helpers ──────────────────────────────────────────────────────────────
@@ -84,7 +86,7 @@ async fn integration_sync_states_carry_each_clocked_cell_with_its_value() {
     store.patch_cell_at(table_id, row_id, "note", serde_json::Value::Null, None, "1796640000002-00000-dev1").await.expect("clear failed");
 
     for database in &databases {
-        let states = database.inner.row_sync_states(table_id, &[row_id.to_string()]).await.expect("row_sync_states failed");
+        let states = database.database.row_sync_states(table_id, &[row_id.to_string()]).await.expect("row_sync_states failed");
         let state = &states[row_id];
         assert_eq!(state.cell_clocks["note"], "1796640000002-00000-dev1");
         assert_eq!(state.cell_values["full_name"], serde_json::json!("Renamed"));
@@ -1040,195 +1042,70 @@ async fn integration_delete_flag_removes_from_list() {
 
 // ── Remark tests ──────────────────────────────────────────────────────────────
 
-#[tokio::test]
-async fn integration_remark_lifecycle() {
-    // Create → update body/kind → delete.
-    let store = make_test_store().await;
-    let id = "remark_001";
-
-    let remark = store
-        .upsert_remark(id, "Initial body", "note", false, &[], None, &[])
-        .await
-        .expect("upsert_remark failed");
-    assert_eq!(remark.id, id);
-    assert_eq!(remark.body, "Initial body");
-    assert_eq!(remark.kind, "note");
-    assert!(!remark.is_private);
-
-    store
-        .upsert_remark(id, "Updated body", "comment", true, &["user_a".to_string(), "user_b".to_string()], None, &[])
-        .await
-        .unwrap();
-    let found = store
-        .list_remarks()
-        .await
-        .unwrap()
-        .into_iter()
-        .find(|r| r.id == id)
-        .expect("remark not found after update");
-    assert_eq!(found.body, "Updated body");
-    assert_eq!(found.kind, "comment");
-    assert!(found.is_private);
-    assert_eq!(found.user_ids_can_read, vec!["user_a", "user_b"]);
-
-    store.delete_remark(id).await.unwrap();
-    assert!(
-        !store
-            .list_remarks()
-            .await
-            .unwrap()
-            .iter()
-            .any(|r| r.id == id),
-        "remark still present after delete"
-    );
+fn remark(id: &str, body: &str) -> Remark {
+    let on = |row_id: &str, column_id: &str| RemarkTarget { row_id: row_id.into(), column_id: column_id.into(), ..Default::default() };
+    Remark { id: id.into(), body: body.into(), kind: "note".into(), targets: vec![on("row_1", "stars"), on("row_2", "forks")], ..Default::default() }
 }
 
 #[tokio::test]
-async fn integration_remark_with_targets() {
-    // A remark can be attached to multiple cell targets simultaneously.
+async fn integration_a_remark_keeps_who_made_it_while_it_is_changed() {
+    use crate::auth::{with_actor, Actor};
     let store = make_test_store().await;
-    let id = "remark_targets";
-    let targets = vec![
-        crate::remark::RemarkTarget {
-            row_id: "row_1".into(),
-            column_id: "stars".into(),
-            table_id: String::new(),
-            quote: String::new(),
-        },
-        crate::remark::RemarkTarget {
-            row_id: "row_2".into(),
-            column_id: "forks".into(),
-            table_id: String::new(),
-            quote: String::new(),
-        },
-    ];
+    let by = |user_id: &str| Some(Actor { user_id: user_id.into(), email: None });
+    let made = with_actor(by("ana"), store.upsert_remark(&remark("r1", "Why?"))).await.unwrap();
+    assert_eq!((made.body.as_str(), made.who_created.as_deref(), made.targets.len()), ("Why?", Some("ana"), 2));
+    assert!(made.when_created.is_some() && made.resolved_at.is_none());
 
-    store
-        .upsert_remark(id, "Multi-target remark", "note", false, &[], None, &targets)
-        .await
-        .unwrap();
+    let resolved_at = chrono::DateTime::from_timestamp(1_796_640_000, 0);
+    let changed = Remark { kind: "comment".into(), user_ids_can_read: vec!["ana".into(), "bob".into()], resolved_at, ..remark("r1", "Because.") };
+    with_actor(by("bob"), store.upsert_remark(&changed)).await.unwrap();
+    let stored = store.stored_remark("r1").await.unwrap().expect("stored");
+    assert_eq!(stored, Remark { who_created: made.who_created.clone(), when_created: made.when_created, ..changed });
+    assert_eq!(store.list_remarks().await.unwrap(), [stored]);
 
-    let found = store
-        .list_remarks()
-        .await
-        .unwrap()
-        .into_iter()
-        .find(|r| r.id == id)
-        .expect("remark not found");
-    assert_eq!(found.targets.len(), 2, "expected 2 targets");
-    assert!(found.targets.iter().any(|t| t.column_id == "stars"));
-    assert!(found.targets.iter().any(|t| t.column_id == "forks"));
+    store.delete_remark("r1").await.unwrap();
+    assert_eq!(store.stored_remark("r1").await.unwrap(), None);
+    assert!(store.list_remarks().await.unwrap().is_empty());
 }
 
+// ── Hidden rows and columns ───────────────────────────────────────────────────
+
 #[tokio::test]
-async fn integration_remark_resolve() {
-    // A comment can be resolved by setting resolved_at.
+async fn integration_everyone_hides_rows_and_columns_for_themselves() {
     let store = make_test_store().await;
-    let id = "remark_resolve";
+    let hidden = |id: &str, person: &str| Hidden { id: id.into(), item_id: "due".into(), who_created: person.into() };
+    for kind in [HiddenKind::Rows, HiddenKind::Columns] {
+        store.hide(kind, &hidden("h1", "ana")).await.unwrap();
+        let again = store.hide(kind, &hidden("h2", "ana")).await.unwrap();
+        assert_eq!(again, hidden("h1", "ana"), "hidden already: it stays as it is");
+        store.hide(kind, &hidden("h3", "")).await.unwrap();
+        assert_eq!(store.list_hidden(kind, "ana").await.unwrap(), [hidden("h1", "ana")]);
+        assert_eq!(store.list_hidden(kind, "").await.unwrap(), [hidden("h3", "")], "everyone signed out shares a list");
+        assert!(store.list_hidden(kind, "bob").await.unwrap().is_empty());
 
-    store
-        .upsert_remark(id, "To be resolved", "comment", false, &[], None, &[])
-        .await
-        .unwrap();
-    let before = store
-        .list_remarks()
-        .await
-        .unwrap()
-        .into_iter()
-        .find(|r| r.id == id)
-        .unwrap();
-    assert!(before.resolved_at.is_none(), "should start unresolved");
-
-    let resolved_at = chrono::Utc::now();
-    store
-        .upsert_remark(id, "Resolved", "comment", false, &[], Some(resolved_at), &[])
-        .await
-        .unwrap();
-    let after = store
-        .list_remarks()
-        .await
-        .unwrap()
-        .into_iter()
-        .find(|r| r.id == id)
-        .unwrap();
-    assert!(after.resolved_at.is_some(), "resolved_at must be set");
+        store.show(kind, "due", "ana").await.unwrap();
+        assert!(store.list_hidden(kind, "ana").await.unwrap().is_empty());
+        assert_eq!(store.list_hidden(kind, "").await.unwrap().len(), 1, "others still hide it");
+    }
 }
 
-// ── Hidden row/column tests ───────────────────────────────────────────────────
-
+/// A page leaves out the rows its reader has hidden.
 #[tokio::test]
-async fn integration_hidden_row_add_list_remove() {
+async fn integration_a_page_leaves_out_what_its_reader_has_hidden() {
     let store = make_test_store().await;
-    let (id, row_id) = (nanoid::nanoid!(), "hidden_row_001");
-
-    store.add_hidden_row(&id, row_id).await.unwrap();
-    assert!(
-        store
-            .list_hidden_rows()
-            .await
-            .unwrap()
-            .iter()
-            .any(|r| r.row_id == row_id),
-        "hidden row not in list after add"
-    );
-
-    store.remove_hidden_row(row_id).await.unwrap();
-    assert!(
-        !store
-            .list_hidden_rows()
-            .await
-            .unwrap()
-            .iter()
-            .any(|r| r.row_id == row_id),
-        "hidden row still in list after remove"
-    );
-}
-
-#[tokio::test]
-async fn integration_hidden_row_idempotent() {
-    // Adding the same row id twice must not create duplicate entries.
-    let store = make_test_store().await;
-    let (id, row_id) = (nanoid::nanoid!(), "hidden_row_idem");
-
-    store.add_hidden_row(&id, row_id).await.unwrap();
-    store.add_hidden_row(&id, row_id).await.unwrap();
-
-    let count = store
-        .list_hidden_rows()
-        .await
-        .unwrap()
-        .into_iter()
-        .filter(|r| r.row_id == row_id)
-        .count();
-    assert_eq!(count, 1, "idempotent add produced duplicates");
-}
-
-#[tokio::test]
-async fn integration_hidden_column_add_list_remove() {
-    let store = make_test_store().await;
-    let (id, col_id) = (nanoid::nanoid!(), "hidden_col_001");
-
-    store.add_hidden_column(&id, col_id).await.unwrap();
-    assert!(
-        store
-            .list_hidden_columns()
-            .await
-            .unwrap()
-            .iter()
-            .any(|c| c.column_id == col_id),
-        "hidden column not in list after add"
-    );
-
-    store.remove_hidden_column(col_id).await.unwrap();
-    assert!(
-        !store
-            .list_hidden_columns()
-            .await
-            .unwrap()
-            .iter()
-            .any(|c| c.column_id == col_id),
-        "hidden column still in list after remove"
-    );
+    store.create_table("hiding", "Hiding").await.unwrap();
+    for id in ["seen", "not_seen"] {
+        store.create_row("hiding", id, Some(id), None).await.unwrap();
+    }
+    store.hide(HiddenKind::Rows, &Hidden { id: "h1".into(), item_id: "not_seen".into(), who_created: "ana".into() }).await.unwrap();
+    let shown_to = |person: Option<&'static str>| {
+        let store = &store;
+        async move {
+            let query = RowQuery { page: 1, per_page: 50, hidden_by: person.map(str::to_owned), ..Default::default() };
+            store.list_data_rows("hiding", &query).await.unwrap().total
+        }
+    };
+    assert_eq!([shown_to(Some("ana")).await, shown_to(Some("bob")).await, shown_to(None).await], [1, 2, 2]);
 }
 
 // ── Table registry tests ──────────────────────────────────────────────────────
@@ -1238,12 +1115,8 @@ async fn integration_table_create_list_patch_delete() {
     let store = make_test_store().await;
     let id = "table_001";
 
-    let t = store
-        .create_table(id, "Test Table", None, Some("A test"), Some("tester"))
-        .await
-        .unwrap();
-    assert_eq!(t.id, id);
-    assert_eq!(t.title, "Test Table");
+    let made = store.create_table(id, "Test Table").await.unwrap();
+    assert_eq!((made["id"].as_str(), made["title"].as_str()), (Some(id), Some("Test Table")));
 
     assert!(
         store
@@ -1255,14 +1128,13 @@ async fn integration_table_create_list_patch_delete() {
         "table not found in list after create"
     );
 
-    let patched = store
-        .patch_table(id, Some("Renamed Table"), None, None, Some("patcher"))
-        .await
-        .unwrap();
-    assert_eq!(patched.title, "Renamed Table");
-    assert!(patched.modify_count >= 1);
+    store.patch_row_value("tables", id, "full_name", serde_json::json!("Renamed Table")).await.unwrap();
+    store.patch_row_value("tables", id, "description", serde_json::json!("A test")).await.unwrap();
+    let changed = store.list_tables().await.unwrap().into_iter().find(|table| table.id == id).expect("listed");
+    assert_eq!((changed.title.as_str(), changed.description.as_deref()), ("Renamed Table", Some("A test")));
+    assert!(changed.modify_count >= 1);
 
-    store.delete_table(id).await.unwrap();
+    store.delete_row("tables", id).await.unwrap();
     assert!(
         !store
             .list_tables()
@@ -1311,11 +1183,11 @@ async fn integration_table_create_idempotent() {
     let id = "table_idem";
 
     store
-        .create_table(id, "First Title", None, None, None)
+        .create_table(id, "First Title")
         .await
         .unwrap();
     store
-        .create_table(id, "Second Title", None, None, None)
+        .create_table(id, "Second Title")
         .await
         .unwrap();
 
@@ -1336,7 +1208,7 @@ async fn integration_table_create_idempotent() {
 async fn integration_classes_of_a_node_are_replaced_whole_and_unknown_ones_refused() {
     let store = make_test_store().await;
     let (table_id, row_id) = ("classes_of_node", "classed_row");
-    store.create_table(table_id, "Classes of a node", None, None, None).await.unwrap();
+    store.create_table(table_id, "Classes of a node").await.unwrap();
     store.create_row(table_id, row_id, None, None).await.unwrap();
     for (id, name) in [("class_a", "A"), ("class_b", "B")] {
         store.create_row_class("classes", id, name, Some("#f97316")).await.unwrap();
@@ -1367,53 +1239,25 @@ async fn integration_classes_of_a_node_are_replaced_whole_and_unknown_ones_refus
     }
 }
 
+/// A class names what it inherits from; a class that is gone is inherited from no more.
 #[tokio::test]
-async fn integration_row_class_superclasses_support_many_to_many_inheritance() {
+async fn integration_a_class_names_its_superclasses() {
     let store = make_test_store().await;
-    let table_id = "classes";
-
-    store
-        .create_row_class(table_id, "base", "Base", None)
-        .await
-        .unwrap();
-    store
-        .create_row_class(table_id, "derived", "Derived", None)
-        .await
-        .unwrap();
-
-    store
-        .set_row_class_superclasses(table_id, "derived", &["base".to_owned()])
-        .await
-        .unwrap();
-
-    assert_eq!(
-        store
-            .list_row_class_superclasses(table_id, "derived")
-            .await
-            .unwrap()
-            .into_iter()
-            .map(|class| class.id)
-            .collect::<Vec<_>>(),
-        vec!["base"]
-    );
-
-    let invalid = store
-        .set_row_class_superclasses(table_id, "derived", &["no_such_class".to_owned()])
-        .await;
-    assert!(
-        invalid.is_err(),
-        "an unknown superclass must not be assignable"
-    );
-
-    store.delete_row_class(table_id, "base").await.unwrap();
-    assert!(
-        store
-            .list_row_class_superclasses(table_id, "derived")
-            .await
-            .unwrap()
-            .is_empty(),
-        "derived class should lose deleted superclasses"
-    );
+    for id in ["base", "derived"] {
+        store.create_row_class("classes", id, id, None).await.unwrap();
+    }
+    let superclasses = |ids: &[&str]| {
+        let (store, ids) = (store.clone(), ids.iter().map(|id| id.to_string()).collect::<Vec<_>>());
+        async move { store.set_many_to_many_assignments("classes", "derived", "superclasses", &ids).await }
+    };
+    let links = || async { store.sharing_state().await.unwrap().class_links };
+    let derived_from_base = [("derived".to_string(), "base".to_string())];
+    superclasses(&["base"]).await.unwrap();
+    assert_eq!(links().await, derived_from_base);
+    assert!(superclasses(&["no_such_class"]).await.is_err());
+    assert_eq!(links().await, derived_from_base, "a refused list changes nothing");
+    store.delete_row("classes", "base").await.unwrap();
+    assert_eq!(links().await, []);
 }
 
 // ── Global class (t_classes) tests ───────────────────────────────────────────
@@ -1439,11 +1283,11 @@ async fn integration_global_class_can_be_assigned_to_any_table() {
     let (table_a, row_a) = ("global_cls_table_a", "row_ga");
     let (table_b, row_b) = ("global_cls_table_b", "row_gb");
     store
-        .create_table(table_a, "Table A", None, None, None)
+        .create_table(table_a, "Table A")
         .await
         .unwrap();
     store
-        .create_table(table_b, "Table B", None, None, None)
+        .create_table(table_b, "Table B")
         .await
         .unwrap();
     store.create_row(table_a, row_a, None, None).await.unwrap();
@@ -1488,7 +1332,7 @@ async fn integration_global_class_works_with_add_and_remove() {
 
     let (table_id, row_id) = ("global_cls_add_remove", "row_ar");
     store
-        .create_table(table_id, "Table AR", None, None, None)
+        .create_table(table_id, "Table AR")
         .await
         .unwrap();
     store
@@ -1542,7 +1386,7 @@ async fn integration_soft_deleted_global_class_is_rejected() {
 
     let (table_id, row_id) = ("global_cls_deleted", "row_del");
     store
-        .create_table(table_id, "Deleted class test", None, None, None)
+        .create_table(table_id, "Deleted class test")
         .await
         .unwrap();
     store
@@ -1567,7 +1411,7 @@ async fn integration_custom_column_upsert_and_list() {
     let store = make_test_store().await;
     let table_id = "table_cols";
     store
-        .create_table(table_id, "Col test table", None, None, None)
+        .create_table(table_id, "Col test table")
         .await
         .unwrap();
 
@@ -1590,7 +1434,7 @@ async fn integration_custom_column_group_with_sub_columns() {
     let store = make_test_store().await;
     let table_id = "table_groups";
     store
-        .create_table(table_id, "Group test", None, None, None)
+        .create_table(table_id, "Group test")
         .await
         .unwrap();
 
@@ -1634,7 +1478,7 @@ async fn integration_columns_reorder_among_siblings_like_items() {
     // A column's place among its siblings is the column tree's order (everyone's), set by after / before.
     let store = make_test_store().await;
     let table_id = "table_column_order";
-    store.create_table(table_id, "Column order", None, None, None).await.unwrap();
+    store.create_table(table_id, "Column order").await.unwrap();
     let text = || crate::custom_column::CustomColumnInput { types: Some(vec!["text".to_owned()]), ..Default::default() };
     for id in ["order_a", "order_b", "order_c"] {
         store.upsert_custom_column(table_id, id, &text()).await.unwrap();
@@ -1662,7 +1506,7 @@ async fn integration_column_settings_are_cells_of_the_column_node() {
     // A column's settings are written one cell at a time (scope "columns"); it stays where it is in the tree.
     let store = make_test_store().await;
     let table_id = "table_column_setting_cells";
-    store.create_table(table_id, "Column setting cells", None, None, None).await.unwrap();
+    store.create_table(table_id, "Column setting cells").await.unwrap();
     let group = crate::custom_column::CustomColumnInput { is_group: true, types: Some(vec!["text".to_owned()]), ..Default::default() };
     store.upsert_custom_column(table_id, "setting_group", &group).await.unwrap();
     let child = crate::custom_column::CustomColumnInput { parent_ids: vec!["setting_group".to_owned()], types: Some(vec!["text".to_owned()]), ..Default::default() };
@@ -1712,12 +1556,12 @@ async fn integration_class_custom_columns_are_inherited_by_subclass_views() {
             .await
             .unwrap();
         store
-            .create_table(id, name, None, None, None)
+            .create_table(id, name)
             .await
             .unwrap();
     }
     store
-        .set_row_class_superclasses("classes", child_id, &[parent_id.to_owned()])
+        .set_many_to_many_assignments("classes", child_id, "superclasses", &[parent_id.to_owned()])
         .await
         .unwrap();
     store
@@ -1745,7 +1589,7 @@ async fn integration_class_tree_shares_attributes_down_and_items_up() {
     let classes = ["tree_product", "tree_software", "tree_assistant", "tree_other"];
     for class_id in classes {
         store.create_row_class("classes", class_id, class_id, None).await.unwrap();
-        store.create_table(class_id, class_id, None, None, None).await.unwrap();
+        store.create_table(class_id, class_id).await.unwrap();
         let item = vec![serde_json::json!({ "id": format!("{class_id}_item"), "full_name": class_id })];
         store.upsert_rows_batch(class_id, &item).await.unwrap();
     }
@@ -1813,7 +1657,7 @@ async fn integration_class_tree_shares_attributes_down_and_items_up() {
     assert_eq!(licences("tree_assistant").await.parent_ids, ["tree_terms"]);
 
     // A class that names a superclass too, making a circle, ends the walk instead of going round.
-    store.set_row_class_superclasses("classes", "tree_product", &["tree_assistant".to_owned()]).await.unwrap();
+    store.set_many_to_many_assignments("classes", "tree_product", "superclasses", &["tree_assistant".to_owned()]).await.unwrap();
     assert_eq!(shown("tree_software").await, items(&["tree_assistant", "tree_product", "tree_software"]));
     assert!(has_licences("tree_assistant").await);
 }
@@ -1824,7 +1668,7 @@ async fn integration_class_custom_columns_are_inherited_through_nesting() {
     let (product, software, assistant) = ("nested_product", "nested_software", "nested_assistant");
     for id in [product, software, assistant] {
         store.create_row_class("classes", id, id, None).await.unwrap();
-        store.create_table(id, id, None, None, None).await.unwrap();
+        store.create_table(id, id).await.unwrap();
         store.upsert_custom_column(id, &format!("{id}_column"), &text_col(id)).await.unwrap();
     }
     store.place_many_to_many_item("classes", product, "parent_child", software, "", "").await.unwrap();
@@ -1850,7 +1694,7 @@ async fn integration_custom_column_delete() {
     let store = make_test_store().await;
     let table_id = "table_col_del";
     store
-        .create_table(table_id, "Del test", None, None, None)
+        .create_table(table_id, "Del test")
         .await
         .unwrap();
     store
@@ -1877,34 +1721,26 @@ async fn integration_custom_column_delete() {
     );
 }
 
+/// Whether a table keeps a column in sight is a setting of the table, also for the columns every table has.
 #[tokio::test]
-async fn integration_custom_column_freeze() {
-    // set_table_column_frozen toggles the is_frozen flag on the column.
+async fn integration_a_table_freezes_columns() {
     let store = make_test_store().await;
-    let table_id = "table_freeze";
-    store
-        .create_table(table_id, "Freeze test", None, None, None)
-        .await
-        .unwrap();
-    store
-        .upsert_custom_column(table_id, "col_freeze", &text_col("freezable"))
-        .await
-        .unwrap();
-
-    let col = store
-        .set_table_column_frozen(table_id, "col_freeze", true)
-        .await
-        .unwrap();
-    assert!(col.is_frozen, "column should be frozen after setting true");
-
-    let col = store
-        .set_table_column_frozen(table_id, "col_freeze", false)
-        .await
-        .unwrap();
-    assert!(
-        !col.is_frozen,
-        "column should be unfrozen after setting false"
-    );
+    store.create_table("freezing", "Freezing").await.unwrap();
+    store.upsert_custom_column("freezing", "stars", &text_col("Stars")).await.unwrap();
+    let freeze = |column_id: &str, frozen: serde_json::Value| {
+        let (store, setting) = (store.clone(), format!("{}{column_id}", super::COLUMN_FROZEN));
+        async move { store.patch_row_value("tables", "freezing", &setting, frozen).await }
+    };
+    let frozen = || async {
+        let columns = store.list_custom_columns("freezing").await.unwrap();
+        columns.into_iter().filter(|column| column.is_frozen).map(|column| column.id).collect::<Vec<_>>()
+    };
+    freeze("stars", serde_json::json!(true)).await.unwrap();
+    freeze("when_created", serde_json::json!(true)).await.unwrap();
+    assert_eq!(frozen().await, ["full_name", "stars", "when_created"], "the name is from the start");
+    freeze("stars", serde_json::json!(false)).await.unwrap();
+    assert_eq!(frozen().await, ["full_name", "when_created"]);
+    assert!(freeze("stars", serde_json::json!("yes")).await.is_err());
 }
 
 #[tokio::test]
@@ -1913,7 +1749,7 @@ async fn integration_custom_column_full_metadata_round_trips() {
     let store = make_test_store().await;
     let table_id = "table_meta";
     store
-        .create_table(table_id, "Meta test", None, None, None)
+        .create_table(table_id, "Meta test")
         .await
         .unwrap();
 
@@ -1989,13 +1825,8 @@ async fn integration_ops_log_no_pending_after_all_writes_succeed() {
     // Marked applied in the background, right after the write.
     let mut ours = Vec::new();
     for _ in 0..MARK_WAIT_TRIES {
-        ours = store
-            .pending_ops()
-            .await
-            .unwrap()
-            .into_iter()
-            .filter(|op| op.op.starts_with("flag.") || op.op.starts_with("row."))
-            .collect();
+        let pending = store.database.pending_operations().await.unwrap();
+        ours = pending.into_iter().filter(|logged| logged.operation.starts_with("flag.") || logged.operation.starts_with("row.")).collect();
         if ours.is_empty() {
             break;
         }
@@ -2014,24 +1845,7 @@ async fn integration_ops_log_full_payload_for_remark() {
     // recovery can replay the operation.
     let store = make_test_store().await;
 
-    let targets = vec![crate::remark::RemarkTarget {
-        row_id: "row1".into(),
-        column_id: "stars".into(),
-        table_id: String::new(),
-        quote: String::new(),
-    }];
-    store
-        .upsert_remark(
-            "remark_payload",
-            "Important body",
-            "note",
-            false,
-            &[],
-            None,
-            &targets,
-        )
-        .await
-        .unwrap();
+    store.upsert_remark(&remark("remark_payload", "Important body")).await.unwrap();
 
     let pool = store.direct_pool().await;
     let payload: serde_json::Value = sqlx::query_scalar(
@@ -2141,7 +1955,7 @@ async fn live_db_per_request_timeout_override() {
 async fn integration_place_relation_items_keep_concurrent_edits() {
     let store = make_test_store().await;
     let table_id = "outline_children";
-    store.create_table(table_id, "Outline", None, None, None).await.unwrap();
+    store.create_table(table_id, "Outline").await.unwrap();
     for row_id in ["parent", "a", "b", "c", "d", "e"] {
         store.create_row(table_id, row_id, None, None).await.unwrap();
     }
@@ -2177,7 +1991,7 @@ async fn integration_place_relation_items_keep_concurrent_edits() {
 async fn integration_place_row_orders_top_level_with_one_key() {
     let store = make_test_store().await;
     let table_id = "outline_top_level";
-    store.create_table(table_id, "Top level", None, None, None).await.unwrap();
+    store.create_table(table_id, "Top level").await.unwrap();
     for row_id in ["a", "b", "c", "d"] {
         store.create_row(table_id, row_id, None, None).await.unwrap();
     }
@@ -2212,7 +2026,7 @@ async fn integration_place_row_orders_top_level_with_one_key() {
 async fn integration_opening_a_node_touches_it_without_modifying_it() {
     let store = make_test_store().await;
     let table_id = "touched_rows";
-    store.create_table(table_id, "Touched", None, None, None).await.unwrap();
+    store.create_table(table_id, "Touched").await.unwrap();
     store.create_row(table_id, "t1", Some("T1"), None).await.unwrap();
     let times = || {
         let store = store.clone();
@@ -2232,7 +2046,8 @@ async fn integration_opening_a_node_touches_it_without_modifying_it() {
     // Made on a device a while ago (its When Created as sent): it starts touched then, not at the server's now.
     let device_time = "2026-01-02T03:04:05.678+00:00";
     let made_at = chrono::DateTime::parse_from_rfc3339(device_time).unwrap().with_timezone(&chrono::Utc);
-    store.create_row_at(table_id, "t2", Some("T2"), None, Some(made_at)).await.unwrap();
+    let row = NewRow { table_id: table_id.into(), row_id: "t2".into(), full_name: Some("T2".into()), when_created: Some(made_at), ..Default::default() };
+    store.make_row(&row).await.unwrap();
     let from_device = fetch_row(&**store, table_id, "t2").await.expect("t2");
     assert_eq!((from_device["when_created"].as_str(), from_device["when_last_touched"].as_str()), (Some(device_time), Some(device_time)));
 
@@ -2262,7 +2077,7 @@ async fn integration_opening_a_node_touches_it_without_modifying_it() {
 async fn integration_decimals_come_back_digit_for_digit() {
     let store = make_test_store().await;
     let table_id = "decimals";
-    store.create_table(table_id, "Decimals", None, None, None).await.unwrap();
+    store.create_table(table_id, "Decimals").await.unwrap();
     store.create_row(table_id, "d1", Some("D1"), None).await.unwrap();
     for number in ["0.1", "19.99", "0.57", "-1234.5", "1234567890.12345", "123456789012345", "211127940224.49182", "11489225.368459813"] {
         let value: serde_json::Value = serde_json::from_str(number).unwrap();
@@ -2276,7 +2091,7 @@ async fn integration_decimals_come_back_digit_for_digit() {
 async fn integration_recycle_bin_lists_deleted_rows_and_restore_brings_them_back() {
     let store = make_test_store().await;
     let table_id = "recycle_bin";
-    store.create_table(table_id, "Bin", None, None, None).await.unwrap();
+    store.create_table(table_id, "Bin").await.unwrap();
     for row_id in ["keep", "gone"] {
         store.create_row(table_id, row_id, Some(row_id), None).await.unwrap();
     }
@@ -2303,7 +2118,7 @@ async fn integration_recycle_bin_lists_deleted_rows_and_restore_brings_them_back
 async fn integration_matrix_cells_are_independent_and_read_per_row() {
     let store = make_test_store().await;
     let table_id = "matrix_rows";
-    store.create_table(table_id, "Matrix rows", None, None, None).await.unwrap();
+    store.create_table(table_id, "Matrix rows").await.unwrap();
     store.create_row(table_id, "x1", Some("X1"), None).await.unwrap();
     store.create_row(table_id, "x2", Some("X2"), None).await.unwrap();
     let column = crate::custom_column::CustomColumnInput {
@@ -2340,7 +2155,7 @@ async fn integration_writes_record_the_signed_in_user() {
     use crate::auth::{with_actor, Actor};
     let store = make_test_store().await;
     let table_id = "who_did_it";
-    store.create_table(table_id, "Who", None, None, None).await.unwrap();
+    store.create_table(table_id, "Who").await.unwrap();
     let ana = Some(Actor { user_id: "user-ana".into(), email: Some("ana@example.com".into()) });
     let bob = Some(Actor { user_id: "user-bob".into(), email: None });
 
@@ -2361,138 +2176,6 @@ async fn integration_writes_record_the_signed_in_user() {
     with_actor(bob, store.upsert_user("user-bob", Some("bob@example.com"))).await.unwrap();
 }
 
-// ── Sharing ───────────────────────────────────────────────────────────────────
-
-/// Ids of the rows `principals` may see in `table_id`, sorted.
-async fn readable_ids(store: &dyn DataStore, table_id: &str, principals: &[&str]) -> Vec<String> {
-    let query = RowQuery {
-        page: 1,
-        per_page: 200,
-        readable_by: Some(principals.iter().map(|p| p.to_string()).collect()),
-        ..Default::default()
-    };
-    let page = store.list_data_rows(table_id, &query).await.expect("list rows");
-    let mut ids: Vec<String> = page.data.iter().map(|row| row["id"].as_str().unwrap_or_default().to_string()).collect();
-    ids.sort();
-    assert_eq!(page.total as usize, ids.len(), "total counts only readable rows");
-    ids
-}
-
-fn principals(list: &[&str]) -> Vec<String> {
-    list.iter().map(|p| p.to_string()).collect()
-}
-
-#[tokio::test]
-async fn integration_sharing_a_node_shares_everything_under_it() {
-    let store = make_access_checked_store().await;
-    let table_id = "shared_plan";
-    store.create_table(table_id, "Plan", None, None, None).await.unwrap();
-    for (id, name) in [("root", "Root"), ("child", "Child"), ("grandchild", "Grandchild"), ("sibling", "Sibling")] {
-        store.create_row(table_id, id, Some(name), None).await.unwrap();
-    }
-    store.place_many_to_many_item(table_id, "root", "parent_child", "child", "", "").await.unwrap();
-    store.place_many_to_many_item(table_id, "child", "parent_child", "grandchild", "", "").await.unwrap();
-    let ana = ["public", "user:ana", "email:ana@example.com"];
-    let bob = ["public", "user:bob"];
-
-    // A table nobody was given: closed to everyone.
-    assert!(readable_ids(&**store, table_id, &ana).await.is_empty());
-    assert!(!store.readable_table_ids(&principals(&ana)).await.unwrap().contains(&table_id.to_string()));
-
-    // Shared by email: the node and everything under it, not its sibling.
-    store.set_node_grant(table_id, "root", "email:ana@example.com", Some("view")).await.unwrap();
-    assert_eq!(readable_ids(&**store, table_id, &ana).await, vec!["child", "grandchild", "root"]);
-    assert_eq!(store.access_rank(&principals(&ana), table_id, Some("grandchild")).await.unwrap(), 1);
-    assert_eq!(store.access_rank(&principals(&ana), table_id, Some("sibling")).await.unwrap(), 0);
-    assert_eq!(store.access_rank(&principals(&ana), table_id, None).await.unwrap(), 0, "not the whole table");
-    assert!(store.readable_table_ids(&principals(&ana)).await.unwrap().contains(&table_id.to_string()));
-    assert!(readable_ids(&**store, table_id, &bob).await.is_empty());
-
-    // A child added later is shared too; a node moved out is not any more.
-    store.create_row(table_id, "later", Some("Later"), None).await.unwrap();
-    store.place_many_to_many_item(table_id, "child", "parent_child", "later", "", "").await.unwrap();
-    store.remove_many_to_many_item(table_id, "child", "parent_child", "grandchild").await.unwrap();
-    assert_eq!(readable_ids(&**store, table_id, &ana).await, vec!["child", "later", "root"]);
-
-    // The highest grant up the tree wins, and the dialog sees where each comes from.
-    store.set_node_grant(table_id, "child", "user:ana", Some("edit")).await.unwrap();
-    assert_eq!(store.access_rank(&principals(&ana), table_id, Some("later")).await.unwrap(), sync_model::access::AccessLevel::Edit.rank());
-    assert_eq!(store.access_rank(&principals(&ana), table_id, Some("root")).await.unwrap(), 1);
-    let grants = store.grants_up_tree(table_id, Some("later")).await.unwrap();
-    let mut found: Vec<(String, String, String)> =
-        grants.into_iter().map(|g| (g.row_id, g.principal, g.level)).collect();
-    found.sort();
-    assert_eq!(
-        found,
-        vec![
-            ("child".into(), "user:ana".into(), "edit".into()),
-            ("root".into(), "email:ana@example.com".into(), "view".into()),
-        ]
-    );
-
-    // Sharing the table (with the public) opens every row; removing it closes them again.
-    store.set_node_grant("tables", table_id, "public", Some("edit")).await.unwrap();
-    assert_eq!(readable_ids(&**store, table_id, &bob).await.len(), 5);
-    assert_eq!(store.access_rank(&principals(&bob), table_id, Some("sibling")).await.unwrap(), sync_model::access::AccessLevel::Edit.rank());
-    assert_eq!(store.access_rank(&principals(&bob), "tables", Some(table_id)).await.unwrap(), sync_model::access::AccessLevel::Edit.rank(), "the table node itself");
-    store.set_node_grant("tables", table_id, "public", None).await.unwrap();
-    assert!(readable_ids(&**store, table_id, &bob).await.is_empty());
-}
-
-#[tokio::test]
-async fn integration_sharing_cycles_and_multi_parent_nodes_terminate() {
-    let store = make_access_checked_store().await;
-    let table_id = "shared_cycle";
-    store.create_table(table_id, "Cycle", None, None, None).await.unwrap();
-    // a → b → a (a cycle), and c → b (b has two parents). Edits cannot make a cycle (they are refused), but two
-    // databases repaired from each other might.
-    let now = chrono::Utc::now().to_rfc3339();
-    let rows: Vec<serde_json::Value> = [("a", "b"), ("b", "a"), ("c", "b")]
-        .iter()
-        .map(|(id, child)| serde_json::json!({"id": id, "full_name": id, "classes": [table_id], "parent_child": [child], "when_created": now, "when_last_modified": now}))
-        .collect();
-    store.reconcile_rows_batch(table_id, &rows).await.unwrap();
-    store.set_node_grant(table_id, "c", "user:ana", Some("comment")).await.unwrap();
-    let ana = ["public", "user:ana"];
-    assert_eq!(readable_ids(&**store, table_id, &ana).await, vec!["a", "b", "c"]);
-    assert_eq!(store.access_rank(&principals(&ana), table_id, Some("a")).await.unwrap(), sync_model::access::AccessLevel::Comment.rank());
-}
-
-#[tokio::test]
-async fn integration_sharing_one_node_of_a_large_table_reads_fast() {
-    let store = make_access_checked_store().await;
-    let table_id = "shared_large";
-    store.create_table(table_id, "Large", None, None, None).await.unwrap();
-    let started = std::time::Instant::now();
-    let row_count = 5_000;
-    let now = chrono::Utc::now().to_rfc3339();
-    // A chain of 100 nested nodes under "n0" and thousands of top-level rows nobody shared.
-    let rows: Vec<serde_json::Value> = (0..row_count)
-        .map(|i| {
-            let children = if i < 99 { serde_json::json!([format!("n{}", i + 1)]) } else { serde_json::json!([]) };
-            serde_json::json!({"id": format!("n{i}"), "full_name": format!("Node {i}"), "classes": [table_id], "parent_child": children, "when_created": now, "when_last_modified": now})
-        })
-        .collect();
-    store.reconcile_rows_batch(table_id, &rows).await.unwrap();
-    eprintln!("sharing: inserted {row_count} rows in {}ms", started.elapsed().as_millis());
-    store.set_node_grant(table_id, "n0", "user:ana", Some("view")).await.unwrap();
-
-    let started = std::time::Instant::now();
-    let ids = readable_ids(&**store, table_id, &["public", "user:ana"]).await;
-    let list_ms = started.elapsed().as_millis();
-    assert_eq!(ids.len(), 100);
-    let started = std::time::Instant::now();
-    let deepest = store.access_rank(&principals(&["user:ana"]), table_id, Some("n99")).await.unwrap();
-    let rank_ms = started.elapsed().as_millis();
-    assert_eq!(deepest, 1);
-    let started = std::time::Instant::now();
-    store.access_rank(&principals(&["user:ana"]), table_id, Some("n0")).await.unwrap();
-    let top_ms = started.elapsed().as_millis();
-    eprintln!(
-        "sharing: listed the 100 shared of {row_count} rows in {list_ms}ms; access to the deepest node in {rank_ms}ms, to a top node in {top_ms}ms (≈ one round trip)"
-    );
-}
-
 /// Tables are views of classes over one node store: a node's class decides which views show it, a view's
 /// child classes decide what shows below its nodes, and changing a node's classes moves it between views
 /// without moving any data.
@@ -2501,12 +2184,12 @@ async fn integration_views_of_classes_with_child_classes() {
     let store = make_test_store().await;
     let started = std::time::Instant::now();
     let (milestones, tasks) = ("view_test_milestone", "view_test_task");
-    store.create_table(milestones, "Milestones", None, None, None).await.unwrap();
-    store.create_table(tasks, "Tasks", None, None, None).await.unwrap();
+    store.create_table(milestones, "Milestones").await.unwrap();
+    store.create_table(tasks, "Tasks").await.unwrap();
     store.patch_row_value("tables", milestones, "child_class_ids", serde_json::Value::Null).await.unwrap();
     let (milestone, sub_milestone, task) = ("view_test_m1", "view_test_m2", "view_test_t1");
     for (view, id) in [(milestones, milestone), (milestones, sub_milestone), (tasks, task)] {
-        store.create_row_at(view, id, Some(id), None, None).await.unwrap();
+        store.create_row(view, id, Some(id), None).await.unwrap();
     }
     store
         .patch_row_value(milestones, milestone, "parent_child", serde_json::json!([sub_milestone, task]))
@@ -2549,7 +2232,7 @@ async fn integration_view_validation_rules() {
     let store = make_test_store().await;
     let started = std::time::Instant::now();
     let view = "view_test_rules";
-    store.create_table(view, "Rules", None, None, None).await.unwrap();
+    store.create_table(view, "Rules").await.unwrap();
     let options = || {
         let store = store.clone();
         async move {
@@ -2583,7 +2266,7 @@ async fn integration_when_really_happened_and_reference_filters() {
     // When Really Happened: a built-in column every table has, filled in by people, after their own columns.
     let store = make_test_store().await;
     let table_id = "table_when_happened";
-    store.create_table(table_id, "When happened", None, None, None).await.unwrap();
+    store.create_table(table_id, "When happened").await.unwrap();
     let reference = crate::custom_column::CustomColumnInput {
         types: Some(vec!["reference".to_owned()]),
         ref_table_id: Some(table_id.to_owned()),
@@ -2626,17 +2309,17 @@ async fn integration_effective_classes_follow_the_class_tree() {
     // Base <- Middle (as a superclass) <- Leaf (nested under Middle in the classes tree).
     for class_id in ["eff_base", "eff_middle", "eff_leaf"] {
         store.create_row_class("classes", class_id, class_id, None).await.unwrap();
-        store.create_table(class_id, class_id, None, None, None).await.unwrap();
+        store.create_table(class_id, class_id).await.unwrap();
         let item = vec![serde_json::json!({ "id": format!("{class_id}_item"), "full_name": class_id })];
         store.upsert_rows_batch(class_id, &item).await.unwrap();
     }
-    store.set_row_class_superclasses("classes", "eff_middle", &["eff_base".to_owned()]).await.unwrap();
+    store.set_many_to_many_assignments("classes", "eff_middle", "superclasses", &["eff_base".to_owned()]).await.unwrap();
     store.set_many_to_many_assignments("classes", "eff_middle", "parent_child", &["eff_leaf".to_owned()]).await.unwrap();
 
     let effective = |row_id: &'static str| {
         let store = &store;
         async move {
-            let row = store.create_row_at("nodes", row_id, None, None, None).await.unwrap();
+            let row = store.stored_row("nodes", row_id).await.unwrap().expect("stored");
             row[super::EFFECTIVE_CLASSES].as_array().unwrap().iter().map(|id| id.as_str().unwrap().to_owned()).collect::<Vec<_>>()
         }
     };
@@ -2656,10 +2339,11 @@ async fn integration_effective_classes_follow_the_class_tree() {
     assert_eq!(instances("eff_middle").await, ["eff_leaf_item", "eff_middle_item"], "instances of subclasses too, by one filter");
 
     // Middle no longer inherits from Base: its instances (and its subclasses') lose Base, without counting as edited.
-    let modified_before = store.create_row_at("nodes", "eff_leaf_item", None, None, None).await.unwrap()["when_last_modified"].clone();
-    store.set_row_class_superclasses("classes", "eff_middle", &[]).await.unwrap();
+    let last_modified = || async { store.stored_row("nodes", "eff_leaf_item").await.unwrap().expect("stored")["when_last_modified"].clone() };
+    let modified_before = last_modified().await;
+    store.set_many_to_many_assignments("classes", "eff_middle", "superclasses", &[]).await.unwrap();
     assert_eq!(effective("eff_leaf_item").await, ["eff_leaf", "eff_middle"]);
-    let modified_after = store.create_row_at("nodes", "eff_leaf_item", None, None, None).await.unwrap()["when_last_modified"].clone();
+    let modified_after = last_modified().await;
     assert_eq!(modified_before, modified_after, "worked out, not an edit of the node");
     assert_eq!(instances("eff_base").await, ["eff_base_item"]);
 
@@ -2683,7 +2367,7 @@ async fn integration_effective_classes_follow_the_class_tree() {
 async fn integration_row_query_selects_columns() {
     let store = make_test_store().await;
     store.create_row_class("classes", "sel_class", "sel_class", None).await.unwrap();
-    store.create_table("sel_class", "sel_class", None, None, None).await.unwrap();
+    store.create_table("sel_class", "sel_class").await.unwrap();
     let item = vec![serde_json::json!({ "id": "sel_item", "full_name": "Selected", "sel_colour": "red", "sel_size": "big" })];
     store.upsert_rows_batch("sel_class", &item).await.unwrap();
     let row = |select: Option<&'static str>| {

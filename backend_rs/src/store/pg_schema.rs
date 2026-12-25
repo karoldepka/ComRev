@@ -109,6 +109,8 @@ pub const POSTGRES_SCHEMA: &[&str] = &[
     "CREATE INDEX IF NOT EXISTS idx_remark_targets_cell ON remark_targets (row_id, column_id);",
     // The chunk of the cell's text a remark is about ('' = the whole cell).
     "ALTER TABLE remark_targets ADD COLUMN IF NOT EXISTS quote TEXT NOT NULL DEFAULT '';",
+    // The table it was made in: whoever may see that table may read a remark on the header of a column all tables have.
+    "ALTER TABLE remark_targets ADD COLUMN IF NOT EXISTS table_id TEXT NOT NULL DEFAULT '';",
     // Columns are nodes in their own scope (docs/columns-as-nodes.md): a node-shaped table; the column tree (a
     // class's columns, a group's columns) is the parent_child relation (table_id 'columns'). The old tables are
     // kept aside, renamed, not dropped (no conversion; nothing lost either).
@@ -299,26 +301,26 @@ pub const POSTGRES_SCHEMA: &[&str] = &[
       END LOOP;
     END $$;
     "#,
-    "DROP POLICY IF EXISTS remarks_public_read ON remarks;",
-    "DROP POLICY IF EXISTS remark_targets_public_read ON remark_targets;",
-    "DROP POLICY IF EXISTS columns_public_read ON columns;",
-    "DROP POLICY IF EXISTS columns_auth_write ON columns;",
-    "DROP POLICY IF EXISTS flags_public_read ON cell_flags;",
-    "DROP POLICY IF EXISTS hidden_rows_public_read ON hidden_rows;",
-    "DROP POLICY IF EXISTS hidden_cols_public_read ON hidden_columns;",
-    "DROP POLICY IF EXISTS ops_log_public_read ON operations_log;",
-    "DROP POLICY IF EXISTS tables_public_read ON tables;",
-    "DROP POLICY IF EXISTS tables_auth_write ON tables;",
-    "CREATE POLICY remarks_public_read ON remarks FOR SELECT USING (true);",
-    "CREATE POLICY remark_targets_public_read ON remark_targets FOR SELECT USING (true);",
-    "CREATE POLICY columns_public_read ON columns FOR SELECT USING (true);",
-    "CREATE POLICY columns_auth_write ON columns FOR ALL TO authenticated USING (true) WITH CHECK (true);",
-    "CREATE POLICY flags_public_read ON cell_flags FOR SELECT USING (true);",
-    "CREATE POLICY hidden_rows_public_read ON hidden_rows FOR SELECT USING (true);",
-    "CREATE POLICY hidden_cols_public_read ON hidden_columns FOR SELECT USING (true);",
-    "CREATE POLICY ops_log_public_read ON operations_log FOR SELECT USING (true);",
-    "CREATE POLICY tables_public_read ON tables FOR SELECT USING (true);",
-    "CREATE POLICY tables_auth_write ON tables FOR ALL TO authenticated USING (true) WITH CHECK (true);",
+    // The databases answer this server only, which checks who may see what (docs/auth.md): the policies that let their
+    // own APIs read and write everything are gone. See also CLOSED_TO_OTHERS_SQL.
+    r#"
+    DO $$
+    DECLARE
+      policy RECORD;
+    BEGIN
+      FOR policy IN
+        SELECT tablename, policyname FROM pg_policies
+        WHERE schemaname = current_schema() AND policyname IN (
+          'remarks_public_read', 'remark_targets_public_read', 'columns_public_read', 'columns_auth_write', 'flags_public_read',
+          'hidden_rows_public_read', 'hidden_cols_public_read', 'ops_log_public_read', 'tables_public_read', 'tables_auth_write',
+          'row_classes_public_read', 'row_classes_auth_write', 'many_to_many_assignments_public_read',
+          'many_to_many_assignments_auth_write', 'custom_cols_public_read', 'custom_cols_auth_write',
+          'table_custom_columns_public_read', 'table_custom_columns_auth_write')
+      LOOP
+        EXECUTE format('DROP POLICY %I ON %I', policy.policyname, policy.tablename);
+      END LOOP;
+    END $$;
+    "#,
     // ── Per-user-table physical tables ────────────────────────────────────────
     // For every entry in the `tables` registry, ensure a physical PG table exists
     // (named "t_<id>") with a custom_vals JSONB column and GIN index.
@@ -464,14 +466,6 @@ pub const POSTGRES_SCHEMA: &[&str] = &[
       EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', 'many_to_many_assignments');
     END $$;
     "#,
-    "DROP POLICY IF EXISTS row_classes_public_read ON row_classes;",
-    "DROP POLICY IF EXISTS row_classes_auth_write ON row_classes;",
-    "DROP POLICY IF EXISTS many_to_many_assignments_public_read ON many_to_many_assignments;",
-    "DROP POLICY IF EXISTS many_to_many_assignments_auth_write ON many_to_many_assignments;",
-    "CREATE POLICY row_classes_public_read ON row_classes FOR SELECT USING (true);",
-    "CREATE POLICY row_classes_auth_write ON row_classes FOR ALL TO authenticated USING (true) WITH CHECK (true);",
-    "CREATE POLICY many_to_many_assignments_public_read ON many_to_many_assignments FOR SELECT USING (true);",
-    "CREATE POLICY many_to_many_assignments_auth_write ON many_to_many_assignments FOR ALL TO authenticated USING (true) WITH CHECK (true);",
     // Add `classes` JSONB column to all existing per-table physical tables.
     r#"
     DO $$
@@ -556,24 +550,14 @@ pub const POSTGRES_SCHEMA: &[&str] = &[
     r#"
     DO $$
     DECLARE
-      t RECORD;
-      tbl TEXT;
+      user_table RECORD;
     BEGIN
-      FOR t IN SELECT id FROM tables LOOP
-        tbl := 't_' || t.id;
-        IF EXISTS (
-          SELECT 1 FROM information_schema.tables
-          WHERE table_schema = current_schema() AND table_name = tbl
-        ) THEN
-          EXECUTE format(
-            'ALTER TABLE %I ADD COLUMN IF NOT EXISTS when_deleted TIMESTAMPTZ',
-            tbl
-          );
-          EXECUTE format(
-            'CREATE INDEX IF NOT EXISTS %I ON %I (when_deleted) WHERE when_deleted IS NOT NULL',
-            'idx_' || t.id || '_when_deleted', tbl
-          );
-        END IF;
+      FOR user_table IN SELECT id FROM tables WHERE to_regclass(quote_ident('t_' || id)) IS NOT NULL LOOP
+        EXECUTE format('ALTER TABLE %I ADD COLUMN IF NOT EXISTS when_deleted TIMESTAMPTZ', 't_' || user_table.id);
+        EXECUTE format(
+          'CREATE INDEX IF NOT EXISTS %I ON %I (when_deleted) WHERE when_deleted IS NOT NULL',
+          'idx_' || user_table.id || '_when_deleted', 't_' || user_table.id
+        );
       END LOOP;
     END $$;
     "#,
@@ -684,7 +668,7 @@ pub const POSTGRES_SCHEMA: &[&str] = &[
       table_id           TEXT        NOT NULL,
       row_id             TEXT        NOT NULL,
       principal          TEXT        NOT NULL,
-      level              TEXT        NOT NULL CHECK (level IN ('view', 'comment', 'edit', 'admin', 'owner')),
+      level              TEXT        NOT NULL,
       who_created        TEXT,
       when_created       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       who_last_modified  TEXT,
@@ -695,13 +679,25 @@ pub const POSTGRES_SCHEMA: &[&str] = &[
     "#,
     // "What is shared with me": a principal's grants, per table.
     "CREATE INDEX IF NOT EXISTS idx_node_grants_principal ON node_grants (principal, table_id);",
-    // Same numbering as sync_model::access::AccessLevel::rank.
+    // An editor may be allowed to share it on, up to a level (`share_up_to`). Of two changes of a grant the later one
+    // stands, by the clocks of the devices they were made on (`hlc`), whatever order they come in and on every database;
+    // one taken away stays as a trace (level 'none'), so nothing older brings it back.
+    "ALTER TABLE node_grants ADD COLUMN IF NOT EXISTS share_up_to TEXT NOT NULL DEFAULT 'none', ADD COLUMN IF NOT EXISTS hlc TEXT NOT NULL DEFAULT '';",
     r#"
-    CREATE OR REPLACE FUNCTION access_rank(level TEXT) RETURNS INTEGER LANGUAGE sql IMMUTABLE AS $$
-      SELECT CASE level WHEN 'view' THEN 1 WHEN 'note' THEN 2 WHEN 'comment' THEN 3 WHEN 'edit' THEN 4
-                        WHEN 'admin' THEN 5 WHEN 'owner' THEN 6 ELSE 0 END
-    $$;
+    DO $$
+    DECLARE
+      known_levels TEXT;
+    BEGIN
+      FOR known_levels IN SELECT conname FROM pg_constraint WHERE conrelid = 'node_grants'::regclass AND contype = 'c' LOOP
+        EXECUTE format('ALTER TABLE node_grants DROP CONSTRAINT %I', known_levels);
+      END LOOP;
+      ALTER TABLE node_grants ADD CONSTRAINT node_grants_levels_known CHECK (
+        level IN ('none', 'view', 'comment', 'note', 'edit', 'admin', 'owner')
+        AND share_up_to IN ('none', 'view', 'comment', 'note', 'edit'));
+    END $$;
     "#,
+    // Which level is higher is told by sync_model::access alone.
+    "DROP FUNCTION IF EXISTS access_rank(TEXT);",
     // One-off when sharing arrived: every existing table stays editable by anyone (as before sign-in),
     // and a table created by a signed-in user is theirs. Owners can then restrict.
     "INSERT INTO node_grants (table_id, row_id, principal, level) SELECT 'tables', id, 'public', 'edit' FROM tables ON CONFLICT DO NOTHING;",
@@ -712,6 +708,13 @@ pub const POSTGRES_SCHEMA: &[&str] = &[
     // its options (e.g. which classes may be children: {"child_class_ids": [...]}).
     "ALTER TABLE tables ADD COLUMN IF NOT EXISTS class_ids TEXT[], ADD COLUMN IF NOT EXISTS view_options JSONB NOT NULL DEFAULT '{}'::jsonb;",
     "UPDATE tables SET class_ids = ARRAY[id] WHERE class_ids IS NULL AND id <> 'tables';",
+    // Who put each class into the table ({"<class id>": "user:<id>"}; missing: someone signed out). Of the items of a
+    // class the table gives others only what that person may give (sync_model::access::tables).
+    "ALTER TABLE tables ADD COLUMN IF NOT EXISTS class_givers JSONB NOT NULL DEFAULT '{}'::jsonb;",
+    // A table's settings are its cells: when each was last edited ({"<setting>": "<hybrid logical clock>"}).
+    "ALTER TABLE tables ADD COLUMN IF NOT EXISTS cell_hlc JSONB NOT NULL DEFAULT '{}'::jsonb;",
+    // The order people put the tables in (a fractional index; NULL: not ordered yet).
+    "ALTER TABLE tables ADD COLUMN IF NOT EXISTS position TEXT COLLATE \"C\";",
     // Node ids are global: relation rows and grants on nodes are the node's, not the table's they were made in.
     r#"
     DELETE FROM many_to_many_assignments a
@@ -723,17 +726,6 @@ pub const POSTGRES_SCHEMA: &[&str] = &[
       );
     "#,
     "UPDATE many_to_many_assignments SET table_id = 'nodes' WHERE table_id NOT IN ('tables', 'nodes');",
-    r#"
-    DELETE FROM node_grants a
-    WHERE a.table_id NOT IN ('tables', 'nodes')
-      AND EXISTS (
-        SELECT 1 FROM node_grants b
-        WHERE b.row_id = a.row_id AND b.principal = a.principal
-          AND (b.table_id = 'nodes' OR (b.table_id NOT IN ('tables', 'nodes')
-               AND (access_rank(b.level), b.ctid) > (access_rank(a.level), a.ctid)))
-      );
-    "#,
-    "UPDATE node_grants SET table_id = 'nodes' WHERE table_id NOT IN ('tables', 'nodes');",
     // The class of classes is one Class (like Task or Milestone); its table (the list of classes) stays "Classes".
     // Only where nodes exist already: in a new database they are made after these statements (ensure_node_store),
     // with the class named "Class" from the start.
@@ -767,7 +759,81 @@ pub const POSTGRES_SCHEMA: &[&str] = &[
       END IF;
     END $$;
     "#,
+    // Everyone hides rows and columns for themselves (signed out: one list for all who are).
+    r#"
+    DO $$
+    DECLARE
+      once_for_all RECORD;
+    BEGIN
+      FOR once_for_all IN
+        SELECT conrelid::regclass AS table_name, conname FROM pg_constraint
+        WHERE contype = 'u' AND conrelid IN ('hidden_rows'::regclass, 'hidden_columns'::regclass)
+      LOOP
+        EXECUTE format('ALTER TABLE %s DROP CONSTRAINT %I', once_for_all.table_name, once_for_all.conname);
+      END LOOP;
+    END $$;
+    "#,
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_hidden_rows_of_person ON hidden_rows ((COALESCE(who_created, '')), row_id);",
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_hidden_columns_of_person ON hidden_columns ((COALESCE(who_created, '')), column_id);",
+    // One-off when the access rules came into force: what nobody had been given stays open to everyone, as it was, until
+    // someone owns it. So nothing disappears. (Tables, and the registry of tables, to which the columns all tables have
+    // belong.)
+    "INSERT INTO node_grants (table_id, row_id, principal, level)
+     SELECT 'tables', id, 'public', 'edit' FROM (SELECT id FROM tables UNION SELECT 'tables') known
+     WHERE NOT EXISTS (SELECT 1 FROM node_grants given WHERE given.table_id = 'tables' AND given.row_id = known.id AND given.level <> 'none')
+     ON CONFLICT DO NOTHING;",
+    // Likewise the classes without a table, the boards (of the classes everyone uses no table opens the items), and the
+    // nodes no table shows: those whose classes are all gone, and those of no class that are under nothing.
+    r#"
+    DO $$ BEGIN
+      IF to_regclass('nodes') IS NOT NULL
+         AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'nodes' AND column_name = 'effective_classes') THEN
+        INSERT INTO node_grants (table_id, row_id, principal, level)
+        SELECT 'nodes', node.id, 'public', 'edit' FROM nodes node
+        WHERE NOT EXISTS (SELECT 1 FROM tables WHERE tables.id = node.id)
+          AND NOT EXISTS (SELECT 1 FROM node_grants given WHERE given.row_id = node.id AND given.level <> 'none')
+          AND (node.classes ?| ARRAY['classes', 'board']
+               OR ((node.effective_classes = '[]'::jsonb OR node.classes ? 'board_item') AND NOT EXISTS (
+                     SELECT 1 FROM many_to_many_assignments link
+                     WHERE link.table_id = 'nodes' AND link.field_id = 'parent_child' AND link.item_id = node.id))
+               OR (node.effective_classes <> '[]'::jsonb AND NOT EXISTS (
+                     SELECT 1 FROM jsonb_array_elements_text(node.effective_classes) class_id
+                     WHERE EXISTS (SELECT 1 FROM tables WHERE tables.id = class_id)
+                        OR EXISTS (SELECT 1 FROM nodes class WHERE class.id = class_id AND class.classes ? 'classes'))))
+        ON CONFLICT DO NOTHING;
+      END IF;
+    END $$;
+    "#,
 ];
+
+/// Only this server reads and writes the databases: on Supabase a new table is open to its web API until it is closed.
+/// At every start, when all tables are there; what is closed already is left alone.
+pub(super) const CLOSED_TO_OTHERS_SQL: &str = r#"
+    DO $$
+    DECLARE
+      own RECORD;
+    BEGIN
+      FOR own IN
+        SELECT class.relname, class.relrowsecurity,
+               has_table_privilege('anon', class.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE')
+               OR has_table_privilege('authenticated', class.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE') AS is_open
+        FROM pg_class class
+        WHERE class.relnamespace = quote_ident(current_schema())::regnamespace AND class.relkind = 'r'
+          AND (class.relname IN ('cell_flags', 'columns', 'files', 'hidden_columns', 'hidden_rows', 'many_to_many_assignments',
+                                 'matrix_cells', 'node_grants', 'nodes', 'operations_log', 'remark_targets', 'remarks', 'row_classes',
+                                 'schema_migrations', 'tables', 'users', 'legacy_custom_columns', 'legacy_table_custom_columns')
+               OR class.relname LIKE 't\_%' OR class.relname LIKE 'migrated\_t\_%')
+      LOOP
+        IF NOT own.relrowsecurity THEN
+          EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', own.relname);
+        END IF;
+        IF own.is_open THEN
+          EXECUTE format('REVOKE ALL ON TABLE %I FROM anon, authenticated', own.relname);
+        END IF;
+      END LOOP;
+    END $$;
+"#;
+
 /// Class inheritance as SQL functions. Which class inherits from which is the same for the rows and the columns of a view (and as in the app's
 /// `classInstances.ts`): a class names its superclasses (`superclasses`, `part_of`), or is nested under one in the
 /// classes tree. Deleted classes count for nothing. Made once the `nodes` table exists.
@@ -800,6 +866,8 @@ pub(super) const CLASS_INHERITANCE_SQL: &[&str] = &[
     // (`effective_classes ? X`), not a walk of the class tree per query. Worked out here, never written by people.
     "ALTER TABLE nodes ADD COLUMN IF NOT EXISTS effective_classes JSONB NOT NULL DEFAULT '[]'::jsonb;",
     "CREATE INDEX IF NOT EXISTS idx_nodes_effective_classes ON nodes USING GIN (effective_classes);",
+    // The few nodes of no class: they are shown, and shared, with what is above them.
+    "CREATE INDEX IF NOT EXISTS idx_nodes_classless ON nodes (id) WHERE classes = '[]'::jsonb;",
     // Up from some classes along the same links as `class_links()`, starting from them (indexed lookups only).
     // Their own classes first, as given, then the inherited ones by id.
     r#"

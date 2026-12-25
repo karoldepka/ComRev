@@ -1,12 +1,16 @@
 use chrono::{DateTime, Utc};
 use serde_json::Value as JsonValue;
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+use sync_model::access::AccessLevel;
+
+use crate::store::access::Readable;
 
 /// Among the values of a filter: rows where the column has none ("not set"). The app knows it too
 /// (structable/utils/columnFilters.ts).
 pub const EMPTY_VALUE: &str = "__empty__";
 
-#[derive(serde::Serialize, Clone)]
+#[derive(serde::Serialize, Clone, Default)]
 pub struct PagedResponse {
     pub data: Vec<JsonValue>,
     pub total: i64,
@@ -15,6 +19,11 @@ pub struct PagedResponse {
     /// Non-empty when stores have conflicting data or a fan-out write partially failed.
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub errors: Vec<String>,
+    /// What its reader may do with the table, and up to which level they may share it. None: the server's own reads.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub my_level: Option<AccessLevel>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub my_share_up_to: Option<AccessLevel>,
 }
 
 /// Generic query parameters for listing rows of any table.
@@ -63,8 +72,10 @@ pub struct RowQuery {
     /// Falls back to the `FAN_READ_TIMEOUT_SECS` env var, then 60 s.
     pub read_timeout_secs: Option<u64>,
 
-    /// Sharing: only rows these principals may see (None = no restriction, for internal reads).
-    pub readable_by: Option<Vec<String>>,
+    /// Sharing: only the rows its reader may see. None: all of them.
+    pub only: Option<Arc<Readable>>,
+    /// Leaves out the rows this person has hidden ('' for everyone signed out). None: hidden ones come too.
+    pub hidden_by: Option<String>,
 
     /// `?select=full_name,c1`: the columns the client wants of each row (its id always comes); None = all.
     /// A quick read (e.g. names only for a picker) sends far less. Ids that are not plain column ids are ignored.
@@ -80,6 +91,15 @@ impl RowQuery {
             || !self.date_filters.is_empty()
             || !self.value_filters.is_empty()
             || !self.like_filters.is_empty()
+    }
+
+    /// The columns it filters or sorts by: by their ids, or by where their values are kept.
+    pub fn columns_looked_at(&self) -> impl Iterator<Item = &str> {
+        let sorted = self.sort.iter().flat_map(|sort| sort.split(',')).map(|by| by.split(':').next().unwrap_or(by));
+        let in_ranges = self.range_filters.iter().map(|(column, ..)| column.as_str());
+        let in_dates = self.date_filters.iter().map(|(column, ..)| column.as_str());
+        let by_value = self.value_filters.iter().chain(&self.like_filters).map(|(column, _)| column.as_str());
+        sorted.chain(in_ranges).chain(in_dates).chain(by_value).map(str::trim)
     }
 
     pub fn from_map(map: &HashMap<String, String>) -> Self {
@@ -185,21 +205,50 @@ impl RowQuery {
             like_filters: like_map.into_iter().collect(),
             read_timeout_secs: map.get("read_timeout_secs").and_then(|v| v.parse().ok()),
             // Set by the server from who is asking, never from the URL.
-            readable_by: None,
+            only: None,
+            hidden_by: None,
             select: map.get("select").map(|value| selected_columns(value)),
         }
     }
 }
 
-/// The plain column ids (letters, digits, `_`) of a `select=` list, each once, in the order given.
+/// Whether a column's id is made of letters, digits, `_` and `-` only: safe within SQL, and in the name of an index.
+pub fn is_plain_column_id(id: &str) -> bool {
+    !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+}
+
+/// The plain column ids of a `select=` list, each once, in the order given.
 fn selected_columns(value: &str) -> Vec<String> {
     let mut columns: Vec<String> = Vec::new();
     for id in value.split(',').map(str::trim).filter(|id| !id.is_empty()) {
-        if !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        if !is_plain_column_id(id) {
             tracing::warn!(column_id = id, "row query: `select` names a column id that is not plain; ignored");
         } else if !columns.iter().any(|known| known == id) {
             columns.push(id.to_owned());
         }
     }
     columns
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_query_tells_every_column_it_looks_at() {
+        let asked = [
+            ("sort", "due:asc:timestamptz, who_created :desc"),
+            ("stars_min", "5"),
+            ("when_created_after", "2026-01-01T00:00:00Z"),
+            ("done", "true"),
+            ("notes_like", "milk"),
+            ("select", "secret"),
+            ("q", "words"),
+        ];
+        let query = RowQuery::from_map(&asked.map(|(key, value)| (key.to_string(), value.to_string())).into());
+        let mut columns: Vec<&str> = query.columns_looked_at().collect();
+        columns.sort();
+        assert_eq!(columns, ["done", "due", "notes", "stars", "when_created", "who_created"]);
+        assert_eq!(RowQuery::default().columns_looked_at().count(), 0);
+    }
 }

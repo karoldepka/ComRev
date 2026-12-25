@@ -31,13 +31,15 @@ impl serde::Serialize for RemarkTarget {
 impl serde::Serialize for Remark {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
-        let mut st = s.serialize_struct("Remark", 7)?;
+        let mut st = s.serialize_struct("Remark", 9)?;
         st.serialize_field("id", &self.id)?;
         st.serialize_field("body", &self.body)?;
         st.serialize_field("kind", &self.kind)?;
         st.serialize_field("is_private", &self.is_private)?;
         st.serialize_field("user_ids_can_read", &self.user_ids_can_read)?;
         st.serialize_field("resolved_at", &self.resolved_at)?;
+        st.serialize_field("who_created", &self.who_created)?;
+        st.serialize_field("when_created", &self.when_created)?;
         st.serialize_field("targets", &self.targets)?;
         st.end()
     }
@@ -136,14 +138,8 @@ impl serde::Serialize for ServerEvent {
                     "remark",
                     &serde_json::json!({
                         "kind": v.kind,
-                        "data": v.data.as_ref().map(|d| serde_json::json!({
-                            "id": d.id, "body": d.body, "kind": d.kind,
-                            "is_private": d.is_private, "user_ids_can_read": d.user_ids_can_read,
-                            "resolved_at": d.resolved_at,
-                            "targets": d.targets.iter().map(|t| serde_json::json!({
-                                "row_id": t.row_id, "column_id": t.column_id, "quote": t.quote,
-                            })).collect::<Vec<_>>(),
-                        })),
+                        // Same shape as the Remark Serialize impl (single source of truth).
+                        "data": v.data.as_ref().map(serde_json::to_value).transpose().map_err(serde::ser::Error::custom)?,
                     }),
                 )?;
             }
@@ -277,8 +273,14 @@ impl serde::Serialize for ServerEvent {
                         "row_id":    v.row_id,
                         "principal": v.principal,
                         "level":     v.level,
+                        "share_up_to": v.share_up_to,
                     }),
                 )?;
+            }
+            Some(server_event::Payload::Heartbeat(_)) => map.serialize_entry("heartbeat", &serde_json::json!({}))?,
+            Some(server_event::Payload::Resync(v)) => {
+                let only_table = (!v.table_id.is_empty()).then(|| serde_json::json!({ "table_id": v.table_id }));
+                map.serialize_entry("resync", &only_table.unwrap_or_else(|| serde_json::json!({})))?
             }
             Some(server_event::Payload::StoreError(e)) => {
                 map.serialize_entry(
@@ -308,11 +310,13 @@ impl serde::Serialize for PagedRepos {
             .iter()
             .filter_map(|b| serde_json::from_slice(b).ok())
             .collect();
-        let mut st = s.serialize_struct("PagedRepos", 4)?;
+        let mut st = s.serialize_struct("PagedRepos", 6)?;
         st.serialize_field("data", &rows)?;
         st.serialize_field("total", &self.total)?;
         st.serialize_field("page", &self.page)?;
         st.serialize_field("per_page", &self.per_page)?;
+        st.serialize_field("my_level", &self.my_level)?;
+        st.serialize_field("my_share_up_to", &self.my_share_up_to)?;
         st.end()
     }
 }

@@ -1,13 +1,7 @@
-use axum::{
-    extract::{Path, State},
-    http::StatusCode,
-    Json,
-};
 use serde::{Deserialize, Serialize};
+use sync_model::proto;
 
-use crate::{data_row::AppState, error::db_err};
-
-#[derive(Debug, Serialize, Deserialize, sqlx::FromRow)]
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
 pub struct CustomColumn {
     pub id: String,
     pub title: Option<String>,
@@ -48,7 +42,7 @@ pub struct CustomColumn {
 }
 
 /// Full mutable spec for a custom column. Used both in the store trait and as the HTTP wire type.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct CustomColumnInput {
     pub title: Option<String>,
     pub description: Option<String>,
@@ -76,22 +70,50 @@ pub struct CustomColumnInput {
     pub ref_class_ids: Vec<String>,
 }
 
-impl Default for CustomColumnInput {
-    fn default() -> Self {
+/// What makes the same column elsewhere.
+impl From<&CustomColumn> for CustomColumnInput {
+    fn from(column: &CustomColumn) -> Self {
         Self {
-            title: None,
-            description: None,
-            expression: None,
-            position_before: None,
-            position_after: None,
-            read_only: false,
-            is_group: false,
-            parent_ids: vec![],
-            source_path: None,
-            types: None,
-            data_types: None,
-            ref_table_id: None,
-            ref_class_ids: vec![],
+            title: column.title.clone(),
+            description: column.description.clone(),
+            expression: column.expression.clone(),
+            position_before: column.position_before.clone(),
+            position_after: column.position_after.clone(),
+            read_only: column.read_only,
+            is_group: column.is_group,
+            parent_ids: column.parent_ids.clone(),
+            source_path: column.source_path.clone(),
+            types: Some(column.types.clone()),
+            data_types: Some(column.data_types.clone()),
+            ref_table_id: column.ref_table_id.clone(),
+            ref_class_ids: column.ref_class_ids.clone(),
+        }
+    }
+}
+
+/// As the app reads it (what is not set is an empty text there).
+impl From<CustomColumn> for proto::CustomCol {
+    fn from(column: CustomColumn) -> Self {
+        Self {
+            id: column.id,
+            title: column.title,
+            description: column.description.unwrap_or_default(),
+            expression: column.expression.unwrap_or_default(),
+            position_before: column.position_before.unwrap_or_default(),
+            position_after: column.position_after.unwrap_or_default(),
+            read_only: column.read_only,
+            types: column.types,
+            is_frozen: column.is_frozen,
+            source_path: column.source_path.unwrap_or_default(),
+            data_types: column.data_types,
+            parent_ids: column.parent_ids,
+            is_group: column.is_group,
+            ref_table_id: column.ref_table_id.unwrap_or_default(),
+            ref_class_ids: column.ref_class_ids,
+            tree_parent_id: column.tree_parent_id.unwrap_or_default(),
+            owner_ids: column.owner_ids,
+            class_distance: column.class_distance,
+            required: column.required,
         }
     }
 }
@@ -107,6 +129,14 @@ fn storage_kind(column_type: &str) -> &'static str {
 }
 
 impl CustomColumnInput {
+    /// As making the column is logged.
+    pub fn logged(&self, table_id: &str, id: &str) -> serde_json::Value {
+        let mut payload = serde_json::json!(self);
+        payload["id"] = id.into();
+        payload["table_id"] = table_id.into();
+        payload
+    }
+
     pub fn effective_types(&self) -> Vec<String> {
         self.types
             .clone()
@@ -126,96 +156,6 @@ impl CustomColumnInput {
             kinds
         })
     }
-}
-
-#[derive(Debug, Deserialize)]
-pub struct CreateCustomColumn {
-    pub id: Option<String>,
-    #[serde(flatten)]
-    pub input: CustomColumnInput,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct PatchTableColumn {
-    pub is_frozen: Option<bool>,
-    /// `None` = no change; `Some([])` = clear; `Some([a, b])` = set nested path.
-    pub source_path: Option<Vec<String>>,
-    pub title: Option<String>,
-    pub types: Option<Vec<String>>,
-    pub data_types: Option<Vec<String>>,
-    pub is_group: Option<bool>,
-    /// `None` = no change; `Some([])` = remove the column from any group.
-    pub parent_ids: Option<Vec<String>>,
-    /// Place among its siblings (in its group, or at the top of its class): right after this column
-    /// (if gone: right before `position_before`). Like moving an item; the order is everyone's.
-    pub position_after: Option<String>,
-    pub position_before: Option<String>,
-}
-
-pub async fn list(_state: axum::extract::State<AppState>) -> (StatusCode, String) {
-    // Legacy route — callers must migrate to /tables/:table_id/custom-columns.
-    (
-        StatusCode::BAD_REQUEST,
-        "Use /tables/:table_id/custom-columns — table_id is required".to_string(),
-    )
-}
-
-pub async fn list_for_table(
-    State(state): State<AppState>,
-    Path(table_id): Path<String>,
-) -> Result<Json<Vec<CustomColumn>>, (StatusCode, String)> {
-    state
-        .store
-        .list_custom_columns(&table_id)
-        .await
-        .map(Json)
-        .map_err(|e| db_err("custom_column", e))
-}
-
-pub async fn create(
-    _state: axum::extract::State<AppState>,
-    _body: Json<CreateCustomColumn>,
-) -> (StatusCode, String) {
-    // Legacy route — callers must migrate to /tables/:table_id/custom-columns.
-    (
-        StatusCode::BAD_REQUEST,
-        "Use /tables/:table_id/custom-columns — table_id is required".to_string(),
-    )
-}
-
-pub async fn create_for_table(
-    State(state): State<AppState>,
-    Path(table_id): Path<String>,
-    Json(body): Json<CreateCustomColumn>,
-) -> Result<(StatusCode, Json<CustomColumn>), (StatusCode, String)> {
-    let id = body
-        .id
-        .filter(|s| !s.is_empty())
-        .map(|s| s.replace(|c: char| !c.is_alphanumeric() && c != '_' && c != '-', "_"))
-        .unwrap_or_default();
-    if id.is_empty() {
-        return Err((StatusCode::BAD_REQUEST, "missing column id".to_string()));
-    }
-
-    let col = state
-        .store
-        .upsert_custom_column(&table_id, &id, &body.input)
-        .await
-        .map_err(|e| db_err("custom_column", e))?;
-
-    Ok((StatusCode::CREATED, Json(col)))
-}
-
-pub async fn delete(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-) -> Result<StatusCode, (StatusCode, String)> {
-    state
-        .store
-        .delete_custom_column(&id)
-        .await
-        .map_err(|e| db_err("custom_column", e))?;
-    Ok(StatusCode::NO_CONTENT)
 }
 
 #[cfg(test)]
@@ -298,83 +238,4 @@ mod tests {
         assert!(d.types.is_none()); // None → "text" via effective_types()
         assert!(d.data_types.is_none());
     }
-}
-
-pub async fn patch_for_table(
-    State(state): State<AppState>,
-    Path((table_id, column_id)): Path<(String, String)>,
-    Json(body): Json<PatchTableColumn>,
-) -> Result<Json<CustomColumn>, (StatusCode, String)> {
-    if body.is_frozen.is_none()
-        && body.source_path.is_none()
-        && body.title.is_none()
-        && body.types.is_none()
-        && body.data_types.is_none()
-        && body.is_group.is_none()
-        && body.parent_ids.is_none()
-    {
-        return Err((StatusCode::BAD_REQUEST, "nothing to patch".to_string()));
-    }
-    let mut col = None;
-    if let Some(is_frozen) = body.is_frozen {
-        col = Some(
-            state
-                .store
-                .set_table_column_frozen(&table_id, &column_id, is_frozen)
-                .await
-                .map_err(|e| db_err("custom_column.patch_for_table", e))?,
-        );
-    }
-    if let Some(path) = body.source_path {
-        let effective = if path.is_empty() {
-            None
-        } else {
-            Some(path.as_slice())
-        };
-        col = Some(
-            state
-                .store
-                .set_column_source_path(&column_id, effective)
-                .await
-                .map_err(|e| db_err("custom_column.patch_for_table", e))?,
-        );
-    }
-    if let Some(ref t) = body.title {
-        let t_opt = if t.is_empty() { None } else { Some(t.as_str()) };
-        col = Some(
-            state
-                .store
-                .set_column_title(&column_id, t_opt)
-                .await
-                .map_err(|e| db_err("custom_column.patch_title", e))?,
-        );
-    }
-    if body.types.is_some()
-        || body.data_types.is_some()
-        || body.is_group.is_some()
-        || body.parent_ids.is_some()
-        || body.position_after.is_some()
-        || body.position_before.is_some()
-    {
-        let current = state.store.list_custom_columns(&table_id).await
-            .map_err(|e| db_err("custom_column.patch_for_table", e))?;
-        let current = current.into_iter().find(|c| c.id == column_id).ok_or((StatusCode::NOT_FOUND, "column not found".to_string()))?;
-        let mut input = CustomColumnInput::default();
-        input.title = current.title;
-        input.description = current.description;
-        input.expression = current.expression;
-        input.position_before = body.position_before;
-        input.position_after = body.position_after;
-        input.read_only = current.read_only;
-        input.is_group = body.is_group.unwrap_or(current.is_group);
-        input.parent_ids = body.parent_ids.unwrap_or(current.parent_ids);
-        input.source_path = current.source_path;
-        input.types = body.types.or(Some(current.types));
-        input.data_types = body.data_types.or(Some(current.data_types));
-        input.ref_table_id = current.ref_table_id;
-        input.ref_class_ids = current.ref_class_ids;
-        col = Some(state.store.upsert_custom_column(&table_id, &column_id, &input).await
-            .map_err(|e| db_err("custom_column.patch_type", e))?);
-    }
-    Ok(Json(col.unwrap()))
 }

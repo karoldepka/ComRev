@@ -6,23 +6,31 @@ use std::{
 use anyhow::Result;
 use async_trait::async_trait;
 use fractional_index::FractionalIndex;
-use sqlx::{postgres::PgPoolOptions, PgPool, Postgres, QueryBuilder, Row};
+use sqlx::{postgres::PgPoolOptions, PgPool, Postgres, QueryBuilder};
 
-use super::pg_filters::{push_row_filters, ViewColumns};
+use super::pg_filters::ViewColumns;
 use super::DataStore;
-use super::{EFFECTIVE_CLASSES, WHEN_HAPPENED};
-use crate::store::{CellWrite, MoveOutcome, RelationMove};
+use super::{EFFECTIVE_CLASSES, PARENT_CHILD, WHEN_HAPPENED};
+use crate::store::{CellWrite, MissingReference, MoveOutcome, NewRow, Refusal, RelationMove};
 
-/// Concurrent edits: later edit of a cell wins, atomic moves of nodes (see merge.rs).
+mod database;
+mod hidden;
 mod history;
+mod imports;
+mod listing;
+/// Concurrent edits: later edit of a cell wins, atomic moves of nodes.
 mod merge;
+mod nodes;
+mod ordering;
+mod registry;
+mod remarks;
+mod sharing;
 pub use merge::write_hlc;
 use crate::{
     custom_column::CustomColumn,
     flag::CellFlag,
-    hidden_column::HiddenColumn,
-    hidden_row::HiddenRow,
-    remark::{Remark, RemarkRow, RemarkTarget},
+    hidden::{Hidden, HiddenKind},
+    remark::Remark,
     table::Table,
     types::{PagedResponse, RowQuery},
 };
@@ -69,7 +77,7 @@ fn non_blank_text(value: &str) -> Option<&str> {
 
 /// Id of the signed-in user the current request runs for (None when signed out).
 fn actor_id() -> Option<String> {
-    crate::auth::current_actor().map(|actor| actor.user_id)
+    sync_model::service::current_actor().map(|actor| actor.user_id)
 }
 
 /// Every node lives in this one physical table, whatever tables (views) show it: a node's classes can change
@@ -114,34 +122,19 @@ const ADD_CLASS_RELATION_SQL: &str = "INSERT INTO many_to_many_assignments (tabl
 const ADD_CLASS_COLUMN_SQL: &str = "UPDATE nodes SET classes = COALESCE(classes, '[]'::jsonb) || jsonb_build_array($2::text)
      WHERE id = ANY($1) AND NOT COALESCE(classes, '[]'::jsonb) ? $2";
 
+/// Adds `class_id` to these nodes: one relation item each, and nothing else on them changes.
+async fn add_class_to_nodes(transaction: &mut sqlx::Transaction<'_, Postgres>, node_ids: &[String], class_id: &str) -> Result<()> {
+    for sql in [ADD_CLASS_RELATION_SQL, ADD_CLASS_COLUMN_SQL] {
+        sqlx::query(sql).bind(node_ids).bind(class_id).execute(&mut **transaction).await?;
+    }
+    Ok(())
+}
+
 /// Id of the meta-table whose rows are the user-visible tables (backed by `tables`, not `t_tables`).
-const TABLES_REGISTRY_ID: &str = "tables";
+pub(super) const TABLES_REGISTRY_ID: &str = "tables";
 
 /// Built-in row column holding the manual order key (fractional index; NULL = not yet ordered).
 const ROW_POSITION_COL: &str = "position";
-
-/// Cells of a view's registry row that set one entry of a map in `view_options` (one entry per write): a validation
-/// rule (`column_validation__<column id>`, `row_validation__<row id>`, `subtree_validation__<row id>` = the row and
-/// everything under it), a summary over the view's rows (`summary__<summary id>`, its formula; `summary_title__<summary id>`, its title),
-/// a pivot table (`pivot__<pivot id>`), a column's colour rules (`column_color__<column id>`, JSON; structable/services/viewColors.ts)
-/// or a column's number format (`column_format__<column id>`, JSON; structable/services/viewFormats.ts).
-const VIEW_RULE_PREFIXES: [(&str, &str); 8] = [
-    ("column_validation__", "column_validations"),
-    ("row_validation__", "row_validations"),
-    ("subtree_validation__", "subtree_validations"),
-    ("summary__", "summaries"),
-    ("summary_title__", "summary_titles"),
-    ("pivot__", "pivots"),
-    ("column_color__", "column_colors"),
-    ("column_format__", "column_formats"),
-];
-
-/// `(view_options key, column or row id)` when `col_id` sets a validation rule of a view.
-fn view_rule_key(col_id: &str) -> Option<(&'static str, &str)> {
-    VIEW_RULE_PREFIXES.iter().find_map(|(prefix, key)| {
-        col_id.strip_prefix(prefix).filter(|target_id| !target_id.is_empty()).map(|target_id| (*key, target_id))
-    })
-}
 
 /// Fields a row has as columns (or computes), never as custom values: a write leaves them out of `custom_vals`,
 /// and a read lets no custom value stand in for them (copies stored by older imports and repairs masked the
@@ -194,7 +187,7 @@ fn selected_custom_columns_sql(columns: &[String]) -> String {
     let custom: Vec<String> = columns
         .iter()
         .filter(|column| column.as_str() != "id" && !PAGE_ROW_BUILT_IN_FIELDS.iter().any(|(field, _)| field == column))
-        .filter(|column| column.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
+        .filter(|column| crate::types::is_plain_column_id(column))
         .map(|column| format!("'{column}'"))
         .collect();
     if custom.is_empty() { "NULL".to_owned() } else { custom.join(", ") }
@@ -248,7 +241,8 @@ fn column_frozen_sql(c: &str, view: &str) -> String {
     format!("COALESCE((SELECT (t.view_options->'frozen_column_ids') ? {c}.id FROM tables t WHERE t.id = {view}), false)")
 }
 
-/// The column tree of view `$1`: the view's own columns, its classes' and their superclasses' (`class_depth` up the
+/// The column tree of view `$1` (one without an entry in the registry shows the class with its id): the view's own
+/// columns, its classes' and their superclasses' (`class_depth` up the
 /// lineage), and its classes' subclasses' (negative `class_depth` down the tree; their cells show greyed for items
 /// without them), each with its sub-columns down `parent_child`, in position order (`sort_path`). A column reached
 /// twice (inherited along two paths, or given to two classes) counts once: nearest first, inside its group rather
@@ -258,10 +252,7 @@ const VIEW_COLUMNS_CTE: &str = "WITH RECURSIVE class_lineage(class_id, depth, pa
    FROM (
      SELECT DISTINCT class_id
      FROM (
-       SELECT view_class.class_id
-       FROM tables t
-       CROSS JOIN LATERAL unnest(COALESCE(t.class_ids, ARRAY[t.id])) AS view_class(class_id)
-       WHERE t.id = $1
+       SELECT unnest(COALESCE((SELECT t.class_ids FROM tables t WHERE t.id = $1), ARRAY[$1::text])) AS class_id
        UNION
        SELECT child_class.class_id
        FROM tables t
@@ -339,25 +330,7 @@ fn column_setting_texts(col_id: &str, value: &serde_json::Value) -> Result<Vec<S
         .ok_or_else(|| crate::store::Refusal(format!("column setting {col_id} must be a list of texts")).into())
 }
 
-/// Row JSON for a `tables` registry entry, shaped like a regular row.
-const TABLES_ROW_JSON: &str = "jsonb_build_object(
-   'id', id,
-   'full_name', title,
-   'title', title,
-   'description', description,
-   'who_created', who_created,
-   'when_created', when_created,
-   'who_last_modified', who_last_modified,
-   'when_last_modified', when_last_modified,
-   'modify_count', modify_count,
-   'user_ids_can_read', user_ids_can_read,
-   'parent_child', parent_child,
-   'class_ids', COALESCE(class_ids, ARRAY[id]),
-   'child_class_ids', view_options->'child_class_ids',
-   'when_deleted', when_deleted
- )";
-
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct AutoCreateColumnsStats {
     rows_scanned: usize,
     specs_found: usize,
@@ -433,107 +406,6 @@ impl PgStore {
             columns.add(id, types, source_path);
         }
         Ok(columns)
-    }
-
-    /// The classes view `view_id` shows. A view made for a new class that now shows other classes leaves that
-    /// class out: while nothing is of that class yet (no item, no subclass), it is deleted (to the recycle bin), so
-    /// creating a table of existing classes leaves no empty class behind.
-    async fn set_view_classes(&self, view_id: &str, class_ids: &[String]) -> Result<()> {
-        let mut transaction = self.pool.begin().await?;
-        sqlx::query(
-            "UPDATE tables SET class_ids = $2, when_last_modified = NOW(), modify_count = modify_count + 1 WHERE id = $1",
-        )
-        .bind(view_id)
-        .bind(class_ids)
-        .execute(&mut *transaction)
-        .await?;
-        if !class_ids.iter().any(|class_id| class_id == view_id) {
-            sqlx::query(
-                "UPDATE nodes SET when_deleted = NOW()
-                  WHERE id = $1 AND when_deleted IS NULL AND classes ? $2 AND jsonb_array_length(parent_child) = 0
-                    AND NOT EXISTS (SELECT 1 FROM nodes other
-                                     WHERE other.when_deleted IS NULL AND other.id <> $1
-                                       AND (other.classes ? $1 OR other.superclasses ? $1))",
-            )
-            .bind(view_id)
-            .bind(CLASSES_CLASS)
-            .execute(&mut *transaction)
-            .await?;
-        }
-        transaction.commit().await?;
-        Ok(())
-    }
-
-    /// Sets (or, given null / an empty text, removes) the validation rule of one column or row of a view.
-    async fn set_view_rule(&self, view_id: &str, key: &str, target_id: &str, value: &serde_json::Value) -> Result<()> {
-        let rule = match value {
-            serde_json::Value::Null => None,
-            serde_json::Value::String(text) if text.trim().is_empty() => None,
-            serde_json::Value::String(text) => Some(text.clone()),
-            _ => anyhow::bail!("a validation rule or a summary must be a text (or null to remove it)"),
-        };
-        sqlx::query(
-            "UPDATE tables SET view_options = CASE WHEN $4::text IS NULL
-                    THEN view_options #- ARRAY[$2, $3]
-                    ELSE jsonb_set(view_options || jsonb_build_object($2, COALESCE(view_options->$2, '{}'::jsonb)),
-                                   ARRAY[$2, $3], to_jsonb($4::text)) END,
-                  when_last_modified = NOW(), modify_count = modify_count + 1
-              WHERE id = $1",
-        )
-        .bind(view_id)
-        .bind(key)
-        .bind(target_id)
-        .bind(rule)
-        .execute(&self.pool)
-        .await?;
-        Ok(())
-    }
-
-    /// Upserts registry rows (shaped like TABLES_ROW_JSON) into `tables`, keeping the incoming
-    /// `when_last_modified`; an existing entry changes only when the incoming one is strictly newer.
-    async fn reconcile_tables_registry(&self, rows: &[serde_json::Value]) -> Result<usize> {
-        let count: i64 = sqlx::query_scalar(
-            "WITH incoming AS (
-               SELECT DISTINCT ON (r->>'id')
-                 r->>'id' AS id,
-                 COALESCE(NULLIF(r->>'full_name', ''), NULLIF(r->>'title', ''), r->>'id') AS title,
-                 r->>'description' AS description,
-                 r->>'tagline' AS tagline,
-                 r->>'who_created' AS who_created,
-                 COALESCE((r->>'when_created')::timestamptz, NOW()) AS when_created,
-                 r->>'who_last_modified' AS who_last_modified,
-                 (r->>'when_last_modified')::timestamptz AS when_last_modified,
-                 COALESCE(ARRAY(SELECT jsonb_array_elements_text(r->'user_ids_can_read')), ARRAY[]::TEXT[]) AS user_ids_can_read,
-                 COALESCE(r->'parent_child', '[]'::jsonb) AS parent_child,
-                 (r->>'when_deleted')::timestamptz AS when_deleted
-               FROM jsonb_array_elements($1::jsonb) AS r
-               WHERE r->>'id' IS NOT NULL AND r->>'when_last_modified' IS NOT NULL
-               ORDER BY r->>'id'
-             ),
-             upserted AS (
-               INSERT INTO tables AS t (id, title, description, tagline, who_created, when_created,
-                                        who_last_modified, when_last_modified, user_ids_can_read, parent_child, when_deleted)
-               SELECT id, title, description, tagline, who_created, when_created,
-                      who_last_modified, when_last_modified, user_ids_can_read, parent_child, when_deleted FROM incoming
-               ON CONFLICT (id) DO UPDATE SET
-                 title              = EXCLUDED.title,
-                 description        = EXCLUDED.description,
-                 tagline            = COALESCE(EXCLUDED.tagline, t.tagline),
-                 who_last_modified  = EXCLUDED.who_last_modified,
-                 when_last_modified = EXCLUDED.when_last_modified,
-                 user_ids_can_read  = EXCLUDED.user_ids_can_read,
-                 parent_child       = EXCLUDED.parent_child,
-                 when_deleted       = EXCLUDED.when_deleted,
-                 modify_count       = t.modify_count + 1
-               WHERE EXCLUDED.when_last_modified > t.when_last_modified
-               RETURNING 1
-             ) SELECT COUNT(*) FROM upserted",
-        )
-        .bind(serde_json::Value::Array(rows.to_vec()))
-        .fetch_one(&self.pool)
-        .await?;
-        tracing::info!(upserted = count, "reconcile_tables_registry");
-        Ok(count as usize)
     }
 
     pub async fn connect(db_id: &str, url: &str) -> Result<Self> {
@@ -952,20 +824,21 @@ impl PgStore {
                 .await
                 .map_err(|e| anyhow::anyhow!("ensure_node_store: class inheritance functions: {e}"))?;
         }
-        self.migrate_legacy_tables().await
+        self.migrate_legacy_tables().await?;
+        sqlx::query(super::pg_schema::CLOSED_TO_OTHERS_SQL)
+            .execute(&self.pool)
+            .await
+            .map_err(|e| anyhow::anyhow!("ensure_node_store: closing the tables to others: {e}"))?;
+        Ok(())
     }
 
-    /// Adds `class_id` to `node_ids` (one relation item each; nothing else on the nodes changes).
-    async fn add_class_to_nodes(&self, node_ids: &[String], class_id: &str) -> Result<()> {
-        if node_ids.is_empty() {
-            return Ok(());
-        }
-        let mut transaction = self.pool.begin().await?;
-        for sql in [ADD_CLASS_RELATION_SQL, ADD_CLASS_COLUMN_SQL] {
-            sqlx::query(sql).bind(node_ids).bind(class_id).execute(&mut *transaction).await?;
-        }
-        transaction.commit().await?;
-        Ok(())
+    /// Everything that exists is made again when it is needed: after it was all deleted.
+    fn forget_what_exists(&self) {
+        self.known_cols.write().unwrap().clear();
+        self.known_nested_defs.write().unwrap().clear();
+        self.nested_row_repairs.write().unwrap().clear();
+        self.ensured_tables.write().unwrap().clear();
+        self.ensured_m2m_fields.write().unwrap().clear();
     }
 
     /// The class a new node in this view gets: the view's first class (a table is the default view of the class
@@ -1528,29 +1401,17 @@ impl DataStore for PgStore {
             "NUKE__DATA: truncating all user data (schema preserved)"
         );
 
-        // Truncate all known application tables in one shot.
+        // Truncate all known application tables in one shot (not `users`: people keep their accounts).
         // CASCADE handles FK-ordered dependencies automatically.
         sqlx::query(
             "TRUNCATE TABLE remarks, remark_targets, columns, cell_flags,
                           hidden_rows, hidden_columns, operations_log, tables,
-                          row_classes, many_to_many_assignments,
+                          row_classes, many_to_many_assignments, node_grants, matrix_cells, files,
                           schema_migrations CASCADE",
         )
         .execute(&self.pool)
         .await
         .map_err(|e| anyhow::anyhow!("NUKE__DATA({db_id}): TRUNCATE failed: {e}"))?;
-
-        // Restore the builtin classes table entry after truncation.
-        sqlx::query(
-            "INSERT INTO tables (id, title, description)
-             VALUES ('classes', 'Classes', 'Row class definitions and class metadata.')
-             ON CONFLICT (id) DO NOTHING",
-        )
-        .execute(&self.pool)
-        .await
-        .map_err(|e| {
-            anyhow::anyhow!("NUKE__DATA({db_id}): restore builtin classes table failed: {e}")
-        })?;
 
         sqlx::query("DROP TABLE IF EXISTS nodes CASCADE")
             .execute(&self.pool)
@@ -1574,13 +1435,9 @@ impl DataStore for PgStore {
                 .map_err(|e| anyhow::anyhow!("NUKE__DATA({db_id}): DROP {safe} failed: {e}"))?;
         }
 
-        // Clear the in-memory column cache so auto_create_columns_from_row
-        // recreates all columns (including group columns) on the next upload.
-        self.known_cols.write().unwrap().clear();
-        self.known_nested_defs.write().unwrap().clear();
-        self.nested_row_repairs.write().unwrap().clear();
-        self.ensured_tables.write().unwrap().clear();
-        self.ensured_m2m_fields.write().unwrap().clear();
+        // The schema makes the nodes, their functions and the built-in tables again.
+        self.forget_what_exists();
+        self.ensure_schema().await?;
 
         tracing::warn!(
             db_id,
@@ -1602,12 +1459,8 @@ impl DataStore for PgStore {
             .await
             .map_err(|e| anyhow::anyhow!("NUKE__DB({db_id}): CREATE SCHEMA failed: {e}"))?;
         tracing::warn!(db_id, "NUKE__DB: schema dropped, re-applying");
+        self.forget_what_exists();
         self.ensure_schema().await?;
-        self.known_cols.write().unwrap().clear();
-        self.known_nested_defs.write().unwrap().clear();
-        self.nested_row_repairs.write().unwrap().clear();
-        self.ensured_tables.write().unwrap().clear();
-        self.ensured_m2m_fields.write().unwrap().clear();
         tracing::warn!(db_id, "NUKE__DB: complete");
         Ok(())
     }
@@ -1624,10 +1477,11 @@ impl DataStore for PgStore {
 
     async fn upsert_flag(&self, id: &str, key: &str, color: &str) -> Result<CellFlag> {
         Ok(sqlx::query_as::<_, CellFlag>(
-            "INSERT INTO cell_flags (id, key, color)
-             VALUES ($1, $2, $3)
+            "INSERT INTO cell_flags (id, key, color, who_created, who_last_modified)
+             VALUES ($1, $2, $3, $4, $4)
              ON CONFLICT (key) DO UPDATE
                SET color = EXCLUDED.color,
+                   who_last_modified = COALESCE(EXCLUDED.who_last_modified, cell_flags.who_last_modified),
                    when_last_modified = NOW(),
                    modify_count = cell_flags.modify_count + 1
              RETURNING id::text, key, color",
@@ -1635,6 +1489,7 @@ impl DataStore for PgStore {
         .bind(id)
         .bind(key)
         .bind(color)
+        .bind(actor_id())
         .fetch_one(&self.pool)
         .await?)
     }
@@ -1650,83 +1505,15 @@ impl DataStore for PgStore {
     // ── Remarks ───────────────────────────────────────────────────────────────
 
     async fn list_remarks(&self) -> Result<Vec<Remark>> {
-        let rows = sqlx::query_as::<_, RemarkRow>(
-            "SELECT r.id, r.body, r.kind, r.is_private, r.user_ids_can_read, r.resolved_at,
-                    COALESCE(
-                      json_agg(
-                        json_build_object('row_id', t.row_id, 'column_id', t.column_id, 'quote', t.quote)
-                      ) FILTER (WHERE t.remark_id IS NOT NULL),
-                      '[]'::json
-                    ) AS targets_json
-             FROM remarks r
-             LEFT JOIN remark_targets t ON t.remark_id = r.id
-             GROUP BY r.id
-             ORDER BY r.when_created",
-        )
-        .fetch_all(&self.pool)
-        .await?;
-        Ok(rows.into_iter().map(Remark::from).collect())
+        self.read_remarks().await
     }
 
-    async fn upsert_remark(
-        &self,
-        id: &str,
-        body: &str,
-        kind: &str,
-        is_private: bool,
-        user_ids_can_read: &[String],
-        resolved_at: Option<chrono::DateTime<chrono::Utc>>,
-        targets: &[RemarkTarget],
-    ) -> Result<Remark> {
-        let mut tx = self.pool.begin().await?;
+    async fn stored_remark(&self, id: &str) -> Result<Option<Remark>> {
+        self.read_remark(id).await
+    }
 
-        sqlx::query(
-            "INSERT INTO remarks (id, body, kind, is_private, user_ids_can_read, resolved_at)
-             VALUES ($1, $2, $3, $4, $5, $6)
-             ON CONFLICT (id) DO UPDATE
-               SET body = EXCLUDED.body, kind = EXCLUDED.kind,
-                   is_private = EXCLUDED.is_private, user_ids_can_read = EXCLUDED.user_ids_can_read,
-                   resolved_at = EXCLUDED.resolved_at,
-                   when_last_modified = NOW(),
-                   modify_count = remarks.modify_count + 1",
-        )
-        .bind(id)
-        .bind(body)
-        .bind(kind)
-        .bind(is_private)
-        .bind(user_ids_can_read)
-        .bind(resolved_at)
-        .execute(&mut *tx)
-        .await?;
-
-        sqlx::query("DELETE FROM remark_targets WHERE remark_id = $1")
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
-
-        for t in targets {
-            sqlx::query(
-                // ON CONFLICT: the same remark saved twice at once (a resend racing the original).
-                "INSERT INTO remark_targets (remark_id, row_id, column_id, quote) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING",
-            )
-            .bind(id)
-            .bind(&t.row_id)
-            .bind(&t.column_id)
-            .bind(&t.quote)
-            .execute(&mut *tx)
-            .await?;
-        }
-        tx.commit().await?;
-
-        Ok(Remark {
-            id: id.to_string(),
-            body: body.to_string(),
-            kind: kind.to_string(),
-            is_private,
-            user_ids_can_read: user_ids_can_read.to_vec(),
-            resolved_at,
-            targets: targets.to_vec(),
-        })
+    async fn upsert_remark(&self, remark: &Remark) -> Result<Remark> {
+        self.write_remark(remark).await
     }
 
     async fn delete_remark(&self, id: &str) -> Result<()> {
@@ -1737,66 +1524,18 @@ impl DataStore for PgStore {
         Ok(())
     }
 
-    // ── Hidden rows ───────────────────────────────────────────────────────────
+    // ── Hidden rows and columns ───────────────────────────────────────────────
 
-    async fn list_hidden_rows(&self) -> Result<Vec<HiddenRow>> {
-        Ok(sqlx::query_as::<_, HiddenRow>(
-            "SELECT id::text, row_id FROM hidden_rows ORDER BY when_created",
-        )
-        .fetch_all(&self.pool)
-        .await?)
+    async fn list_hidden(&self, kind: HiddenKind, person: &str) -> Result<Vec<Hidden>> {
+        self.read_hidden(kind, person).await
     }
 
-    async fn add_hidden_row(&self, id: &str, row_id: &str) -> Result<HiddenRow> {
-        Ok(sqlx::query_as::<_, HiddenRow>(
-            "INSERT INTO hidden_rows (id, row_id)
-             VALUES ($1, $2)
-             ON CONFLICT (row_id) DO UPDATE SET row_id = EXCLUDED.row_id
-             RETURNING id::text, row_id",
-        )
-        .bind(id)
-        .bind(row_id)
-        .fetch_one(&self.pool)
-        .await?)
+    async fn hide(&self, kind: HiddenKind, hidden: &Hidden) -> Result<Hidden> {
+        self.write_hidden(kind, hidden).await
     }
 
-    async fn remove_hidden_row(&self, row_id: &str) -> Result<()> {
-        sqlx::query("DELETE FROM hidden_rows WHERE row_id = $1")
-            .bind(row_id)
-            .execute(&self.pool)
-            .await?;
-        Ok(())
-    }
-
-    // ── Hidden columns ────────────────────────────────────────────────────────
-
-    async fn list_hidden_columns(&self) -> Result<Vec<HiddenColumn>> {
-        Ok(sqlx::query_as::<_, HiddenColumn>(
-            "SELECT id::text, column_id FROM hidden_columns ORDER BY column_id",
-        )
-        .fetch_all(&self.pool)
-        .await?)
-    }
-
-    async fn add_hidden_column(&self, id: &str, column_id: &str) -> Result<HiddenColumn> {
-        Ok(sqlx::query_as::<_, HiddenColumn>(
-            "INSERT INTO hidden_columns (id, column_id)
-             VALUES ($1, $2)
-             ON CONFLICT (column_id) DO UPDATE SET column_id = EXCLUDED.column_id
-             RETURNING id::text, column_id",
-        )
-        .bind(id)
-        .bind(column_id)
-        .fetch_one(&self.pool)
-        .await?)
-    }
-
-    async fn remove_hidden_column(&self, column_id: &str) -> Result<()> {
-        sqlx::query("DELETE FROM hidden_columns WHERE column_id = $1")
-            .bind(column_id)
-            .execute(&self.pool)
-            .await?;
-        Ok(())
+    async fn show(&self, kind: HiddenKind, item_id: &str, person: &str) -> Result<()> {
+        self.remove_hidden(kind, item_id, person).await
     }
 
     // ── Row classes ───────────────────────────────────────────────────────────
@@ -1839,28 +1578,36 @@ impl DataStore for PgStore {
         color: Option<&str>,
     ) -> Result<crate::row_class::RowClass> {
         let name = name.trim();
-        anyhow::ensure!(!name.is_empty(), "row class name must not be blank");
+        if name.is_empty() {
+            return Err(Refusal("a class needs a name".to_string()).into());
+        }
         if table_id == "classes" {
             self.ensure_user_table("classes").await?;
             let color_json: serde_json::Value = match color.filter(|c| !c.is_empty()) {
                 Some(c) => serde_json::json!({ "color": c }),
                 None => serde_json::json!({}),
             };
-            sqlx::query(
-                r#"INSERT INTO nodes (id, full_name, custom_vals)
-                   VALUES ($1, $2, $3)
+            let mut transaction = self.pool.begin().await?;
+            let made = sqlx::query(
+                r#"INSERT INTO nodes (id, full_name, custom_vals, classes, who_created, who_last_modified)
+                   VALUES ($1, $2, $3, jsonb_build_array($4::text), $5, $5)
                    ON CONFLICT (id) DO UPDATE
                    SET full_name = EXCLUDED.full_name,
                        custom_vals = COALESCE(nodes.custom_vals, '{}') || EXCLUDED.custom_vals,
+                       who_last_modified = COALESCE(EXCLUDED.who_last_modified, nodes.who_last_modified),
                        when_last_modified = NOW()
                    WHERE nodes.when_deleted IS NULL"#,
             )
             .bind(id)
             .bind(name)
             .bind(&color_json)
-            .execute(&self.pool)
+            .bind(CLASSES_CLASS)
+            .bind(actor_id())
+            .execute(&mut *transaction)
             .await?;
-            self.add_class_to_nodes(&[id.to_string()], CLASSES_CLASS).await?;
+            ensure_row_written(made, CLASSES_CLASS, id)?;
+            add_class_to_nodes(&mut transaction, &[id.to_string()], CLASSES_CLASS).await?;
+            transaction.commit().await?;
             return Ok(crate::row_class::RowClass {
                 id: id.to_string(),
                 table_id: "classes".to_string(),
@@ -1939,66 +1686,6 @@ impl DataStore for PgStore {
         }
         transaction.commit().await?;
         Ok(())
-    }
-
-    async fn get_row_class_assignments(
-        &self,
-        table_id: &str,
-        row_id: &str,
-    ) -> Result<Vec<crate::row_class::RowClass>> {
-        Ok(sqlx::query_as::<_, crate::row_class::RowClass>(
-            "SELECT rc.id, rc.table_id, rc.name, rc.color
-             FROM row_classes rc
-             JOIN many_to_many_assignments mma ON mma.item_id = rc.id
-             WHERE mma.row_id = $1 AND mma.table_id = $2 AND mma.field_id = 'classes'
-               AND rc.table_id = $3
-             ORDER BY mma.when_created, rc.id",
-        )
-        .bind(row_id)
-        .bind(node_scope(table_id))
-        .bind(table_id)
-        .fetch_all(&self.pool)
-        .await?)
-    }
-
-    async fn list_row_class_superclasses(
-        &self,
-        table_id: &str,
-        class_id: &str,
-    ) -> Result<Vec<crate::row_class::RowClass>> {
-        // Global classes are class nodes (see list_row_classes); legacy ones live in row_classes.
-        let sql = if table_id == "classes" {
-            r#"SELECT c.id, 'classes'::text AS table_id, COALESCE(c.full_name, c.id) AS name,
-                      c.custom_vals->>'color' AS color
-               FROM nodes c
-               JOIN many_to_many_assignments mma ON mma.item_id = c.id
-               WHERE mma.row_id = $1 AND mma.table_id = $2 AND mma.field_id = 'superclasses'
-                 AND c.when_deleted IS NULL AND $3::text IS NOT NULL
-               ORDER BY mma.when_created, c.id"#
-        } else {
-            "SELECT rc.id, rc.table_id, rc.name, rc.color
-             FROM row_classes rc
-             JOIN many_to_many_assignments mma ON mma.item_id = rc.id
-             WHERE mma.row_id = $1 AND mma.table_id = $2 AND mma.field_id = 'superclasses'
-               AND rc.table_id = $3
-             ORDER BY mma.when_created, rc.id"
-        };
-        Ok(sqlx::query_as::<_, crate::row_class::RowClass>(sql)
-        .bind(class_id)
-        .bind(node_scope(table_id))
-        .bind(table_id)
-        .fetch_all(&self.pool)
-        .await?)
-    }
-
-    async fn set_row_class_superclasses(
-        &self,
-        table_id: &str,
-        class_id: &str,
-        superclass_ids: &[String],
-    ) -> Result<()> {
-        self.set_many_to_many_assignments(table_id, class_id, "superclasses", superclass_ids)
-            .await
     }
 
     async fn add_many_to_many_assignments(
@@ -2189,20 +1876,22 @@ impl DataStore for PgStore {
         self.repair_nested_columns_from_existing_rows(table_id)
             .await?;
 
-        let mut columns = super::row_builtin_columns();
-        columns.extend(sqlx::query_as::<_, CustomColumn>(&format!(
+        let listing = format!(
             "{VIEW_COLUMNS_CTE}
              SELECT {}
              FROM view_columns v
              JOIN columns c ON c.id = v.column_id AND c.when_deleted IS NULL
              ORDER BY v.class_depth DESC, v.scope_priority, v.sort_path COLLATE \"C\"",
             format!("{}, v.class_depth AS class_distance", column_projection("c", "v.parent_id", &column_frozen_sql("c", "$1"))),
-        ))
-        .bind(table_id)
-        .fetch_all(&self.pool)
-        .await?
-        .into_iter()
-        .filter(|column| column.id != "full_name"));
+        );
+        let (stored, frozen): (Vec<CustomColumn>, Option<Option<Vec<String>>>) = tokio::try_join!(
+            sqlx::query_as(&listing).bind(table_id).fetch_all(&self.pool),
+            sqlx::query_scalar("SELECT jsonb_text_array(view_options->'frozen_column_ids') FROM tables WHERE id = $1")
+                .bind(table_id)
+                .fetch_optional(&self.pool),
+        )?;
+        let mut columns = super::row_builtin_columns();
+        columns.extend(stored.into_iter().filter(|column| column.id != "full_name"));
         // Audit fields last, after the user's own columns; one the user has moved is stored (with its place) and
         // already listed, so it is not added a second time.
         let listed: HashSet<String> = columns.iter().map(|column| column.id.clone()).collect();
@@ -2213,6 +1902,11 @@ impl DataStore for PgStore {
                 .chain(super::row_audit_columns())
                 .filter(|column| !listed.contains(&column.id)),
         );
+        // One nobody stored is frozen by the view all the same.
+        let frozen = frozen.flatten().unwrap_or_default();
+        for column in &mut columns {
+            column.is_frozen |= frozen.contains(&column.id);
+        }
         Ok(columns)
     }
 
@@ -2223,22 +1917,11 @@ impl DataStore for PgStore {
         input: &crate::custom_column::CustomColumnInput,
     ) -> Result<CustomColumn> {
         if id == "full_name" {
-            return Err(anyhow::anyhow!(
-                "full_name is a built-in physical column and cannot be created as a custom column"
-            ));
+            return Err(Refusal("Full Name is there in every table: it cannot be made as a column".to_string()).into());
         }
-        if table_id != "tables" {
-            self.ensure_user_table(table_id).await?;
-            sqlx::query(
-                "INSERT INTO tables (id, title)
-                 VALUES ($1, $2)
-                 ON CONFLICT (id) DO NOTHING",
-            )
-            .bind(table_id)
-            .bind(table_id)
-            .execute(&self.pool)
-            .await
-            .map_err(|e| anyhow::anyhow!("upsert_custom_column: ensure table {table_id}: {e}"))?;
+        // It is part of an index's name and definition.
+        if !crate::types::is_plain_column_id(id) {
+            return Err(Refusal(format!("a column's id has only letters, digits and _: '{id}'")).into());
         }
 
         let effective_source_path = input.source_path.clone().filter(|path| !path.is_empty());
@@ -2247,12 +1930,15 @@ impl DataStore for PgStore {
         let data_types = input.effective_data_types();
         let ref_table_id = input.ref_table_id.as_deref().and_then(non_blank_text);
         if let Some(ref_table_id) = ref_table_id {
-            let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM tables WHERE id = $1)")
-                .bind(ref_table_id)
-                .fetch_one(&self.pool)
-                .await?;
+            // (A class without an entry of its own in the list of tables is shown as one all the same.)
+            let exists: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM tables WHERE id = $1) OR EXISTS (SELECT 1 FROM nodes WHERE id = $1 AND classes ? 'classes')",
+            )
+            .bind(ref_table_id)
+            .fetch_one(&self.pool)
+            .await?;
             if !exists {
-                return Err(super::MissingReference(format!("reference column {id}: table '{ref_table_id}' does not exist")).into());
+                return Err(MissingReference(format!("reference column {id}: table '{ref_table_id}' does not exist")).into());
             }
         }
         validate_column_types(&types, &data_types)?;
@@ -2365,67 +2051,13 @@ impl DataStore for PgStore {
         }
         transaction.commit().await?;
 
-        for idx in [format!("idx_cv_{NODES_SCOPE}_{id}"), format!("idx_cv_{NODES_SCOPE}_{id}_asc")] {
-            let sql = format!(r#"DROP INDEX IF EXISTS "{idx}""#);
+        for index in [format!("idx_cv_{NODES_SCOPE}_{id}"), format!("idx_cv_{NODES_SCOPE}_{id}_asc")] {
+            let sql = format!("DROP INDEX IF EXISTS \"{}\"", index.replace('"', "\"\""));
             if let Err(e) = sqlx::query(&sql).execute(&self.pool).await {
-                tracing::warn!("could not drop index \"{idx}\": {e}");
+                tracing::warn!("could not drop index \"{index}\": {e}");
             }
         }
         Ok(())
-    }
-
-    async fn set_table_column_frozen(
-        &self,
-        table_id: &str,
-        column_id: &str,
-        is_frozen: bool,
-    ) -> Result<CustomColumn> {
-        // Frozen is the view's choice (tables.view_options.frozen_column_ids), not the column's.
-        sqlx::query(
-            "UPDATE tables
-             SET view_options = jsonb_set(
-                   COALESCE(view_options, '{}'::jsonb),
-                   '{frozen_column_ids}',
-                   (SELECT COALESCE(jsonb_agg(frozen), '[]'::jsonb)
-                      FROM jsonb_array_elements_text(COALESCE(view_options->'frozen_column_ids', '[]'::jsonb)) AS frozen
-                     WHERE frozen <> $2)
-                   || CASE WHEN $3 THEN jsonb_build_array($2::text) ELSE '[]'::jsonb END)
-             WHERE id = $1",
-        )
-        .bind(table_id)
-        .bind(column_id)
-        .bind(is_frozen)
-        .execute(&self.pool)
-        .await?;
-        // Built-in columns (When Created…) can be frozen too, though they have no saved column.
-        self.column_or_builtin_in_view(table_id, column_id, is_frozen).await
-    }
-
-    async fn set_column_source_path(
-        &self,
-        column_id: &str,
-        path: Option<&[String]>,
-    ) -> Result<CustomColumn> {
-        sqlx::query(
-            "UPDATE columns SET custom_vals = custom_vals || jsonb_build_object('source_path', $2::jsonb),
-               modify_count = modify_count + 1
-             WHERE id = $1",
-        )
-        .bind(column_id)
-        .bind(serde_json::json!(path))
-        .execute(&self.pool)
-        .await?;
-        self.column_in_view("", column_id).await
-    }
-
-    async fn set_column_title(&self, column_id: &str, title: Option<&str>) -> Result<CustomColumn> {
-        let title = title.and_then(non_blank_text);
-        sqlx::query("UPDATE columns SET full_name = COALESCE($2, ''), modify_count = modify_count + 1 WHERE id = $1")
-            .bind(column_id)
-            .bind(title)
-            .execute(&self.pool)
-            .await?;
-        self.column_in_view("", column_id).await
     }
 
     // ── Tables registry ───────────────────────────────────────────────────────
@@ -2433,91 +2065,10 @@ impl DataStore for PgStore {
     async fn list_tables(&self) -> Result<Vec<Table>> {
         Ok(sqlx::query_as::<_, Table>(
             "SELECT id, title, tagline, description, who_created, when_created, who_last_modified, when_last_modified, modify_count, class_ids, view_options \
-             FROM tables WHERE when_deleted IS NULL ORDER BY when_created",
+             FROM tables WHERE when_deleted IS NULL ORDER BY position NULLS LAST, when_created, id COLLATE \"C\"",
         )
         .fetch_all(&self.pool)
         .await?)
-    }
-
-    async fn create_table(
-        &self,
-        id: &str,
-        title: &str,
-        tagline: Option<&str>,
-        description: Option<&str>,
-        who_created: Option<&str>,
-    ) -> Result<Table> {
-        const SEL: &str = "SELECT id, title, tagline, description, who_created, when_created, \
-                           who_last_modified, when_last_modified, modify_count, class_ids, view_options \
-                           FROM tables WHERE id = $1";
-        let row = sqlx::query_as::<_, Table>(
-            "INSERT INTO tables (id, title, tagline, description, who_created)
-             VALUES ($1, $2, $3, $4, $5)
-             ON CONFLICT (id) DO NOTHING
-             RETURNING id, title, tagline, description, who_created, when_created,
-                       who_last_modified, when_last_modified, modify_count, class_ids, view_options",
-        )
-        .bind(id)
-        .bind(title)
-        .bind(tagline)
-        .bind(description)
-        .bind(who_created)
-        .fetch_optional(&self.pool)
-        .await?;
-        // A new table is the default view of a new class with its id: the class node exists from the start.
-        // Every step is idempotent and runs on every attempt: a create cut short after the insert (e.g. the request
-        // was dropped) is completed by its retry or by the replay of the logged op, never left without its class.
-        self.ensure_user_table(id).await?;
-        sqlx::query("UPDATE tables SET class_ids = ARRAY[id] WHERE id = $1 AND class_ids IS NULL")
-            .bind(id)
-            .execute(&self.pool)
-            .await?;
-        sqlx::query("INSERT INTO nodes (id, full_name) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING")
-            .bind(id)
-            .bind(if title.is_empty() { id } else { title })
-            .execute(&self.pool)
-            .await?;
-        self.add_class_to_nodes(&[id.to_string()], CLASSES_CLASS).await?;
-        match row {
-            Some(t) => Ok(t),
-            None => Ok(sqlx::query_as::<_, Table>(SEL)
-                .bind(id)
-                .fetch_one(&self.pool)
-                .await?),
-        }
-    }
-
-    async fn patch_table(
-        &self,
-        id: &str,
-        title: Option<&str>,
-        tagline: Option<&str>,
-        description: Option<&str>,
-        who_last_modified: Option<&str>,
-    ) -> Result<Table> {
-        Ok(sqlx::query_as::<_, Table>(
-            "UPDATE tables
-             SET title = COALESCE($2, title),
-                 tagline = COALESCE($3, tagline),
-                 description = COALESCE($4, description),
-                 who_last_modified = $5,
-                 when_last_modified = NOW(),
-                 modify_count = modify_count + 1
-             WHERE id = $1
-             RETURNING id, title, tagline, description, who_created, when_created, who_last_modified, when_last_modified, modify_count, class_ids, view_options",
-        )
-        .bind(id).bind(title).bind(tagline).bind(description).bind(who_last_modified)
-        .fetch_one(&self.pool)
-        .await?)
-    }
-
-    async fn delete_table(&self, id: &str) -> Result<()> {
-        // A table is a view: its nodes (and their class) stay; only the view goes.
-        sqlx::query("DELETE FROM tables WHERE id = $1")
-            .bind(id)
-            .execute(&self.pool)
-            .await?;
-        Ok(())
     }
 
     // ── Rows / items ──────────────────────────────────────────────────────────
@@ -2545,65 +2096,8 @@ impl DataStore for PgStore {
         base: Option<&serde_json::Value>,
         hlc: &str,
     ) -> Result<CellWrite> {
-        // The `tables` registry table is patched directly.
-        if table_id == "tables" {
-            let sql = match col_id {
-                "title" | "full_name" => {
-                    "UPDATE tables SET title = $2::text,
-                              when_last_modified = NOW(), modify_count = modify_count + 1
-                            WHERE id = $1"
-                }
-                "description" => {
-                    "UPDATE tables SET description = $2::text,
-                                    when_last_modified = NOW(), modify_count = modify_count + 1
-                                  WHERE id = $1"
-                }
-                // Which classes may be children of the view's nodes (null: its own classes). One field only.
-                "child_class_ids" => {
-                    let ids = match &value {
-                        serde_json::Value::Null => serde_json::Value::Null,
-                        serde_json::Value::Array(items) if items.iter().all(|item| item.is_string()) => value.clone(),
-                        _ => anyhow::bail!("child_class_ids must be a list of class ids"),
-                    };
-                    sqlx::query(
-                        "UPDATE tables SET view_options = CASE WHEN $2::jsonb = 'null'::jsonb
-                                THEN view_options - 'child_class_ids'
-                                ELSE jsonb_set(view_options, '{child_class_ids}', $2::jsonb) END,
-                              when_last_modified = NOW(), modify_count = modify_count + 1
-                          WHERE id = $1",
-                    )
-                    .bind(row_id)
-                    .bind(ids)
-                    .execute(&self.pool)
-                    .await?;
-                    return Ok(CellWrite::Written);
-                }
-                // Which classes the view's (top-level) nodes are: its rows, and what a new row gets (the first).
-                "class_ids" => {
-                    let class_ids: Vec<String> = match &value {
-                        serde_json::Value::Array(items) if !items.is_empty() => items
-                            .iter()
-                            .map(|item| item.as_str().map(str::to_owned))
-                            .collect::<Option<_>>()
-                            .ok_or_else(|| crate::store::Refusal("class_ids must be a list of class ids".into()))?,
-                        _ => return Err(crate::store::Refusal("a view shows at least one class".into()).into()),
-                    };
-                    self.set_view_classes(row_id, &class_ids).await?;
-                    return Ok(CellWrite::Written);
-                }
-                _ => {
-                    if let Some((key, target_id)) = view_rule_key(col_id) {
-                        self.set_view_rule(row_id, key, target_id, &value).await?;
-                    }
-                    return Ok(CellWrite::Written);
-                }
-            };
-            sqlx::query(sql)
-                .bind(row_id)
-                .bind(value.as_str().unwrap_or(""))
-                .execute(&self.pool)
-                .await?;
-            return Ok(CellWrite::Written);
+        if table_id == TABLES_REGISTRY_ID && col_id != PARENT_CHILD {
+            return self.write_table_cell(row_id, col_id, &value, hlc).await;
         }
         let table_id = node_scope(table_id);
         if col_id == EFFECTIVE_CLASSES {
@@ -2676,106 +2170,6 @@ impl DataStore for PgStore {
         Ok(rows.into_iter().collect())
     }
 
-    async fn set_node_grant(&self, table_id: &str, row_id: &str, principal: &str, level: Option<&str>) -> Result<()> {
-        let table_id = node_scope(table_id);
-        let Some(level) = level else {
-            sqlx::query("DELETE FROM node_grants WHERE table_id = $1 AND row_id = $2 AND principal = $3")
-                .bind(table_id)
-                .bind(row_id)
-                .bind(principal)
-                .execute(&self.pool)
-                .await?;
-            return Ok(());
-        };
-        sqlx::query(
-            "INSERT INTO node_grants (table_id, row_id, principal, level, who_created, who_last_modified)
-             VALUES ($1, $2, $3, $4, $5, $5)
-             ON CONFLICT (table_id, row_id, principal) DO UPDATE
-               SET level = EXCLUDED.level,
-                   who_last_modified = EXCLUDED.who_last_modified,
-                   when_last_modified = NOW(),
-                   modify_count = node_grants.modify_count + 1",
-        )
-        .bind(table_id)
-        .bind(row_id)
-        .bind(principal)
-        .bind(level)
-        .bind(actor_id())
-        .execute(&self.pool)
-        .await?;
-        Ok(())
-    }
-
-    async fn grants_up_tree(&self, table_id: &str, row_id: Option<&str>) -> Result<Vec<crate::sharing::NodeGrant>> {
-        if table_id != TABLES_REGISTRY_ID && row_id.is_some() {
-            self.ensure_user_table(table_id).await?;
-        }
-        let mut qb = QueryBuilder::new("");
-        push_node_ancestors_cte(&mut qb, table_id, row_id);
-        qb.push(
-            "SELECT g.table_id, g.row_id, g.principal, g.level, g.who_created, g.when_created, g.when_last_modified \
-             FROM node_grants g JOIN up ON g.table_id = up.table_id AND g.row_id = up.row_id \
-             ORDER BY access_rank(g.level) DESC, g.principal",
-        );
-        Ok(qb.build_query_as().fetch_all(&self.pool).await?)
-    }
-
-    async fn access_rank(&self, principals: &[String], table_id: &str, row_id: Option<&str>) -> Result<i32> {
-        if table_id == COLUMNS_SCOPE {
-            // A column is part of the class / view it belongs to (the top of its column tree): the same access.
-            // Columns carry no grants of their own.
-            let Some(owner) = (match row_id {
-                Some(row_id) => self.column_tree_owner(row_id).await?,
-                None => None,
-            }) else {
-                return Ok(0);
-            };
-            return Box::pin(self.access_rank(principals, &owner, None)).await;
-        }
-        if table_id != TABLES_REGISTRY_ID && row_id.is_some() {
-            self.ensure_user_table(table_id).await?;
-        }
-        let mut qb = QueryBuilder::new("");
-        push_node_ancestors_cte(&mut qb, table_id, row_id);
-        qb.push(
-            "SELECT COALESCE(MAX(access_rank(g.level)), 0) \
-             FROM node_grants g JOIN up ON g.table_id = up.table_id AND g.row_id = up.row_id \
-             WHERE g.principal = ANY(",
-        )
-        .push_bind(principals.to_vec())
-        .push(")");
-        Ok(qb.build_query_scalar().fetch_one(&self.pool).await?)
-    }
-
-    async fn readable_table_ids(&self, principals: &[String]) -> Result<Vec<String>> {
-        self.ensure_user_table(NODES_SCOPE).await?;
-        // A table is readable through a grant on it or a table above it, or on any node inside it (of its classes
-        // or of their subclasses).
-        Ok(sqlx::query_scalar(
-            "WITH RECURSIVE up(table_id, ancestor_id) AS (
-               SELECT id, id FROM tables
-               UNION
-               SELECT up.table_id, t.id FROM up JOIN tables t ON t.parent_child @> jsonb_build_array(up.ancestor_id)
-             ),
-             granted_classes(class_id) AS (
-               SELECT class.id FROM node_grants g
-               JOIN nodes n ON n.id = g.row_id
-               CROSS JOIN LATERAL jsonb_array_elements_text(n.classes) AS class(id)
-               WHERE g.table_id = 'nodes' AND g.principal = ANY($1) AND access_rank(g.level) >= 1
-               UNION
-               SELECT link.superclass_id FROM granted_classes JOIN class_links() link ON link.subclass_id = granted_classes.class_id
-             )
-             SELECT up.table_id FROM up JOIN node_grants g ON g.table_id = 'tables' AND g.row_id = up.ancestor_id
-             WHERE g.principal = ANY($1) AND access_rank(g.level) >= 1
-             UNION
-             SELECT t.id FROM tables t
-             WHERE COALESCE(t.class_ids, ARRAY[t.id]) && ARRAY(SELECT class_id FROM granted_classes)",
-        )
-        .bind(principals)
-        .fetch_all(&self.pool)
-        .await?)
-    }
-
     async fn set_matrix_cell(
         &self,
         _table_id: &str,
@@ -2812,72 +2206,17 @@ impl DataStore for PgStore {
         Ok(())
     }
 
-    async fn create_row_at(
-        &self,
-        table_id: &str,
-        row_id: &str,
-        title: Option<&str>,
-        who_created: Option<&str>,
-        when_created: Option<chrono::DateTime<chrono::Utc>>,
-    ) -> Result<serde_json::Value> {
-        if table_id == TABLES_REGISTRY_ID {
-            // A row of the tables meta-table is a table: register it and create its physical table.
-            self.create_table(row_id, title.unwrap_or(""), None, None, who_created).await?;
-            return Ok(sqlx::query_scalar(&format!("SELECT {TABLES_ROW_JSON} FROM tables WHERE id = $1"))
-                .bind(row_id)
-                .fetch_one(&self.pool)
-                .await?);
+    async fn make_row(&self, row: &NewRow) -> Result<serde_json::Value> {
+        if row.table_id == TABLES_REGISTRY_ID {
+            // A row of the list of tables is a table.
+            self.make_table(row).await
+        } else {
+            self.make_node(row).await
         }
-        self.ensure_user_table(table_id).await?;
-        let tname = user_table_ident(table_id);
-        let full_name = title.unwrap_or("");
-        let row_json_expr = format!(
-            "jsonb_build_object(\
-               'id', id, 'table_id', '{table_id}', \
-               'full_name', full_name, \
-               'who_created', who_created, \
-               'when_created', when_created, \
-               'when_last_modified', when_last_modified, \
-               'when_last_touched', when_last_touched, \
-               'modify_count', modify_count, \
-               'user_ids_can_read', user_ids_can_read, \
-               'classes', COALESCE(classes, '[]'::jsonb), \
-               'effective_classes', effective_classes, \
-               'position', position, \
-               'parent_child', COALESCE(parent_child, '[]'::jsonb)) || (custom_vals - {BUILT_IN_FIELDS_SQL})"
-        );
-        // New in this view: it is an instance of the view's (first) class (values may set other classes). Made with
-        // it, not given it by an update after: that would be an edit, its When Last Modified (and Touched) later than
-        // its When Created.
-        let class_id = self.view_first_class(table_id).await?;
-        let inserted: Option<serde_json::Value> = sqlx::query_scalar(&format!(
-            "INSERT INTO {tname} (id, full_name, who_created, when_created, when_last_modified, classes)
-             VALUES ($1, $2, $3, LEAST(COALESCE($4, NOW()), NOW()), LEAST(COALESCE($4, NOW()), NOW()), jsonb_build_array($5::text))
-             ON CONFLICT (id) DO NOTHING
-             RETURNING ({row_json_expr})",
-        ))
-        .bind(row_id)
-        .bind(full_name)
-        .bind(who_created.map(str::to_owned).or_else(actor_id))
-        .bind(when_created)
-        .bind(&class_id)
-        .fetch_optional(&self.pool)
-        .await?;
-        let row = match inserted {
-            Some(v) => {
-                sqlx::query(ADD_CLASS_RELATION_SQL).bind(&[row_id.to_string()][..]).bind(&class_id).execute(&self.pool).await?;
-                v
-            }
-            None => {
-                sqlx::query_scalar(&format!(
-                    "SELECT ({row_json_expr}) FROM {tname} WHERE id = $1"
-                ))
-                .bind(row_id)
-                .fetch_one(&self.pool)
-                .await?
-            }
-        };
-        Ok(row)
+    }
+
+    async fn stored_row(&self, table_id: &str, row_id: &str) -> Result<Option<serde_json::Value>> {
+        self.read_stored_row(table_id, row_id).await
     }
 
     async fn delete_row(&self, table_id: &str, row_id: &str) -> Result<()> {
@@ -2902,64 +2241,7 @@ impl DataStore for PgStore {
     }
 
     async fn place_row(&self, table_id: &str, row_id: &str, after_id: &str, before_id: &str) -> Result<String> {
-        self.ensure_user_table(table_id).await?;
-        let tname = user_table_ident(table_id);
-        let mut transaction = self.pool.begin().await?;
-        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
-            .bind(format!("row-order:{table_id}"))
-            .execute(&mut *transaction)
-            .await?;
-        let mut rows: Vec<(String, Option<String>)> = {
-            let mut qb = QueryBuilder::new(format!("SELECT id, {ROW_POSITION_COL} FROM {tname} WHERE when_deleted IS NULL"));
-            push_view_filter(&mut qb, table_id);
-            qb.push(format!(" ORDER BY {ROW_POSITION_COL} NULLS LAST, when_created, id COLLATE \"C\""));
-            qb.build_query_as().fetch_all(&mut *transaction).await?
-        };
-        // One-time: rows without a valid key (never ordered, or keyed by an older scheme) get keys in their
-        // current manual order, in one statement.
-        if rows.iter().any(|(_, key)| key.as_deref().and_then(|k| FractionalIndex::from_string(k).ok()).is_none()) {
-            let mut previous: Option<FractionalIndex> = None;
-            for (_, key) in rows.iter_mut() {
-                let next = FractionalIndex::new(previous.as_ref(), None).unwrap_or_default();
-                *key = Some(next.to_string());
-                previous = Some(next);
-            }
-            let ids: Vec<&str> = rows.iter().map(|(id, _)| id.as_str()).collect();
-            let keys: Vec<&str> = rows.iter().map(|(_, key)| key.as_deref().unwrap_or_default()).collect();
-            sqlx::query(&format!(
-                "UPDATE {tname} AS t SET {ROW_POSITION_COL} = k.key
-                 FROM unnest($1::text[], $2::text[]) AS k(id, key) WHERE t.id = k.id"
-            ))
-            .bind(&ids)
-            .bind(&keys)
-            .execute(&mut *transaction)
-            .await?;
-        }
-        let others: Vec<&(String, Option<String>)> = rows.iter().filter(|(id, _)| id != row_id).collect();
-        let index_of = |id: &str| (!id.is_empty()).then(|| others.iter().position(|(other, _)| other == id)).flatten();
-        let slot = match (index_of(after_id), index_of(before_id)) {
-            (Some(after), _) => after + 1,
-            (None, Some(before)) => before,
-            (None, None) if after_id.is_empty() => 0,
-            (None, None) => others.len(),
-        };
-        let key_at = |index: usize| others.get(index).and_then(|(_, key)| key.as_deref()).and_then(|key| FractionalIndex::from_string(key).ok());
-        let lower = slot.checked_sub(1).and_then(key_at);
-        let upper = key_at(slot);
-        let position = FractionalIndex::new(lower.as_ref(), upper.as_ref())
-            .ok_or_else(|| anyhow::anyhow!("cannot order row {row_id} between its neighbours"))?
-            .to_string();
-        let result = sqlx::query(&format!(
-            "UPDATE {tname} SET {ROW_POSITION_COL} = $2, modify_count = modify_count + 1
-             WHERE id = $1 AND when_deleted IS NULL"
-        ))
-        .bind(row_id)
-        .bind(&position)
-        .execute(&mut *transaction)
-        .await?;
-        ensure_row_written(result, table_id, row_id)?;
-        transaction.commit().await?;
-        Ok(position)
+        self.order_row(table_id, row_id, after_id, before_id).await
     }
 
     async fn restore_row(&self, table_id: &str, row_id: &str) -> Result<()> {
@@ -3009,359 +2291,16 @@ impl DataStore for PgStore {
         self.read_recently_used(query).await
     }
 
-    async fn row_sync_states(
-        &self,
-        table_id: &str,
-        row_ids: &[String],
-    ) -> Result<std::collections::HashMap<String, crate::store::RowSyncState>> {
-        if row_ids.is_empty() || table_id == TABLES_REGISTRY_ID {
-            return Ok(std::collections::HashMap::new());
-        }
-        self.ensure_user_table(table_id).await?;
-        let tname = user_table_ident(table_id);
-        type SyncRow = (String, Option<chrono::DateTime<chrono::Utc>>, serde_json::Value, serde_json::Value, Option<String>);
-        let rows: Vec<SyncRow> = sqlx::query_as(&format!(
-            "SELECT id, when_deleted, cell_hlc, custom_vals, full_name FROM {tname} WHERE id = ANY($1)"
-        ))
-        .bind(row_ids)
-        .fetch_all(&self.pool)
-        .await?;
-        Ok(rows
-            .into_iter()
-            .map(|(id, when_deleted, clocks, custom_vals, full_name)| {
-                let cell_clocks: std::collections::HashMap<String, String> = clocks
-                    .as_object()
-                    .map(|clocks| {
-                        clocks.iter().filter_map(|(column, clock)| Some((column.clone(), clock.as_str()?.to_owned()))).collect()
-                    })
-                    .unwrap_or_default();
-                let cell_values = cell_clocks
-                    .keys()
-                    .map(|column| {
-                        let value = if column == "full_name" {
-                            serde_json::Value::String(full_name.clone().unwrap_or_default())
-                        } else {
-                            custom_vals.get(column).cloned().unwrap_or(serde_json::Value::Null)
-                        };
-                        (column.clone(), value)
-                    })
-                    .collect();
-                (id, crate::store::RowSyncState { when_deleted, cell_clocks, cell_values })
-            })
-            .collect())
-    }
-
     async fn list_data_rows(&self, table_id: &str, params: &RowQuery) -> Result<PagedResponse> {
-        let per_page = params.per_page.clamp(1, 200) as i64;
-        let offset = (params.page.max(1) - 1) as i64 * per_page;
-
-        if table_id == "tables" {
-            // Sharing: only tables the reader can see something in (None = all).
-            let readable: Option<Vec<String>> = match &params.readable_by {
-                Some(principals) => Some(self.readable_table_ids(principals).await?),
-                None => None,
-            };
-            // Live tables, or (recycle bin) the deleted ones, newest deletion first.
-            let (visibility, order) = if params.deleted_only {
-                ("when_deleted IS NOT NULL", "when_deleted DESC")
-            } else {
-                ("when_deleted IS NULL", "when_created")
-            };
-            let total: i64 = sqlx::query_scalar(&format!(
-                "SELECT COUNT(*) FROM tables WHERE {visibility} AND ($1::text[] IS NULL OR id = ANY($1))"
-            ))
-                .bind(&readable)
-                .fetch_one(&self.pool)
-                .await?;
-            let rows = sqlx::query(&format!(
-                "SELECT {TABLES_ROW_JSON} FROM tables WHERE {visibility} AND ($3::text[] IS NULL OR id = ANY($3)) \
-                 ORDER BY {order} LIMIT $1 OFFSET $2"
-            ))
-            .bind(per_page)
-            .bind(offset)
-            .bind(&readable)
-            .fetch_all(&self.pool)
-            .await?
-            .iter()
-            .map(|r| r.try_get::<serde_json::Value, _>(0))
-            .collect::<Result<_, _>>()?;
-            return Ok(PagedResponse {
-                data: rows,
-                total,
-                page: params.page,
-                per_page: params.per_page,
-                errors: vec![],
-            });
-        }
-
-        {
-            // Reads may be the first operation a secondary store sees for a table
-            // during multi-store background checks. Empty tables should read as
-            // empty, not fail because their physical relation is not materialized.
-            self.ensure_user_table(table_id).await?;
-            let tname = user_table_ident(table_id);
-            // Each query is a round trip to a possibly distant DB, so skip this one when unused.
-            let columns = if params.needs_column_types() { self.view_columns(table_id).await? } else { ViewColumns::default() };
-
-            let order = if params.deleted_only && params.sort.is_none() {
-                "when_deleted DESC".to_string()
-            } else {
-                validated_sort_with_paths(params.sort.as_deref(), &columns.types, &columns.paths)
-            };
-            // Sharing: without access to the whole table, only the nodes shared with the reader (and below).
-            let shared_only: Option<&[String]> = match params.readable_by.as_deref() {
-                Some(principals) if self.access_rank(principals, table_id, None).await? < 1 => Some(principals),
-                _ => None,
-            };
-            // Live rows, or (recycle bin) the deleted ones.
-            let visibility = if params.deleted_only {
-                "when_deleted IS NOT NULL"
-            } else {
-                "when_deleted IS NULL AND id NOT IN (SELECT row_id FROM hidden_rows)"
-            };
-            // The total rides along as a window count, saving a separate COUNT round trip.
-            let page_rows = {
-                let mut qb = QueryBuilder::new(format!(
-                    // The page is selected first; each of its rows then gets its matrix cells
-                    // ({column_id: {instance_id: value}}, via idx_matrix_cells_row), so the lookup runs
-                    // for the page only. The outer select keeps the inner ORDER BY.
-                    "SELECT total, row || COALESCE((\
-                       SELECT jsonb_object_agg(cells.column_id, cells.values_by_instance) FROM (\
-                         SELECT column_id, jsonb_object_agg(instance_id, value) AS values_by_instance \
-                         FROM matrix_cells WHERE row_id = page.id{matrix_filter} GROUP BY column_id\
-                       ) cells\
-                     ), '{{}}'::jsonb) AS row FROM (\
-                     SELECT COUNT(*) OVER () AS total, id, {row_json} AS row FROM {tname} WHERE ",
-                    matrix_filter = selected_matrix_filter_sql(params.select.as_deref()),
-                    row_json = page_row_json_sql(params.select.as_deref()),
-                ));
-                qb.push(visibility);
-                push_view_filter(&mut qb, table_id);
-                if let Some(principals) = shared_only {
-                    push_shared_rows_filter(&mut qb, table_id, principals);
-                }
-                push_row_filters(&mut qb, params, &columns);
-                // Stable tiebreak: equal keys (e.g. not-yet-positioned rows) keep creation order across pages.
-                // id compares bytewise so equal keys page identically in every store.
-                qb.push(format!(" ORDER BY {order}, when_created ASC, id COLLATE \"C\""));
-                qb.push(" LIMIT ").push_bind(per_page);
-                qb.push(" OFFSET ").push_bind(offset);
-                qb.push(") page");
-                qb.build().fetch_all(&self.pool).await?
-            };
-            let total: i64 = match page_rows.first() {
-                Some(first) => first.try_get("total")?,
-                // A page past the end has no rows to carry the count.
-                None if offset > 0 => {
-                    let mut qb = QueryBuilder::new(format!("SELECT COUNT(*) FROM {tname} WHERE "));
-                    qb.push(visibility);
-                    push_view_filter(&mut qb, table_id);
-                    if let Some(principals) = shared_only {
-                        push_shared_rows_filter(&mut qb, table_id, principals);
-                    }
-                    push_row_filters(&mut qb, params, &columns);
-                    qb.build_query_scalar().fetch_one(&self.pool).await?
-                }
-                None => 0,
-            };
-            let data: Vec<serde_json::Value> =
-                page_rows.iter().map(|r| r.try_get::<serde_json::Value, _>("row")).collect::<Result<_, _>>()?;
-            return Ok(PagedResponse {
-                data,
-                total,
-                page: params.page,
-                per_page: params.per_page,
-                errors: vec![],
-            });
+        if table_id == TABLES_REGISTRY_ID {
+            self.page_of_tables(params).await
+        } else {
+            self.page_of_nodes(table_id, params).await
         }
     }
 
     async fn upsert_rows_batch(&self, table_id: &str, rows: &[serde_json::Value]) -> Result<usize> {
-        if rows.is_empty() {
-            return Ok(0);
-        }
-        self.ensure_user_table(table_id).await?;
-        let tname = user_table_ident(table_id);
-
-        // Auto-create custom columns before inserting the batch. The first batch
-        // for a table may create many per-column indexes; doing that while the
-        // physical table is still empty avoids building indexes over the just-
-        // inserted rows.
-        let column_create_started = std::time::Instant::now();
-        let mut column_create_stats = AutoCreateColumnsStats::default();
-        let mut column_create_errors = 0usize;
-        for sample in rows {
-            match self.auto_create_columns_from_row(table_id, sample).await {
-                Ok(stats) => column_create_stats.add(stats),
-                Err(e) => {
-                    column_create_errors += 1;
-                    tracing::warn!(table_id, "auto_create_columns_from_row failed: {e}");
-                }
-            }
-        }
-        tracing::info!(
-            table_id,
-            row_count = rows.len(),
-            rows_scanned = column_create_stats.rows_scanned,
-            specs_found = column_create_stats.specs_found,
-            missing_columns = column_create_stats.missing_columns,
-            created_columns = column_create_stats.created_columns,
-            errors = column_create_errors,
-            discovery_ms = column_create_stats.discovery_ms,
-            cache_filter_ms = column_create_stats.cache_filter_ms,
-            upsert_ms = column_create_stats.upsert_ms,
-            row_scan_total_ms = column_create_stats.total_ms,
-            wall_ms = column_create_started.elapsed().as_millis(),
-            "auto-create columns from rows measured"
-        );
-
-        let row_upsert_started = std::time::Instant::now();
-        let json_array = serde_json::Value::Array(rows.to_vec());
-        let count: i64 = sqlx::query_scalar(&format!(
-            "WITH incoming AS (
-               SELECT DISTINCT ON (row_id)
-                 COALESCE(r->>'id', r->>'github_id') AS row_id,
-                 COALESCE(NULLIF(r->>'full_name', ''), NULLIF(r->>'title', ''), NULLIF(r->>'name', ''), COALESCE(r->>'id', r->>'github_id')) AS full_name,
-                 r - {BUILT_IN_FIELDS_SQL} AS custom_vals
-               FROM jsonb_array_elements($1::jsonb) AS r
-               WHERE COALESCE(r->>'id', r->>'github_id') IS NOT NULL
-               ORDER BY row_id
-             ),
-             upserted AS (
-               INSERT INTO {tname} (id, full_name, custom_vals, when_created, when_last_modified)
-               SELECT row_id, full_name, custom_vals, NOW(), NOW() FROM incoming
-               ON CONFLICT (id) DO UPDATE SET
-                 full_name          = COALESCE(NULLIF(EXCLUDED.full_name, ''), {tname}.full_name),
-                 custom_vals        = {tname}.custom_vals || EXCLUDED.custom_vals,
-                 when_last_modified = NOW(),
-                 modify_count       = {tname}.modify_count + 1
-               RETURNING 1
-             ) SELECT COUNT(*) FROM upserted",
-        ))
-        .bind(json_array)
-        .fetch_one(&self.pool)
-        .await?;
-        tracing::info!(
-            table_id,
-            row_count = rows.len(),
-            upserted = count,
-            wall_ms = row_upsert_started.elapsed().as_millis(),
-            "upsert rows batch measured"
-        );
-        let ids: Vec<String> = rows
-            .iter()
-            .filter_map(|row| row.get("id").or_else(|| row.get("github_id")))
-            .map(|id| id.as_str().map(str::to_owned).unwrap_or_else(|| id.to_string()))
-            .collect();
-        let class_id = self.view_first_class(table_id).await?;
-        self.add_class_to_nodes(&ids, &class_id).await?;
-
-        Ok(count as usize)
-    }
-
-    async fn reconcile_rows_batch(&self, table_id: &str, rows: &[serde_json::Value]) -> Result<usize> {
-        if rows.is_empty() {
-            return Ok(0);
-        }
-        if table_id == "tables" {
-            // The tables registry is read from `tables`, not a `t_tables` row table (see list_data_rows).
-            return self.reconcile_tables_registry(rows).await;
-        }
-        self.ensure_user_table(table_id).await?;
-        let tname = user_table_ident(table_id);
-
-        for row in rows {
-            if let Err(e) = self.auto_create_columns_from_row(table_id, row).await {
-                tracing::warn!(table_id, "reconcile auto_create_columns_from_row failed: {e}");
-            }
-        }
-
-        let json_array = serde_json::Value::Array(rows.to_vec());
-        // A repair copies the row as the other store has it: creation metadata, relation fields and the
-        // manual-order key are real columns, not custom values. Cells are only overwritten by a strictly newer
-        // when_last_modified (keeping that timestamp, not NOW()); fields the incoming row lacks are left alone.
-        // when_created converges on the earliest value either store has, so stores page the same rows alike.
-        let newer = "(i.when_last_modified IS NOT NULL AND (t.when_last_modified IS NULL OR i.when_last_modified > t.when_last_modified))";
-        let took: Vec<String> = sqlx::query_scalar(&format!(
-            "WITH incoming AS (
-               SELECT DISTINCT ON (row_id)
-                 COALESCE(r->>'id', r->>'github_id')        AS row_id,
-                 -- None when the row does not carry a name (a partial repair row): the stored name stays.
-                 COALESCE(NULLIF(r->>'full_name', ''), NULLIF(r->>'title', ''), NULLIF(r->>'name', '')) AS full_name,
-                 (r->>'when_created')::timestamptz           AS when_created,
-                 r->>'who_created'                           AS who_created,
-                 (r->>'when_last_modified')::timestamptz     AS when_last_modified,
-                 r->>'who_last_modified'                     AS who_last_modified,
-                 CASE WHEN jsonb_typeof(r->'classes') = 'array' THEN r->'classes' END           AS classes,
-                 CASE WHEN jsonb_typeof(r->'parent_child') = 'array' THEN r->'parent_child' END AS parent_child,
-                 NULLIF(r->>'{ROW_POSITION_COL}', '')        AS position,
-                 r ? '{ROW_POSITION_COL}'                    AS has_position,
-                 -- Physical columns and relation fields are not custom values.
-                 r - {BUILT_IN_FIELDS_SQL} AS custom_vals
-               FROM jsonb_array_elements($1::jsonb) AS r
-               WHERE COALESCE(r->>'id', r->>'github_id') IS NOT NULL
-               ORDER BY row_id
-             ),
-             updated AS (
-               UPDATE {tname} AS t SET
-                 full_name          = CASE WHEN {newer} THEN COALESCE(NULLIF(i.full_name, ''), t.full_name) ELSE t.full_name END,
-                 custom_vals        = CASE WHEN {newer} THEN t.custom_vals || i.custom_vals ELSE t.custom_vals END,
-                 classes            = CASE WHEN {newer} THEN COALESCE(i.classes, t.classes) ELSE t.classes END,
-                 parent_child       = CASE WHEN {newer} THEN COALESCE(i.parent_child, t.parent_child) ELSE t.parent_child END,
-                 {ROW_POSITION_COL} = CASE WHEN {newer} AND i.has_position THEN i.position ELSE t.{ROW_POSITION_COL} END,
-                 who_last_modified  = CASE WHEN {newer} THEN COALESCE(i.who_last_modified, t.who_last_modified) ELSE t.who_last_modified END,
-                 when_last_modified = CASE WHEN {newer} THEN i.when_last_modified ELSE t.when_last_modified END,
-                 modify_count       = t.modify_count + CASE WHEN {newer} THEN 1 ELSE 0 END,
-                 when_created       = LEAST(t.when_created, COALESCE(i.when_created, t.when_created)),
-                 who_created        = CASE WHEN i.when_created < t.when_created THEN COALESCE(i.who_created, t.who_created)
-                                           ELSE COALESCE(t.who_created, i.who_created) END
-               FROM incoming AS i
-               WHERE t.id = i.row_id AND ({newer} OR i.when_created < t.when_created)
-               RETURNING t.id
-             ),
-             inserted AS (
-               INSERT INTO {tname} (id, full_name, custom_vals, classes, parent_child, {ROW_POSITION_COL},
-                                    when_created, who_created, when_last_modified, who_last_modified)
-               SELECT row_id, COALESCE(full_name, ''), custom_vals, COALESCE(classes, '[]'::jsonb), COALESCE(parent_child, '[]'::jsonb),
-                      position, COALESCE(when_created, NOW()), who_created, when_last_modified, who_last_modified
-               FROM incoming AS i
-               WHERE NOT EXISTS (SELECT 1 FROM {tname} AS t WHERE t.id = i.row_id)
-               ON CONFLICT (id) DO NOTHING
-               RETURNING id
-             )
-             SELECT id FROM updated UNION ALL SELECT id FROM inserted",
-        ))
-        .bind(&json_array)
-        .fetch_all(&self.pool)
-        .await?;
-        let count = took.len();
-        let incoming_ids: Vec<String> = rows.iter().filter_map(|row| row["id"].as_str().map(str::to_owned)).collect();
-        merge::reconcile_relation_assignments(&self.pool, table_id, &incoming_ids, rows).await?;
-        tracing::info!(table_id, upserted = count, "reconcile_rows_batch");
-        Ok(count)
-    }
-
-    // ── Ops log ───────────────────────────────────────────────────────────────
-    async fn begin_ops_log(
-        &self,
-        id: &str,
-        op: &str,
-        payload: serde_json::Value,
-        tx_id: Option<&str>,
-    ) {
-        crate::ops_log::begin(&self.pool, id, op, payload, tx_id).await;
-    }
-
-    async fn mark_op_applied(&self, id: &str) {
-        crate::ops_log::mark_applied(&self.pool, id).await;
-    }
-
-    async fn mark_op_skipped(&self, id: &str, reason: &str) {
-        crate::ops_log::mark_skipped(&self.pool, id, reason).await;
-    }
-
-    async fn pending_ops(&self) -> Result<Vec<crate::store::PendingOp>> {
-        crate::ops_log::pending(&self.pool).await
+        self.import_rows(table_id, rows).await
     }
 
     async fn put_file(&self, file: &crate::file::StoredFile) -> Result<()> {
@@ -3424,49 +2363,6 @@ fn build_index_expr(id: &str, input: &crate::custom_column::CustomColumnInput) -
     } else {
         format!("custom_vals->>'{}'", id.replace('\'', "''"))
     }
-}
-
-/// Additional AND-conditions for `table_rows` (WHERE table_id=? AND hidden_rows already applied).
-/// Pushes `WITH RECURSIVE … up(table_id, row_id)`: the node and every ancestor — parent rows up the tree
-/// (any parent of a multi-parent node), then its table and the tables above it. Cycle-safe (UNION).
-fn push_node_ancestors_cte(qb: &mut QueryBuilder<'_, Postgres>, table_id: &str, row_id: Option<&str>) {
-    let (tables_start, rows) = match row_id {
-        Some(row_id) if table_id == TABLES_REGISTRY_ID => (row_id, None),
-        Some(row_id) => (table_id, Some(row_id)),
-        None => (table_id, None),
-    };
-    qb.push("WITH RECURSIVE tables_up(id) AS (SELECT ")
-        .push_bind(tables_start.to_string())
-        .push("::text UNION SELECT t.id FROM tables t JOIN tables_up ON t.parent_child @> jsonb_build_array(tables_up.id))");
-    match rows {
-        Some(row_id) => {
-            qb.push(", rows_up(id) AS (SELECT ")
-                .push_bind(row_id.to_string())
-                .push(format!(
-                    "::text UNION SELECT p.id FROM {} p JOIN rows_up ON p.parent_child @> jsonb_build_array(rows_up.id))",
-                    user_table_ident(table_id)
-                ))
-                .push(", up(table_id, row_id) AS (SELECT 'tables'::text, id FROM tables_up UNION ALL SELECT ")
-                .push_bind(node_scope(table_id).to_string())
-                .push("::text, id FROM rows_up) ");
-        }
-        None => {
-            qb.push(", up(table_id, row_id) AS (SELECT 'tables'::text, id FROM tables_up) ");
-        }
-    }
-}
-
-/// Restricts a row listing to the nodes shared with `principals` and everything under them.
-fn push_shared_rows_filter(qb: &mut QueryBuilder<'_, Postgres>, table_id: &str, principals: &[String]) {
-    qb.push(" AND id IN (WITH RECURSIVE reach(id) AS (SELECT row_id FROM node_grants WHERE table_id = ")
-        .push_bind(node_scope(table_id).to_string())
-        .push(" AND principal = ANY(")
-        .push_bind(principals.to_vec())
-        .push(format!(
-            ") AND access_rank(level) >= 1 UNION SELECT child.id FROM reach JOIN {} p ON p.id = reach.id \
-             CROSS JOIN LATERAL jsonb_array_elements_text(p.parent_child) AS child(id)) SELECT id FROM reach)",
-            user_table_ident(table_id)
-        ));
 }
 
 /// Restricts a listing to the nodes a view shows: instances of its classes (and of their subclasses), and below
@@ -3842,6 +2738,16 @@ mod tests {
         );
     }
 
+    /// Two with the same id would each look new after the other: both would run at every start.
+    #[test]
+    fn every_schema_statement_has_an_id_of_its_own() {
+        let mut ids = HashSet::new();
+        for statement in super::super::pg_schema::POSTGRES_SCHEMA {
+            let id = schema_statement_id(statement);
+            assert!(ids.insert(id.clone()), "two statements begin alike: {id}");
+        }
+    }
+
     #[test]
     fn schema_statement_hash_is_stable_across_line_endings() {
         assert_eq!(
@@ -4089,21 +2995,6 @@ mod tests {
             validated_sort(Some("name:asc")),
             "left(custom_vals->>'name', 256) COLLATE \"und-x-icu\" ASC NULLS LAST"
         );
-    }
-
-    #[test]
-    fn view_rule_key_reads_column_and_row_rules() {
-        assert_eq!(view_rule_key("column_validation__stars"), Some(("column_validations", "stars")));
-        assert_eq!(view_rule_key("column_validation__stars_diff__7d"), Some(("column_validations", "stars_diff__7d")));
-        assert_eq!(view_rule_key("row_validation__abc"), Some(("row_validations", "abc")));
-        assert_eq!(view_rule_key("subtree_validation__abc"), Some(("subtree_validations", "abc")));
-        assert_eq!(view_rule_key("column_validation__"), None);
-        assert_eq!(view_rule_key("summary__s1"), Some(("summaries", "s1")));
-        assert_eq!(view_rule_key("summary_title__s1"), Some(("summary_titles", "s1")));
-        assert_eq!(view_rule_key("pivot__p1"), Some(("pivots", "p1")));
-        assert_eq!(view_rule_key("column_color__stars_diff__7d"), Some(("column_colors", "stars_diff__7d")));
-        assert_eq!(view_rule_key("column_format__price"), Some(("column_formats", "price")));
-        assert_eq!(view_rule_key("description"), None);
     }
 
     #[test]
