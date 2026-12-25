@@ -1,5 +1,6 @@
 /**
- * Validation rules for cells, set per column and per row of a view (table), written in a short syntax:
+ * Validation rules for cells, set on an attribute (wherever it appears), on a row, or on all cells of a view,
+ * written in a short syntax:
  *
  *   >0   >=1   <100   <=5   =done   !=0   1..10        compare (numbers, ISO dates, else text)
  *   <=today   >today-30   past   future   date          dates (`today±N` days)
@@ -56,7 +57,7 @@ export function columnTypeFailure(value: unknown, types: string[] | undefined): 
     : type === 'file' || type === 'array' ? Array.isArray(value)
     : type === 'triangular' ? Boolean(value && typeof value === 'object' && !Array.isArray(value) && Number.isFinite(Number((value as Record<string, unknown>).min)) && Number.isFinite(Number((value as Record<string, unknown>).max)))
     : true;
-  return valid ? null : `Value does not match the ${type} column type`;
+  return valid ? null : `Expected ${type}, got a value that does not match the attribute type`;
 }
 
 function textOf(value: unknown): string {
@@ -330,7 +331,8 @@ export function compileRule(source: string): CompiledRule {
  * Where a rule comes from: the cell's column, its row, or a node above it (or the row itself) whose rule
  * holds for everything under it (as properties inherited in an outline).
  */
-export type RuleScope = 'column' | 'row' | 'subtree';
+/** Where a rule is set: on the attribute itself, on a row, on a row and everything under it, or on all cells. */
+export type RuleScope = 'attribute' | 'row' | 'subtree' | 'all';
 
 /** A value a rule would judge, in its context, with a name for lists ("3 of 40 cells break it: …"). */
 export type RuleSample = { value: unknown; context: RuleContext; label: string };
@@ -362,10 +364,11 @@ export function ruleFailures(rules: ScopedRule[], value: unknown, row: CellRow):
 function failureWords({ scope, rule, message, origin }: RuleFailure): string {
   if (message) return message;
   if (scope === 'subtree') return `Breaks the rule "${rule}" of ${origin ? `"${origin}"` : 'a node above'} and everything under it`;
+  if (scope === 'all') return `Breaks the rule "${rule}" set for all cells`;
   return `Breaks the ${scope} rule "${rule}"`;
 }
 
-/** Plain words for a cell's tooltip: `Breaks the column rule "> 0"`, or the rule's own message. */
+/** Plain words for a cell's tooltip: `Breaks the attribute rule "> 0"`, or the rule's own message. */
 export function describeFailures(failures: RuleFailure[]): string {
   return failures.map(failureWords).join('\n');
 }

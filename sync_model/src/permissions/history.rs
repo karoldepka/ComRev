@@ -1,7 +1,7 @@
 //! Who may read what was done (the operations log).
 
 use super::{is_told_of_grant, manages, Subject, PARENT_CHILD};
-use crate::access::{AccessLevel, Accesses, TABLES_REGISTRY};
+use crate::access::{AccessLevel, Accesses, COLUMNS_SCOPE, TABLES_REGISTRY};
 use crate::history::HistoryEntry;
 
 /// What an edit was about.
@@ -22,6 +22,23 @@ pub fn subjects_of_edit(entry: &HistoryEntry) -> Vec<Subject> {
     if op == "node_grant.set" {
         return text("row_id").map(|row_id| Subject::of_grant(table_id, row_id)).into_iter().collect();
     }
+    // A remark's history is about its targets' cells, as the remark itself is.
+    if op == "remark.upsert" {
+        let targets = entry.payload.get("targets").and_then(|targets| targets.as_array()).into_iter().flatten();
+        let subjects: Vec<Subject> = targets
+            .filter_map(|target| {
+                let field = |key: &str| target.get(key).and_then(|value| value.as_str()).unwrap_or_default();
+                match (field("row_id"), field("column_id")) {
+                    ("", "") => Some(Subject::Table(field("table_id").to_string())),
+                    ("", column_id) => Some(Subject::Header { table_id: field("table_id").to_string(), column_id: column_id.to_string() }),
+                    (row_id, column_id) => Some(Subject::of_cell(field("table_id"), row_id, column_id)),
+                }
+            })
+            .collect();
+        if !subjects.is_empty() {
+            return subjects;
+        }
+    }
     // A list is a cell of its row: whoever may edit an item in it need not know of that row. A move in the tree is
     // about the item as well.
     let is_cell = op.starts_with("many_to_many.") && entry.column_id.as_deref() != Some(PARENT_CHILD);
@@ -29,10 +46,19 @@ pub fn subjects_of_edit(entry: &HistoryEntry) -> Vec<Subject> {
         true => ["row_id", "from_row_id", "to_row_id"].into_iter().filter_map(text).filter(|id| !id.is_empty()).collect(),
         false => entry.node_ids.iter().map(String::as_str).collect(),
     };
+    // An edit of one cell (or of a list in one) is about that cell: its row and its column. A column's own edits
+    // are about the column, which is a row of the columns list.
+    let of_cell = entry.column_id.as_deref().filter(|_| !op.starts_with("custom_column.") && table_id != COLUMNS_SCOPE);
     match rows.is_empty() {
         true => of_table(),
         false if table_id == TABLES_REGISTRY => rows.into_iter().map(|id| Subject::Table(id.to_string())).collect(),
-        false => rows.into_iter().map(|id| Subject::Row(id.to_string())).collect(),
+        false => rows
+            .into_iter()
+            .map(|id| match of_cell {
+                Some(column_id) => Subject::of_cell(table_id, id, column_id),
+                None => Subject::Row(id.to_string()),
+            })
+            .collect(),
     }
 }
 

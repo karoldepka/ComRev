@@ -80,6 +80,11 @@ pub struct RowQuery {
     /// `?select=full_name,c1`: the columns the client wants of each row (its id always comes); None = all.
     /// A quick read (e.g. names only for a picker) sends far less. Ids that are not plain column ids are ignored.
     pub select: Option<Vec<String>>,
+
+    /// The fields `q` may look through (column ids, dot-paths and `<column>__value_note` fields), set by the
+    /// server from what the reader may read, never from the URL. None: every text field, as for who may read the
+    /// whole table. The name is always searched: every reader of a row may read it.
+    pub search_fields: Option<Vec<String>>,
 }
 
 impl RowQuery {
@@ -207,6 +212,7 @@ impl RowQuery {
             // Set by the server from who is asking, never from the URL.
             only: None,
             hidden_by: None,
+            search_fields: None,
             select: map.get("select").map(|value| selected_columns(value)),
         }
     }

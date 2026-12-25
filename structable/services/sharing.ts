@@ -31,7 +31,13 @@ const SHARED_FOR: Record<AccessLevel, string> = {
 
 /** Every access the dialog offers, the least first. */
 export const GIVABLE: readonly GivenAccess[] = ACCESS_LEVELS.flatMap((level): GivenAccess[] => (level === 'edit'
-  ? [{ level, shareUpTo: 'none' }, { level, shareUpTo: 'view' }, { level, shareUpTo: 'edit' }]
+  ? [
+      { level, shareUpTo: 'none' },
+      { level, shareUpTo: 'view' },
+      { level, shareUpTo: 'comment' },
+      { level, shareUpTo: 'note' },
+      { level, shareUpTo: 'edit' },
+    ]
   : [{ level, shareUpTo: 'none' }]));
 
 /** An access as one text (a choice of the dialog's lists): "edit", "edit+view". */

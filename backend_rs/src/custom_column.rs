@@ -39,6 +39,10 @@ pub struct CustomColumn {
     #[sqlx(default)]
     #[serde(default)]
     pub required: bool,
+    /// The attribute's validation rule; applies wherever the attribute appears.
+    #[sqlx(default)]
+    #[serde(default)]
+    pub validation: Option<String>,
 }
 
 /// Full mutable spec for a custom column. Used both in the store trait and as the HTTP wire type.
@@ -114,6 +118,7 @@ impl From<CustomColumn> for proto::CustomCol {
             owner_ids: column.owner_ids,
             class_distance: column.class_distance,
             required: column.required,
+            validation: column.validation.unwrap_or_default(),
         }
     }
 }

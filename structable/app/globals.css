@@ -2773,6 +2773,12 @@
 
   /* A cell breaking a validation rule (column's or row's): a small corner mark, as in spreadsheets; the
      value itself is never changed. The tooltip names the rule. */
+  /* A value that does not match validation (attribute type, required, or a custom rule): a red border
+     (inset, so nothing shifts) and a red corner triangle. Notes/comments mark the left, so no clash. */
+  .tree-table td.cell-invalid {
+    box-shadow: inset 0 0 0 1.5px var(--danger);
+  }
+
   .tree-table td.cell-invalid::before {
     content: '';
     position: absolute;
@@ -2791,7 +2797,13 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .tree-table td.cell-invalid::before { animation: none; }
+    /* A value that does not match validation (attribute type, required, or a custom rule): a red border
+     (inset, so nothing shifts) and a red corner triangle. Notes/comments mark the left, so no clash. */
+  .tree-table td.cell-invalid {
+    box-shadow: inset 0 0 0 1.5px var(--danger);
+  }
+
+  .tree-table td.cell-invalid::before { animation: none; }
   }
 
   .col-rule-badge {
@@ -6260,7 +6272,8 @@ tr.row-cut > td {
 .board-layers {
   border-right: 1px solid var(--border);
 }
-.board-design {
+.board-design,
+.board-comments-panel {
   border-left: 1px solid var(--border);
 }
 .board-panel-title {

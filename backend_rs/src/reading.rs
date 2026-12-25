@@ -114,9 +114,24 @@ impl Reading {
         Ok(remarks.into_iter().filter_map(|remark| readable_remark(remark, self.person.as_deref(), &accesses)).collect())
     }
 
-    /// What they have hidden for themselves. (Signed out, all share one list.)
+    /// What they have hidden for themselves, of what they may still see: losing access to a row or column takes it
+    /// out of this list too, so the list tells nobody of what is not theirs (docs/auth.md §4). The columns every
+    /// table has, and those of a class everyone uses, are always theirs to hide. (Signed out, all share one list,
+    /// and it is filtered by what anyone may see.)
     pub async fn hidden(&self, kind: HiddenKind) -> Result<Vec<Hidden>> {
-        self.store.list_hidden(kind, self.person.as_deref().unwrap_or_default()).await
+        let hidden = self.store.list_hidden(kind, self.person.as_deref().unwrap_or_default()).await?;
+        let subject_of = |hidden: &Hidden| match kind {
+            HiddenKind::Rows => Subject::Row(hidden.item_id.clone()),
+            HiddenKind::Columns => Subject::Column(hidden.item_id.clone()),
+        };
+        let subjects: Vec<Subject> = hidden.iter().map(subject_of).collect();
+        let places = self.places(&subjects).await?;
+        let accesses = self.accesses(&places);
+        let shown = |hidden: &Hidden| {
+            subject_of(hidden).access(&accesses).level() >= AccessLevel::View
+                || (kind == HiddenKind::Columns && sync_model::permissions::column_readable(&hidden.item_id, &accesses))
+        };
+        Ok(hidden.into_iter().filter(shown).collect())
     }
 
     // ── Columns and classes ───────────────────────────────────────────────────
@@ -140,20 +155,29 @@ impl Reading {
         }
     }
 
-    /// (One that is there without anybody making it belongs to nobody.)
-    fn sees_column(&self, column: &CustomColumn) -> bool {
-        let sees_owner = |id: &String| self.granted.table_access(id).max(self.granted.class_access(id)).level() >= AccessLevel::View;
+    /// (One that is there without anybody making it belongs to nobody; one of a class everyone uses is everyone's.)
+    pub(super) fn sees_column(&self, column: &CustomColumn) -> bool {
+        let sees_owner = |id: &String| {
+            COMMON_CLASSES.contains(&id.as_str())
+                || self.granted.table_access(id).max(self.granted.class_access(id)).level() >= AccessLevel::View
+        };
         column.owner_ids.is_empty() || column.owner_ids.iter().any(sees_owner)
     }
 
-    /// The classes they may see, or (tables of the first versions) those of one table.
+    /// Whether they may see this class: one everyone uses, or one they were given (or need for what they see).
+    pub(super) fn sees_class(&self, class_id: &str) -> bool {
+        COMMON_CLASSES.contains(&class_id) || self.granted.class_access(class_id).level() >= AccessLevel::View
+    }
+
+    /// The classes they may see, or (tables of the first versions) those of one table. A class of the first
+    /// versions is no class node: it goes with its table, which they may open. A real class they may not see is
+    /// left out, whichever table's list it was asked in.
     pub async fn row_classes(&self, table_id: &str) -> Result<Vec<RowClass>> {
         self.needs_to_see(table_id)?;
         let classes = self.store.list_row_classes(table_id).await?;
-        if table_id != CLASS_OF_CLASSES {
-            return Ok(classes);
-        }
-        let shown = |class: &RowClass| COMMON_CLASSES.contains(&class.id.as_str()) || self.granted.class_access(&class.id).level() >= AccessLevel::View;
+        let shown = |class: &RowClass| {
+            self.sees_class(&class.id) || (table_id != CLASS_OF_CLASSES && !self.granted.sharing.is_class(&class.id))
+        };
         Ok(classes.into_iter().filter(shown).collect())
     }
 }

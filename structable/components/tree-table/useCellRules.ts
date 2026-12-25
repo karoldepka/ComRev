@@ -1,7 +1,7 @@
 import { useCallback, useMemo } from 'react';
 import type { DataRow, ViewRules } from '../../types/table';
 import { columnTypeFailure, describeFailures, ruleFailures, type RuleFailure, type RuleSample, type RuleScope, type ScopedRule } from '../../services/validation';
-import { viewRule } from '../../services/viewRules';
+import { legacyColumnRule, viewRule } from '../../services/viewRules';
 import { plainText } from '../../utils/richText';
 import { rowVal } from '../../utils/rowVal';
 import { CLASSES_COL_ID, FULL_NAME_COL_ID, ID_COL_ID, PARENT_CHILD_FIELD_ID, type Column, type TreeRow } from './columns';
@@ -58,9 +58,11 @@ function usePeers(treeRows: RuleRow[], columns: Column[], computed: ComputedValu
 }
 
 /**
- * The rules of a view applied to its cells: a cell answers to its column's rule (and, for a required attribute, to
- * having a value where its node has the attribute), its row's rule, and the subtree rules of its row and every node
- * above it (outline-style inheritance).
+ * Validation applied to a view's cells, all through here: a cell answers to its attribute's type, to its attribute
+ * being required, to its attribute's own rule (set on the attribute, so the same in every view; a legacy per-view
+ * column rule is read until then), to the rule for all cells, to its row's rule, and to the subtree rules of its
+ * row and every node above it (outline-style inheritance). A greyed cell (not an attribute of the node's classes)
+ * answers to none of them.
  */
 export function useCellRules(
   rules: ViewRules | undefined,
@@ -72,16 +74,20 @@ export function useCellRules(
   hasAttribute: (row: DataRow, columnId: string) => boolean = () => true,
 ) {
   const hasRules = useMemo(
-    () => columns.some((col) => col.required)
-      || [rules?.column_validations, rules?.row_validations, rules?.subtree_validations].some((map) => Object.keys(map ?? {}).length > 0),
+    () => columns.some((col) => col.required || col.validation)
+      || [rules?.column_validations, rules?.all_validations, rules?.row_validations, rules?.subtree_validations]
+        .some((map) => Object.keys(map ?? {}).length > 0),
     [rules, columns],
   );
   const peers = usePeers(treeRows, columns, computed);
 
   const rulesOf = useCallback((ruleRow: RuleRow, col: Column): ScopedRule[] => {
-    const scoped: ScopedRule[] = [{ scope: 'column', rule: viewRule(rules, 'column', col.id), peers: peers.ofColumn(col) }];
-    if (col.required && hasAttribute(ruleRow.row, col.id)) scoped.push({ scope: 'column', rule: requiredRule(col) });
+    const scoped: ScopedRule[] = [
+      { scope: 'attribute', rule: col.validation ?? legacyColumnRule(rules, col.id), peers: peers.ofColumn(col) },
+    ];
+    if (col.required) scoped.push({ scope: 'attribute', rule: requiredRule(col) });
     if (!judgedByRowRule(col)) return scoped;
+    scoped.push({ scope: 'all', rule: viewRule(rules, 'all', 'all'), peers: peers.ofRow(ruleRow) });
     scoped.push({ scope: 'row', rule: viewRule(rules, 'row', ruleRow.rowId), peers: peers.ofRow(ruleRow) });
     for (const nodeId of selfAndAncestors(ruleRow.pathKey)) {
       const rule = viewRule(rules, 'subtree', nodeId);
@@ -91,13 +97,16 @@ export function useCellRules(
   }, [peers, rules, titleOf, hasAttribute]);
 
   const failuresOf = useCallback((ruleRow: RuleRow, col: Column): RuleFailure[] => {
-    const typeError = columnTypeFailure(cellRuleValue(ruleRow.row, col, computed), col.dataTypes);
-    if (!hasRules) return typeError ? [{ scope: 'column', message: typeError } as RuleFailure] : [];
+    // A greyed cell is not an attribute of this node: no type, required or custom rule judges it.
+    if (!hasAttribute(ruleRow.row, col.matrix?.columnId ?? col.id)) return [];
+    const value = cellRuleValue(ruleRow.row, col, computed);
+    const typeError = columnTypeFailure(value, col.dataTypes);
+    const typeFailure: RuleFailure[] = typeError ? [{ scope: 'attribute', rule: '', message: typeError }] : [];
+    if (!hasRules) return typeFailure;
     const scoped = rulesOf(ruleRow, col);
-    if (!scoped.some(({ rule }) => rule)) return [];
-    const failures = ruleFailures(scoped, cellRuleValue(ruleRow.row, col, computed), ruleRow.row);
-    return typeError ? [...failures, { scope: 'column', message: typeError } as RuleFailure] : failures;
-  }, [computed, hasRules, rulesOf]);
+    if (!scoped.some(({ rule }) => rule)) return typeFailure;
+    return [...ruleFailures(scoped, value, ruleRow.row), ...typeFailure];
+  }, [computed, hasRules, rulesOf, hasAttribute]);
 
   /** Tooltip of a cell breaking rules (undefined when it breaks none). */
   const failureTitle = useCallback((ruleRow: RuleRow, col: Column): string | undefined => {
@@ -107,7 +116,15 @@ export function useCellRules(
 
   /** What a rule of this scope on `targetId` (a column or a node) would judge, for the rule editor's preview. */
   const samplesFor = useCallback((scope: RuleScope, targetId: string): RuleSample[] => {
-    if (scope === 'column') {
+    if (scope === 'all') {
+      const judged = columns.filter(judgedByRowRule);
+      return treeRows.flatMap((ruleRow) => judged.map((col) => ({
+        value: cellRuleValue(ruleRow.row, col, computed),
+        context: { row: ruleRow.row, peers: peers.ofRow(ruleRow) },
+        label: `${titleOf(ruleRow.rowId)} · ${col.label}`,
+      })));
+    }
+    if (scope === 'attribute') {
       const col = columns.find((candidate) => candidate.id === targetId);
       if (!col) return [];
       const ofColumn = peers.ofColumn(col);

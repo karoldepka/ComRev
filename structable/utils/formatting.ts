@@ -1,9 +1,17 @@
+/** Swiss thousands grouping on display: 1'234'567.89, whatever separator the viewer's locale would use. */
+export const GROUPING_SEPARATOR = "'";
+
+/** An Intl formatter's output with its grouping separators shown the Swiss way (an apostrophe). */
+export function withSwissGrouping(formatter: Intl.NumberFormat, value: number): string {
+  return formatter.formatToParts(value).map((part) => (part.type === 'group' ? GROUPING_SEPARATOR : part.value)).join('');
+}
+
 export function formatNumberWithSpaces(value: number): string {
   if (!Number.isFinite(value)) return String(value);
 
   const sign = value < 0 ? '-' : '';
   const [integer, fraction] = Math.abs(value).toString().split('.');
-  const groupedInteger = integer.replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+  const groupedInteger = integer.replace(/\B(?=(\d{3})+(?!\d))/g, GROUPING_SEPARATOR);
 
   return fraction ? `${sign}${groupedInteger}.${fraction}` : `${sign}${groupedInteger}`;
 }
@@ -15,7 +23,7 @@ export function formatNumericStringWithSpaces(value: string): string | null {
   const sign = /^[+-]/.test(trimmed) ? trimmed[0] : '';
   const unsigned = sign ? trimmed.slice(1) : trimmed;
   const [integer, fraction] = unsigned.split('.');
-  const groupedInteger = integer.replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+  const groupedInteger = integer.replace(/\B(?=(\d{3})+(?!\d))/g, GROUPING_SEPARATOR);
 
   return fraction === undefined ? `${sign}${groupedInteger}` : `${sign}${groupedInteger}.${fraction}`;
 }

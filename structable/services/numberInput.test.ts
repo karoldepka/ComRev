@@ -22,6 +22,9 @@ describe('numbers as people type them', () => {
     expect(dot('1.234,56')).toBe(1234.56);
     expect(dot('1,234,567')).toBe(1_234_567);
     expect(dot('1.234.567')).toBe(1_234_567);
+    expect(comma('1.234.567')).toBe(1_234_567);
+    expect(comma('1,234,567')).toBe(1_234_567);
+    expect(comma('1\u00a0234,56')).toBe(1234.56);
     expect(dot("1'234.5")).toBe(1234.5);
   });
 
@@ -47,6 +50,10 @@ describe('numbers as people type them', () => {
     expect(comma('1 234,50 zł')).toBe(1234.5);
     expect(comma('12,99 €')).toBe(12.99);
     expect(dot('EUR 12')).toBe(12);
+    expect(dot('eur 12')).toBe(12);
+    expect(dot('eur12')).toBe(12);
+    expect(dot('Eur 12')).toBe(12);
+    expect(dot('12 eur')).toBe(12);
     expect(dot('12 PLN')).toBe(12);
     expect(dot('£0.99')).toBe(0.99);
   });
@@ -54,10 +61,14 @@ describe('numbers as people type them', () => {
   it('reads accounting negatives in parentheses', () => {
     expect(dot('(42)')).toBe(-42);
     expect(dot('($1,000.50)')).toBe(-1000.5);
+    expect(dot('(-42)')).toBe(-42);
+    expect(dot('(-$42)')).toBe(-42);
+    expect(comma('(-42)')).toBe(-42);
   });
 
   it('refuses what is not a number', () => {
-    for (const text of ['abc', '12 apples', '1.2.3,4,5', 'ABC 12', '$', '%', '()', '--5', '1e', '12-3', 'Infinity', '1e999']) {
+    for (const text of ['abc', '12 apples', '1.2.3,4,5', 'ABC 12', 'XYZ 12', 'xyz 12', '$', '%', '()', '--5', '1e', '12-3', 'Infinity', '1e999',
+      '12,34,56', '1..2', '1,,2', '1.23.456', '12,34.56', '1,23,456.78']) {
       expect(dot(text), text).toBeUndefined();
     }
   });

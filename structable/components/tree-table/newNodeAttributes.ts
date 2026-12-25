@@ -3,7 +3,7 @@ import { NOT_COPIED_FIELDS } from '../../services/rowTree';
 import { wordsOf } from '../actionKeywords';
 import { parseCellText } from './cellText';
 import {
-  CLASSES_COL_ID, FULL_NAME_COL_ID, isBooleanColumn, isNumberColumn, isRatingColumn, isReferenceColumn, isTimestampColumn, isTriStateColumn,
+  CLASSES_COL_ID, FULL_NAME_COL_ID, isBooleanColumn, isFileColumn, isNumberColumn, isRatingColumn, isReferenceColumn, isTimestampColumn, isTriStateColumn,
   PARENT_CHILD_FIELD_ID, type Column,
 } from './columns';
 
@@ -18,15 +18,22 @@ export type AttributeRules = {
 /**
  * The attributes a new node of `classIds` can be given in the Add dialog, required ones first, else in the table's
  * order: every value column
- * typed in as text or picked as nodes (not the name, its classes or children, the app's own fields, files, groups,
- * formulas, parts of nested values or matrix cells) that its classes have.
+ * typed in as text, picked as nodes, given as files, or set per instance of a matrix attribute (not the name, its
+ * classes or children, the app's own fields, groups, formulas, or parts of nested values) that its classes have.
+ * Required attributes of every kind are asked here, so a required file or matrix attribute can be satisfied at
+ * creation instead of only being marked empty afterwards.
  */
 export function newNodeAttributes(columns: readonly Column[], classIds: readonly string[], rules: AttributeRules): Column[] {
   const newNode: DataRow = { id: '', [CLASSES_COL_ID]: [...classIds] };
   const structure = new Set([FULL_NAME_COL_ID, CLASSES_COL_ID, PARENT_CHILD_FIELD_ID, ...NOT_COPIED_FIELDS]);
-  const attributes = columns.filter((column) => !structure.has(column.id) && !column.readOnly
-    && !column.isGroup && !column.formula && !column.matrix && !column.sourcePath?.length
-    && (isReferenceColumn(column) || parseCellText(column, '').ok) && rules.isEditable(column.id) && rules.hasAttribute(newNode, column.id));
+  const attributes = columns.filter((column) => {
+    // A matrix attribute is asked per instance (its sub-columns); whether the node has it is the attribute's own.
+    const attributeId = column.matrix?.columnId ?? column.id;
+    return !structure.has(column.id) && !column.readOnly
+      && !column.isGroup && !column.formula && (!column.sourcePath?.length || column.matrix)
+      && (isReferenceColumn(column) || isFileColumn(column) || parseCellText(column, '').ok)
+      && rules.isEditable(attributeId) && rules.hasAttribute(newNode, attributeId);
+  });
   return [...attributes.filter((column) => column.required), ...attributes.filter((column) => !column.required)];
 }
 
@@ -40,10 +47,19 @@ export function attributeMatches(column: Column, query: string): boolean {
 }
 
 /** How an attribute's value is given: nodes picked (a reference), yes / no picked, everything else typed as text. */
-export function attributeInputKind(column: Column): 'reference' | 'yes-no' | 'text' {
+export function attributeInputKind(column: Column): 'reference' | 'file' | 'yes-no' | 'text' {
   if (isReferenceColumn(column)) return 'reference';
+  if (isFileColumn(column)) return 'file';
   return isBooleanColumn(column) ? 'yes-no' : 'text';
 }
+
+/** How an attribute is named in the Add dialog: a matrix cell by its attribute and instance ("Scores: Ada"). */
+export function attributeFieldLabel(column: Column): string {
+  return column.matrix && column.attributeLabel ? `${column.attributeLabel}: ${column.label}` : column.label;
+}
+
+/** One matrix cell to store for the new node (matrix values live apart from the node's own cells). */
+export type MatrixAttributeValue = { columnId: string; instanceId: string; value: unknown };
 
 /** An example of what the attribute's box takes. */
 export function attributePlaceholder(column: Column): string {
@@ -69,16 +85,25 @@ export function attributeValues(
   texts: Readonly<Record<string, string>>,
   picked: Readonly<Record<string, readonly string[]>> = {},
   isMultiple: (column: Column) => boolean = () => false,
+  files: Readonly<Record<string, readonly unknown[]>> = {},
 ): {
   values: Record<string, unknown>;
   errors: Record<string, string>;
+  matrixValues: MatrixAttributeValue[];
 } {
   const values: Record<string, unknown> = {};
   const errors: Record<string, string> = {};
+  const matrixValues: MatrixAttributeValue[] = [];
   for (const column of columns) {
     if (isReferenceColumn(column)) {
       const ids = picked[column.id] ?? [];
       if (ids.length > 0) values[column.id] = isMultiple(column) ? [...ids] : ids[0];
+      else if (column.required) errors[column.id] = REQUIRED_MESSAGE;
+      continue;
+    }
+    if (isFileColumn(column)) {
+      const given = files[column.id] ?? [];
+      if (given.length > 0) values[column.id] = [...given];
       else if (column.required) errors[column.id] = REQUIRED_MESSAGE;
       continue;
     }
@@ -88,8 +113,9 @@ export function attributeValues(
       continue;
     }
     const parsed = parseCellText(column, text);
-    if (parsed.ok) values[column.id] = parsed.value;
-    else errors[column.id] = parsed.reason;
+    if (!parsed.ok) errors[column.id] = parsed.reason;
+    else if (column.matrix) matrixValues.push({ columnId: column.matrix.columnId, instanceId: column.matrix.instanceId, value: parsed.value });
+    else values[column.id] = parsed.value;
   }
-  return { values, errors };
+  return { values, errors, matrixValues };
 }

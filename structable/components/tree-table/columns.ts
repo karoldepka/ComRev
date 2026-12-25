@@ -71,12 +71,16 @@ export type Column = {
   refClassIds?: string[];
   /** A matrix sub-column: whose value at which instance. */
   matrix?: MatrixCell;
+  /** A matrix sub-column's attribute (its parent column's name), for naming the cell outside the table header. */
+  attributeLabel?: string;
   /** Calculated column: its formula (services/formula.ts); its cells are not edited. */
   formula?: string;
   /** Header-only column that groups its sub-columns and has no value cells. */
   isGroup?: boolean;
   /** Every node with this attribute should have a value in it (an empty cell is marked, never refused). */
   required?: boolean;
+  /** The attribute's validation rule (services/validation.ts); applies wherever the attribute appears. */
+  validation?: string;
   subColumns?: Column[];
 };
 
@@ -344,6 +348,7 @@ export function columnsFromMetadata(customColumns: ApiCustomColumn[]): Column[] 
       refClassIds: cc.ref_class_ids ?? [],
       formula: cc.expression?.trim() || undefined,
       ...(cc.required ? { required: true } : {}),
+      ...(cc.validation?.trim() ? { validation: cc.validation } : {}),
     });
   }
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { broughtInBy, type SharedGrant } from './sharing';
+import { accessKey, accessLabel, broughtInBy, GIVABLE, type SharedGrant } from './sharing';
 
 const grant = (principal: string, given: Partial<SharedGrant> = {}): SharedGrant => ({
   table_id: 'nodes', row_id: 'plan', principal, level: 'view', inherited: false, email: null, when_created: '2026-12-25T00:00:00Z', ...given,
@@ -33,5 +33,15 @@ describe('whom someone brought in', () => {
   it('does not go round in circles', () => {
     const circle = [grant('user:ana', { who_created: 'bob' }), grant('user:bob', { who_created: 'ana' })];
     expect(names(broughtInBy(circle, 'user:ana'))).toEqual(['user:bob']);
+  });
+});
+
+describe('what the Share dialog offers', () => {
+  it('an editor may be given sharing up to every level below admin', () => {
+    expect(GIVABLE.map(accessKey)).toEqual([
+      'view', 'comment', 'note', 'edit', 'edit+view', 'edit+comment', 'edit+note', 'edit+edit', 'admin', 'owner',
+    ]);
+    expect(accessLabel({ level: 'edit', shareUpTo: 'comment' })).toBe('Can edit, and share for commenting');
+    expect(accessLabel({ level: 'edit', shareUpTo: 'note' })).toBe('Can edit, and share for notes');
   });
 });

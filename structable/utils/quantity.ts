@@ -4,6 +4,8 @@ import { dividedBy, sum, times } from './decimal';
  * Numbers typed with a unit, so they can be added up: durations ("1h", "30m", "1h 30m", "1.5 hours") add up across
  * units (1h + 30m = 90m); any other unit only with the same unit ("3 kg" + "5 kg" = "8 kg", "$5" + "$7" = "$12").
  */
+import { withSwissGrouping } from './formatting';
+
 export type Quantity =
   | { kind: 'number'; value: number }
   /** `seconds`; `unitSeconds`: the smallest unit it was typed in (shown in that unit). */
@@ -76,7 +78,7 @@ export function quantityOf(value: unknown): Quantity | null {
 
 const FORMAT = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
 
-export const formatNumber = (value: number): string => FORMAT.format(value);
+export const formatNumber = (value: number): string => withSwissGrouping(FORMAT, value);
 
 /** "1h 30m" (whole units, largest first; the seconds part rounded). */
 function compoundDuration(seconds: number): string {

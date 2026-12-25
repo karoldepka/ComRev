@@ -73,7 +73,11 @@ export function useBoardPresence(
     return () => {
       clearInterval(heartbeat);
       window.removeEventListener('pagehide', leave);
+      // Null it too (as useTablePresence does): a cleared-but-set timer makes every later
+      // send() return early, so no cursor, selection, or draft is ever sent again. StrictMode's
+      // dev remount hits this on the first mount, before the first send fires.
       if (timerRef.current) clearTimeout(timerRef.current);
+      timerRef.current = null;
       leave();
     };
   }, [api, send]);

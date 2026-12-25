@@ -61,7 +61,10 @@ export type TableLevels = {
 
 /** Validation rules of a view (services/validation.ts syntax, e.g. ">0"), by column id and by row id. */
 export type ViewRules = {
+  /** Legacy per-view rules by column id; an attribute's own rule (ApiCustomColumn.validation) is the rule now. */
   column_validations?: Record<string, string>;
+  /** The rule for all cells of the view, under the one key 'all'. */
+  all_validations?: Record<string, string>;
   row_validations?: Record<string, string>;
   /** Rules of a row that also hold for every node under it (as properties inherited in an outline). */
   subtree_validations?: Record<string, string>;
@@ -108,6 +111,8 @@ export type ApiCustomColumn = {
   ref_class_ids?: string[] | null;
   /** Every node with this attribute should have a value in it: an empty cell is marked, the Add dialog asks for it. */
   required?: boolean;
+  /** The attribute's validation rule (services/validation.ts syntax); applies wherever the attribute appears. */
+  validation?: string | null;
   /** Backward compatibility for older API responses. Prefer read_only. */
   is_editable?: boolean;
 };
@@ -125,6 +130,7 @@ export const COLUMN_SETTING_FIELDS = {
   source_path: 'source_path',
   is_group: 'is_group',
   required: 'required',
+  validation: 'validation',
   ref_class_ids: 'ref_class_ids',
 } as const satisfies Record<string, keyof ApiCustomColumn>;
 export type ColumnSetting = keyof typeof COLUMN_SETTING_FIELDS;
@@ -136,6 +142,7 @@ export function columnSettingValue(setting: ColumnSetting, value: unknown): unkn
   }
   if (setting === 'source_path') return Array.isArray(value) && value.length > 0 ? value : null;
   if (setting === 'required') return value === true;
+  if (setting === 'validation') return typeof value === 'string' ? value.trim() || null : null;
   return value;
 }
 

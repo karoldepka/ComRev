@@ -98,7 +98,7 @@ pub(super) fn push_row_filters(sql: &mut QueryBuilder<'_, Postgres>, query: &Row
         push_containing(sql, columns, column, parts);
     }
     if let Some(words) = query.q.as_deref().map(str::trim).filter(|words| !words.is_empty()) {
-        push_search(sql, columns, words);
+        push_search(sql, columns, words, query.search_fields.as_deref());
     }
 }
 
@@ -164,11 +164,15 @@ fn push_containing(sql: &mut QueryBuilder<'_, Postgres>, columns: &ViewColumns, 
 }
 
 /// The whole-table search: the name's words in any order; or `words` as typed in the name, in a text column or in a
-/// note on a value.
-fn push_search(sql: &mut QueryBuilder<'_, Postgres>, columns: &ViewColumns, words: &str) {
+/// note on a value. `only`: the fields this reader may read (their readable text columns and the notes on their
+/// values, named one by one); without it, every text column and every note on a value.
+fn push_search(sql: &mut QueryBuilder<'_, Postgres>, columns: &ViewColumns, words: &str, only: Option<&[String]>) {
     let pattern = containing(words);
-    let (deeper, fields): (Vec<String>, Vec<String>) =
-        columns.searched_paths().into_iter().map(str::to_owned).partition(|path| path.contains('.'));
+    let searched: Vec<String> = match only {
+        Some(fields) => fields.to_vec(),
+        None => columns.searched_paths().into_iter().map(str::to_owned).collect(),
+    };
+    let (deeper, fields): (Vec<String>, Vec<String>) = searched.into_iter().partition(|path| path.contains('.'));
     sql.push(" AND (to_tsvector('simple', COALESCE(full_name, '')) @@ websearch_to_tsquery('simple', ")
         .push_bind(words.to_owned())
         .push(") OR plain_words(full_name) ILIKE ")
@@ -176,8 +180,13 @@ fn push_search(sql: &mut QueryBuilder<'_, Postgres>, columns: &ViewColumns, word
     // One pass over the row's values: reading them one by one would unpack a long row again for each column.
     // `plain_words` is slow, and a row has many texts: it is asked only about those that can have the words at all.
     sql.push(" OR EXISTS (SELECT 1 FROM jsonb_each_text(custom_vals) AS field(id, words) WHERE (field.id = ANY(")
-        .push_bind(fields)
-        .push(format!(") OR right(field.id, {}) = '{VALUE_NOTE_SUFFIX}')", VALUE_NOTE_SUFFIX.len()))
+        .push_bind(fields);
+    if only.is_none() {
+        sql.push(format!(") OR right(field.id, {}) = '{VALUE_NOTE_SUFFIX}')", VALUE_NOTE_SUFFIX.len()));
+    } else {
+        sql.push("))");
+    }
+    sql
         .push(" AND field.words ILIKE CASE WHEN strpos(field.words, '<') > 0 OR strpos(field.words, '](') > 0 THEN ")
         .push_bind(letters_in_order(words))
         .push(" ELSE ")
@@ -271,6 +280,23 @@ mod tests {
         assert!(sql.contains("right(field.id, 12) = '__value_note'"), "{sql}");
         assert!(sql.contains("plain_words(custom_vals->'stars_diff'->>'why') ILIKE"), "{sql}");
         assert_eq!(columns().searched_paths().into_iter().collect::<Vec<_>>(), ["description", "name", "notes", "stars_diff.why", "title"]);
+    }
+
+    #[test]
+    fn a_scoped_search_looks_only_through_the_fields_it_is_given() {
+        // What a reader who may not read some columns gets: their readable fields named one by one, and no
+        // "every note on a value" clause that would look through the others' notes too.
+        let query = RowQuery {
+            q: Some("docs".into()),
+            search_fields: Some(vec!["notes".into(), "notes__value_note".into(), "stars_diff.why".into()]),
+            ..Default::default()
+        };
+        let mut sql = QueryBuilder::new("TRUE");
+        push_row_filters(&mut sql, &query, &columns());
+        let sql = sql.sql().to_string();
+        assert!(!sql.contains("right(field.id"), "{sql}");
+        assert!(sql.contains("field.id = ANY($3)"), "{sql}");
+        assert!(sql.contains("plain_words(custom_vals->'stars_diff'->>'why') ILIKE"), "{sql}");
     }
 
     #[test]

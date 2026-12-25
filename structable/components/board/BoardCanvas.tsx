@@ -91,6 +91,8 @@ type Props = {
   toolsSlot: HTMLElement | null;
   /** To look at only: nothing drawn here is saved, so nothing can be drawn. */
   isReadOnly: boolean;
+  /** Who may comment on the board may comment on what is drawn on it, though they may not draw (docs/auth.md §2). */
+  mayComment: boolean;
   /** Hands over what places things on the board from outside (the "Place a table" picker). */
   onReady: (place: (tableId: string, nodeId: string | null) => void) => void;
 };
@@ -99,7 +101,7 @@ type Props = {
  * The drawing of a board (Excalidraw), kept in step with its nodes: what is drawn here is saved as board items, one
  * changed cell at a time, and what others change arrives live (cells at once, new items in a moment).
  */
-export default function BoardCanvas({ api, boardId, items, dark, toolsSlot, isReadOnly, onReady }: Props) {
+export default function BoardCanvas({ api, boardId, items, dark, toolsSlot, isReadOnly, mayComment, onReady }: Props) {
   const excalidrawRef = useRef<ExcalidrawImperativeAPI | null>(null);
   /** What each item is as last saved or received: a drawn change is saved only where it differs. */
   const knownRef = useRef(new Map<string, BoardItemFields>());
@@ -566,6 +568,12 @@ export default function BoardCanvas({ api, boardId, items, dark, toolsSlot, isRe
             <BoardComments nodeId={nodeOfElementRef.current.get(selected[0].id)} remarks={remarksOfElement(selected[0].id)} onComment={addComment} />
           )}
         </BoardDesign>
+      )}
+      {/* Comments are not part of designing: who may comment but not draw gets them on their own. */}
+      {isReadOnly && mayComment && selected.length === 1 && (
+        <aside className="board-panel board-comments-panel">
+          <BoardComments nodeId={nodeOfElementRef.current.get(selected[0].id)} remarks={remarksOfElement(selected[0].id)} onComment={addComment} />
+        </aside>
       )}
     </div>
   );

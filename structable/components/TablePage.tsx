@@ -12,7 +12,7 @@ import TreeTable from './TreeTable';
 import ChatPanel from './ChatPanel';
 import { getSyncClient, peekSyncClient } from '../services/syncClient';
 import type { ApiTable } from '../types/table';
-import type { RuleScope } from '../services/validation';
+import type { ViewRuleScope } from '../services/viewRules';
 import { withViewRule } from '../services/viewRules';
 import { viewSummaries, withViewSummary, type SummaryPart } from '../services/viewSummaries';
 import { viewColumnColors } from '../services/viewColors';
@@ -76,7 +76,7 @@ export default function TablePage({ tableId }: Props) {
   }, [tableId]);
 
   /** One validation rule of this view (a column's or a row's); null removes it. Queued like any edit. */
-  const handleViewRuleChange = useCallback((scope: RuleScope, targetId: string, rule: string | null) => {
+  const handleViewRuleChange = useCallback((scope: ViewRuleScope, targetId: string, rule: string | null) => {
     setTables((prev) => prev.map((table) => (table.id === tableId
       ? { ...table, view_options: withViewRule(table.view_options ?? {}, scope, targetId, rule) }
       : table)));

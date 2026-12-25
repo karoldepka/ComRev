@@ -24,13 +24,26 @@ fn check_id(id: &str) -> ApiResult<()> {
     if is_plain { Ok(()) } else { Err(ApiError::new(StatusCode::BAD_REQUEST, format!("invalid file id '{id}'"))) }
 }
 
+/// A new file's id is its address, and the address is the only key (docs/auth.md §4): it must be one nobody can
+/// guess. The app makes them up as nanoids of 21 letters and digits (structable/utils/ids.ts), imports included;
+/// anything shorter or plainer is refused here, so no file is ever stored at a guessable address. Reading keeps
+/// the plainer check above: files stored before this keep their addresses.
+fn check_new_id(id: &str) -> ApiResult<()> {
+    let is_unguessable = (21..=64).contains(&id.len()) && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+    if is_unguessable {
+        Ok(())
+    } else {
+        Err(ApiError::new(StatusCode::BAD_REQUEST, "a new file needs an unguessable id: at least 21 letters, digits, _ or -"))
+    }
+}
+
 fn header_text<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     headers.get(name).and_then(|value| value.to_str().ok())
 }
 
 /// `PUT /files/:id`: the content as it is; `Content-Type` is its kind, `X-File-Name` its name (percent-encoded).
 pub async fn put(State(state): State<AppState>, Path(id): Path<String>, request: Request) -> ApiResult<(StatusCode, Json<FileRef>)> {
-    check_id(&id)?;
+    check_new_id(&id)?;
     // Before the content is taken in.
     state.needs_somewhere(AccessLevel::Comment).await?;
     let name = header_text(request.headers(), "x-file-name").map(|name| percent_decode_str(name).decode_utf8_lossy().into_owned());
@@ -50,7 +63,7 @@ pub struct FromUrl {
 /// `PUT /files/:id/from-url`: the server fetches a picture and keeps it like one sent (the browser can't read those of
 /// most sites: CORS).
 pub async fn put_from_url(State(state): State<AppState>, Path(id): Path<String>, Json(source): Json<FromUrl>) -> ApiResult<(StatusCode, Json<FileRef>)> {
-    check_id(&id)?;
+    check_new_id(&id)?;
     state.needs_somewhere(AccessLevel::Comment).await?;
     let started = Instant::now();
     let (url, response) = fetch_public(&source.url, "image/*").await?;
@@ -161,9 +174,18 @@ mod tests {
 
     #[test]
     fn a_file_id_is_plain() {
-        assert!(check_id("a-B_9").is_ok());
+        assert!(check_id("a-B_9").is_ok(), "one stored before, at a short address, is still read");
         for id in ["", "../x", "a b", &"x".repeat(65)] {
             assert!(check_id(id).is_err(), "{id}");
+        }
+    }
+
+    #[test]
+    fn a_new_file_needs_an_unguessable_id() {
+        assert!(check_new_id("V1StGXR8_Z5jdHi6B-myT").is_ok(), "a nanoid of 21, as the app makes them");
+        assert!(check_new_id(&"aB3".repeat(10)).is_ok());
+        for id in ["f1", "a-B_9", &"x".repeat(20), &"x".repeat(65), "a b c d e f g h i j k"] {
+            assert!(check_new_id(id).is_err(), "{id}");
         }
     }
 }

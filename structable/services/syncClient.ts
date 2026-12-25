@@ -30,8 +30,7 @@ import { hiddenHere, hideHere, isVisitor, showHere } from './hiddenHere';
 import { accessOfNode, forgetAccess, learnMade, learnPage, learnTables, toldAccessOfNode } from './knownAccess';
 import { linksHeader$ } from './links';
 import { emailPrincipal, fetchLiveNodeSharing, PUBLIC_PRINCIPAL, sharingPath, userPrincipal, type GivenAccess, type GrantQuestion, type NodeSharing } from './sharing';
-import type { RuleScope } from './validation';
-import { viewRuleField } from './viewRules';
+import { viewRuleField, type ViewRuleScope } from './viewRules';
 import { viewSummaryField, type SummaryPart } from './viewSummaries';
 import { columnOptionField, frozenField, type ColumnOptionKey } from './viewColumnOptions';
 import type { ApiCustomColumn, ApiFlag, ApiHiddenColumn, ApiHiddenRow, ApiRemark, ApiTable, ChildPlace, ColumnSetting, DataRow, PagedResponse } from '../types/table';
@@ -755,7 +754,7 @@ export class SyncClient {
     return this.upsertCellValue(viewId, 'class_ids', classIds, 'tables');
   }
   /** The validation rule of one column or row of a view (null: none); one queued field. */
-  setViewRule(viewId: string, scope: RuleScope, targetId: string, rule: string | null): Promise<void> {
+  setViewRule(viewId: string, scope: ViewRuleScope, targetId: string, rule: string | null): Promise<void> {
     return this.upsertCellValue(viewId, viewRuleField(scope, targetId), rule, 'tables');
   }
   /** One part of a summary of a view (its formula or title; null removes it); one queued field. */

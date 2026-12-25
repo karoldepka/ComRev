@@ -46,6 +46,9 @@ pub enum Subject {
     Header { table_id: String, column_id: String },
     /// A row of some list, whatever it is: a node, a table or a column.
     Row(String),
+    /// One cell: its row and its column both count (docs/auth.md §3: a cell is readable only when its row and its
+    /// column are). `table_id` is '' when only the row and column are known (a flag's key).
+    Cell { table_id: String, row_id: String, column_id: String },
 }
 
 impl Subject {
@@ -70,7 +73,21 @@ impl Subject {
     pub fn of_flag(key: &str) -> Subject {
         match key.strip_prefix("header:") {
             Some(column_id) => Subject::Column(column_id.to_string()),
-            None => Subject::Row(key.rsplit_once(':').map_or(key, |(row_id, _)| row_id).to_string()),
+            None => match key.rsplit_once(':') {
+                Some((row_id, column_id)) if !column_id.is_empty() => {
+                    Subject::Cell { table_id: String::new(), row_id: row_id.to_string(), column_id: column_id.to_string() }
+                }
+                _ => Subject::Row(key.to_string()),
+            },
+        }
+    }
+
+    /// The cell of a row in a column of a table ('' table: only the row and column are known).
+    pub fn of_cell(table_id: &str, row_id: &str, column_id: &str) -> Subject {
+        match (table_id, column_id) {
+            ("", "") => Subject::Row(row_id.to_string()),
+            (_, "") => Subject::of_row(table_id, row_id),
+            _ => Subject::Cell { table_id: table_id.to_string(), row_id: row_id.to_string(), column_id: column_id.to_string() },
         }
     }
 
@@ -85,6 +102,7 @@ impl Subject {
             Subject::Header { table_id, column_id } if is_built_in(column_id, accesses) => accesses.table(table_id).max(accesses.column(column_id)),
             Subject::Header { column_id, .. } => accesses.column(column_id),
             Subject::Row(id) => accesses.row(id),
+            Subject::Cell { table_id, row_id, column_id } => cell_access(table_id, row_id, column_id, accesses),
         }
     }
 
@@ -98,6 +116,9 @@ impl Subject {
             Subject::ColumnParent(id) | Subject::Row(id) => {
                 sharing.is_class(id) || places.nodes.contains_key(id) || places.column_owners.contains_key(id)
             }
+            Subject::Cell { row_id, .. } => {
+                sharing.is_class(row_id) || places.nodes.contains_key(row_id) || places.column_owners.contains_key(row_id)
+            }
         }
     }
 
@@ -105,7 +126,8 @@ impl Subject {
         match self {
             Subject::Table(_) => "table",
             Subject::Class(_) => "class",
-            Subject::Node(_) | Subject::Row(_) => "item",
+            // A cell is not named as one: which of its row and column is hidden is not told.
+            Subject::Node(_) | Subject::Row(_) | Subject::Cell { .. } => "item",
             Subject::Column(_) | Subject::Header { .. } => "column",
             Subject::ColumnParent(_) => "class or table",
         }
@@ -120,7 +142,40 @@ impl Subject {
                 asked.node_ids.push(id.clone());
                 asked.column_ids.push(id.clone());
             }
+            Subject::Cell { row_id, column_id, .. } => {
+                asked.node_ids.push(row_id.clone());
+                asked.column_ids.push(column_id.clone());
+            }
         }
+    }
+}
+
+/// What someone may do with one cell: what they may do with its row, when they may read its column at all, and
+/// nothing when they may not. (The column only opens or closes the cell: the level — comment, note, edit — is the
+/// row's, so who was given one row to edit may still add notes to its cells, whose column they can read but not
+/// change.) The columns every table has, a table's own settings, a column nobody stored (a field kept from an
+/// import, or one deleted since) and one of a class everyone uses go with the row: there is no column grant to
+/// tell them apart by, which is the limit of what `Places` knows.
+fn cell_access(table_id: &str, row_id: &str, column_id: &str, accesses: &Accesses) -> Access {
+    let of_row = match table_id {
+        "" => accesses.row(row_id),
+        _ => Subject::of_row(table_id, row_id).access(accesses),
+    };
+    if [TABLES_REGISTRY, COLUMNS_SCOPE].contains(&table_id) || column_readable(column_id, accesses) {
+        of_row
+    } else {
+        Access::NONE
+    }
+}
+
+/// Whether a column may be read at all: it belongs to a class or table they may see, or to one everyone uses, or
+/// it is one every table has, or nobody stored it (see `cell_access`).
+pub fn column_readable(column_id: &str, accesses: &Accesses) -> bool {
+    match accesses.places().column_owners.get(column_id) {
+        None => true,
+        Some(owners) if owners.iter().all(|owner| owner == TABLES_REGISTRY) => true,
+        Some(owners) if owners.iter().any(|owner| COMMON_CLASSES.contains(&owner.as_str())) => true,
+        Some(_) => accesses.column(column_id).level() >= AccessLevel::View,
     }
 }
 

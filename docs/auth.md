@@ -22,8 +22,9 @@ which of those levels should be able to unshare / de-admin / de-owner ?
 
 `- [x]` = live and covered by a test, `- [ ]` = not yet. Add a `- [ ]` line anywhere to ask for something.
 
-In work now: section 4 (the server), with the rules of section 3. Reading comes first; the levels are settled here
-already, because reading and writing use the same ones.
+In work now: the boxes left below — the **Private** mark, sharing a specific column (and the intersection of row
+and column grants), signed file addresses, and the smaller app items (the globe on boards is drawn, board comments
+open at Comment; neither has a component test yet). The server rules of sections 3 and 4 are on.
 
 ## 1. Who may unshare, de-admin, de-owner
 
@@ -39,23 +40,23 @@ remove owners.
 | Owner | Owner | anything, other owners too |
 
 - [x] The levels in this order: View, Comment (without adding notes), Add notes, Edit, Admin, Owner.
-- [ ] Edit + share for viewing, and Edit + share up to a level. (A second field of the grant, `share_up_to`, so no
+- [x] Edit + share for viewing, and Edit + share up to a level. (A second field of the grant, `share_up_to`, so no
       extra levels are needed.)
 - [x] Unshare: whoever shared it, any admin, any owner.
 - [x] De-admin: owners only, so one admin can't lock the others out.
 - [x] De-owner: another owner. The last owner can't be removed, and can't leave before someone else is an owner.
-- [ ] Everyone may give up their own access.
-- [ ] *Anyone with the link* is set by admins and owners only, and gives Edit at most. Someone who may share for viewing
+- [x] Everyone may give up their own access.
+- [x] *Anyone with the link* is set by admins and owners only, and gives Edit at most. Someone who may share for viewing
       can invite people, but can't make a table public.
-- [ ] When someone loses access, the people they invited keep theirs. The dialog names them and offers to remove them
+- [x] When someone loses access, the people they invited keep theirs. The dialog names them and offers to remove them
       too.
 
 ## 2. What people experience
 
-- [ ] **Private unless shared.** A new table is seen only by who made it.
+- [x] **Private unless shared.** A new table is seen only by who made it.
 - [x] **One place to share:** the Share dialog of a table or a node. People by email, each with a level, and *Anyone
       with the link*.
-- [ ] Specific-row sharing: open the Share dialog for a row and grant access to that row and everything under it.
+- [x] Specific-row sharing: open the Share dialog for a row and grant access to that row and everything under it.
       Granting access to a row does not grant the rest of the table.
 - [ ] Specific-column sharing: open the Share dialog for a column or sub-column and grant access to that node and its
       sub-columns. Granting access to a column does not grant unrelated columns or rows. The shared view includes the
@@ -64,11 +65,11 @@ remove owners.
       returned. Giving a row and a column should reveal only the cells at those row-and-column coordinates.
 - [ ] Before a table goes public, the dialog says what becomes visible: how many nodes, which columns (hidden ones too),
       which tables under it.
-- [ ] **A public link opens the table at once**, without an account or a sign-in screen.
-- [ ] **View only looks like view only:** nothing on screen offers a change. Sorting, filters, search, folding, zoom,
+- [x] **A public link opens the table at once**, without an account or a sign-in screen.
+- [x] **View only looks like view only:** nothing on screen offers a change. Sorting, filters, search, folding, zoom,
       column widths, the slideshow and copying all work, and stay on the visitor's device.
 - [ ] **Public is marked:** a globe next to the table's name, for everyone who can edit it.
-- [ ] **Not shared looks like not there:** "This table is private, or the link is wrong", with *Sign in*.
+- [x] **Not shared looks like not there:** "This table is private, or the link is wrong", with *Sign in*.
 - [ ] **Losing access works at once:** the table closes with a message and its offline copy is deleted from that device.
       Changes not sent yet are kept and shown as refused.
 - [ ] Whiteboards are shared like tables: open for viewing they are drawn, without tools to change them.
@@ -102,19 +103,19 @@ Specific grants do not cross their scope:
 - a table grant exposes the table's readable schema and rows under the table rule;
 - a cell is readable only when its row, column, class and ancestors are all readable.
 
-- [ ] View reads nodes, columns, notes, pictures and files.
-- [ ] Comment and Add notes read comments too.
-- [ ] Edit also reads the history, and who made which change.
-- [ ] Admin and Owner also see who has access.
-- [ ] People below Edit get no email addresses, no user ids and no list of readers.
-- [ ] A private note is read only by its author and the people named on it.
+- [x] View reads nodes, columns, notes, pictures and files.
+- [x] Comment and Add notes read comments too.
+- [x] Edit also reads the history, and who made which change.
+- [x] Admin and Owner also see who has access.
+- [x] People below Edit get no email addresses, no user ids and no list of readers.
+- [x] A private note is read only by its author and the people named on it.
 - [ ] A link to something you may not read shows as "Private item", without its name.
 - [ ] **Private** is a mark on a node or column. It stops what comes from above: only the people named on it can read it,
       and everything under it.
-- [ ] Visitors of a public table don't show their cursors, and opening a node doesn't count as "last touched".
-- [ ] A visitor can't list which other tables are public: those open by their link only.
-- [ ] Nobody else hears of what is open by its link (in lists, search, live updates) until they open that link.
-- [ ] In what everyone keeps in one place (boards, tracked time, classes) each sees their own and what is shared with them.
+- [x] Visitors of a public table don't show their cursors, and opening a node doesn't count as "last touched".
+- [x] A visitor can't list which other tables are public: those open by their link only.
+- [x] Nobody else hears of what is open by its link (in lists, search, live updates) until they open that link.
+- [x] In what everyone keeps in one place (boards, tracked time, classes) each sees their own and what is shared with them.
 - [ ] Search engines are told to stay out, unless that is switched on for the table.
 
 ## 4. The server
@@ -122,7 +123,7 @@ Specific grants do not cross their scope:
 Every read has one rule, and one without a rule is refused. Whether a table shows a node is worked out by the server,
 never taken from the request.
 
-- [ ] A table answer includes only readable table/view nodes, classes and their ancestors, attributes, columns and
+- [x] A table answer includes only readable table/view nodes, classes and their ancestors, attributes, columns and
       sub-columns. Row and cell authorization is checked again against that same readable schema.
 - [ ] Reads apply row and column grants as an intersection. A table or class grant may widen rows, and a column grant may
       widen only the matching column tree; neither type rewrites or removes the other object's own grant.
@@ -131,35 +132,35 @@ never taken from the request.
 - [ ] Opening a private class or private attribute refuses or hides it in the same way as opening a private node.
 - [x] Rows: only those you may read, without user ids and readers below Edit.
 - [x] List of tables: your own and those shared with you.
-- [ ] Columns: those of the tables you may read, by the same rule on every way in.
-- [ ] Notes and comments: by what they are about, comments from Comment up.
-- [ ] Flags: by the node they are on.
-- [ ] Hidden rows and columns: each person has their own list.
-- [ ] Files: by an address that can't be guessed.
+- [x] Columns: those of the tables you may read, by the same rule on every way in.
+- [x] Notes and comments: by what they are about, comments from Comment up.
+- [x] Flags: by the node they are on.
+- [x] Hidden rows and columns: each person has their own list.
+- [x] Files: by an address that can't be guessed.
 - [ ] Files: addresses signed for one reader, valid for a while.
 - [x] History: from Edit.
 - [x] Who has access: from Admin. Everyone sees their own level.
-- [ ] Live updates: nodes, notes, comments, flags and columns, each only to who may read it.
-- [ ] Others' cursors: from Comment.
+- [x] Live updates: nodes, notes, comments, flags and columns, each only to who may read it.
+- [x] Others' cursors: from Comment.
 - [x] `user_ids_can_read` is kept by the server: who may read the node by way 1, user ids and `public`, never email
       addresses, never written by a client. Way 2 is checked while reading, so sharing a large table doesn't rewrite its
       nodes, and unsharing works at once.
 
 Switching the rules on:
 
-- [ ] A test asks every read as owner, invited viewer, stranger and signed out.
-- [ ] Every existing table gets an owner, so that someone can manage access.
-- [ ] That happens by a setup link the server prints: who opens it signed in owns what nobody owns, and chooses which
+- [x] A test asks every read as owner, invited viewer, stranger and signed out.
+- [x] Every existing table gets an owner, so that someone can manage access.
+- [x] That happens by a setup link the server prints: who opens it signed in owns what nobody owns, and chooses which
       tables stay open. It works once.
-- [ ] The server makes the app's own tables (boards, their items, tracked time) at its start: they belong to nobody who
+- [x] The server makes the app's own tables (boards, their items, tracked time) at its start: they belong to nobody who
       happened to be the first.
-- [ ] The rules are on.
+- [x] The rules are on.
 
 ## 5. The app
 
-- [ ] A public address skips the sign-in screen.
-- [ ] The table's first answer says your level, and one function decides from it what is offered.
-- [ ] The queue refuses a change your level doesn't allow before sending it.
+- [x] A public address skips the sign-in screen.
+- [x] The table's first answer says your level, and one function decides from it what is offered.
+- [x] The queue refuses a change your level doesn't allow before sending it.
 - [ ] Offline copies are kept per person, so the next one to sign in on the device doesn't see them.
 
 ## 6. Order of work

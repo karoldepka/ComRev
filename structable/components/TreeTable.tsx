@@ -208,8 +208,8 @@ import { DEFAULT_SETTINGS, settings$, updateSetting } from '../services/settings
 import { createUndoHistory } from '../services/undoHistory';
 import { placeAsIn } from '../services/childPlace';
 import { copiedCellsFromHtml } from '../services/cellClipboard';
-import { describeFailures, isEmptyValue, ruleOptions, type RuleScope } from '../services/validation';
-import { nodeHasRule, nodeRuleLabel, viewRule } from '../services/viewRules';
+import { describeFailures, isEmptyValue, ruleOptions } from '../services/validation';
+import { legacyColumnRule, nodeHasRule, nodeRuleLabel, viewRule, type ViewRuleScope } from '../services/viewRules';
 import { cellRuleValue, useCellRules } from './tree-table/useCellRules';
 import ValidationRuleDialog, { type RuleReach } from './ValidationRuleDialog';
 import ColumnOptionDialog, { type ColumnOptionEditor } from './tree-table/ColumnOptionDialog';
@@ -323,7 +323,7 @@ type Props = {
   onChildClassIdsChange?: (classIds: string[] | null) => void;
   /** The view's validation rules, by column and by row (cells breaking them are marked). */
   viewRules?: ViewRules;
-  onViewRuleChange?: (scope: RuleScope, targetId: string, rule: string | null) => void;
+  onViewRuleChange?: (scope: ViewRuleScope, targetId: string, rule: string | null) => void;
   /** The view's color rules, by column (cells are tinted by the first rule that holds). */
   columnColors?: ReadonlyMap<string, ColumnColors>;
   /** The view's number formats, by column. */
@@ -1738,7 +1738,7 @@ export default function TreeTable({
   const cellRules = useCellRules(viewRules, compiledExprs, treeRows, visibleLeafColumns, ruleRowTitle, hasAttribute);
   const summaryResults = useSummaryResults(rows, hiddenRowIds, allLeafColumns, compiledExprs);
   /** Column or row whose validation rule is being edited. */
-  const [ruleEditor, setRuleEditor] = useState<{ kind: 'column' | 'node'; targetId: string } | null>(null);
+  const [ruleEditor, setRuleEditor] = useState<{ kind: 'attribute' | 'node'; targetId: string } | null>(null);
   /** The lowest and highest loaded number of each column with a color scale (its shades go from one to the other). */
   const colorScaleRanges = useMemo(() => {
     const ranges = new Map<string, { min: number; max: number } | null>();
@@ -1754,23 +1754,27 @@ export default function TreeTable({
   const ruleFailureCounts = useMemo(() => {
     const counts = new Map<string, number>();
     for (const col of visibleLeafColumns) {
-      if (!viewRule(viewRules, 'column', col.id) && !col.required) continue;
+      if (!col.validation && !legacyColumnRule(viewRules, col.id) && !col.required) continue;
       counts.set(col.id, treeRows.filter((treeRow) => cellRules.failuresOf(treeRow, col).length > 0).length);
     }
     return counts;
   }, [cellRules, treeRows, viewRules, visibleLeafColumns]);
-  /** Where the open rule editor can put the rule: a column's own; a node's own, or its subtree's (outline-style). */
+  /** Where the open rule editor can put the rule: the attribute's own (every view), all cells of this view; a node's own, or its subtree's. */
   const ruleReaches = useMemo<RuleReach[]>(() => {
     if (!ruleEditor) return [];
     const { kind, targetId } = ruleEditor;
-    if (kind === 'column') {
-      return [{ scope: 'column', label: 'This column', appliesTo: 'every cell of this column', initialRule: viewRule(viewRules, 'column', targetId) }];
+    if (kind === 'attribute') {
+      const attribute = allLeafColumns.find((col) => col.id === targetId);
+      return [
+        { scope: 'attribute', label: 'This attribute', appliesTo: 'every cell of this attribute, in every view', initialRule: attribute?.validation ?? legacyColumnRule(viewRules, targetId) },
+        { scope: 'all', label: 'All cells', appliesTo: 'every cell of this view (not names)', initialRule: viewRule(viewRules, 'all', 'all') },
+      ];
     }
     return [
       { scope: 'row', label: 'This row only', appliesTo: 'every cell of this row (not its name)', initialRule: viewRule(viewRules, 'row', targetId) },
       { scope: 'subtree', label: 'This row and everything under it', appliesTo: 'every cell of this row and of every node under it (not names)', initialRule: viewRule(viewRules, 'subtree', targetId) },
     ];
-  }, [ruleEditor, viewRules]);
+  }, [ruleEditor, viewRules, allLeafColumns]);
 
   // Lookup maps for column metadata
   const customColByColumnId = useMemo(() => new Map(customColumns.map((cc) => [cc.id, cc])), [customColumns]);
@@ -3174,8 +3178,9 @@ export default function TreeTable({
   /** The values the edited cell's rule allows (`in a|b|c`, its column's rule first), offered under the editor. */
   const editingRuleOptions = useMemo(() => {
     if (!editingCell) return null;
-    return ruleOptions(viewRule(viewRules, 'column', editingCell.colId)) ?? ruleOptions(viewRule(viewRules, 'row', editingCell.rowId));
-  }, [editingCell, viewRules]);
+    return ruleOptions(allLeafColumns.find((col) => col.id === editingCell.colId)?.validation ?? legacyColumnRule(viewRules, editingCell.colId))
+      ?? ruleOptions(viewRule(viewRules, 'all', 'all')) ?? ruleOptions(viewRule(viewRules, 'row', editingCell.rowId));
+  }, [editingCell, viewRules, allLeafColumns]);
 
   /** An allowed value picked under the editor: saved as if typed. */
   const pickRuleOption = useCallback((option: string) => {
@@ -4686,8 +4691,13 @@ export default function TreeTable({
       [FULL_NAME_COL_ID]: payload.title, when_created: now,
       ...(tableId === TABLES_TABLE_ID ? {} : { [CLASSES_COL_ID]: classIds }),
     };
+    // Matrix cells given in the Add dialog show on the row at once and are stored as matrix cells, after the create.
+    const matrixShown: Record<string, Record<string, unknown>> = {};
+    for (const { columnId, instanceId, value } of payload.matrixValues ?? []) {
+      matrixShown[columnId] = { ...matrixShown[columnId], [instanceId]: value };
+    }
     setRows((prev) => {
-      const childRow = { id: payload.id, ...newRowValues, ...madeAt(now), [PARENT_CHILD_FIELD_ID]: [] };
+      const childRow = { id: payload.id, ...newRowValues, ...madeAt(now), ...matrixShown, [PARENT_CHILD_FIELD_ID]: [] };
       const insertAfterRow = (nextRows: DataRow[]) => {
         if (!relation?.afterSiblingId) return [...nextRows, childRow];
         const idx = nextRows.findIndex((row) => String(row['id'] ?? '') === relation.afterSiblingId);
@@ -4717,6 +4727,10 @@ export default function TreeTable({
     const [parentId, ...otherParentIds] = relation?.parentIds ?? [];
     api.createRow(tableId, payload.id, newRowValues, parentId ? placeAmong(parentId, childrenWithIt(parentId), payload.id) : undefined)
       .catch((error: unknown) => showProblem('Could not add the node', error));
+    for (const { columnId, instanceId, value } of payload.matrixValues ?? []) {
+      void api.setMatrixCell(tableId, payload.id, columnId, instanceId, value)
+        .catch((err: unknown) => showProblem('Could not save a matrix value of the new node', err));
+    }
     // A top-level sibling lands right below its neighbour in the manual order (queued after the create).
     if (!relation?.parentIds.length && relation?.afterSiblingId) {
       placeTopLevelRow(payload.id, relation.afterSiblingId, relation.beforeSiblingId ?? '');
@@ -5583,9 +5597,9 @@ export default function TreeTable({
                               )}
                               {isLeaf && ruleFailureCounts.has(column.id) && (
                                 <ColumnRuleBadge
-                                  rule={viewRule(viewRules, 'column', column.id)}
+                                  rule={column.validation ?? legacyColumnRule(viewRules, column.id)}
                                   failures={ruleFailureCounts.get(column.id) ?? 0}
-                                  onClick={onViewRuleChange && (() => setRuleEditor({ kind: 'column', targetId: column.id }))}
+                                  onClick={onViewRuleChange && (() => setRuleEditor({ kind: 'attribute', targetId: column.id }))}
                                 />
                               )}
                             </span>
@@ -5657,7 +5671,7 @@ export default function TreeTable({
                                   onDeleteCol={deleteCustomColumn}
                                   onValidationRule={isLeaf && onViewRuleChange ? (colId) => {
                                     menuActionTakesFocusRef.current = true;
-                                    setRuleEditor({ kind: 'column', targetId: colId });
+                                    setRuleEditor({ kind: 'attribute', targetId: colId });
                                     closeColumnMenu();
                                   } : undefined}
                                   hasColorRules={columnColors.has(column.id)}
@@ -6287,18 +6301,40 @@ export default function TreeTable({
       )}
       {ruleEditor && onViewRuleChange && (
         <ValidationRuleDialog
-          targetLabel={ruleEditor.kind === 'column'
-            ? `column "${allLeafColumns.find((col) => col.id === ruleEditor.targetId)?.label ?? ruleEditor.targetId}"`
+          targetLabel={ruleEditor.kind === 'attribute'
+            ? `attribute "${allLeafColumns.find((col) => col.id === ruleEditor.targetId)?.label ?? ruleEditor.targetId}"`
             : `row "${ruleRowTitle(ruleEditor.targetId)}"`}
           reaches={ruleReaches}
           samplesFor={(scope) => cellRules.samplesFor(scope, ruleEditor.targetId)}
           onSave={(scope, rule) => {
             const targetId = ruleEditor.targetId;
-            // One place per column or node: saving in one scope takes the rule out of the other.
-            const after = ruleReaches.map((reach) => ({ scope: reach.scope, rule: reach.scope === scope ? rule : null }));
-            const before = ruleReaches.map((reach) => ({ scope: reach.scope, rule: viewRule(viewRules, reach.scope, targetId) || null }));
-            const apply = (rules: typeof after) => rules.forEach((entry) => onViewRuleChangeRef.current?.(entry.scope, targetId, entry.rule));
-            apply(after.filter((entry, index) => entry.rule !== before[index].rule));
+            // The attribute's rule is a setting of the attribute (every view); the others are rules of this view.
+            // A node's own and subtree rules are one place: saving one takes the other out. Attribute and
+            // all-cells rules stand beside each other.
+            const ruleOf = (reachScope: typeof scope) => (reachScope === 'attribute'
+              ? allLeafColumns.find((col) => col.id === targetId)?.validation ?? legacyColumnRule(viewRules, targetId) || null
+              : viewRule(viewRules, reachScope, reachScope === 'all' ? 'all' : targetId) || null);
+            const before = ruleReaches.map((reach) => ({ scope: reach.scope, rule: ruleOf(reach.scope) }));
+            const exclusive = ruleEditor.kind === 'node';
+            const after = ruleReaches.map((reach) => ({
+              scope: reach.scope,
+              rule: reach.scope === scope ? rule : exclusive ? null : ruleOf(reach.scope),
+            }));
+            const apply = (rules: typeof after) => rules.forEach((entry, index) => {
+              if (entry.rule === before[index].rule && rules === after) return;
+              if (entry.scope === 'attribute') {
+                setCustomColumns((columns) => columns.map((cc) => (cc.id === targetId ? withColumnSetting(cc, 'validation', entry.rule) : cc)));
+                api?.setColumnSetting(targetId, 'validation', entry.rule).catch((err: unknown) => {
+                  logger.error({ err, targetId }, 'queueing the attribute validation rule failed');
+                  showProblem('Could not save the validation rule', err);
+                });
+                // The legacy per-view rule of this column is replaced by the attribute's own.
+                if (legacyColumnRule(viewRules, targetId)) onViewRuleChangeRef.current?.('legacy', targetId, null);
+              } else {
+                onViewRuleChangeRef.current?.(entry.scope, entry.scope === 'all' ? 'all' : targetId, entry.rule);
+              }
+            });
+            apply(after);
             undoHistory.push({
               label: `${rule ? 'Set' : 'Remove'} a validation rule`,
               undo: () => apply(before),
@@ -6314,7 +6350,7 @@ export default function TreeTable({
           columnTitle={columnTitleOf(columnOptionEditor.columnId)}
           columnColors={columnColors}
           numberFormats={numberFormats}
-          samples={cellRules.samplesFor('column', columnOptionEditor.columnId)}
+          samples={cellRules.samplesFor('attribute', columnOptionEditor.columnId)}
           onChange={(key, columnId, text) => onColumnOptionChangeRef.current?.(key, columnId, text)}
           undoHistory={undoHistory}
           onClose={() => { setColumnOptionEditor(null); focusTableCell(); }}

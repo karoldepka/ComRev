@@ -96,6 +96,8 @@ impl serde::Serialize for CustomCol {
         st.serialize_field("owner_ids", &self.owner_ids)?;
         st.serialize_field("class_distance", &self.class_distance)?;
         st.serialize_field("required", &self.required)?;
+        let validation = (!self.validation.is_empty()).then_some(&self.validation);
+        st.serialize_field("validation", &validation)?;
         st.end()
     }
 }

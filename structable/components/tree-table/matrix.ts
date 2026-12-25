@@ -65,6 +65,9 @@ export function expandMatrixColumns(
           filterType: null,
           sourcePath: [column.id, instanceId],
           matrix: { columnId: column.id, instanceId, valueType },
+          attributeLabel: column.label,
+          // A required matrix attribute is required at every instance: each of its cells should have a value.
+          ...(column.required ? { required: true } : {}),
         };
       }),
     };

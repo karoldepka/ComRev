@@ -5,7 +5,9 @@ import {
 } from './viewFormats';
 
 /** What the viewer's locale would show, for comparing without depending on the machine's locale. */
-const intl = (value: number, options: Intl.NumberFormatOptions) => new Intl.NumberFormat(undefined, options).format(value);
+const intl = (value: number, options: Intl.NumberFormatOptions) =>
+  new Intl.NumberFormat(undefined, options).formatToParts(value)
+    .map((part) => (part.type === 'group' ? "'" : part.value)).join('');
 
 describe('the number a cell holds', () => {
   it('is a finite number or text that is one', () => {
@@ -26,6 +28,12 @@ describe('a number as a format shows it', () => {
   it('rounds to the set decimals, with thousands separators by default (also where the locale skips them under 10 000)', () => {
     expect(formatNumber(1234.5678, { style: 'number', decimals: 2 })).toBe(intl(1234.5678, { minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping: true }));
     expect(formatNumber(1234.5, { style: 'number', decimals: 0, grouping: false })).toBe(intl(1235, { maximumFractionDigits: 0, useGrouping: false }));
+  });
+
+  it('groups thousands the Swiss way, with an apostrophe, by default', () => {
+    const decimal = new Intl.NumberFormat(undefined).formatToParts(1.5).find((part) => part.type === 'decimal')?.value ?? '.';
+    expect(formatNumber(1234567.89, { style: 'number', decimals: 2 })).toBe(`1'234'567${decimal}89`);
+    expect(formatNumber(1234567.89, { style: 'number', decimals: 2, grouping: false })).not.toContain("'");
   });
 
   it('keeps every decimal the number has when none are set', () => {

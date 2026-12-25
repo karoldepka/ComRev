@@ -28,10 +28,11 @@ const COMMON_SETTINGS: [&str; 5] = ["full_name", "tagline", "description", CLASS
 /// `summary_title__<summary id>`, its title), a pivot table (`pivot__<pivot id>`), a column's colour rules
 /// (`column_color__<column id>`, JSON; structable/services/viewColors.ts) or its number format
 /// (`column_format__<column id>`, JSON; structable/services/viewFormats.ts).
-const RULES: [(&str, &str); 8] = [
+const RULES: [(&str, &str); 9] = [
     ("column_validation__", "column_validations"),
     ("row_validation__", "row_validations"),
     ("subtree_validation__", "subtree_validations"),
+    ("all_validation__", "all_validations"),
     ("summary__", "summaries"),
     ("summary_title__", "summary_titles"),
     ("pivot__", "pivots"),

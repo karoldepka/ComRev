@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { compileRule, describeFailures, ruleFailures, ruleOptions } from './validation';
+import { columnTypeFailure, compileRule, describeFailures, ruleFailures, ruleOptions } from './validation';
 
 /** Whether `value` passes `rule` (in a row `row`). */
 const passes = (rule: string, value: unknown, row: Record<string, unknown> = {}) => {
@@ -52,7 +52,31 @@ describe('validation rules', () => {
 
   it('says what is wrong with a rule, and what a cell breaks, in words', () => {
     expect(compileRule('>')).toMatchObject({ ok: false });
-    const failures = ruleFailures([{ scope: 'column', rule: '>0; Stars cannot be negative' }, { scope: 'row', rule: 'required' }], -2, {});
+    const failures = ruleFailures([{ scope: 'attribute', rule: '>0; Stars cannot be negative' }, { scope: 'row', rule: 'required' }], -2, {});
     expect(describeFailures(failures)).toBe('Stars cannot be negative');
+  });
+});
+
+describe('every validation source, one indicator', () => {
+  it('marks a value that does not match the attribute type', () => {
+    expect(columnTypeFailure('abc', ['numeric'])).toMatch(/Expected numeric/);
+    expect(columnTypeFailure(12, ['numeric'])).toBeNull();
+    expect(columnTypeFailure('', ['numeric'])).toBeNull();
+    expect(columnTypeFailure(9, ['rating'])).toMatch(/Expected rating/);
+  });
+
+  it('collects attribute, row and all-cells failures together, each with its reason', () => {
+    const failures = ruleFailures([
+      { scope: 'attribute', rule: '>0; Stars cannot be negative' },
+      { scope: 'row', rule: '<100' },
+      { scope: 'all', rule: 'integer' },
+      { scope: 'attribute', rule: 'required; Stars is required: give it a value' },
+    ], -2.5, {});
+    expect(failures.map((failure) => failure.scope)).toEqual(['attribute', 'all']);
+    expect(describeFailures(failures)).toContain('Stars cannot be negative');
+    expect(describeFailures(failures)).toContain('all cells');
+    const required = ruleFailures([{ scope: 'attribute', rule: 'required; Stars is required: give it a value' }], '', {});
+    expect(describeFailures(required)).toBe('Stars is required: give it a value');
+    expect(ruleFailures([{ scope: 'all', rule: '>0' }], 5, {})).toEqual([]);
   });
 });

@@ -11,7 +11,7 @@ export function localeDecimalSeparator(): string {
   return new Intl.NumberFormat().formatToParts(1.5).find((part) => part.type === 'decimal')?.value ?? '.';
 }
 
-const CURRENCY_SIGN = /^(?:[$€£¥₹₩₽₺₪₫₴¢]|zł|kr|Kč|Fr|R\$|[A-Z]{3})|(?:[$€£¥₹₩₽₺₪₫₴¢]|zł|kr|Kč|Fr|[A-Z]{3})$/;
+const CURRENCY_SIGN = /^(?:[$€£¥₹₩₽₺₪₫₴¢]|zł|kr|Kč|Fr|R\$|[A-Za-z]{3})|(?:[$€£¥₹₩₽₺₪₫₴¢]|zł|kr|Kč|Fr|[A-Za-z]{3})$/;
 const PLAIN_NUMBER = /^(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i;
 
 let currencyCodes: Set<string> | null | undefined;
@@ -42,28 +42,41 @@ export function isCurrencyCode(code: string): boolean {
 function withoutCurrency(text: string): string {
   const match = CURRENCY_SIGN.exec(text);
   if (!match) return text;
-  if (/^[A-Z]{3}$/.test(match[0]) && !isCurrencyCode(match[0])) return text;
+  if (/^[A-Za-z]{3}$/.test(match[0]) && !isCurrencyCode(match[0])) return text;
   return match.index === 0 ? text.slice(match[0].length) : text.slice(0, match.index);
 }
 
-/** Digits with thousands and decimal separators, as a plain number's text ("1.234,5" → "1234.5"). */
-function withPlainSeparators(digits: string, decimalSeparator: string): string {
+/** Thousands groups as people write them: a first group of 1-3 digits, then groups of exactly 3. */
+const grouped = (parts: string[]): boolean =>
+  /^\d{1,3}$/.test(parts[0]) && parts.slice(1).every((part) => /^\d{3}$/.test(part));
+
+/**
+ * Digits with thousands and decimal separators, as a plain number's text ("1.234,5" → "1234.5"); null when the
+ * separators group nothing ("12,34,56", "1..2"): that is not a number, not a number with the separators dropped.
+ */
+function withPlainSeparators(digits: string, decimalSeparator: string): string | null {
   const noApostrophes = digits.replace(/(?<=\d)['’](?=\d)/g, '');
-  const lastComma = noApostrophes.lastIndexOf(',');
-  const lastDot = noApostrophes.lastIndexOf('.');
+  const [mantissa, ...exponent] = noApostrophes.split(/[eE]/);
+  const lastComma = mantissa.lastIndexOf(',');
+  const lastDot = mantissa.lastIndexOf('.');
+  const plain = (text: string) => (exponent.length > 0 ? `${text}e${exponent.join('e')}` : text);
   if (lastComma >= 0 && lastDot >= 0) {
     const decimal = lastComma > lastDot ? ',' : '.';
     const grouping = decimal === ',' ? '.' : ',';
-    return noApostrophes.split(grouping).join('').replace(decimal, '.');
+    const [integer, ...fraction] = mantissa.split(decimal);
+    if (fraction.length !== 1 || !/^\d*$/.test(fraction[0])) return null;
+    const groups = integer.split(grouping);
+    if (groups.length > 1 && !grouped(groups)) return null;
+    return plain(`${groups.join('')}.${fraction[0]}`);
   }
   const separator = lastComma >= 0 ? ',' : lastDot >= 0 ? '.' : null;
   if (!separator) return noApostrophes;
-  const parts = noApostrophes.split(separator);
+  const parts = mantissa.split(separator);
   // Several of one kind: thousands ("1,234,567"). One comma: a decimal one, unless the viewer writes decimals with a
   // dot and it groups thousands ("1,234"). One dot: always a decimal one.
-  if (parts.length > 2) return parts.join('');
-  if (separator === ',' && decimalSeparator === '.' && /^\d{1,3},\d{3}$/.test(noApostrophes)) return parts.join('');
-  return parts.join('.');
+  if (parts.length > 2) return grouped(parts) ? plain(parts.join('')) : null;
+  if (separator === ',' && decimalSeparator === '.' && /^\d{1,3},\d{3}$/.test(mantissa)) return plain(parts.join(''));
+  return plain(parts.join('.'));
 }
 
 /** Typed text as a number (null for blank text), or why it is none. */
@@ -105,7 +118,8 @@ export function readTypedNumber(text: string, decimalSeparator = localeDecimalSe
   let signed = false;
   const takeSign = () => {
     if (signed || !/^[+-]/.test(rest)) return;
-    if (rest.startsWith('-')) sign = -sign;
+    // Parentheses already say negative ("(-42)" is -42, not +42): an explicit minus inside them says it again.
+    if (rest.startsWith('-') && !parenthesized) sign = -sign;
     rest = rest.slice(1);
     signed = true;
   };
@@ -113,7 +127,7 @@ export function readTypedNumber(text: string, decimalSeparator = localeDecimalSe
   rest = withoutCurrency(rest);
   takeSign();
   const plain = withPlainSeparators(rest, decimalSeparator);
-  if (!PLAIN_NUMBER.test(plain)) return NOT_A_NUMBER;
+  if (plain === null || !PLAIN_NUMBER.test(plain)) return NOT_A_NUMBER;
   const digits = sign < 0 ? `-${plain}` : plain;
   const value = scaledNumber(digits, exponent);
   if (!Number.isFinite(value)) return NOT_A_NUMBER;

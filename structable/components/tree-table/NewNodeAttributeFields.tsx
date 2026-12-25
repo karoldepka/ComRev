@@ -5,7 +5,9 @@ import SearchField from '../SearchField';
 import NodeLabel from '../NodeLabel';
 import type { PickerItem } from '../ItemPicker';
 import type { Column } from './columns';
-import { attributeInputKind, attributeMatches, attributePlaceholder, yesNoChoices } from './newNodeAttributes';
+import { attributeFieldLabel, attributeInputKind, attributeMatches, attributePlaceholder, yesNoChoices } from './newNodeAttributes';
+import FileCell from '../FileCell';
+import type { FileRef } from '../../services/fileStore';
 
 type Props = {
   /** The new node's attributes (its classes'), in the table's order. */
@@ -19,6 +21,9 @@ type Props = {
   /** Opens the reference attribute's node picker under its button. */
   onChooseNodes: (columnId: string, anchor: { top: number; left: number }) => void;
   onRemoveNode: (columnId: string, nodeId: string) => void;
+  /** Files given for the file attributes, by column id. */
+  files: Readonly<Record<string, FileRef[]>>;
+  onFilesChange: (columnId: string, files: FileRef[]) => void;
   /** Enter in a box: add the node. */
   onSubmit: () => void;
   /** Escape with nothing to clear: close the dialog. */
@@ -32,7 +37,7 @@ const FIELD_SELECTOR = '.new-node-attribute-input';
  * match's box). Blank boxes leave their cells empty.
  */
 export default function NewNodeAttributeFields({
-  attributes, texts, errors, onChange, picked, onChooseNodes, onRemoveNode, onSubmit, onEscape,
+  attributes, texts, errors, onChange, picked, onChooseNodes, onRemoveNode, files, onFilesChange, onSubmit, onEscape,
 }: Props) {
   const [query, setQuery] = useState('');
   const listRef = useRef<HTMLDivElement>(null);
@@ -42,7 +47,7 @@ export default function NewNodeAttributeFields({
   return (
     <section className="dialog-field new-node-attributes" aria-label="Attributes">
       <span className="dialog-label">
-        Attributes <span className="dialog-hint">— {attributes.length}, all optional</span>
+        Attributes <span className="dialog-hint">— {attributes.length}{attributes.some((column) => column.required) ? ', * required' : ', all optional'}</span>
       </span>
       <SearchField
         value={query}
@@ -54,7 +59,13 @@ export default function NewNodeAttributeFields({
         onEscape={onEscape}
       />
       <div ref={listRef} className="new-node-attribute-list">
-        {shown.map((column) => (attributeInputKind(column) === 'reference' ? (
+        {shown.map((column) => (attributeInputKind(column) === 'file' ? (
+          <div key={column.id} className="new-node-attribute">
+            <AttributeName column={column} />
+            <FileCell files={files[column.id] ?? []} editable onChange={(given) => onFilesChange(column.id, given)} />
+            <AttributeError id={errorIdOf(column)} error={errors[column.id]} />
+          </div>
+        ) : attributeInputKind(column) === 'reference' ? (
           <ReferenceField
             key={column.id}
             column={column}
@@ -83,7 +94,7 @@ export default function NewNodeAttributeFields({
 function AttributeName({ column }: { column: Column }) {
   return (
     <span className="new-node-attribute-name">
-      {column.label}
+      {attributeFieldLabel(column)}
       {column.required && <span className="new-node-attribute-required" title="Required" aria-label="(required)"> *</span>}
     </span>
   );
@@ -98,7 +109,7 @@ const errorIdOf = (column: Column) => `new-node-attribute-error-${column.id}`;
 
 /** What a box says to assistive tech: its name, whether it is required (a text box or list), and its error. */
 const boxAria = (column: Column, error?: string, isButton = false) => ({
-  'aria-label': column.label,
+  'aria-label': attributeFieldLabel(column),
   'aria-required': column.required && !isButton ? true : undefined,
   'aria-invalid': error ? true : undefined,
   'aria-describedby': error ? errorIdOf(column) : undefined,

@@ -33,6 +33,7 @@ fn builtin_column(id: &str, title: &str, ty: &str) -> CustomColumn {
         owner_ids: vec![],
         class_distance: 0,
         required: false,
+        validation: None,
     }
 }
 

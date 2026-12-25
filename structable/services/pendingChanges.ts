@@ -2,7 +2,7 @@ import { descriptionParts, descriptionText, nodeMention, type FindNode, type Nam
 import { accessLabel, givenAccess, principalLabel, TABLES_REGISTRY } from './sharing';
 import type { PendingUpload } from './fileStore';
 import type { QueuedChange, RejectedChange, SentChange } from './syncClient';
-import type { RuleScope } from './validation';
+import type { ViewRuleScope } from './viewRules';
 import { parseViewRuleField } from './viewRules';
 import { parseViewSummaryField } from './viewSummaries';
 import { COLUMN_OPTION_WORDS, parseColumnOptionField, parseFrozenField } from './viewColumnOptions';
@@ -98,9 +98,9 @@ function describeColumnSetting(names: ChangeNames, columnId: string, setting: st
 }
 
 /** 'Set the rule of column Stars to ">0"', 'Remove the rule of "Plan" and everything under it'. */
-function describeRuleChange(names: ChangeNames, scope: RuleScope, targetId: string, value: unknown): string {
-  const target = scope === 'column'
-    ? `column ${columnName(names, targetId)}`
+function describeRuleChange(names: ChangeNames, scope: ViewRuleScope, targetId: string, value: unknown): string {
+  const target = scope === 'all'
+    ? 'all cells'
     : `${nodeMention(targetId)}${scope === 'subtree' ? ' and everything under it' : ''}`;
   return typeof value === 'string' && value.trim() ? `Set the rule of ${target} to ${preview(value)}` : `Remove the rule of ${target}`;
 }

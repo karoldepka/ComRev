@@ -13,7 +13,7 @@ import { rowTitle } from '../tree-table/search';
 import { badgesOfClasses, knownClassBadges$ } from '../tree-table/classBadges';
 import SearchableSelect from '../ui/SearchableSelect';
 import SyncStatus from '../SyncStatus';
-import { allows } from '../../services/access';
+import { allows, type Access } from '../../services/access';
 import { showLinks } from '../../services/links';
 import { useAccessOfNode } from '../../services/knownAccess';
 import AccessMark from '../AccessMark';
@@ -77,6 +77,17 @@ export default function BoardPage({ boardId, onClose }: { boardId: string; onClo
   const { board, isDownloading, isClosed } = useBoard(api, boardId);
   const access = useAccessOfNode(BOARD_CLASS_ID, boardId);
   const mayEdit = allows(access, 'edit');
+  const mayComment = allows(access, 'comment');
+  // What anyone with the link may do, for the globe next to the name (as a table's, from who has access).
+  const [publicLevel, setPublicLevel] = useState<Access>(undefined);
+  useEffect(() => {
+    if (!api || !board?.board) return;
+    let active = true;
+    api.fetchNodeSharing(BOARD_CLASS_ID, boardId)
+      .then((sharing) => { if (active) setPublicLevel(sharing.public_level); })
+      .catch((error: unknown) => logger.warn({ error: String(error), boardId }, 'board: could not read who has access'));
+    return () => { active = false; };
+  }, [api, board?.board, boardId]);
   const classBadges = useBehaviorSubject(knownClassBadges$, new Map());
   const settings = useBehaviorSubject(settings$, DEFAULT_SETTINGS);
   const [dark, setDark] = useState(looksDark);
@@ -93,7 +104,7 @@ export default function BoardPage({ boardId, onClose }: { boardId: string; onClo
       <header className="board-header">
         <h1 className="board-title">🧩 {name}</h1>
         <AppLink className="board-header-link" href={itemHref(BOARD_CLASS_ID, boardId)} title="Its items as nodes: rename, comment, search them">Open as table</AppLink>
-        <AccessMark mine={access} everyones={undefined} />
+        <AccessMark mine={access} everyones={publicLevel} />
         {!isClosed && board?.board && <ShareButton tableId={BOARD_CLASS_ID} rowId={boardId} what="board" name={name} />}
         {mayEdit && !isClosed && (
           <>
@@ -125,7 +136,7 @@ export default function BoardPage({ boardId, onClose }: { boardId: string; onClo
       <div className="board-canvas">
         {isClosed && <ClosedNotice what="board" />}
         {!isClosed && api && board?.board && (
-          <BoardCanvas api={api} boardId={boardId} items={board.items} dark={dark} toolsSlot={toolsSlot} isReadOnly={!mayEdit} onReady={(place) => { placeRef.current = place; }} />
+          <BoardCanvas api={api} boardId={boardId} items={board.items} dark={dark} toolsSlot={toolsSlot} isReadOnly={!mayEdit} mayComment={mayComment} onReady={(place) => { placeRef.current = place; }} />
         )}
         {!isClosed && !(api && board?.board) && <div className="table-loading-state"><LoadingLabel /></div>}
       </div>

@@ -26,7 +26,7 @@ describe('a required attribute', () => {
 
   it('marks an empty cell with a message naming the attribute, and lets a filled one pass', () => {
     const column: Column = { id: 'person', label: 'Person', types: ['reference'], required: true };
-    const rule = [{ scope: 'column' as const, rule: requiredRule(column) }];
+    const rule = [{ scope: 'attribute' as const, rule: requiredRule(column) }];
     expect(describeFailures(ruleFailures(rule, '', {}))).toBe('Person is required: give it a value');
     expect(ruleFailures(rule, [], {})).toHaveLength(1);
     expect(ruleFailures(rule, 'p1', {})).toEqual([]);

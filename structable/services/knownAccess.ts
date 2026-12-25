@@ -14,6 +14,8 @@ import { shownTable } from './virtualTables';
 export const OPEN_LISTS: ReadonlySet<string> = new Set([TABLES_TABLE_ID, CLASSES_TABLE_ID, 'board', 'board_item', 'time_periods']);
 
 const ofTables = new Map<string, Access>();
+/** The most they may give others of each table (`my_share_up_to`), where the server has told it. */
+const shareUpToOfTables = new Map<string, Access>();
 /** Only of nodes whose level is not that of the table they were read in. */
 const ofNodes = new Map<string, Access>();
 /** Nodes that were read with the level of their table, where another one may well have more (see toldAccessOfNode). */
@@ -37,6 +39,9 @@ function learn(known: Map<string, Access>, key: string, access: Access, fresh: b
 
 export const accessOfTable = (tableId: string): Access => ofTables.get(shownTable(tableId));
 
+/** The most they may give others of a table ('none': they may not share it; undefined: not told yet). */
+export const shareUpToOfTable = (tableId: string): Access => shareUpToOfTables.get(shownTable(tableId));
+
 /** Of a row: a node, or a table where the tables are listed. */
 export function accessOfNode(tableId: string, rowId: string): Access {
   const own = tableId === TABLES_TABLE_ID ? ofTables.get(rowId) : ofNodes.get(nodeKey(tableId, rowId));
@@ -56,21 +61,33 @@ export function toldAccessOfNode(tableId: string, rowId: string): Access {
 const rowsMayHaveMore = (tableId: string, ofTable: Access): boolean => OPEN_LISTS.has(tableId) || !allows(ofTable, 'edit');
 
 /** From a list of tables, or of one table. */
-export function learnTables(tables: readonly Pick<ApiTable, 'id' | 'my_level'>[], fresh: boolean): void {
-  if (tables.map((table) => learn(ofTables, table.id, table.my_level, fresh)).some(Boolean)) changed();
+export function learnTables(tables: readonly Pick<ApiTable, 'id' | 'my_level' | 'my_share_up_to'>[], fresh: boolean): void {
+  const learned = tables.map((table) => {
+    const level = learn(ofTables, table.id, table.my_level, fresh);
+    const shareUpTo = learn(shareUpToOfTables, table.id, table.my_share_up_to, fresh);
+    return level || shareUpTo;
+  });
+  if (learned.some(Boolean)) changed();
 }
 
 /** From a page of rows: its table's level, and those of the rows that differ from it. */
-export function learnPage(tableId: string, page: Pick<PagedResponse, 'data' | 'my_level'>, fresh: boolean): void {
+export function learnPage(tableId: string, page: Pick<PagedResponse, 'data' | 'my_level' | 'my_share_up_to'>, fresh: boolean): void {
   if (page.my_level === undefined) return;
-  const table = learn(ofTables, shownTable(tableId), page.my_level, fresh);
+  const level = learn(ofTables, shownTable(tableId), page.my_level, fresh);
+  const shareUpTo = learn(shareUpToOfTables, shownTable(tableId), page.my_share_up_to, fresh);
+  const table = level || shareUpTo;
   const rows = page.data.map((row) => learnRow(tableId, row, page.my_level, fresh));
   if (table || rows.some(Boolean)) changed();
 }
 
 function learnRow(tableId: string, row: DataRow, ofTable: Access, fresh: boolean): boolean {
   if (typeof row.id !== 'string') return false;
-  if (tableId === TABLES_TABLE_ID) return learn(ofTables, row.id, accessOfRow(row, ofTable), fresh);
+  if (tableId === TABLES_TABLE_ID) {
+    const shareUpTo = typeof row['my_share_up_to'] === 'string' ? row['my_share_up_to'] as Access : undefined;
+    const level = learn(ofTables, row.id, accessOfRow(row, ofTable), fresh);
+    const share = learn(shareUpToOfTables, row.id, shareUpTo, fresh);
+    return level || share;
+  }
   const key = nodeKey(tableId, row.id);
   if (row[MY_LEVEL_FIELD] === undefined && rowsMayHaveMore(tableId, ofTable)) asTheirTable.add(key);
   // As on its table: worth keeping only where something else was known.
@@ -96,8 +113,9 @@ function accessOfMaker(tableId: string, ofTable: Access, isSignedIn: boolean): A
 
 /** Someone else signed in, or nobody any more: all of it is to be told again. */
 export function forgetAccess(): void {
-  if (ofTables.size + ofNodes.size === 0) return;
+  if (ofTables.size + ofNodes.size + shareUpToOfTables.size === 0) return;
   ofTables.clear();
+  shareUpToOfTables.clear();
   ofNodes.clear();
   asTheirTable.clear();
   changed();
@@ -112,6 +130,8 @@ function subscribe(listener: () => void): () => void {
 export const useAccessVersion = (): number => useSyncExternalStore(subscribe, () => version, () => 0);
 
 export const useAccessOfTable = (tableId: string): Access => useSyncExternalStore(subscribe, () => accessOfTable(tableId), () => undefined);
+
+export const useShareUpToOfTable = (tableId: string): Access => useSyncExternalStore(subscribe, () => shareUpToOfTable(tableId), () => undefined);
 
 export const useAccessOfNode = (tableId: string, rowId: string): Access =>
   useSyncExternalStore(subscribe, () => accessOfNode(tableId, rowId), () => undefined);

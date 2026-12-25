@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { attributeMatches, attributeValues, newNodeAttributes, yesNoChoices, type AttributeRules } from './newNodeAttributes';
+import { attributeFieldLabel, attributeMatches, attributeValues, newNodeAttributes, yesNoChoices, type AttributeRules } from './newNodeAttributes';
+import { expandMatrixColumns } from './matrix';
 import { CLASSES_COL_ID, FULL_NAME_COL_ID, rowClassIds, type Column } from './columns';
 
 const name: Column = { id: FULL_NAME_COL_ID, label: 'Full Name', types: ['text'] };
@@ -81,7 +82,7 @@ describe('attributeValues', () => {
   });
 
   it('leaves blank ones out', () => {
-    expect(attributeValues([stars, notes], { stars_7d: '  ', notes: '' })).toEqual({ values: {}, errors: {} });
+    expect(attributeValues([stars, notes], { stars_7d: '  ', notes: '' })).toEqual({ values: {}, errors: {}, matrixValues: [] });
   });
 
   it('keeps an unreadable text as an error of its attribute, not a value', () => {
@@ -96,5 +97,32 @@ describe('yesNoChoices', () => {
   it('starts with not set', () => {
     expect(yesNoChoices(done).map((choice) => choice.text)).toEqual(['', 'yes', 'no']);
     expect(yesNoChoices({ ...done, types: ['boolean', 'tristate'] })[0].label).toBe('Not set');
+  });
+});
+
+describe('required file and matrix attributes', () => {
+  const attachment: Column = { id: 'attachment', label: 'Attachment', types: ['file'], required: true };
+  const scores: Column = { id: 'scores', label: 'Scores', types: ['matrix', 'numeric'], required: true };
+  const leaves = expandMatrixColumns([scores], () => [{ id: 'ada' }, { id: 'bob' }], (row) => String(row['id']));
+
+  it('asks for a required file attribute and for every instance of a required matrix attribute', () => {
+    const asked = newNodeAttributes([stars, attachment, ...leaves[0].subColumns ?? []], ['task'], rules);
+    expect(asked.map((column) => column.id)).toEqual(['attachment', 'scores__ada', 'scores__bob', 'stars_7d']);
+    expect(asked.map(attributeFieldLabel)).toEqual(['Attachment', 'Scores: ada', 'Scores: bob', 'Stars 7d']);
+  });
+
+  it('blocks creation until the file and each matrix cell are given', () => {
+    const asked = newNodeAttributes([attachment, ...leaves[0].subColumns ?? []], ['task'], rules);
+    expect(Object.keys(attributeValues(asked, {}).errors)).toEqual(['attachment', 'scores__ada', 'scores__bob']);
+    const file = { id: 'f1', name: 'a.pdf' };
+    const { values, errors, matrixValues } = attributeValues(
+      asked, { scores__ada: '3', scores__bob: '4.5' }, {}, () => false, { attachment: [file] },
+    );
+    expect(errors).toEqual({});
+    expect(values).toEqual({ attachment: [file] });
+    expect(matrixValues).toEqual([
+      { columnId: 'scores', instanceId: 'ada', value: 3 },
+      { columnId: 'scores', instanceId: 'bob', value: 4.5 },
+    ]);
   });
 });

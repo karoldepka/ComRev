@@ -1,7 +1,7 @@
 /**
  * How a column's numbers are shown in a view (Sheets' Format → Number): plain with a set number of decimals,
- * percent (0.25 shows as 25%), currency, or scientific; with or without thousands separators, in the viewer's
- * locale. Only the display changes: the stored value, editing, sorting and formulas keep the number itself.
+ * percent (0.25 shows as 25%), currency, or scientific; with or without Swiss thousands separators (1'234'567.89), in the viewer's
+ * locale for the rest. Only the display changes: the stored value, editing, sorting and formulas keep the number itself.
  *
  * A column's format is a setting of the view per column (services/viewColumnOptions.ts: `column_format__<column id>`
  * = the format as JSON), kept in the view's `view_options.column_formats`.
@@ -11,6 +11,7 @@ import { keepsAllDigits } from '../utils/decimal';
 import logger from '../utils/logger';
 import { isCurrencyCode } from './numberInput';
 import { columnOptionsOf } from './viewColumnOptions';
+import { withSwissGrouping } from '../utils/formatting';
 
 export { isCurrencyCode };
 
@@ -103,7 +104,7 @@ function formatterOf(format: NumberFormat): Intl.NumberFormat {
 
 /** A number as the format shows it. */
 export function formatNumber(value: number, format: NumberFormat): string {
-  return formatterOf(format).format(value);
+  return withSwissGrouping(formatterOf(format), value);
 }
 
 /** How a format shows numbers (for totals of a column's cells); undefined without a format. */

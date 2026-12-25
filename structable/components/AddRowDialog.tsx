@@ -17,7 +17,8 @@ import type { ClassBadge } from './tree-table/classBadges';
 import { rowTitle } from './tree-table/search';
 import { isReferenceColumn, type Column } from './tree-table/columns';
 import NewNodeAttributeFields from './tree-table/NewNodeAttributeFields';
-import { attributeValues } from './tree-table/newNodeAttributes';
+import { attributeValues, type MatrixAttributeValue } from './tree-table/newNodeAttributes';
+import type { FileRef } from '../services/fileStore';
 
 export type AddRowPayload = {
   id: string;
@@ -28,6 +29,8 @@ export type AddRowPayload = {
   classIds?: string[];
   /** Values typed or picked for its attributes, by column id (blank ones left out). */
   values?: Record<string, unknown>;
+  /** Matrix cells given for its matrix attributes (stored apart from the node's own cells). */
+  matrixValues?: MatrixAttributeValue[];
   /** Nodes made in a reference attribute's picker (and still picked): to be made before the new node refers to them. */
   newReferencedItems?: { refTableId: string; item: PickerItem }[];
   /** Whether to focus and scroll to the new node after creation. */
@@ -73,10 +76,12 @@ export default function AddRowDialog({
   const [attributeTexts, setAttributeTexts] = useState<Record<string, string>>({});
   const [attributeErrors, setAttributeErrors] = useState<Record<string, string>>({});
   const [pickedNodes, setPickedNodes] = useState<Record<string, PickerItem[]>>({});
+  const [attributeFiles, setAttributeFiles] = useState<Record<string, FileRef[]>>({});
   const [nodePick, setNodePick] = useState<{ column: Column & { refTableId: string }; anchor: { top: number; left: number } } | null>(null);
   const nodePickSetup = nodePick && referencePicker ? referencePicker(nodePick.column) : null;
   useUnloadWarning(plainText(title).trim() !== '' || Object.values(attributeTexts).some((text) => text.trim() !== '')
-    || Object.values(pickedNodes).some((nodes) => nodes.length > 0));
+    || Object.values(pickedNodes).some((nodes) => nodes.length > 0)
+    || Object.values(attributeFiles).some((files) => files.length > 0));
   const similarRows = useSimilarRows(api, tableId, plainText(title));
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [customId, setCustomId]   = useState('');
@@ -159,7 +164,7 @@ export default function AddRowDialog({
     // A value that can't be read keeps the dialog open, its box marked (nothing typed is dropped silently).
     const pickedIds = Object.fromEntries(Object.entries(pickedNodes).map(([columnId, nodes]) => [columnId, nodes.map((node) => node.id)]));
     const isMultiple = (column: Column) => isReferenceColumn(column) && referencePicker?.(column).single === false;
-    const { values, errors } = attributeValues(attributes, attributeTexts, pickedIds, isMultiple);
+    const { values, errors, matrixValues } = attributeValues(attributes, attributeTexts, pickedIds, isMultiple, attributeFiles);
     if (Object.keys(errors).length > 0) {
       setAttributeErrors(errors);
       window.setTimeout(() => dialogRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus(), 0);
@@ -169,6 +174,7 @@ export default function AddRowDialog({
       id: customId.trim() || newId(),
       title: title.trim(),
       ...(Object.keys(values).length > 0 ? { values } : {}),
+      ...(matrixValues.length > 0 ? { matrixValues } : {}),
       newReferencedItems: newReferencedItems(values),
       ...(chosenParent ? { parentId: chosenParent.id } : {}),
       ...(classChoices ? { classIds } : {}),
@@ -248,6 +254,11 @@ export default function AddRowDialog({
           picked={pickedNodes}
           onChooseNodes={handleChooseNodes}
           onRemoveNode={handleRemoveNode}
+          files={attributeFiles}
+          onFilesChange={(columnId, files) => {
+            setAttributeFiles((previous) => ({ ...previous, [columnId]: files }));
+            if (files.length > 0) setAttributeErrors(({ [columnId]: _answered, ...others }) => others);
+          }}
           onSubmit={handleSubmit}
           onEscape={onClose}
         />

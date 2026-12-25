@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use serde_json::{json, Value};
 use sync_model::access::{AccessLevel, TABLES_REGISTRY};
 use sync_model::proto::{
-    client_op::Payload, ClientOp, CreateCustomColOp, CreateRowOp, DeleteRowOp, RemarkTarget, SetNodeGrantOp, TouchRowOp, UpsertFlagOp, UpsertRemarkOp,
+    client_op::Payload, AddHiddenColumnOp, AddHiddenRowOp, ClientOp, CreateCustomColOp, CreateRowOp, DeleteRowOp, PatchCellOp, RemarkTarget, SetNodeGrantOp, TouchRowOp, UpsertFlagOp, UpsertRemarkOp,
 };
 use sync_model::service::{with_links, Announcer, Refused};
 
@@ -70,6 +70,7 @@ impl App {
         }
         app.remark("comment_milk", "comment", "milk", &[]).await;
         app.remark("private_milk", "note", "milk", &["ana"]).await;
+        app.apply(Payload::AddHiddenCol(AddHiddenColumnOp { id: "hidden_due".into(), column_id: "due".into() })).await;
         app
     }
 
@@ -153,6 +154,13 @@ async fn everything(reading: &Reading) -> Value {
         "remarks": sorted(reading.remarks().await.unwrap().into_iter().map(|remark| remark.id)),
         "history": [!is_refused(reading.history(edits("tasks")).await), !is_refused(reading.history(edits("diary")).await)],
         "used": sorted(reading.recently_used(None, 20).await.unwrap().into_iter().map(|node| node.used.row_id)),
+        "classes": sorted(reading.row_classes(CLASS_OF_CLASSES).await.unwrap().into_iter().map(|class| class.id)
+            .filter(|id| ["tasks", "diary"].contains(&id.as_str()))),
+        "hidden_cols": sorted(reading.hidden(HiddenKind::Columns).await.unwrap().into_iter().map(|hidden| hidden.item_id)),
+        "who_has_access": [
+            !is_refused(reading.who_has_access("tasks", None).await),
+            !is_refused(reading.who_has_access("diary", None).await),
+        ],
     })
 }
 
@@ -160,7 +168,8 @@ async fn everything(reading: &Reading) -> Value {
 fn nothing() -> Value {
     json!({
         "tables": [], "tasks": [], "diary": [], "opens": [false, false], "due": false, "who_created": false,
-        "flags": [], "remarks": [], "history": [false, false], "used": [],
+        "flags": [], "remarks": [], "history": [false, false], "used": [], "classes": [], "hidden_cols": [],
+        "who_has_access": [false, false],
     })
 }
 
@@ -172,6 +181,8 @@ fn tasks_to_look_at() -> Value {
     seen["due"] = json!(true);
     seen["flags"] = json!(["flag_milk"]);
     seen["remarks"] = json!(["note_milk"]);
+    seen["classes"] = json!(["tasks"]);
+    seen["who_has_access"] = json!([true, false]);
     seen
 }
 
@@ -188,6 +199,7 @@ async fn integration_every_read_gives_each_reader_only_what_is_theirs() {
     assert_eq!((&all["due"], &all["who_created"], &all["history"]), (&json!(true), &json!(true), &json!([true, true])));
     assert_eq!((&all["flags"], &all["used"]), (&json!(["flag_milk", "flag_monday"]), &json!(["bread", "milk", "monday", "shop"])));
     assert_eq!(all["remarks"], json!(["comment_milk", "note_milk", "note_monday", "private_milk"]));
+    assert_eq!((&all["classes"], &all["hidden_cols"], &all["who_has_access"]), (&json!(["diary", "tasks"]), &json!(["due"]), &json!([true, true])));
 
     let mut invited = tasks_to_look_at();
     invited["tables"] = json!(["tasks"]);
@@ -252,6 +264,7 @@ async fn integration_a_single_shared_node_opens_with_what_is_under_it_only() {
     let mut shared = tasks_to_look_at();
     shared["tables"] = json!(["tasks"]);
     shared["tasks"] = json!(["milk", "shop"]);
+    shared["who_has_access"] = json!([false, false]); // the node, not the table
     assert_eq!(everything(&app.reading(Eve).await).await, shared);
     assert_eq!(everything(&app.reading(Bob).await).await, nothing());
 }
@@ -264,6 +277,7 @@ async fn integration_a_public_node_opens_only_for_who_has_its_link() {
     app.share("diary", "monday", "public", "view").await;
     let mut opened = tasks_to_look_at();
     opened["tasks"] = json!(["milk", "shop"]);
+    opened["who_has_access"] = json!([false, false]); // the node, not the table
     for reader in [Eve, SignedOut] {
         assert_eq!(everything(&app.reading(reader).await).await, nothing(), "{reader:?} has no link");
         assert_eq!(everything(&app.reading_with(reader, &["milk", "nowhere"]).await).await, opened, "{reader:?}");
@@ -358,4 +372,74 @@ async fn integration_who_may_only_look_changes_nothing() {
         }
     }
     assert_eq!(everything(&app.reading_with(Eve, &["tasks"]).await).await, tasks_to_look_at());
+}
+
+/// A column of another view of the same items is not read through this one: not its values, not by searching or
+/// filtering for them, and not by a flag or a remark on such a cell. Who may edit the whole table sees it as before.
+#[tokio::test]
+async fn integration_an_unreadable_column_is_not_told_in_rows_search_flags_or_remarks() {
+    let app = App::new().await;
+    // Another view of the tasks, with a column of its own; the tasks table also shows the diary's items.
+    app.make(TABLES_REGISTRY, "plan", json!({ "full_name": "Plan", "class_ids": ["tasks"] }), "").await;
+    let column = CreateCustomColOp { id: "plan_secret".into(), title: "Plan secret".into(), table_id: "plan".into(), types: texts(&["text"]), ..Default::default() };
+    app.apply(Payload::CreateCustomCol(column)).await;
+    let patch = PatchCellOp { table_id: "tasks".into(), row_id: "milk".into(), col_id: "plan_secret".into(), value_json: json!("hiddenword").to_string(), ..Default::default() };
+    app.apply(Payload::PatchCell(patch)).await;
+    let shows = PatchCellOp { table_id: TABLES_REGISTRY.into(), row_id: "tasks".into(), col_id: "class_ids".into(), value_json: json!(["tasks", "diary"]).to_string(), ..Default::default() };
+    app.apply(Payload::PatchCell(shows)).await;
+    app.apply(Payload::UpsertFlag(UpsertFlagOp { id: "flag_secret".into(), key: "milk:plan_secret".into(), color: "red".into() })).await;
+    let target = RemarkTarget { row_id: "milk".into(), column_id: "plan_secret".into(), table_id: "tasks".into(), ..Default::default() };
+    let remark = UpsertRemarkOp { id: "note_secret".into(), body: "Why?".into(), kind: "note".into(), targets: vec![target], ..Default::default() };
+    app.apply(Payload::UpsertRemark(remark)).await;
+    app.remark("for_eve", "note", "milk", &["eve", "ana"]).await;
+
+    app.share(TABLES_REGISTRY, "tasks", "email:bob@example.com", "view").await;
+    app.share("tasks", "milk", "user:eve", "view").await;
+    for reader in [Bob, Eve] {
+        let reading = app.reading(reader).await;
+        let rows = reading.rows("tasks", page()).await.unwrap();
+        let milk = rows.data.iter().find(|row| row["id"] == "milk").expect("the row is read");
+        assert_eq!(milk["due"], json!("soon"), "{reader:?} reads the columns of the tasks");
+        assert!(milk.get("plan_secret").is_none(), "{reader:?} is not told the other view's column: {milk}");
+        let searched = RowQuery { q: Some("hiddenword".into()), ..page() };
+        assert_eq!(reading.rows("tasks", searched).await.unwrap().total, 0, "{reader:?} does not find it by searching");
+        let searched = RowQuery { q: Some("soon".into()), ..page() };
+        assert_eq!(ids_of(&reading.rows("tasks", searched).await.unwrap().data), ["milk"], "{reader:?} still searches what they read");
+        for query in [
+            RowQuery { value_filters: vec![("plan_secret".into(), texts(&["hiddenword"]))], ..page() },
+            RowQuery { sort: Some("plan_secret:asc".into()), ..page() },
+            RowQuery { select: Some(texts(&["full_name", "plan_secret"])), ..page() },
+        ] {
+            assert!(is_refused(reading.rows("tasks", query).await), "{reader:?}");
+        }
+        assert!(!reading.flags().await.unwrap().iter().any(|flag| flag.id == "flag_secret"), "{reader:?}");
+        assert!(!reading.remarks().await.unwrap().iter().any(|remark| remark.id == "note_secret"), "{reader:?}");
+    }
+
+    // Nor can Eve filter by the class she may not see (Bob may: the tasks table shows him its items too).
+    let by_class = RowQuery { value_filters: vec![("classes".into(), texts(&["diary"]))], ..page() };
+    assert!(is_refused(app.reading(Eve).await.rows("tasks", by_class).await));
+
+    // The table does not name the class Eve may not see; its owner is told both.
+    let opened = app.reading(Eve).await.table("tasks").await.unwrap().expect("it opens");
+    assert_eq!(opened.listed.table.class_ids, Some(texts(&["tasks"])));
+    let owned = app.reading(Ana).await.table("tasks").await.unwrap().expect("it opens");
+    assert_eq!(owned.listed.table.class_ids, Some(texts(&["tasks", "diary"])));
+    let ana_rows = app.reading(Ana).await.rows("tasks", page()).await.unwrap();
+    let milk = ana_rows.data.iter().find(|row| row["id"] == "milk").unwrap();
+    assert_eq!(milk["plan_secret"], json!("hiddenword"), "who may edit the whole table sees everything as before");
+
+    // Who else may read a remark is not told below Edit, not even to who is named on it.
+    let eve_remark = app.reading(Eve).await.remarks().await.unwrap().into_iter().find(|remark| remark.id == "for_eve").expect("named on it");
+    assert!(eve_remark.user_ids_can_read.is_empty(), "{eve_remark:?}");
+    let ana_remark = app.reading(Ana).await.remarks().await.unwrap().into_iter().find(|remark| remark.id == "for_eve").unwrap();
+    assert_eq!(ana_remark.user_ids_can_read, texts(&["eve", "ana"]));
+
+    // What Eve hid of what she may not see is not in her list; what she hid of the rest is.
+    for (id, row_id) in [("hidden_shop", "shop"), ("hidden_monday", "monday")] {
+        let hide = Payload::AddHiddenRow(AddHiddenRowOp { id: id.into(), row_id: row_id.into() });
+        app.apply_as(Eve, hide).await.unwrap();
+    }
+    let hidden = app.reading(Eve).await.hidden(HiddenKind::Rows).await.unwrap();
+    assert_eq!(hidden.iter().map(|hidden| hidden.item_id.clone()).collect::<Vec<_>>(), ["shop"]);
 }

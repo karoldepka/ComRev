@@ -11,12 +11,12 @@ pub fn is_author(remark: &Remark, person: Option<&str>) -> bool {
     person.is_some_and(|user_id| remark.who_created == user_id)
 }
 
-/// What a remark is about: a row, a column where a table shows it, or a whole table.
+/// What a remark is about: a cell (its row and its column), a row, a column where a table shows it, or a whole table.
 fn subject_of(target: &RemarkTarget) -> Subject {
     match (target.row_id.as_str(), target.column_id.as_str()) {
         ("", "") => Subject::Table(target.table_id.clone()),
         ("", column_id) => Subject::Header { table_id: target.table_id.clone(), column_id: column_id.to_string() },
-        (row_id, _) => Subject::Row(row_id.to_string()),
+        (row_id, column_id) => Subject::of_cell(&target.table_id, row_id, column_id),
     }
 }
 
@@ -60,7 +60,10 @@ pub fn readable_remark(remark: Remark, person: Option<&str>, accesses: &Accesses
     let targets: Vec<RemarkTarget> = remark.targets.iter().filter(|target| level_on(target) >= needed).cloned().collect();
     let best = targets.iter().map(level_on).max()?;
     let of_editors = |text: String| if best >= AccessLevel::Edit { text } else { String::new() };
-    Some(Remark { targets, who_created: of_editors(remark.who_created), ..remark })
+    // Who else may read it is a list of readers: below Edit nobody is told it (docs/auth.md §3), not even who is
+    // named on it themselves. Its author keeps it (above).
+    let user_ids_can_read = if best >= AccessLevel::Edit { remark.user_ids_can_read.clone() } else { Vec::new() };
+    Some(Remark { targets, who_created: of_editors(remark.who_created), user_ids_can_read, ..remark })
 }
 
 /// What has to be looked up to tell who may read these remarks.
@@ -98,11 +101,13 @@ mod tests {
         UpsertRemarkOp { id: "r1".into(), kind: kind.into(), targets: targets.to_vec(), ..Default::default() }
     }
 
-    /// t1 is a task, other a note; `due` is a column of tasks, `full_name` one every table has.
+    /// t1 is a task, other a note; `due` is a column of tasks, `secret` one of notes, `full_name` one every table has.
     fn places_of_remarks() -> Places {
         Places {
             nodes: places(&[("t1", &["task"], &[]), ("other", &["note"], &[])]),
-            column_owners: [("due", "task"), ("full_name", TABLES_REGISTRY)].map(|(id, owner)| (id.to_string(), texts(&[owner]))).into(),
+            column_owners: [("due", "task"), ("secret", "note"), ("full_name", TABLES_REGISTRY)]
+                .map(|(id, owner)| (id.to_string(), texts(&[owner])))
+                .into(),
             ..Default::default()
         }
     }
@@ -173,6 +178,37 @@ mod tests {
         assert!(read(View, Some("bob"), &for_bob).is_some() && read(Edit, Some("cid"), &for_bob).is_none() && read(View, None, &for_bob).is_none());
         let private = Remark { is_private: true, ..note };
         assert!(read(Edit, Some("bob"), &private).is_none() && read(View, Some("ana"), &private).is_some());
+    }
+
+    #[test]
+    fn a_cell_remark_needs_its_row_and_its_column() {
+        // Editing the task is not enough for a cell in a column of notes, which they may not read.
+        assert!(!may_write(Edit, Some("bob"), &write("note", &[target("t1", "secret")]), None));
+        assert!(may_write(Edit, Some("bob"), &write("note", &[target("t1", "due")]), None));
+        assert!(may_write(Note, Some("bob"), &write("note", &[target("t1", "full_name")]), None), "a column every table has goes with the row");
+        let places = places_of_remarks();
+        let read = |remark: &Remark| readable_remark(remark.clone(), Some("bob"), &Accesses::new(&with_tasks(Edit), &places));
+        assert!(read(&remark("note", "ana", &[target("t1", "secret")])).is_none(), "nor is such a remark read");
+        let both = remark("note", "ana", &[target("t1", "secret"), target("t1", "due")]);
+        assert_eq!(read(&both).unwrap().targets, vec![target("t1", "due")], "only the target they may see is told");
+        // A flag on the same cell goes by the same rule; its header by the column alone.
+        let editor = with_tasks(Edit);
+        let accesses = Accesses::new(&editor, &places);
+        assert_eq!(Subject::of_flag("t1:secret").access(&accesses).level(), AccessLevel::None);
+        assert_eq!(Subject::of_flag("t1:due").access(&accesses).level(), Edit);
+        assert_eq!(Subject::of_flag("header:secret").access(&accesses).level(), AccessLevel::None);
+    }
+
+    #[test]
+    fn who_else_may_read_a_remark_is_told_only_to_editors_and_its_author() {
+        let places = places_of_remarks();
+        let for_bob = Remark { user_ids_can_read: texts(&["bob", "cid"]), ..remark("note", "ana", &[target("t1", "due")]) };
+        let read = |level: AccessLevel, person: &str| {
+            readable_remark(for_bob.clone(), Some(person), &Accesses::new(&with_tasks(level), &places)).unwrap().user_ids_can_read
+        };
+        assert_eq!(read(View, "bob"), Vec::<String>::new(), "named on it, but below Edit");
+        assert_eq!(read(Edit, "bob"), texts(&["bob", "cid"]));
+        assert_eq!(read(View, "ana"), texts(&["bob", "cid"]), "its author");
     }
 
     #[test]

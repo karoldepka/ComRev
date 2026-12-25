@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { tableAccess } from '../components/tree-table/useTableAccess';
-import { accessOfNode, accessOfTable, forgetAccess, learnMade, learnPage, learnTables, toldAccessOfNode } from './knownAccess';
+import { accessOfNode, accessOfTable, forgetAccess, learnMade, learnPage, learnTables, shareUpToOfTable, toldAccessOfNode } from './knownAccess';
 
 vi.mock('sonner', () => ({ toast: { info: vi.fn() } }));
 
@@ -37,6 +37,18 @@ describe('what is known of someone’s access', () => {
     learnTables([{ id: 'tasks', my_level: 'edit' }], true);
     learnTables([{ id: 'tasks', my_level: 'view' }, { id: 'plan', my_level: 'view' }], false);
     expect([accessOfTable('tasks'), accessOfTable('plan')]).toEqual(['edit', 'view']);
+  });
+
+  it('how far they may share a table is kept with its level', () => {
+    learnTables([{ id: 'tasks', my_level: 'edit', my_share_up_to: 'comment' }], true);
+    learnPage('plan', { my_level: 'edit', my_share_up_to: 'view', data: [] }, true);
+    learnPage('tables', { my_level: 'view', data: [{ id: 'diary', my_level: 'owner', my_share_up_to: 'edit' }] }, true);
+    expect([shareUpToOfTable('tasks'), shareUpToOfTable('plan'), shareUpToOfTable('diary'), shareUpToOfTable('other')])
+      .toEqual(['comment', 'view', 'edit', undefined]);
+    learnTables([{ id: 'tasks', my_level: 'edit', my_share_up_to: 'none' }], false);
+    expect(shareUpToOfTable('tasks')).toBe('comment');
+    forgetAccess();
+    expect(shareUpToOfTable('tasks')).toBeUndefined();
   });
 
   it('the columns page of a table goes by the table', () => {

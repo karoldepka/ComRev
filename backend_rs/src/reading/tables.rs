@@ -67,12 +67,25 @@ impl Reading {
         Ok(Some(OpenedTable { listed: self.listed(table, &public), registered, when_deleted }))
     }
 
-    /// Who made and changed it is told only to those who may edit it.
+    /// Who made and changed it is told only to those who may edit it. Who may not edit it is told only the classes
+    /// of it they may see: a table shared in part (one node, one of its classes) does not name the rest of its
+    /// schema. Who may edit it keeps the whole definition, as they may change what it shows.
     fn listed(&self, mut table: Table, public: &Granted) -> ListedTable {
         let levels = self.levels_of_table(&table.id, public);
         if levels.my_level < AccessLevel::Edit {
             table.who_created = None;
             table.who_last_modified = None;
+            if let Some(class_ids) = &mut table.class_ids {
+                class_ids.retain(|class_id| self.sees_class(class_id));
+            }
+            if let Some(child_class_ids) = table
+                .view_options
+                .as_mut()
+                .and_then(|options| options.get_mut("child_class_ids"))
+                .and_then(Value::as_array_mut)
+            {
+                child_class_ids.retain(|class_id| class_id.as_str().is_some_and(|class_id| self.sees_class(class_id)));
+            }
         }
         ListedTable { table, levels }
     }
