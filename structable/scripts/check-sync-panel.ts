@@ -4,7 +4,7 @@ import { shownChangeText, shownQueuedChange, shownRefusedChange, shownSyncedChan
 import type { QueuedChange } from '../services/syncClient';
 import { changeBetween } from '../utils/textChange';
 
-const names: ChangeNames = { node: (id) => (id === 'n1' ? { full_name: 'Plan', classes: ['task'] } : undefined), columnLabel: (id) => (id === 'notes' ? 'Notes' : undefined) };
+const names: ChangeNames = { node: (id) => (id === 'n1' ? { full_name: 'Plan', classes: ['task'] } : undefined), columnLabel: (id) => (id === 'notes' ? 'Notes' : undefined), tableTitle: () => undefined };
 const edit = (col_id: string, value: unknown, base?: unknown, extra: Partial<QueuedChange> = {}): QueuedChange => ({
   id: `op/patch_cell:${col_id}`, target: `patch_cell:${col_id}`, description: '', kind: 'patch_cell', enqueued_at: 5,
   data: { table_id: 't', row_id: 'n1', col_id, value, ...(base === undefined ? {} : { base }) }, ...extra,
@@ -29,14 +29,15 @@ assert.deepEqual(shownQueuedChange(added, names).nodes, { n2: { full_name: 'Buy 
 assert.equal(shownChangeText(shownQueuedChange({ ...added, data: { id: 'n2', values: {} } }, names)), 'Add a new node (no name yet)');
 
 // Why it waits; where it stands.
-assert.equal(shownQueuedChange(edit('notes', 'b', 'a', { last_error: 'no answer' }), names).problem, 'no answer');
+assert.equal(shownQueuedChange(edit('notes', 'b', 'a', { last_error: 'no answer' }), names).problem?.reason, 'no answer');
+assert.equal(shownQueuedChange(edit('notes', 'b', 'a', { last_error: 'Unknown: js api error: TypeError: Failed to fetch' }), names).problem?.kind, 'connection');
 const status = (details: { label: string; value: string }[] | undefined) => details?.find((line) => line.label === 'Status')?.value ?? '';
 const synced = shownSyncedChange({ change: edit('notes', 'b', 'a'), sentAt: 9 }, names);
 assert.ok(status(synced.details).startsWith('On the server since'));
 assert.equal(synced.timestamp, 9);
-assert.equal(shownRefusedChange({ ...edit('notes', 'b', 'a'), reason: 'no', rejected_at: 7 }, names).reason, 'no');
+assert.equal(shownRefusedChange({ ...edit('notes', 'b', 'a'), reason: 'no', rejected_at: 7 }, names).reason, 'No');
 const upload = shownUpload({ ref: { id: 'f', name: 'cat.png', mime_type: 'image/png', size_bytes: 0 }, since: 1, attempts: 2, problem: 'HTTP 500' });
-assert.deepEqual([upload.description, upload.problem, status(upload.details)], ['Upload "cat.png"', 'HTTP 500', 'Trying again (2 failed attempts so far)']);
+assert.deepEqual([upload.description, upload.problem?.reason, status(upload.details)], ['Upload "cat.png"', 'HTTP 500', 'Trying again (2 failed attempts so far)']);
 
 // Only the words that differ, with some text around; an edit at the end of a long text is seen.
 assert.deepEqual(changeBetween('one two three', 'one 2 three'), { lead: 'one ', removed: 'two', added: '2', trail: ' three' });

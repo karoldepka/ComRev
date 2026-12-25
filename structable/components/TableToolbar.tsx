@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import Link from 'next/link';
+import AppLink from './AppLink';
 import { usePathname } from 'next/navigation';
 import { Search } from 'lucide-react';
 import type { ApiTable } from '../types/table';
@@ -191,14 +191,14 @@ export default function TableToolbar({
           <div className="menu-divider" />
           <div className="table-dropdown-section-label">Table renderer</div>
           {TABLE_IMPLS.map(({ href, label }) => (
-            <Link
+            <AppLink
               key={href}
               href={href}
               className={['table-dropdown-link', path === href ? 'menu-active' : ''].filter(Boolean).join(' ')}
               onClick={() => setMenuOpen(false)}
             >
               {label}
-            </Link>
+            </AppLink>
           ))}
 
           {hasTableActions && (
@@ -209,46 +209,46 @@ export default function TableToolbar({
                   + Add table
                 </button>
               )}
-              <Link href="/b" className="table-dropdown-link" data-keywords="board whiteboard draw miro canvas new" onClick={() => setMenuOpen(false)}>
+              <AppLink href="/b" className="table-dropdown-link" data-keywords="board whiteboard draw miro canvas new" onClick={() => setMenuOpen(false)}>
                 + New whiteboard
-              </Link>
-              <Link href={tablePath(BOARD_CLASS_ID)} className="table-dropdown-link" data-keywords="boards whiteboards draw miro canvas" onClick={() => setMenuOpen(false)}>
+              </AppLink>
+              <AppLink href={tablePath(BOARD_CLASS_ID)} className="table-dropdown-link" data-keywords="boards whiteboards draw miro canvas" onClick={() => setMenuOpen(false)}>
                 Whiteboards
-              </Link>
+              </AppLink>
               {onAddColumn && (
                 <button type="button" onClick={() => { setMenuOpen(false); onAddColumn(); }}>
                   + Add column
                 </button>
               )}
               {tableId && !backHref && (
-                <Link
+                <AppLink
                   href={`/t/${tableId}/columns`}
                   className="table-dropdown-link"
                   data-keywords="columns setup visibility hide show frozen width"
                   onClick={() => setMenuOpen(false)}
                 >
                   Columns setup
-                </Link>
+                </AppLink>
               )}
               {backHref && (
-                <Link
+                <AppLink
                   href={backHref}
                   className="table-dropdown-link"
                   onClick={() => setMenuOpen(false)}
                 >
                   ← {backLabel ?? 'Back to table'}
-                </Link>
+                </AppLink>
               )}
               {tables.length > 0 && <div className="menu-divider" />}
               {tables.map((t) => (
-                <Link
+                <AppLink
                   key={t.id}
                   href={`/t/${t.id}`}
                   className={['table-dropdown-link', t.id === tableId ? 'menu-active' : ''].filter(Boolean).join(' ')}
                   onClick={() => setMenuOpen(false)}
                 >
                   {t.title || t.id}
-                </Link>
+                </AppLink>
               ))}
               {onShowAllTables && (
                 <>
@@ -289,9 +289,9 @@ export default function TableToolbar({
       )}
 
       {backHref && (
-        <Link href={backHref} className="table-back-link" title={backLabel ?? 'Back to table'}>
+        <AppLink href={backHref} className="table-back-link" title={backLabel ?? 'Back to table'}>
           ← {backLabel ?? 'Back'}
-        </Link>
+        </AppLink>
       )}
       {editing && canRename ? (
         <input

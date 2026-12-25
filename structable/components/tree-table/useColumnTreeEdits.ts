@@ -33,15 +33,12 @@ export function useColumnTreeEdits({ api, tableId, customColumns, setCustomColum
 
   /**
    * Puts stored column `columnId` into group `groupId` (null: out of any group), right after `afterId` (if gone:
-   * before `beforeId`), for everyone: one move of the column tree, queued like every change. A column whose
-   * place in the tree is not known yet is placed through the server.
+   * before `beforeId`), for everyone: one move of the column tree, queued like every change.
    */
   const placeColumnInTree = (viewId: string, columns: readonly ApiCustomColumn[], columnId: string, groupId: string | null, afterId: string, beforeId: string): Promise<unknown> => {
     if (!api) return Promise.resolve();
-    const move = columnTreeMove(columns, columnId, groupId);
-    if (move) return api.moveColumn(columnId, move.from, move.to, afterId, beforeId);
-    logger.warn({ columnId, viewId }, 'column tree: the column has no known place yet; placing it through the server');
-    return api.patchColumn(viewId, columnId, { parent_ids: groupId ? [groupId] : [], position_after: afterId, position_before: beforeId });
+    const move = columnTreeMove(columns, columnId, groupId) ?? { from: '', to: groupId ?? viewId };
+    return api.moveColumn(columnId, move.from, move.to, afterId, beforeId);
   };
 
   /** Columns `childIds` into the new group `groupId`, in that order (queued after the group's creation). */

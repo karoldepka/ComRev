@@ -113,6 +113,7 @@ export default function SyncIndicator({
       {isOpen && (
         <SyncPanel
           heading={syncHeading(facts)}
+          isConnected={connection === 'live'}
           changes={listChanges()}
           pendingCount={pendingCount}
           tableId={tableId}

@@ -3,6 +3,7 @@
 import { useEffect, useState, type Dispatch, type SetStateAction } from 'react';
 import { showLoadProblem } from '../components/problemToast';
 import { getSyncClient, peekSyncClient } from '../services/syncClient';
+import { tablesAfter } from '../services/tableList';
 import type { ApiTable } from '../types/table';
 import logger from '../utils/logger';
 
@@ -37,12 +38,17 @@ export function useTables(): [ApiTable[], Dispatch<SetStateAction<ApiTable[]>>, 
         });
     };
     load();
-    // Someone shared a table with them, or stopped sharing it.
-    const access = getSyncClient().then((client) => client.accessChanged$.subscribe(load));
+    const live = getSyncClient().then((client) => {
+      // Tables made, deleted or shared with them (or no longer).
+      const subscription = client.accessChanged$.subscribe(load);
+      // Renamed or set up, in whichever tab or on whichever device.
+      subscription.add(client.events$.subscribe((event) => setTables((prev) => tablesAfter(prev, event))));
+      return subscription;
+    });
     return () => {
       active = false;
       clearTimeout(retryTimer);
-      access.then((subscription) => subscription.unsubscribe()).catch(() => { /* the client did not start: nothing to end */ });
+      live.then((subscription) => subscription.unsubscribe()).catch(() => { /* the client did not start: nothing to end */ });
     };
   }, []);
 

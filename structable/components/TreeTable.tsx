@@ -6,6 +6,7 @@ import { uniqueRows } from './tree-table/uniqueRows';
 import { useFrozenColumnAxisLock } from './tree-table/useFrozenColumnAxisLock';
 import { toast } from 'sonner';
 import { newId } from '../utils/ids';
+import { goTo } from '../services/goTo';
 import { nodeScope } from '../services/nodeScope';
 import { getSyncClient, isRowDeletedError, peekSyncClient, SyncClient, type TableExtras } from '../services/syncClient';
 import { queuedChangeText, type ChangeNames } from '../services/pendingChanges';
@@ -93,7 +94,7 @@ import { useLeftOutRows } from '../hooks/useLeftOutRows';
 import logger from '../utils/logger';
 
 import type { ApiCustomColumn, ApiRemark, ApiTable, CellTarget, ColumnSetting, PagedResponse, RemarkTarget, DataRow, RowClass, ViewRules } from '../types/table';
-import { COLUMN_SETTING_FIELDS, COLUMNS_SCOPE, withColumnSetting } from '../types/table';
+import { COLUMN_SETTING_FIELDS, COLUMNS_SCOPE, withColumnSetting, withFrozenColumn } from '../types/table';
 import {
   ADD_COL_VIRTUAL_ID,
   ADD_COL_HEADER_KEY,
@@ -212,7 +213,7 @@ import { cellRuleValue, useCellRules } from './tree-table/useCellRules';
 import ValidationRuleDialog, { type RuleReach } from './ValidationRuleDialog';
 import ColumnOptionDialog, { type ColumnOptionEditor } from './tree-table/ColumnOptionDialog';
 import { cellColor, scaleRange, scaleShade, type ColumnColors } from '../services/viewColors';
-import type { ColumnOptionKey } from '../services/viewColumnOptions';
+import { parseFrozenField, type ColumnOptionKey } from '../services/viewColumnOptions';
 import { numberFormatter, numberFormatText, type NumberFormat } from '../services/viewFormats';
 import ColumnRuleBadge from './tree-table/ColumnRuleBadge';
 import RuleOptions from './tree-table/RuleOptions';
@@ -339,7 +340,8 @@ type Props = {
   /** Open the Columns setup view for the current table. */
   onOpenColumnsSetup?: () => void;
   /** Permanently remove a table view (the row menu is shown in the tables registry). */
-  onDeleteTable?: (tableId: string) => void;
+  /** Asks first; answers whether it goes. */
+  onDeleteTable?: (tableId: string) => boolean;
 };
 
 const NO_SUMMARIES: ViewSummary[] = [];
@@ -497,7 +499,7 @@ export default function TreeTable({
   /** Whether a node made in another table is an item of this one (set below, where the classes are known). */
   const isItemHereRef = useRef<(madeInTableId: string, row: DataRow) => boolean>(() => false);
   /** Names for describing changes to the user, as of the last render (set where they are worked out, below). */
-  const changeNamesRef = useRef<ChangeNames>({ node: () => undefined, columnLabel: () => undefined });
+  const changeNamesRef = useRef<ChangeNames>({ node: () => undefined, columnLabel: () => undefined, tableTitle: () => undefined });
   useEffect(() => {
     if (!api) return;
     // A change the server refused is not sent again by itself: say which and why, never fail silently.
@@ -524,8 +526,15 @@ export default function TreeTable({
         setCustomColsRetryKey((key) => key + 1);
       }, COLUMNS_REFRESH_DELAY_MS);
     };
+    const readAgainQuietly = (reason: string) => {
+      logger.info({ tableId }, `${reason}: reading the table again`);
+      quietRefreshRef.current = true;
+      for (const readAgain of [setRetryKey, setCustomColsRetryKey, setBootstrapRetryKey, setRowClassesRetryKey]) readAgain((key) => key + 1);
+    };
     const sub = api.events$.subscribe((ev) => {
       if ('custom_col' in ev) refreshColumnsSoon();
+      // Made here: the server has it now, with the columns its classes give it.
+      if ('row_created' in ev && ev.row_created.table_id === TABLES_TABLE_ID && ev.row_created.row_id === tableId) readAgainQuietly('the server has it now');
       // A row created on another device (or tab) of this table, or an item of its classes (or their subclasses) made
       // in another one: show it unless it is already here.
       if ('row_created' in ev && ev.row_created.row
@@ -610,6 +619,10 @@ export default function TreeTable({
           return prev.map((candidate) => (candidate.id === columnId ? updated : candidate));
         });
       }
+      if ('cell_value' in ev && ev.cell_value.table_id === TABLES_TABLE_ID && ev.cell_value.row_id === tableId) {
+        const [frozenId, isFrozen] = [parseFrozenField(ev.cell_value.col_id), ev.cell_value.value === true];
+        if (frozenId) setCustomColumns((prev) => withFrozenColumn(prev, frozenId, isFrozen));
+      }
       if ('row_deleted' in ev && isAboutRowHere(ev.row_deleted.table_id, ev.row_deleted.row_id)) {
         removeLocalRow(ev.row_deleted.row_id);
       }
@@ -619,11 +632,7 @@ export default function TreeTable({
       if ('hidden_col' in ev && !isColumnsSetup) setHiddenColumns((prev) => idsAfter(prev, ev.hidden_col.kind, ev.hidden_col.data.column_id));
     });
     // What other devices changed while the live stream was down never arrived: all that is shown is read again in place.
-    const missed = api.missed$.subscribe(() => {
-      logger.info({ tableId }, 'changes may have been missed: reading the table again');
-      quietRefreshRef.current = true;
-      for (const readAgain of [setRetryKey, setCustomColsRetryKey, setBootstrapRetryKey, setRowClassesRetryKey]) readAgain((key) => key + 1);
-    });
+    const missed = api.missed$.subscribe(() => readAgainQuietly('changes may have been missed'));
     return () => {
       sub.unsubscribe();
       missed.unsubscribe();
@@ -4161,7 +4170,7 @@ export default function TreeTable({
 
   /** A board node opens as the whiteboard it is (its items are its children here). */
   const boardActions = (rowId: string) => (rowClassIds(rows.find((row) => String(row['id'] ?? '') === rowId)).includes(BOARD_CLASS_ID)
-    ? [{ id: 'open-board', label: 'Open as whiteboard', run: () => { window.location.assign(boardHref(rowId)); } }]
+    ? [{ id: 'open-board', label: 'Open as whiteboard', run: () => goTo(boardHref(rowId)) }]
     : []);
 
   const openRowAsTable = useCallback((rowId: string) => {
@@ -4400,9 +4409,8 @@ export default function TreeTable({
       undo: () => toggleColumnFrozenRef.current(colId, !isFrozen),
       redo: () => toggleColumnFrozenRef.current(colId, isFrozen),
     });
-    setCustomColumns((prev) => prev.map((cc) => cc.id === customId ? { ...cc, is_frozen: isFrozen } : cc));
+    setCustomColumns((prev) => withFrozenColumn(prev, customId, isFrozen));
     api.setColumnFrozen(tableId, customId, isFrozen)
-      .then((saved) => setCustomColumns((prev) => prev.map((cc) => cc.id === saved.id ? saved : cc)))
       .catch((err: unknown) => showProblem('Could not update column', err));
   }, [allLeafColumns, customColByColumnId, tableId, api, undoHistory]);
   toggleColumnFrozenRef.current = toggleColumnFrozen;
@@ -4890,7 +4898,7 @@ export default function TreeTable({
     : treeRows[editingCell.rowIndex]?.rowId === editingCell.rowId ? editingCell.rowIndex
       : treeRows.findIndex((treeRow) => treeRow.rowId === editingCell.rowId);
 
-  const changeNames: ChangeNames = { node: findNode, columnLabel: shownColumnLabel };
+  const changeNames: ChangeNames = { node: findNode, columnLabel: shownColumnLabel, tableTitle: (id) => api?.tableTitle(id) };
   changeNamesRef.current = changeNames;
 
   /** Everything the Properties dialog shows about the open node (null when closed or the row is gone). */
@@ -6115,8 +6123,8 @@ export default function TreeTable({
             title="Delete (with everything under it; can be undone)"
             onClick={() => {
               setRowMenu(null);
-              if (isTableItem(rowMenu.rowId) && onDeleteTable) onDeleteTable(rowMenu.rowId);
-              else requestRowsDelete(rowWithSelection(rowMenu.rowId));
+              if (!isTableItem(rowMenu.rowId) || !onDeleteTable) requestRowsDelete(rowWithSelection(rowMenu.rowId));
+              else if (onDeleteTable(rowMenu.rowId)) removeLocalRow(rowMenu.rowId);
             }}
           >
             <MenuIcon icon={X} />{isTableItem(rowMenu.rowId) ? 'Delete table' : 'Delete node'}

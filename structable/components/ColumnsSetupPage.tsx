@@ -1,17 +1,16 @@
 'use client';
 
 import { useState } from 'react';
-import { useRouter } from 'next/navigation';
 import TableToolbar from './TableToolbar';
 import TreeTable from './TreeTable';
 import { columnsSetupTableId } from '../services/columnsSetup';
+import { goTo } from '../services/goTo';
 import { columnOwnerClasses } from './tree-table/newColumn';
 import { useTableHere } from '../hooks/useTableHere';
 import ClosedNotice from './ClosedNotice';
 import { useSearchNavigation } from '../hooks/useSearchNavigation';
 
 export default function ColumnsSetupPage({ tableId }: { tableId: string }) {
-  const router = useRouter();
   const goToSearchTarget = useSearchNavigation();
   const { tables, table: targetTable, state } = useTableHere(tableId);
   const [searchOpenRequest, setSearchOpenRequest] = useState(0);
@@ -31,7 +30,7 @@ export default function ColumnsSetupPage({ tableId }: { tableId: string }) {
         backHref={backHref}
         backLabel={`Back to ${targetTitle}`}
         onOpenSearch={() => setSearchOpenRequest((request) => request + 1)}
-        onShowAllTables={() => router.push('/')}
+        onShowAllTables={() => goTo('/')}
       />
       <div className="table-chat-layout">
         <div className="table-main">

@@ -144,6 +144,10 @@ export function withColumnSetting(column: ApiCustomColumn, setting: ColumnSettin
   return { ...column, [COLUMN_SETTING_FIELDS[setting]]: columnSettingValue(setting, value) };
 }
 
+/** Columns of a view, one of them kept in sight at the left (or no longer). */
+export const withFrozenColumn = (columns: ApiCustomColumn[], columnId: string, isFrozen: boolean): ApiCustomColumn[] => (
+  columns.map((column) => (column.id === columnId ? { ...column, is_frozen: isFrozen } : column)));
+
 export type ApiHiddenRow = {
   id: string;
   row_id: string;

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { overlayRows, supersededByOwnChanges } from './queuedOverlay';
+import { overlayColumns, overlayRows, supersededByOwnChanges } from './queuedOverlay';
+import type { ApiCustomColumn } from '../types/table';
 import type { QueuedChange, ServerEvent } from './syncClient';
 
 const edit = (id: string, value: boolean, hlc: string): QueuedChange => ({
@@ -49,5 +50,20 @@ describe('a node made under another and not sent yet', () => {
     const list = (rowId: string): ServerEvent => ({ many_to_many: { kind: 1, data: { table_id: 'plan', row_id: rowId, field_id: 'parent_child', item_ids: ['first', 'last'] } }, operation_id: 'other' }) as ServerEvent;
     expect(supersededByOwnChanges(list('milk'), [made])).toBe(true);
     expect(supersededByOwnChanges(list('bread'), [made])).toBe(false);
+  });
+});
+
+describe('a column kept in sight, not sent yet', () => {
+  const columns = [{ id: 'stars', is_frozen: false }, { id: 'due', is_frozen: true }] as ApiCustomColumn[];
+  const freeze = (viewId: string, columnId: string, value: boolean): QueuedChange => ({
+    id: 'op', target: '', description: '', enqueued_at: 0, kind: 'patch_cell',
+    data: { table_id: 'tables', row_id: viewId, col_id: `column_frozen__${columnId}`, value },
+  });
+  const frozenIn = (viewId: string, queue: QueuedChange[]) => overlayColumns(columns, viewId, queue).filter((column) => column.is_frozen).map((column) => column.id);
+
+  it('is so in the view it was set in, not in others', () => {
+    const queue = [freeze('plan', 'stars', true), freeze('plan', 'due', false)];
+    expect(frozenIn('plan', queue)).toEqual(['stars']);
+    expect(frozenIn('repos', queue)).toEqual(['due']);
   });
 });

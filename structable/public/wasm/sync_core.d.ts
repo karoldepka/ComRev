@@ -57,7 +57,6 @@ export class SyncClient {
      */
     create_row(table_id: string, row_id: string, values_json: string, parent_id?: string | null, after_id?: string | null, before_id?: string | null): Promise<any>;
     create_row_class(table_id: string, id: string, name: string, color: string): Promise<any>;
-    create_table(payload_json: string): Promise<any>;
     delete_custom_column(id: string): Promise<any>;
     delete_flag(key: string): Promise<any>;
     delete_remark(id: string): Promise<any>;
@@ -66,7 +65,6 @@ export class SyncClient {
      */
     delete_row(table_id: string, row_id: string): Promise<any>;
     delete_row_class(table_id: string, id: string): Promise<any>;
-    delete_table(id: string): Promise<any>;
     /**
      * Drops a refused change for good (the user chose to).
      */
@@ -128,7 +126,6 @@ export class SyncClient {
      * How many changes others made on this device: they wait until those sign in here again.
      */
     others_waiting(): number;
-    patch_table(id: string, patch_json: string): Promise<any>;
     /**
      * Put one item of an ordered relation list (e.g. a child) after `after_id` / before `before_id`; queued.
      */
@@ -170,8 +167,6 @@ export class SyncClient {
      * color, x, y, selected_ids, gone.
      */
     send_presence(presence_json: string): Promise<any>;
-    set_column_frozen(table_id: string, column_id: string, is_frozen: boolean): Promise<any>;
-    set_column_source_path(table_id: string, column_id: string, path_json: string): Promise<any>;
     /**
      * The links this device has (as the header that shows them): the server's events come with what those open.
      */
@@ -258,13 +253,11 @@ export interface InitOutput {
     readonly syncclient_create_custom_column: (a: number, b: number, c: number) => any;
     readonly syncclient_create_row: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number) => any;
     readonly syncclient_create_row_class: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => any;
-    readonly syncclient_create_table: (a: number, b: number, c: number) => any;
     readonly syncclient_delete_custom_column: (a: number, b: number, c: number) => any;
     readonly syncclient_delete_flag: (a: number, b: number, c: number) => any;
     readonly syncclient_delete_remark: (a: number, b: number, c: number) => any;
     readonly syncclient_delete_row: (a: number, b: number, c: number, d: number, e: number) => any;
     readonly syncclient_delete_row_class: (a: number, b: number, c: number, d: number, e: number) => any;
-    readonly syncclient_delete_table: (a: number, b: number, c: number) => any;
     readonly syncclient_discard_rejected: (a: number, b: number, c: number) => any;
     readonly syncclient_fetch_custom_columns: (a: number, b: number, c: number) => any;
     readonly syncclient_fetch_data_rows: (a: number, b: number, c: number, d: number, e: number) => any;
@@ -285,7 +278,6 @@ export interface InitOutput {
     readonly syncclient_nuke_db: (a: number) => any;
     readonly syncclient_open_event_stream: (a: number, b: number) => void;
     readonly syncclient_others_waiting: (a: number) => number;
-    readonly syncclient_patch_table: (a: number, b: number, c: number, d: number, e: number) => any;
     readonly syncclient_place_relation_item: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number) => any;
     readonly syncclient_place_row: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => any;
     readonly syncclient_queue_length: (a: number) => number;
@@ -297,8 +289,6 @@ export interface InitOutput {
     readonly syncclient_restore_row: (a: number, b: number, c: number, d: number, e: number) => any;
     readonly syncclient_retry_rejected: (a: number, b: number, c: number) => any;
     readonly syncclient_send_presence: (a: number, b: number, c: number) => any;
-    readonly syncclient_set_column_frozen: (a: number, b: number, c: number, d: number, e: number, f: number) => any;
-    readonly syncclient_set_column_source_path: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => any;
     readonly syncclient_set_links: (a: number, b: number, c: number) => void;
     readonly syncclient_set_many_to_many: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => any;
     readonly syncclient_set_matrix_cell: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => any;

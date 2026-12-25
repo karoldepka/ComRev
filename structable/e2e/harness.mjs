@@ -143,6 +143,7 @@ export async function e2e(title, body, { needsPeople = false } = {}) {
       await c.createTable({ id: table, title: table });
       return true;
     }, TABLE);
+    if (made) await synced(onPage);
     if (made) console.log(`(made the test table ${TABLE} on ${BACKEND ?? 'the site’s backend'})`);
     return made;
   };
@@ -157,7 +158,7 @@ export async function e2e(title, body, { needsPeople = false } = {}) {
   const client = (code, arg, onPage = page) =>
     onPage.evaluate(`(async (a) => { const c = globalThis.__structableSyncClient.client; ${code} })(${JSON.stringify(arg)})`);
   const synced = (onPage = page) =>
-    onPage.waitForFunction(() => globalThis.__structableSyncClient.client.queueLength === 0, null, { timeout: CLEANUP_SYNC_MS });
+    onPage.waitForFunction(() => globalThis.__structableSyncClient?.client?.queueLength === 0, null, { timeout: CLEANUP_SYNC_MS });
   const cleanups = [];
   const cleanup = (fn) => { cleanups.push(fn); };
   const waitFor = async (read, expected, { tries = 40, stepMs = 250 } = {}) => {

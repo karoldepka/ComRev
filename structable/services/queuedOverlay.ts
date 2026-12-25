@@ -1,10 +1,8 @@
-import type { ApiCustomColumn, ApiFlag, ApiHiddenColumn, ApiHiddenRow, ApiRemark, ApiTable, ColumnSetting, DataRow, PagedResponse, ViewOptions } from '../types/table';
-import { COLUMN_SETTING_FIELDS, COLUMNS_SCOPE, PARENT_CHILD_FIELD, withColumnOwner, withColumnSetting } from '../types/table';
-import { parseViewRuleField, withViewRule } from './viewRules';
-import { parseViewSummaryField, withViewSummary } from './viewSummaries';
-import { parseColumnOptionField, withColumnOption } from './viewColumnOptions';
+import type { ApiCustomColumn, ApiFlag, ApiHiddenColumn, ApiHiddenRow, ApiRemark, ColumnSetting, DataRow, PagedResponse } from '../types/table';
+import { COLUMN_SETTING_FIELDS, COLUMNS_SCOPE, PARENT_CHILD_FIELD, withColumnOwner, withColumnSetting, withFrozenColumn } from '../types/table';
+import { parseFrozenField } from './viewColumnOptions';
 import { givenAccess, withDirectGrant, type NodeSharing } from './sharing';
-import { nodeScope } from './nodeScope';
+import { nodeScope, TABLES_TABLE_ID } from './nodeScope';
 import { moveRowInList, POSITION_FIELD } from './rowOrder';
 import { laterTime, WHEN_LAST_TOUCHED } from './lastTouched';
 import type { QueuedChange, ServerEvent } from './syncClient';
@@ -16,14 +14,15 @@ import type { QueuedChange, ServerEvent } from './syncClient';
  * (each one sets a value or places an item, so applying it twice gives the same result).
  */
 
-const text = (value: unknown): string => (typeof value === 'string' ? value : '');
+export const text = (value: unknown): string => (typeof value === 'string' ? value : '');
 const idOf = (row: DataRow) => String(row['id'] ?? '');
 /** Whether a change or event in one view is about nodes `tableId` may show too (nodes are shared by all views). */
 const inScopeOf = (changedTableId: unknown, tableId: string) => nodeScope(text(changedTableId)) === nodeScope(tableId);
-const listOf = (value: unknown): string[] => (Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []);
+export const listOf = (value: unknown): string[] => (Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []);
 
 /** Paging params: any other one (search, filters, the bin) narrows the rows, so new rows are not added to it. */
 const PLAIN_PAGE_PARAMS = new Set(['page', 'per_page', 'sort']);
+export const isPlainPage = (params: URLSearchParams): boolean => [...params.keys()].every((key) => PLAIN_PAGE_PARAMS.has(key));
 
 function placeItem(list: string[], itemId: string, afterId: string, beforeId: string): string[] {
   const rest = list.filter((id) => id !== itemId);
@@ -144,11 +143,12 @@ function createdRow(change: QueuedChange): DataRow {
   const values = (change.data['values'] ?? {}) as Record<string, unknown>;
   const whenCreated = values['when_created'] ?? new Date(change.enqueued_at).toISOString();
   // As the server starts it: last touched when it was made.
-  return { classes: [], parent_child: [], ...values, id: text(change.data['id']), when_created: whenCreated, [WHEN_LAST_TOUCHED]: values[WHEN_LAST_TOUCHED] ?? whenCreated };
+  const classes = change.data['table_id'] === TABLES_TABLE_ID ? [TABLES_TABLE_ID] : [];
+  return { classes, parent_child: [], ...values, id: text(change.data['id']), when_created: whenCreated, [WHEN_LAST_TOUCHED]: values[WHEN_LAST_TOUCHED] ?? whenCreated };
 }
 
 /** Whether the deletion was undone by a later one of `changes`. */
-const restoredAfter = (deletion: QueuedChange, changes: QueuedChange[]) => changes.slice(changes.indexOf(deletion) + 1)
+export const restoredAfter = (deletion: QueuedChange, changes: readonly QueuedChange[]) => changes.slice(changes.indexOf(deletion) + 1)
   .some((change) => change.kind === 'restore_row' && change.data['row_id'] === deletion.data['row_id']);
 
 /** A page of a table's rows with this device's queued row changes applied, in queue order. */
@@ -161,7 +161,7 @@ export function overlayRows(page: PagedResponse, tableId: string, params: URLSea
   const deletedOnly = params.get('deleted') === 'only';
   let rows = page.data;
   let total = page.total;
-  const plainPage = [...params.keys()].every((key) => PLAIN_PAGE_PARAMS.has(key));
+  const plainPage = isPlainPage(params);
   const isLastPage = page.page * page.per_page >= page.total;
   const manualOrder = (params.get('sort') ?? '').split(':')[0] === POSITION_FIELD;
   for (const change of changes) {
@@ -230,6 +230,9 @@ export function overlayColumns(columns: ApiCustomColumn[], tableId: string, queu
       // A column's setting, written as its cell.
       const setting = text(data['col_id']) as ColumnSetting;
       result = result.map((column) => (column.id === data['row_id'] ? withColumnSetting(column, setting, data['value']) : column));
+    } else if (change.kind === 'patch_cell' && text(data['table_id']) === TABLES_TABLE_ID && text(data['row_id']) === tableId) {
+      const frozenId = parseFrozenField(text(data['col_id']));
+      if (frozenId) result = withFrozenColumn(result, frozenId, data['value'] === true);
     }
   }
   return result;
@@ -283,45 +286,6 @@ export function overlayRemarks(remarks: ApiRemark[], queue: QueuedChange[]): Api
     } else if (change.kind === 'delete_remark') {
       result = result.filter((remark) => remark.id !== id);
     }
-  }
-  return result;
-}
-
-/** A view's options with one queued view-option cell applied; undefined when the cell is not a view option. */
-function withViewOption(options: ViewOptions, colId: string, value: unknown): ViewOptions | undefined {
-  if (colId === 'child_class_ids') return { ...options, child_class_ids: Array.isArray(value) ? listOf(value) : undefined };
-  const summary = parseViewSummaryField(colId);
-  if (summary) return withViewSummary(options, summary.summaryId, summary.part, typeof value === 'string' ? value : null);
-  const columnOption = parseColumnOptionField(colId);
-  if (columnOption) return withColumnOption(options, columnOption.key, columnOption.columnId, typeof value === 'string' ? value : null);
-  const rule = parseViewRuleField(colId);
-  return rule && withViewRule(options, rule.scope, rule.targetId, typeof value === 'string' ? value : null);
-}
-
-/** A table created on this device (sent directly, not queued): read copies list it from the moment it is sent. */
-export const CREATE_TABLE_KIND = 'create_table';
-
-/** Tables (views) with this device's queued view-option changes applied (child classes, validation rules, summaries). */
-export function overlayTables(tables: ApiTable[], queue: QueuedChange[]): ApiTable[] {
-  let result = tables;
-  for (const change of queue) {
-    const data = change.data ?? {};
-    // A table being created (or created after this copy was read): listed already, so its page shows its name.
-    if (change.kind === CREATE_TABLE_KIND) {
-      const id = text(data['id']);
-      if (id && !result.some((table) => table.id === id)) {
-        result = [...result, { id, title: text(data['title']), tagline: (data['tagline'] as string | null | undefined) ?? null, description: (data['description'] as string | null | undefined) ?? null }];
-      }
-      continue;
-    }
-    if (change.kind !== 'patch_cell' || text(data['table_id']) !== 'tables') continue;
-    const viewId = text(data['row_id']);
-    result = result.map((table) => {
-      if (table.id !== viewId) return table;
-      if (text(data['col_id']) === 'class_ids') return Array.isArray(data['value']) ? { ...table, class_ids: listOf(data['value']) } : table;
-      const options = withViewOption(table.view_options ?? {}, text(data['col_id']), data['value']);
-      return options ? { ...table, view_options: options } : table;
-    });
   }
   return result;
 }

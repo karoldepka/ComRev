@@ -656,25 +656,6 @@ impl SyncClient {
         future_to_promise(async move { http_get_text(&format!("{base}/tables")).await })
     }
 
-    pub fn create_table(&self, payload_json: String) -> js_sys::Promise {
-        let base = rest_base(&self.inner.borrow().base_url);
-        future_to_promise(
-            async move { http_post_json(&format!("{base}/tables"), &payload_json).await },
-        )
-    }
-
-    pub fn patch_table(&self, id: String, patch_json: String) -> js_sys::Promise {
-        let base = rest_base(&self.inner.borrow().base_url);
-        future_to_promise(async move {
-            http_patch_json(&format!("{base}/tables/{id}"), &patch_json).await
-        })
-    }
-
-    pub fn delete_table(&self, id: String) -> js_sys::Promise {
-        let base = rest_base(&self.inner.borrow().base_url);
-        future_to_promise(async move { http_delete(&format!("{base}/tables/{id}")).await })
-    }
-
     pub fn nuke_db(&self) -> js_sys::Promise {
         let base = rest_base(&self.inner.borrow().base_url);
         let kept = self.inner.borrow().kept.clone();
@@ -888,42 +869,6 @@ impl SyncClient {
             }
             enqueue(inner, "patch_cell", data).await;
             Ok(JsValue::UNDEFINED)
-        })
-    }
-
-    pub fn set_column_frozen(
-        &self,
-        table_id: String,
-        column_id: String,
-        is_frozen: bool,
-    ) -> js_sys::Promise {
-        let base = rest_base(&self.inner.borrow().base_url);
-        future_to_promise(async move {
-            let payload = serde_json::json!({ "is_frozen": is_frozen }).to_string();
-            http_patch_json(
-                &format!("{base}/tables/{table_id}/custom-columns/{column_id}"),
-                &payload,
-            )
-            .await
-        })
-    }
-
-    pub fn set_column_source_path(
-        &self,
-        table_id: String,
-        column_id: String,
-        path_json: String,
-    ) -> js_sys::Promise {
-        let base = rest_base(&self.inner.borrow().base_url);
-        future_to_promise(async move {
-            let path: serde_json::Value =
-                serde_json::from_str(&path_json).unwrap_or(serde_json::Value::Null);
-            let payload = serde_json::json!({ "source_path": path }).to_string();
-            http_patch_json(
-                &format!("{base}/tables/{table_id}/custom-columns/{column_id}"),
-                &payload,
-            )
-            .await
         })
     }
 

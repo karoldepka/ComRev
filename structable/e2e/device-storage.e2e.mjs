@@ -26,6 +26,8 @@ await e2e('device storage', async ({ page, check, client, cleanup, waitFor, open
     const browser = await device.context().newCDPSession(device);
     await device.context().setOffline(true);
     await browser.send('Storage.overrideQuotaForOrigin', { origin: new URL(SITE).origin, quotaSize: 1 });
+    // Until then Chrome goes by the room there was when it last looked.
+    await device.waitForTimeout(31_000);
     await make('full', device);
     check('storage full: the status says the change is in this tab only', await waitFor(status(device), '1 change only in this tab'), await status(device)());
     check('…and so does a message', await warning(device).isVisible());
@@ -46,9 +48,11 @@ await e2e('device storage', async ({ page, check, client, cleanup, waitFor, open
     await device.evaluate(() => Object.defineProperty(IDBTransaction.prototype, 'oncomplete', { set() {}, configurable: true }));
     await make('hang', device);
     check('storage that hangs: the change goes out all the same', await waitFor(isOnServer('hang'), 1, PATIENT));
-    const startedAt = performance.now();
     await make('next', device);
-    check('…and the next one without waiting for it again', await waitFor(isOnServer('next'), 1, PATIENT) && performance.now() - startedAt < 8000, `${Math.round(performance.now() - startedAt)} ms`);
+    check('…and the next one', await waitFor(isOnServer('next'), 1, PATIENT));
+    const startedAt = performance.now();
+    await make('third', device);
+    check('once that is known, changes no longer wait for it', await waitFor(isOnServer('third'), 1, PATIENT) && performance.now() - startedAt < 8000, `${Math.round(performance.now() - startedAt)} ms`);
   };
 
   const missing = async () => {

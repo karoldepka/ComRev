@@ -4,8 +4,9 @@
  * (services/offlineReads.ts) plus this device's queued changes (services/queuedOverlay.ts).
  *
  * - Pages and Next data requests: network first (a slow or flaky network falls back after
- *   NETWORK_TIMEOUT_MS), else the copy from the last visit. A table zoomed into a node (/t/<table>/<node>)
- *   is the same page as the table: without a copy of its own, the table's is used (zooming loads no page).
+ *   NETWORK_TIMEOUT_MS), else the copy from the last visit. Tables and whiteboards are all one page, which shows
+ *   what its address says (components/PageAtAddress.tsx): without a copy of its own, one is opened with that of any
+ *   other, so a table never opened here (just made offline, say) opens too.
  *   A page's query (filters, `?code=` after signing in) only tells the app what to show: pages are kept
  *   by their path, so a filtered address opens offline (or on a slow network) like the plain one.
  * - /_next/static (content-hashed, immutable): cache first.
@@ -13,7 +14,7 @@
  *   any other when offline.
  * - Other files: network first, cached copy when offline.
  */
-const CACHE = 'structable-shell-v1';
+const CACHE = 'structable-shell-v2';
 const NETWORK_TIMEOUT_MS = 4000;
 
 self.addEventListener('install', () => self.skipWaiting());
@@ -53,20 +54,22 @@ async function networkFirst(request) {
   try {
     return await withTimeout(network, NETWORK_TIMEOUT_MS);
   } catch (error) {
-    const cached = await caches.match(cacheKey(request)) ?? await cachedTablePage(request);
+    const cached = await caches.match(cacheKey(request)) ?? await cachedAppPage(request);
     if (cached) return cached;
     return network; // nothing cached: let the network (or its error) decide
   }
 }
 
-/** The page of the table a node's page belongs to, from its last visit (see services/nodeAddress.ts). */
-async function cachedTablePage(request) {
-  if (request.mode !== 'navigate') return undefined;
-  const page = new URL(request.url).pathname.match(/^\/(t\/[^/]+(\/columns(?=\/))?|tables)/);
-  if (!page) return undefined;
+/** Whether a table or a whiteboard is at this path (pageAt in services/nodeAddress.ts). */
+const isAppPage = (path) => path === '/' || /^\/(t\/[^/]|tables(\/|$)|b(\/|$))/.test(path);
+
+/** For a table or a whiteboard: the copy kept last of any page that shows them. */
+async function cachedAppPage(request) {
+  if (request.mode !== 'navigate' || !isAppPage(new URL(request.url).pathname)) return undefined;
   const cache = await caches.open(CACHE);
-  // Not a data request for the same address (kept next to the page, told apart by its search and headers).
-  return cache.match(page[0], { ignoreVary: true });
+  // Data requests for the same addresses are kept next to the pages: they have a query.
+  const pages = (await cache.keys()).filter(({ url }) => !new URL(url).search && isAppPage(new URL(url).pathname));
+  return pages.length > 0 ? cache.match(pages[pages.length - 1], { ignoreVary: true }) : undefined;
 }
 
 async function cacheFirst(request) {

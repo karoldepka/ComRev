@@ -1,18 +1,12 @@
 'use client';
 
 import type { ReactNode } from 'react';
-import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import type { ClassBadge } from './tree-table/classBadges';
-import { itemHref } from '../services/nodeAddress';
+import { itemHref, pageAt } from '../services/nodeAddress';
+import AppLink from './AppLink';
 import { requestZoom } from './tree-table/useNodeZoom';
 import NodeLabel, { nodeTooltip } from './NodeLabel';
-
-/** Table shown on this page (`/t/<id>`), if any. */
-const tableIdOfPath = (path: string | null): string | null => {
-  const match = path?.match(/^\/t\/([^/?#]+)/);
-  return match ? decodeURIComponent(match[1]) : null;
-};
 
 type Props = {
   tableId: string;
@@ -35,21 +29,22 @@ type Props = {
  * opens it in a new tab or window as usual.
  */
 export default function ItemLink({ tableId, rowId, title, richTitle, badges = [], fallbackIcon, className, onNavigate }: Props) {
-  const currentTableId = tableIdOfPath(usePathname());
+  const here = pageAt(usePathname());
+  const isHere = here?.kind === 'table' && here.id === tableId;
   return (
-    <Link
+    <AppLink
       href={itemHref(tableId, rowId)}
       className={['item-link', className].filter(Boolean).join(' ')}
       title={nodeTooltip(title, badges)}
       onClick={(event) => {
         if (event.ctrlKey || event.metaKey || event.shiftKey || event.button !== 0) return;
         onNavigate?.();
-        if (tableId !== currentTableId) return;
+        if (!isHere) return;
         event.preventDefault();
         requestZoom(rowId);
       }}
     >
       <NodeLabel title={title} richTitle={richTitle} badges={badges} fallbackIcon={fallbackIcon} />
-    </Link>
+    </AppLink>
   );
 }

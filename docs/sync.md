@@ -82,9 +82,11 @@ IndexedDB queue, flushing, the stream), `backend_rs` the server (stores, REST, t
 
 **Write path (per action):**
 1. Build the op(s) with a new `op_id`, the next `hlc`, a `tx_id` for multi-op actions.
-2. **Persist** to the IndexedDB queue (write-ahead) and apply optimistically to the in-memory view.
-   If IndexedDB is unavailable, keep going in memory but set the status to *needs attention*
-   ("changes are not stored on this device").
+2. **Persist** to the IndexedDB queue (write-ahead) and apply optimistically to the in-memory view. Persisted means
+   that the whole transaction is on the disk (`durability: strict`); one the browser took back (no room, say) is a
+   failure. What this device can't store stays in memory, is sent all the same, and is tried again every 15 s; until
+   then the status says "N changes only in this tab" and why, before anything else. A storage that does not answer
+   holds a change back for 10 s at most, and is then left alone for 30 s.
 3. **Coalesce** while queued: a newer op with the same logical key (same cell, same relation, same
    hidden column…) replaces the queued one made in the same tab, so a burst of typing sends one write,
    and takes over its record on the device. An op whose sending has begun even once is never replaced:
@@ -106,6 +108,12 @@ IndexedDB, never deletes it; the panel offers Retry / Discard / Copy.
 
 **One flusher per browser:** tabs share one IndexedDB queue; a Web Lock (`navigator.locks`) elects the
 tab that flushes; a BroadcastChannel tells other tabs about queue changes and server events.
+
+**One stream per browser:** the tab that holds a Web Lock has the server's event stream and passes the events on. The
+server says something at least every 20 s, so after 50 s of silence the stream counts as lost and is opened again (after
+25 s when the user comes back to the page). A tab that hears nothing from the holder either (the browser froze it) takes
+the lock from it. Whatever may have passed unheard is read again, and until the server is heard the status says "Not
+connected", never "synced".
 
 **Read path:** server snapshots are cached in IndexedDB (`offlineReads`); every read returns
 *cached snapshot + pending ops replayed on top* (the same apply function as optimistic updates),
@@ -239,15 +247,20 @@ per-cell later-edit-wins rule (`cell_hlc`), which is already what a CRDT registe
       reload or in another tab (`sync_core/src/enqueue.rs`, `Stage` in `queued_op.rs`).
 - [x] Refused changes are kept on the device (IndexedDB `rejected` store) and listed in the sync panel with Retry, Copy
       and Discard.
-- [x] Device storage failures (IndexedDB write / unavailable) are logged and reported, never silent; changes queued
-      before IndexedDB opened are stored then, after the older ones.
+- [x] Changes queued before IndexedDB opened are stored then, after the older ones.
+- [ ] A change this device could not store is told where people look (the status, its panel, a message), stored as soon
+      as that works again, and sent either way; storage that hangs or is full included. *Built and tested, goes live
+      with the next server.*
 - [x] Sent at once when the browser comes online and when the tab becomes visible or hidden.
-- [ ] Sent at once when the window gets the focus.
+- [ ] Sent at once when the window gets the focus. *Built and tested, goes live with the next server.*
 - [ ] One flusher per browser (Web Locks + BroadcastChannel). Today each tab sends the shared queue it loaded;
       operations are idempotent.
-- [ ] Batched sending (`ApplyOps`). Today: one request per operation.
+- [ ] Batched sending (`ApplyOps`). Today: one request per operation. *Built and tested, goes live with the next
+      server.*
 - [ ] `tx_id`: the operations of one action are grouped.
-- [ ] Tables (making, renaming, deleting), frozen columns and source paths through the queue. Today: direct REST.
+- [ ] Tables (making, renaming, deleting), frozen columns and source paths through the queue: a table made offline opens,
+      takes rows and is listed at once, also after a reload. Today: direct REST. *Built and tested, goes live with the
+      next server.*
 
 **The status**
 
@@ -255,6 +268,8 @@ per-cell later-edit-wins rule (`cell_hlc`), which is already what a CRDT registe
 - [x] "Needs attention", with how many changes were refused.
 - [x] A quick save moves nothing on screen: the status keeps its room, and passing states are a dot and a count.
 - [ ] No flicker for round trips under a second: states change smoothly.
+- [ ] "Not connected" when the browser is online but the server is not heard. *Built and tested, goes live with the next
+      server.*
 
 **Merging**
 
@@ -284,7 +299,9 @@ per-cell later-edit-wins rule (`cell_hlc`), which is already what a CRDT registe
       and live in the other: the later of the delete and the live copy's last change (a restore counts) wins. Built-in
       fields (`position`, `when_deleted`, …) are never stored as, nor read from, custom values.
 - [ ] Relation lists that differ (a removal or move that reached one database only; by `moved_hlc`).
-- [ ] Operations left pending are replayed while the server runs, not only at its start.
+- [ ] Operations left pending are replayed while the server runs, not only at its start (every 5 min, only for a
+      database that failed to take some, so that a sleeping one is not woken). *Built and tested, goes live with the
+      next server.*
 - [ ] A sweep in the background that does not wait for reads.
 
 **Reading and live updates**
@@ -293,6 +310,9 @@ per-cell later-edit-wins rule (`cell_hlc`), which is already what a CRDT registe
       restores included (`services/queuedOverlay.ts`).
 - [x] The app opens with no network (`public/sw.js`, production builds: pages network-first with a 4 s fallback, hashed
       assets cache-first).
+- [ ] Every table and whiteboard opens offline, also one whose address was never visited here: all addresses are one
+      page (`components/PageAtAddress.tsx`), and going between them asks the server for no page (`services/goTo.ts`).
+      *Built and tested, goes live with the next server.*
 - [x] One server event stream per browser (the holder of a Web Lock relays on a BroadcastChannel;
       `services/sharedEventStream.ts`).
 - [x] Older values do not come back: a cell event carries the clock of its edit, and one older than this device's queued
@@ -300,6 +320,10 @@ per-cell later-edit-wins rule (`cell_hlc`), which is already what a CRDT registe
 - [x] Operation ids: each operation has a random `operation_id`, the same in the device's queue, the server's log and
       the events it causes. A page skips events it already showed and the deletions it made itself; the server answers
       an operation sent again from memory, without applying or announcing it twice (`sync_model/src/operations.rs`).
+- [ ] A live stream that went silent is noticed and opened again; another tab takes it over from one the browser froze
+      (`services/tabLeader.ts`, `services/liveness.ts`). *Built and tested, goes live with the next server.*
+- [ ] Flags, remarks, hidden rows and hidden columns changed elsewhere show at once too (`services/liveExtras.ts`).
+      *Built and tested, goes live with the next server.*
 - [ ] `ListOperations(since)` on the server, and `as_of` on reads (section 3b, steps 1, 2).
 - [ ] Catching up: operations made elsewhere while the page was away reach the device (replaces `resync`; step 4).
 - [ ] The rest fetched in the background (step 5).

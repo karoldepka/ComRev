@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import Link from 'next/link';
+import AppLink from '../AppLink';
 import { getSyncClient, peekSyncClient, type SyncClient } from '../../services/syncClient';
 import { BOARD_CLASS_ID, BOARD_ITEM_CLASS_ID, boardColumnTitle, boardHref, cachedBoard, fetchBoard, peekBoard, type Board } from '../../services/boards';
 import { itemHref } from '../../services/nodeAddress';
@@ -92,7 +92,7 @@ export default function BoardPage({ boardId, onClose }: { boardId: string; onClo
     <div className="board-page">
       <header className="board-header">
         <h1 className="board-title">🧩 {name}</h1>
-        <Link className="board-header-link" href={itemHref(BOARD_CLASS_ID, boardId)} title="Its items as nodes: rename, comment, search them">Open as table</Link>
+        <AppLink className="board-header-link" href={itemHref(BOARD_CLASS_ID, boardId)} title="Its items as nodes: rename, comment, search them">Open as table</AppLink>
         <AccessMark mine={access} everyones={undefined} />
         {!isClosed && board?.board && <ShareButton tableId={BOARD_CLASS_ID} rowId={boardId} what="board" name={name} />}
         {mayEdit && !isClosed && (
@@ -108,7 +108,7 @@ export default function BoardPage({ boardId, onClose }: { boardId: string; onClo
           </>
         )}
         <div className="board-header-tools" ref={setToolsSlot} />
-        {onClose && <Link className="board-header-link" href={boardHref(boardId)} title="This drawing on a page of its own">Open as page</Link>}
+        {onClose && <AppLink className="board-header-link" href={boardHref(boardId)} onClick={onClose} title="This drawing on a page of its own">Open as page</AppLink>}
         {onClose && <DialogCloseButton onClose={onClose} />}
       </header>
       {!onClose && <SyncStatus
@@ -116,7 +116,11 @@ export default function BoardPage({ boardId, onClose }: { boardId: string; onClo
         isDownloading={isDownloading}
         tableId={BOARD_CLASS_ID}
         badgesFor={(classIds) => badgesOfClasses(classBadges, classIds)}
-        names={{ node: (id) => (itemNames.has(id) ? { full_name: itemNames.get(id) || '', classes: [BOARD_ITEM_CLASS_ID] } : undefined), columnLabel: boardColumnTitle }}
+        names={{
+          node: (id) => (itemNames.has(id) ? { full_name: itemNames.get(id) || '', classes: [BOARD_ITEM_CLASS_ID] } : undefined),
+          columnLabel: boardColumnTitle,
+          tableTitle: (id) => api?.tableTitle(id),
+        }}
       />}
       <div className="board-canvas">
         {isClosed && <ClosedNotice what="board" />}

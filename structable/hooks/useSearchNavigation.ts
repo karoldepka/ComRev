@@ -1,7 +1,7 @@
 import { useCallback } from 'react';
-import { useRouter } from 'next/navigation';
 import { FULL_NAME_COL_ID, TABLES_TABLE_PATH } from '../components/tree-table/columns';
 import type { GlobalSearchTarget } from '../components/tree-table/search';
+import { goTo } from '../services/goTo';
 import { localStore } from '../services/localStore';
 import { itemHref, tablePath } from '../services/nodeAddress';
 
@@ -16,9 +16,8 @@ function addressOf({ tableId, rowId, columnId, opensNode }: GlobalSearchTarget):
 
 /** Goes to what the search found in another table; a match is shown among that table's rows that match too. */
 export function useSearchNavigation(): (target: GlobalSearchTarget) => void {
-  const router = useRouter();
   return useCallback((target) => {
     if (target.rowId && !target.opensNode) localStore.setFilters(target.tableId, { q: target.query });
-    router.push(addressOf(target));
-  }, [router]);
+    goTo(addressOf(target));
+  }, []);
 }

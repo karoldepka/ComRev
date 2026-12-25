@@ -1,8 +1,9 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useRouter } from 'next/navigation';
 import { newId } from '../utils/ids';
+import { goTo } from '../services/goTo';
+import { tablePath } from '../services/nodeAddress';
 import { first, firstValueFrom } from 'rxjs';
 import { toast } from 'sonner';
 import TableToolbar from './TableToolbar';
@@ -35,7 +36,6 @@ function classDefaultViewTitle(className: string): string {
 }
 
 export default function TablePage({ tableId }: Props) {
-  const router = useRouter();
   const goToSearchTarget = useSearchNavigation();
   const { tables, changeTables: setTables, table: view, state, recheck } = useTableHere(tableId);
   const [showAddTable, setShowAddTable] = useState(false);
@@ -48,12 +48,9 @@ export default function TablePage({ tableId }: Props) {
     const id = payload.customId ?? newId();
     const { classIds, childClassIds } = payload;
     getSyncClient()
-      .then(async (c) => {
-        await c.createTable({ id, title: payload.title, tagline: payload.tagline, description: payload.description });
-        // Once it exists: what its items and sub-items are, when chosen (else its own new class).
-        if (classIds) await c.setViewClasses(id, classIds);
-        if (childClassIds) await c.setViewChildClasses(id, childClassIds);
-      })
+      .then((c) => c.createTable({
+        id, title: payload.title, tagline: payload.tagline, description: payload.description, class_ids: classIds, child_class_ids: childClassIds,
+      }))
       .catch((err: unknown) => showProblem('Could not create table', err));
     setTables((prev) => [...prev, {
       id, title: payload.title, tagline: payload.tagline, description: payload.description,
@@ -61,8 +58,8 @@ export default function TablePage({ tableId }: Props) {
       ...(childClassIds ? { view_options: { child_class_ids: childClassIds } } : {}),
     }]);
     setShowAddTable(false);
-    router.push(`/t/${id}`);
-  }, [router, setTables]);
+    goTo(tablePath(id));
+  }, [setTables]);
 
   /** Its settings are cells of its row in the list of tables: a class without a table has none. */
   const hasSettings = view !== undefined && !('registered' in view && !view.registered);
@@ -129,8 +126,8 @@ export default function TablePage({ tableId }: Props) {
         .catch((err: unknown) => showProblem(`Could not create table for class "${className}"`, err));
       setTables((prev) => [...prev, { id: classId, title, tagline: null, description: null }]);
     }
-    router.push(`/t/${classId}`);
-  }, [router, setTables, tables]);
+    goTo(tablePath(classId));
+  }, [setTables, tables]);
 
   const restoreTable = () => {
     getSyncClient()
@@ -144,24 +141,25 @@ export default function TablePage({ tableId }: Props) {
 
   const handleRenameTable = useCallback((id: string, title: string) => {
     getSyncClient()
-      .then((c) => c.patchTable(id, { title }))
+      .then((c) => c.renameTable(id, title))
       .catch((err: unknown) => showProblem('Could not rename table', err));
     setTables((prev) => prev.map((t) => (t.id === id ? { ...t, title } : t)));
   }, []);
 
-  const handleDeleteTable = useCallback(async (id: string) => {
+  const handleDeleteTable = useCallback((id: string) => {
     const table = tables.find((candidate) => candidate.id === id);
-    if (!table || !window.confirm(`Delete table "${table.title}"? Its rows and data will remain available.`)) return;
-    try {
-      const client = await getSyncClient();
-      await client.deleteTable(id);
-      setTables((prev) => prev.filter((candidate) => candidate.id !== id));
-      if (id === tableId) router.push('/');
-      toast.success(`Deleted table "${table.title}"`);
-    } catch (err) {
-      showProblem('Could not delete table', err);
-    }
-  }, [router, tableId, tables]);
+    if (!table || !window.confirm(`Delete table "${table.title}"? Its rows and data will remain available.`)) return false;
+    getSyncClient()
+      .then((client) => client.deleteTable(id))
+      .catch((err: unknown) => {
+        setTables((prev) => (prev.includes(table) ? prev : [...prev, table]));
+        showProblem('Could not delete table', err);
+      });
+    setTables((prev) => prev.filter((candidate) => candidate.id !== id));
+    if (id === tableId) goTo('/');
+    toast.success(`Deleted table "${table.title}"`);
+    return true;
+  }, [setTables, tableId, tables]);
 
   const handleNukeUserData = useCallback(async () => {
     const client = await getSyncClient();
@@ -188,7 +186,7 @@ export default function TablePage({ tableId }: Props) {
         isShareable={state === 'open' && hasSettings && !OPEN_LISTS.has(tableId)}
         onAddTable={() => setShowAddTable(true)}
         onOpenSearch={() => setSearchOpenRequest((request) => request + 1)}
-        onShowAllTables={() => router.push('/')}
+        onShowAllTables={() => goTo('/')}
         onRenameTable={handleRenameTable}
         onNukeUserData={handleNukeUserData}
         onNukeDb={handleNukeDb}
@@ -210,7 +208,7 @@ export default function TablePage({ tableId }: Props) {
             searchTables={tables}
             onNavigateSearchTarget={goToSearchTarget}
             searchOpenRequest={searchOpenRequest}
-            onRowClick={tableId === 'tables' ? (id) => router.push(`/t/${id}`) : undefined}
+            onRowClick={tableId === 'tables' ? (id) => goTo(tablePath(id)) : undefined}
             onDeleteTable={tableId === 'tables' ? handleDeleteTable : undefined}
             onOpenRowAsTable={tableId === 'classes' ? openClassAsTable : undefined}
             onOpenClass={openClassAsTable}
@@ -227,7 +225,7 @@ export default function TablePage({ tableId }: Props) {
             summaries={summaries}
             pivots={view?.view_options?.pivots}
             onSummaryChange={hasSettings ? handleSummaryChange : undefined}
-            onOpenColumnsSetup={() => router.push(`/t/${tableId}/columns`)}
+            onOpenColumnsSetup={() => goTo(`${tablePath(tableId)}/columns`)}
           />}
         </div>
         {chatOpen && (

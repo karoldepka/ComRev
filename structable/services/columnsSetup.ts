@@ -25,7 +25,7 @@ import { POSITION_FIELD, sortByPosition } from './rowOrder';
 import { fetchAllRows } from './rowTree';
 import type { SyncClient } from './syncClient';
 import type { ApiCustomColumn, ApiHiddenColumn, ColumnSetting, DataRow, PagedResponse } from '../types/table';
-import { withColumnSetting } from '../types/table';
+import { withColumnSetting, withFrozenColumn } from '../types/table';
 import logger from '../utils/logger';
 
 export { COLUMNS_SETUP_PREFIX } from './virtualTables';
@@ -417,8 +417,8 @@ export async function applyColumnSetupCellEdit(
   }
 
   if (colId === FROZEN_COL_ID) {
-    const saved = await api.setColumnFrozen(targetTableId, rowId, value === true);
-    return customColumns.map((cc) => (cc.id === saved.id ? saved : cc));
+    await api.setColumnFrozen(targetTableId, rowId, value === true);
+    return withFrozenColumn(customColumns, rowId, value === true);
   }
 
   const existing = customColumns.find((cc) => cc.id === rowId);

@@ -18,7 +18,9 @@ import { knownSession, renewRefusedToken, session$ } from './auth';
 import { extraChangedSince } from './liveExtras';
 import { liveness } from './liveness';
 import { reloadIfStreamLeaked, startSharedServerEvents } from './sharedEventStream';
-import { CREATE_TABLE_KIND, supersededByOwnChanges, overlayColumns, overlayFlags, overlayGrants, overlayHiddenColumns, overlayHiddenRows, overlayRemarks, overlayRows, overlayTables } from './queuedOverlay';
+import { isPlainPage, supersededByOwnChanges, overlayColumns, overlayFlags, overlayGrants, overlayHiddenColumns, overlayHiddenRows, overlayRemarks, overlayRows } from './queuedOverlay';
+import { overlayTables, pageOfTables, TABLES_PATH } from './tableList';
+import { pageRowsLocally } from './localRowQuery';
 import type { UsedNode } from './recentlyUsed';
 import { SentChanges } from './sentChanges';
 import { withOwnEmail, type HistoryEntry, type HistoryPage, type HistoryReader, type HistoryScope } from './history';
@@ -31,8 +33,8 @@ import { emailPrincipal, fetchLiveNodeSharing, PUBLIC_PRINCIPAL, sharingPath, us
 import type { RuleScope } from './validation';
 import { viewRuleField } from './viewRules';
 import { viewSummaryField, type SummaryPart } from './viewSummaries';
-import { columnOptionField, type ColumnOptionKey } from './viewColumnOptions';
-import type { ApiCustomColumn, ApiFlag, ApiHiddenColumn, ApiHiddenRow, ApiRemark, ChildPlace, ColumnSetting, DataRow, PagedResponse } from '../types/table';
+import { columnOptionField, frozenField, type ColumnOptionKey } from './viewColumnOptions';
+import type { ApiCustomColumn, ApiFlag, ApiHiddenColumn, ApiHiddenRow, ApiRemark, ApiTable, ChildPlace, ColumnSetting, DataRow, PagedResponse } from '../types/table';
 import { COLUMNS_SCOPE, columnSettingValue, PARENT_CHILD_FIELD } from '../types/table';
 import { TABLES_TABLE_ID } from './nodeScope';
 import { isVirtualTableId } from './virtualTables';
@@ -69,6 +71,16 @@ export type CellValueData  = { table_id: string; row_id: string; col_id: string;
 export type RowDeletedData = { table_id: string; row_id: string };
 /** A row created through the sync queue (any client); `row` is the stored row. */
 export type RowCreatedData = { table_id: string; row_id: string; row: Record<string, unknown> | null };
+
+/** A table to make. `class_ids`: the classes whose items it shows; `child_class_ids`: those allowed below them. */
+export type NewTable = {
+  id: string;
+  title: string;
+  tagline?: string | null;
+  description?: string | null;
+  class_ids?: string[] | null;
+  child_class_ids?: string[] | null;
+};
 
 /** A change waiting in the local queue (IndexedDB) to reach the server. */
 export type QueuedChange = {
@@ -204,9 +216,6 @@ interface WasmSyncClient {
 
   // Rows: create_row / delete_row / upsert_cell_value are queued (IndexedDB first); tables are REST.
   fetch_tables(): Promise<string>;
-  create_table(payloadJson: string): Promise<string>;
-  patch_table(id: string, patchJson: string): Promise<string>;
-  delete_table(id: string): Promise<void>;
   nuke_db(): Promise<void>;
   create_row(tableId: string, rowId: string, valuesJson: string, parentId?: string, afterId?: string, beforeId?: string): Promise<void>;
   delete_row(tableId: string, rowId: string): Promise<void>;
@@ -216,8 +225,6 @@ interface WasmSyncClient {
   upsert_cell_value(tableId: string, rowId: string, colId: string, valueJson: string, baseJson?: string): Promise<void>;
   set_matrix_cell(tableId: string, rowId: string, colId: string, instanceId: string, valueJson: string): Promise<void>;
   set_node_grant(tableId: string, rowId: string, principal: string, level: string, shareUpTo: string): Promise<void>;
-  set_column_frozen(tableId: string, columnId: string, isFrozen: boolean): Promise<string>;
-  set_column_source_path(tableId: string, columnId: string, pathJson: string): Promise<string>;
 }
 
 interface WasmModule {
@@ -261,6 +268,10 @@ type ReadSpec<T> = {
   overlay: ReadOverlay<T>;
   /** What it tells of the reader's access (services/knownAccess.ts); `fresh`: just read from the server. */
   learn?: (value: T, fresh: boolean) => void;
+  /** Of a table the server does not have yet: nothing but what is in the queue. */
+  unsent?: () => T | undefined;
+  /** Made of what else this device knows, when the server can't be reached and there is no copy. */
+  standIn?: () => ReadCopy<T> | undefined;
 };
 
 /** Table-wide extras every table view needs besides rows and columns. */
@@ -313,8 +324,6 @@ export class SyncClient {
   /** The refused changes as last told to listeners (JSON). */
   private rejectedSummary = '[]';
   private readonly sent = new SentChanges({ read: () => localStore.getSentChanges<SentChange>(), write: (entries) => localStore.setSentChanges(entries) });
-  /** Tables whose creation (sent directly, not queued) is on its way: every read lists them meanwhile. */
-  private creatingTables = new Map<string, QueuedChange>();
 
   private constructor(inner: WasmSyncClient, events$: Observable<ServerEvent>, isLive$: Observable<boolean>, queueLength$: BehaviorSubject<number>) {
     this.inner       = inner;
@@ -477,7 +486,7 @@ export class SyncClient {
 
   /** Changes a copy read at `readAt` may miss: those sent since, then those still queued. */
   private changesSince(readAt: number): QueuedChange[] {
-    return [...this.sent.since(readAt), ...this.creatingTables.values(), ...this.getQueueSummary()];
+    return [...this.sent.since(readAt), ...this.getQueueSummary()];
   }
 
   /** The last `count` changes this device sent (in the last half an hour), the latest first; of one cell only its last edit. */
@@ -596,12 +605,26 @@ export class SyncClient {
     read.learn?.(copy.value, copy.isLive ?? false);
     return read.overlay(copy.value, this.changesSince(copy.readAt));
   }
+  private unsentCopy<T>(read: ReadSpec<T>): ReadCopy<T> | undefined {
+    const value = read.unsent?.();
+    return value === undefined ? undefined : { value, readAt: 0 };
+  }
   private async readLive<T>(read: ReadSpec<T>): Promise<T> {
-    return this.withChanges(await readThrough(read.path, read.live), read);
+    const copy = await readThrough(read.path, read.live).catch((error: unknown) => {
+      const known = this.unsentCopy(read) ?? read.standIn?.();
+      if (!known) throw error;
+      logger.info({ path: read.path, error: String(error) }, 'could not be read, and there is no copy: made of what else this device knows');
+      return known;
+    });
+    return this.withChanges(copy, read);
   }
   private peekRead<T>(read: ReadSpec<T>): T | undefined {
-    const copy = peekRead<T>(read.path);
+    const copy = peekRead<T>(read.path) ?? this.unsentCopy(read);
     return copy && this.withChanges(copy, read);
+  }
+  /** Whether the table was made here and the server does not have it yet: all there is in it is in the queue. */
+  private waitsHere(tableId: string): boolean {
+    return this.getQueueSummary().some(({ kind, data }) => kind === 'create_row' && data['table_id'] === TABLES_TABLE_ID && data['id'] === tableId);
   }
 
   private flagsRead(): ReadSpec<ApiFlag[]> {
@@ -629,6 +652,8 @@ export class SyncClient {
       path: `/tables/${encodeURIComponent(tableId)}/custom-columns`,
       live: async () => JSON.parse(await this.inner.fetch_custom_columns(tableId)),
       overlay: (columns, queue) => overlayColumns(columns, tableId, queue),
+      unsent: () => (this.waitsHere(tableId) ? [] : undefined),
+      standIn: () => (tableId === TABLES_TABLE_ID ? { value: [], readAt: 0 } : undefined),
     };
   }
   private dataRowsRead(tableId: string, params: URLSearchParams): ReadSpec<PagedResponse> {
@@ -640,6 +665,11 @@ export class SyncClient {
       live: async () => JSON.parse(await this.inner.fetch_data_rows(tableId, JSON.stringify(query))),
       overlay: (page, queue) => overlayRows(page, tableId, params, queue),
       learn: (page, fresh) => learnPage(tableId, page, fresh),
+      unsent: () => (isPlainPage(params) && this.waitsHere(tableId) ? pageRowsLocally([], params) : undefined),
+      standIn: () => {
+        const tables = tableId === TABLES_TABLE_ID && isPlainPage(params) ? peekRead<ApiTable[]>(TABLES_PATH) : undefined;
+        return tables && { value: pageOfTables(tables.value, params), readAt: tables.readAt };
+      },
     };
   }
 
@@ -664,7 +694,7 @@ export class SyncClient {
   peekCustomColumns(tableId: string): ApiCustomColumn[] | undefined { return this.peekRead(this.customColumnsRead(tableId)); }
   peekHiddenColumns(): ApiHiddenColumn[] | undefined { return this.peekRead(this.hiddenColumnsRead()); }
   private async cachedReadOf<T>(read: ReadSpec<T>): Promise<T | undefined> {
-    const copy = await cachedRead<T>(read.path);
+    const copy = await cachedRead<T>(read.path) ?? this.unsentCopy(read);
     return copy && this.withChanges(copy, read);
   }
   /** Like peekTableExtras, from this device's copies (RAM, else IndexedDB): for a fresh page load. */
@@ -690,12 +720,16 @@ export class SyncClient {
 
   // ── Table CRUD ────────────────────────────────────────────────────────────────
 
-  private tablesRead(): ReadSpec<import('../types/table').ApiTable[]> {
-    return { path: '/tables', live: async () => JSON.parse(await this.inner.fetch_tables()), overlay: overlayTables, learn: learnTables };
+  private tablesRead(): ReadSpec<ApiTable[]> {
+    return { path: TABLES_PATH, live: async () => JSON.parse(await this.inner.fetch_tables()), overlay: overlayTables, learn: learnTables };
   }
-  async fetchTables(): Promise<import('../types/table').ApiTable[]> { return this.readLive(this.tablesRead()); }
-  peekTables(): import('../types/table').ApiTable[] | undefined { return this.peekRead(this.tablesRead()); }
-  cachedTables(): Promise<import('../types/table').ApiTable[] | undefined> { return this.cachedReadOf(this.tablesRead()); }
+  async fetchTables(): Promise<ApiTable[]> { return this.readLive(this.tablesRead()); }
+  peekTables(): ApiTable[] | undefined { return this.peekRead(this.tablesRead()); }
+  cachedTables(): Promise<ApiTable[] | undefined> { return this.cachedReadOf(this.tablesRead()); }
+  /** A table's name as last read: also of one renamed or deleted here since (to say which it was). */
+  tableTitle(tableId: string): string | undefined {
+    return peekRead<ApiTable[]>(TABLES_PATH)?.value.find((table) => table.id === tableId)?.title;
+  }
   private tableRead(tableId: string): ReadSpec<OpenedTable | null> {
     return {
       path: openedTablePath(tableId),
@@ -732,26 +766,21 @@ export class SyncClient {
   setViewColumnOption(viewId: string, key: ColumnOptionKey, columnId: string, text: string | null): Promise<void> {
     return this.upsertCellValue(viewId, columnOptionField(key, columnId), text, 'tables');
   }
-  /** Creates a table; lists of tables read meanwhile (e.g. by its page, opened at once) already show it. */
-  async createTable(payload: { id: string; title: string; tagline?: string | null; description?: string | null }): Promise<void> {
-    const change: QueuedChange = { id: `create-table:${payload.id}`, target: `create-table:${payload.id}`, description: `Create table ${payload.title}`, kind: CREATE_TABLE_KIND, data: { ...payload }, enqueued_at: Date.now() };
-    this.creatingTables.set(payload.id, change);
-    learnMade(TABLES_TABLE_ID, payload.id, session$.value !== null);
-    try {
-      await this.inner.create_table(JSON.stringify(payload));
-      // Done: reads already on their way may still miss it.
-      this.sent.add(change);
-    } finally {
-      this.creatingTables.delete(payload.id);
-    }
+  /**
+   * Makes a table, with its settings (a row of the list of tables): queued, so offline too, and lists of tables show it
+   * at once. `class_ids`: whose items it shows (left out: its own new class).
+   */
+  createTable({ title, id, ...settings }: NewTable): Promise<void> {
+    const given = Object.entries(settings).filter(([, value]) => value != null && value !== '');
+    const now = new Date().toISOString();
+    return this.createRow(TABLES_TABLE_ID, id, { full_name: title, when_created: now, ...Object.fromEntries(given) });
   }
-  async patchTable(id: string, updates: { title?: string; tagline?: string | null; description?: string | null }): Promise<void> {
-    await this.inner.patch_table(id, JSON.stringify(updates));
+  renameTable(id: string, title: string): Promise<void> {
+    return this.upsertCellValue(id, 'full_name', title, TABLES_TABLE_ID);
   }
-  async deleteTable(id: string): Promise<void> {
-    await this.inner.delete_table(id);
-    const queuedDelete: QueuedChange = { id: `delete-table:${id}`, target: `delete-table:${id}`, description: `Delete table ${id}`, kind: 'delete_row', data: { table_id: 'tables', row_id: id }, enqueued_at: Date.now() };
-    this.sent.add(queuedDelete);
+  /** Into the recycle bin; its items stay. */
+  deleteTable(id: string): Promise<void> {
+    return this.deleteRow(TABLES_TABLE_ID, id);
   }
   async nukeDb(): Promise<void> {
     await this.inner.nuke_db();
@@ -821,21 +850,9 @@ export class SyncClient {
       another_owner: change.anotherOwner,
     })) ?? null;
   }
-  async setColumnFrozen(tableId: string, columnId: string, isFrozen: boolean): Promise<import('../types/table').ApiCustomColumn> {
-    return JSON.parse(await this.inner.set_column_frozen(tableId, columnId, isFrozen));
-  }
-  async setColumnSourcePath(tableId: string, columnId: string, sourcePath: string[] | null): Promise<import('../types/table').ApiCustomColumn> {
-    return JSON.parse(await this.inner.set_column_source_path(tableId, columnId, JSON.stringify(sourcePath)));
-  }
-
-  async patchColumn(tableId: string, columnId: string, patch: { title?: string | null; source_path?: string[] | null; types?: string[]; data_types?: string[]; is_group?: boolean; parent_ids?: string[]; position_after?: string; position_before?: string }): Promise<import('../types/table').ApiCustomColumn> {
-    const res = await backendFetch(`${REST_BASE}/tables/${tableId}/custom-columns/${columnId}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(patch),
-    });
-    if (!res.ok) throw new Error(`patchColumn: HTTP ${res.status}`);
-    return res.json();
+  /** Keeps a column in sight at the left of a view (for everyone), or no longer; one queued cell of the view. */
+  setColumnFrozen(viewId: string, columnId: string, isFrozen: boolean): Promise<void> {
+    return this.upsertCellValue(viewId, frozenField(columnId), isFrozen, TABLES_TABLE_ID);
   }
 
   // ── Row classes / generic many-to-many relationships ──────────────────────
@@ -880,8 +897,8 @@ export class SyncClient {
   }
 
   /**
-   * Moves a column in the column tree (docs/columns-as-nodes.md): from `fromParentId` into `toParentId` (a group
-   * column, or the class / view it belongs to), right after `afterId` (if gone: before `beforeId`). Queued like
+   * Moves a column in the column tree (docs/columns-as-nodes.md): from `fromParentId` ('': its place is not known
+   * here) into `toParentId` (a group column, or the class / view it belongs to), right after `afterId` (if gone: before `beforeId`). Queued like
    * any move, so it is kept on this device first and works offline.
    */
   moveColumn(columnId: string, fromParentId: string, toParentId: string, afterId: string, beforeId: string): Promise<void> {

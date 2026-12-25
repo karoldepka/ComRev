@@ -47,6 +47,9 @@ export function columnOptionsOf<T>(
   return result;
 }
 
+/** The registry cell that says whether a view keeps a column at its left. */
+export const frozenField = (columnId: string): string => `${FROZEN_PREFIX}${columnId}`;
+
 /** Which column a registry cell keeps at the left of a view; undefined for any other cell. */
 export function parseFrozenField(field: string): string | undefined {
   return field.startsWith(FROZEN_PREFIX) ? field.slice(FROZEN_PREFIX.length) || undefined : undefined;

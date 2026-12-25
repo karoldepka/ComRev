@@ -2,6 +2,7 @@ import type { ApiTable, DataRow } from '../types/table';
 import { backendFetch, REST_BASE } from './apiBase';
 import { CLASSES_TABLE_ID } from './hardcodedClasses';
 import type { QueuedChange } from './syncClient';
+import { overlayTables } from './tableList';
 
 /** One table asked for by its id: also one that is not in the reader's list (opened by a public link, say). */
 export type OpenedTable = ApiTable & {
@@ -24,7 +25,8 @@ export async function fetchLiveTable(tableId: string): Promise<OpenedTable | nul
 
 /** With what this device did and the server may not know yet: a class just made here has its table too. */
 export function overlayOpenedTable(table: OpenedTable | null, tableId: string, queue: readonly QueuedChange[]): OpenedTable | null {
-  if (table) return table;
+  // One deleted here is gone from the list; here it stays as it was read, until the server says so.
+  if (table) return { ...table, ...overlayTables([table], queue)[0] };
   const made = queue.find((change) => change.kind === 'create_row' && change.data['table_id'] === CLASSES_TABLE_ID && change.data['id'] === tableId);
   if (!made) return null;
   const values = (made.data['values'] ?? {}) as DataRow;

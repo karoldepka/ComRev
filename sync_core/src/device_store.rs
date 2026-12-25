@@ -11,6 +11,8 @@ use std::cell::{Cell, RefCell};
 use std::future::Future;
 use std::rc::Rc;
 
+use futures_util::future::{select, Either};
+use gloo_timers::future::TimeoutFuture;
 use idb::builder::{DatabaseBuilder, IndexBuilder, ObjectStoreBuilder};
 use idb::{CursorDirection, KeyPath, KeyRange, ObjectStore, Query, Transaction, TransactionResult};
 use serde::{de::DeserializeOwned, Serialize};
@@ -44,6 +46,12 @@ pub const FULL: &str = "QuotaExceededError";
 
 /// Written once the system has taken it over: enough for a removal (a change sent twice is harmless).
 const RELAXED: &str = "relaxed";
+
+/// How long an answer owed since then may still take (milliseconds); None: no longer.
+fn time_left(unanswered_since: f64, deadline_ms: u32, now: f64) -> Option<u32> {
+    let left_ms = unanswered_since + f64::from(deadline_ms) - now;
+    (left_ms > 0.0).then_some(left_ms.ceil() as u32)
+}
 
 /// Whether an error stands for now: on another connection it would be the same.
 fn is_lasting(error: &str) -> bool {
@@ -107,12 +115,23 @@ pub struct DeviceStore {
     reconnected: Cell<bool>,
     /// Until when it is left alone, as it did not answer (milliseconds since the epoch).
     silent_until: Cell<f64>,
+    /// Held once more by each piece of work that waits for an answer.
+    waiting: Rc<()>,
+    /// Since when those get none: the start of the first of them, or the last answer if that came later.
+    unanswered_since: Cell<f64>,
 }
 
 impl DeviceStore {
     pub async fn open(database: Database) -> Result<Self, String> {
         let connection = RefCell::new(connect(&database).await?);
-        Ok(Self { database, connection, reconnected: Cell::new(false), silent_until: Cell::new(0.0) })
+        Ok(Self {
+            database,
+            connection,
+            reconnected: Cell::new(false),
+            silent_until: Cell::new(0.0),
+            waiting: Rc::new(()),
+            unanswered_since: Cell::new(0.0),
+        })
     }
 
     /// Whether the connection was replaced since the last call: the database may have been emptied, so what must be
@@ -212,15 +231,35 @@ impl DeviceStore {
         }
     }
 
+    /// `work`'s result, unless the store gives no answer at all for too long: then everything that waits for one ends at
+    /// the same time, however lately it began.
     async fn in_time<T>(&self, work: impl Future<Output = Result<T, String>>) -> Result<T, String> {
         let Some(deadline_ms) = self.database.deadline_ms() else { return work.await };
-        if js_sys::Date::now() < self.silent_until.get() {
+        let begun_at = js_sys::Date::now();
+        if begun_at < self.silent_until.get() {
             return Err(NO_ANSWER.to_owned());
         }
-        crate::within(deadline_ms, "use the device store", work).await.unwrap_or_else(|| {
-            self.silent_until.set(js_sys::Date::now() + SILENCE_MS);
-            Err(NO_ANSWER.to_owned())
-        })
+        let _waiting = Rc::clone(&self.waiting);
+        let is_first = Rc::strong_count(&self.waiting) == 2;
+        if is_first {
+            self.unanswered_since.set(begun_at);
+        }
+        let mut work = std::pin::pin!(work);
+        loop {
+            let now = js_sys::Date::now();
+            // A device clock set back meanwhile must not prolong it.
+            self.unanswered_since.set(self.unanswered_since.get().min(now));
+            let Some(left_ms) = time_left(self.unanswered_since.get(), deadline_ms, now) else { break };
+            let timer = std::pin::pin!(TimeoutFuture::new(left_ms));
+            // Other work may have had its answer when the timer rings: then this one has more time.
+            if let Either::Left((done, _)) = select(work.as_mut(), timer).await {
+                self.unanswered_since.set(js_sys::Date::now());
+                return done;
+            }
+        }
+        logger::warn("sync_core", &format!("device store: no answer for {deadline_ms} ms; left alone for a while"));
+        self.silent_until.set(js_sys::Date::now() + SILENCE_MS);
+        Err(NO_ANSWER.to_owned())
     }
 
     /// A new connection in place of `failed`, unless other work already replaced it.
@@ -425,4 +464,23 @@ async fn load_last(
         cursor.next(None).await.map_err(in_words)?;
     }
     Ok(found)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_answer_is_awaited_from_when_it_was_first_owed() {
+        assert_eq!(time_left(1_000.0, 10_000, 1_000.0), Some(10_000), "just asked");
+        assert_eq!(time_left(1_000.0, 10_000, 9_500.0), Some(1_500), "asked later than what already waits");
+        assert_eq!(time_left(1_000.0, 10_000, 11_000.0), None);
+        assert_eq!(time_left(1_000.0, 10_000, 60_000.0), None, "the device slept");
+    }
+
+    #[test]
+    fn a_fault_that_stands_is_not_tried_on_another_connection() {
+        assert!(is_lasting(NO_ANSWER));
+        assert!(is_lasting("QuotaExceededError: no room"));
+        assert!(!is_lasting("InvalidStateError: the connection is closing"));
+    }
 }

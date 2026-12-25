@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import Link from 'next/link';
+import AppLink from '../AppLink';
 import type { ApiRemark } from '../../types/table';
 import { plainText } from '../../utils/richText';
 import { itemHref } from '../../services/nodeAddress';
@@ -28,7 +28,7 @@ export default function BoardComments({ nodeId, remarks, onComment }: Props) {
       <h3 className="board-panel-title">
         Comments
         {remarks.length > 0 && <span className="board-panel-count">{remarks.length}</span>}
-        {nodeId && <Link className="board-comments-open" href={itemHref(BOARD_ITEM_CLASS_ID, nodeId)} title="Its node: resolve, edit, history, properties">Open</Link>}
+        {nodeId && <AppLink className="board-comments-open" href={itemHref(BOARD_ITEM_CLASS_ID, nodeId)} title="Its node: resolve, edit, history, properties">Open</AppLink>}
       </h3>
       {remarks.length > 0 && (
         <ul className="board-comment-list">

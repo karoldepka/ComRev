@@ -98,16 +98,11 @@ pub(crate) async fn http_send(
     method: fn(&str) -> gloo_net::http::RequestBuilder,
     method_name: &str,
     url: &str,
-    json_body: Option<&str>,
 ) -> Result<String, JsValue> {
     let what = format!("{method_name} {url}");
     let controller = web_sys::AbortController::new()?;
     let builder = with_auth(method(url)).abort_signal(Some(&controller.signal()));
-    let request = match json_body {
-        Some(body) => builder.header("Content-Type", "application/json").body(body),
-        None => builder.build(),
-    }
-    .map_err(js_error)?;
+    let request = builder.build().map_err(js_error)?;
     let exchange = async {
         let response = request.send().await.map_err(js_error)?;
         let text = response.text().await.map_err(js_error)?;
@@ -129,17 +124,9 @@ pub(crate) async fn http_send(
 }
 
 pub(crate) async fn http_get_text(url: &str) -> Result<JsValue, JsValue> {
-    http_send(gloo_net::http::Request::get, "GET", url, None).await.map(|text| JsValue::from_str(&text))
-}
-
-pub(crate) async fn http_post_json(url: &str, body: &str) -> Result<JsValue, JsValue> {
-    http_send(gloo_net::http::Request::post, "POST", url, Some(body)).await.map(|text| JsValue::from_str(&text))
-}
-
-pub(crate) async fn http_patch_json(url: &str, body: &str) -> Result<JsValue, JsValue> {
-    http_send(gloo_net::http::Request::patch, "PATCH", url, Some(body)).await.map(|text| JsValue::from_str(&text))
+    http_send(gloo_net::http::Request::get, "GET", url).await.map(|text| JsValue::from_str(&text))
 }
 
 pub(crate) async fn http_delete(url: &str) -> Result<JsValue, JsValue> {
-    http_send(gloo_net::http::Request::delete, "DELETE", url, None).await.map(|_| JsValue::UNDEFINED)
+    http_send(gloo_net::http::Request::delete, "DELETE", url).await.map(|_| JsValue::UNDEFINED)
 }

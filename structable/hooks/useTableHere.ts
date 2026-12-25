@@ -6,6 +6,7 @@ import { showAddress } from '../services/links';
 import { TABLES_TABLE_ID } from '../services/nodeScope';
 import type { OpenedTable } from '../services/openedTable';
 import { getSyncClient } from '../services/syncClient';
+import { tablesAfter } from '../services/tableList';
 import type { ApiTable } from '../types/table';
 import logger from '../utils/logger';
 import { useTables } from './useTables';
@@ -29,6 +30,12 @@ export type TableHere = {
 };
 
 type Answer = { tableId: string; table: OpenedTable | null };
+
+/** The answer with its table changed as one of a list. */
+function changedAnswer(answer: Answer | null, change: (tables: ApiTable[]) => ApiTable[]): Answer | null {
+  const [before, after] = [answer?.table, answer?.table && change([answer.table]).find((table) => table.id === answer.tableId)];
+  return answer && before && after && after !== before ? { ...answer, table: { ...before, ...after } } : answer;
+}
 
 /** The table at this address: from the reader's list, else asked for by its id (a public link, a class without a table). */
 export function useTableHere(tableId: string): TableHere {
@@ -67,12 +74,16 @@ export function useTableHere(tableId: string): TableHere {
     // The stream may be down for long without the page noticing (a sleeping device).
     const onLook = () => { if (document.visibilityState === 'visible' && Date.now() - askedAt > ASK_AGAIN_MS) load(); };
     document.addEventListener('visibilitychange', onLook);
-    const access = getSyncClient().then((client) => client.accessChanged$.subscribe(load));
+    const live = getSyncClient().then((client) => {
+      const subscription = client.accessChanged$.subscribe(load);
+      subscription.add(client.events$.subscribe((event) => setAnswer((prev) => changedAnswer(prev, (tables) => tablesAfter(tables, event)))));
+      return subscription;
+    });
     return () => {
       isActive = false;
       clearTimeout(retryTimer);
       document.removeEventListener('visibilitychange', onLook);
-      access.then((subscription) => subscription.unsubscribe()).catch(() => { /* the client did not start: nothing to end */ });
+      live.then((subscription) => subscription.unsubscribe()).catch(() => { /* the client did not start: nothing to end */ });
     };
   }, [isAsked, tableId, checks]);
 
@@ -80,10 +91,7 @@ export function useTableHere(tableId: string): TableHere {
   const tables = useMemo(() => (opened ? [...listed, opened] : listed), [listed, opened]);
   const changeTables = useCallback((change: (tables: ApiTable[]) => ApiTable[]) => {
     setListed(change);
-    setAnswer((prev) => {
-      const changed = prev?.table && change([prev.table]).find((table) => table.id === prev.tableId);
-      return changed ? { tableId: prev.tableId, table: { ...prev.table!, ...changed } } : prev;
-    });
+    setAnswer((prev) => changedAnswer(prev, change));
   }, [setListed]);
   const state = opened === null ? 'closed' : opened?.when_deleted ? 'deleted' : 'open';
   return { tables, changeTables, table: listedTable ?? opened ?? undefined, state, recheck };

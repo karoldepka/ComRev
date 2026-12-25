@@ -48,12 +48,17 @@ function refusalReason(change: RefusedChange): string {
   return change.reason;
 }
 
+const withoutLostConnection = (change: ShownChange): ShownChange =>
+  (change.problem?.kind === 'connection' ? { ...change, problem: undefined } : change);
+
 /** How often the ages ("5 min ago") are brought up to date. */
 const AGES_REFRESH_MS = 10_000;
 
 type Props = RefusalActions & Omit<NodeLinks, 'onNavigate'> & {
   /** What it says first: whether the user's changes are safe, and where they are. */
   heading: string;
+  /** Whether the server is heard: when not, the heading says so, not each change again. */
+  isConnected: boolean;
   changes: ListedChanges;
   /** All changes not on the server yet (the list may hold only the first of them). */
   pendingCount: number;
@@ -61,13 +66,14 @@ type Props = RefusalActions & Omit<NodeLinks, 'onNavigate'> & {
 };
 
 /** The sync status in full: the changes refused, waiting and sent lately, each in words. */
-export default function SyncPanel({ heading, changes, pendingCount, tableId, badgesFor, onClose, ...refusalActions }: Props) {
+export default function SyncPanel({ heading, isConnected, changes, pendingCount, tableId, badgesFor, onClose, ...refusalActions }: Props) {
   const [, refreshAges] = useState(0);
   useEffect(() => {
     const timer = setInterval(() => refreshAges((count) => count + 1), AGES_REFRESH_MS);
     return () => clearInterval(timer);
   }, []);
-  const { pending, synced, refused } = changes;
+  const { synced, refused } = changes;
+  const pending = isConnected ? changes.pending : changes.pending.map(withoutLostConnection);
   const more = pendingCount - pending.length;
   return (
     <NodeLinksContext value={{ tableId, badgesFor, onNavigate: onClose }}>
@@ -190,7 +196,7 @@ function ChangeText({ change }: { change: ShownChange }) {
         onNavigate={onNavigate}
       />
       {change.edit && <EditedText edit={change.edit} />}
-      {change.problem && <span className="sync-panel-reason">Not sent yet, trying again: {change.problem}</span>}
+      {change.problem && <span className="sync-panel-reason">Not sent yet, trying again: {change.problem.reason}</span>}
     </span>
   );
 }

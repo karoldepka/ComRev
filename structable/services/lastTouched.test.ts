@@ -59,6 +59,7 @@ describe('when a node was last touched', () => {
     const names: ChangeNames = {
       node: (id) => (id === 'a' ? { full_name: 'Alpha', classes: [] } : undefined),
       columnLabel: () => undefined,
+      tableTitle: () => undefined,
     };
     const said = queuedChangeText(touch('a', LATER), names);
     expect(said).toContain('Opened');
