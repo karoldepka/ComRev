@@ -17,8 +17,14 @@ pub enum AccessLevel {
 }
 
 impl AccessLevel {
-    pub const GRANTABLE: [AccessLevel; 6] =
-        [AccessLevel::View, AccessLevel::Note, AccessLevel::Comment, AccessLevel::Edit, AccessLevel::Admin, AccessLevel::Owner];
+    pub const GRANTABLE: [AccessLevel; 6] = [
+        AccessLevel::View,
+        AccessLevel::Note,
+        AccessLevel::Comment,
+        AccessLevel::Edit,
+        AccessLevel::Admin,
+        AccessLevel::Owner,
+    ];
 
     pub fn as_str(self) -> &'static str {
         match self {
@@ -33,7 +39,10 @@ impl AccessLevel {
     }
 
     pub fn parse(text: &str) -> Option<AccessLevel> {
-        Self::GRANTABLE.into_iter().chain([AccessLevel::None]).find(|level| level.as_str() == text)
+        Self::GRANTABLE
+            .into_iter()
+            .chain([AccessLevel::None])
+            .find(|level| level.as_str() == text)
     }
 
     /// Same numbering as the SQL function `access_rank` (none = 0 … owner = 6).
@@ -42,12 +51,18 @@ impl AccessLevel {
     }
 
     pub fn from_rank(rank: i32) -> AccessLevel {
-        Self::GRANTABLE.into_iter().find(|level| level.rank() == rank).unwrap_or(AccessLevel::None)
+        Self::GRANTABLE
+            .into_iter()
+            .find(|level| level.rank() == rank)
+            .unwrap_or(AccessLevel::None)
     }
 }
 
 impl serde::Serialize for AccessLevel {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
         serializer.serialize_str(self.as_str())
     }
 }
@@ -78,7 +93,10 @@ pub fn email_principal(email: &str) -> String {
 }
 
 /// Every principal a request acts as: the user, their email, and the public.
-pub fn principals_of(user_id: Option<&str>, email: Option<&str>) -> Vec<String> {
+pub fn principals_of(
+    user_id: Option<&str>,
+    email: Option<&str>,
+) -> Vec<String> {
     let mut principals = vec![PUBLIC_PRINCIPAL.to_string()];
     if let Some(user_id) = user_id {
         principals.push(user_principal(user_id));
@@ -96,21 +114,51 @@ pub fn is_valid_principal(principal: &str) -> bool {
     }
     match principal.split_once(':') {
         Some(("user", id)) => !id.is_empty(),
-        Some(("email", address)) => address.contains('@') && address == address.trim().to_lowercase(),
+        Some(("email", address)) => {
+            address.contains('@') && address == address.trim().to_lowercase()
+        }
         _ => false,
     }
 }
 
 /// Why `actor_level` may not set `principal`'s grant from `current` to `wanted` (None = allowed).
 /// Admins manage grants below owner; only owners add or remove owners.
-pub fn grant_change_refusal(actor_level: AccessLevel, current: AccessLevel, wanted: AccessLevel) -> Option<String> {
+pub fn grant_change_refusal(
+    actor_level: AccessLevel,
+    current: AccessLevel,
+    wanted: AccessLevel,
+) -> Option<String> {
     if actor_level < AccessLevel::Admin {
         return Some(format!("changing who has access needs admin access (you have {actor_level})"));
     }
-    if (current == AccessLevel::Owner || wanted == AccessLevel::Owner) && actor_level < AccessLevel::Owner {
+    if (current == AccessLevel::Owner || wanted == AccessLevel::Owner)
+        && actor_level < AccessLevel::Owner
+    {
         return Some("only an owner can add or remove owners".to_string());
     }
     None
+}
+
+/// A person may revoke their own non-owner grant without Admin access.
+pub fn may_revoke_own_grant(
+    principals: &[String],
+    target: &str,
+    current: AccessLevel,
+    wanted: AccessLevel,
+) -> bool {
+    wanted == AccessLevel::None
+        && current < AccessLevel::Owner
+        && principals.iter().any(|principal| principal == target)
+}
+
+/// A link grant is always bounded to editing; it must never confer sharing or ownership.
+pub fn public_grant_refusal(
+    principal: &str,
+    wanted: AccessLevel,
+) -> Option<String> {
+    (principal == PUBLIC_PRINCIPAL && wanted > AccessLevel::Edit).then(|| {
+        "anyone with the link may be granted edit access at most".to_string()
+    })
 }
 
 #[cfg(test)]
@@ -123,7 +171,11 @@ mod tests {
             assert_eq!(AccessLevel::parse(level.as_str()), Some(level));
             assert_eq!(AccessLevel::from_rank(level.rank()), level);
         }
-        assert!(AccessLevel::View < AccessLevel::Note && AccessLevel::Note < AccessLevel::Comment && AccessLevel::Admin < AccessLevel::Owner);
+        assert!(
+            AccessLevel::View < AccessLevel::Note
+                && AccessLevel::Note < AccessLevel::Comment
+                && AccessLevel::Admin < AccessLevel::Owner
+        );
         assert_eq!(AccessLevel::parse("root"), None);
     }
 
@@ -147,5 +199,61 @@ mod tests {
         assert!(grant_change_refusal(Admin, None, Owner).is_some());
         assert!(grant_change_refusal(Admin, Owner, None).is_some());
         assert!(grant_change_refusal(Owner, Owner, None).is_none());
+    }
+
+    #[test]
+    fn anyone_can_revoke_only_their_own_non_owner_grant() {
+        let me = vec![
+            "public".to_string(),
+            "user:ana".to_string(),
+            "email:ana@example.com".to_string(),
+        ];
+        assert!(may_revoke_own_grant(
+            &me,
+            "user:ana",
+            AccessLevel::View,
+            AccessLevel::None
+        ));
+        assert!(may_revoke_own_grant(
+            &me,
+            "email:ana@example.com",
+            AccessLevel::Edit,
+            AccessLevel::None
+        ));
+        assert!(!may_revoke_own_grant(
+            &me,
+            "user:bob",
+            AccessLevel::View,
+            AccessLevel::None
+        ));
+        assert!(!may_revoke_own_grant(
+            &me,
+            "user:ana",
+            AccessLevel::View,
+            AccessLevel::Edit
+        ));
+        assert!(!may_revoke_own_grant(
+            &me,
+            "user:ana",
+            AccessLevel::Owner,
+            AccessLevel::None
+        ));
+    }
+
+    #[test]
+    fn link_grants_never_include_sharing_or_ownership() {
+        assert_eq!(
+            public_grant_refusal(PUBLIC_PRINCIPAL, AccessLevel::View),
+            None
+        );
+        assert_eq!(
+            public_grant_refusal(PUBLIC_PRINCIPAL, AccessLevel::Edit),
+            None
+        );
+        assert!(public_grant_refusal(PUBLIC_PRINCIPAL, AccessLevel::Admin)
+            .is_some());
+        assert!(public_grant_refusal(PUBLIC_PRINCIPAL, AccessLevel::Owner)
+            .is_some());
+        assert_eq!(public_grant_refusal("user:ana", AccessLevel::Owner), None);
     }
 }
