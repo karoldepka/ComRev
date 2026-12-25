@@ -1,5 +1,5 @@
 import { BehaviorSubject } from 'rxjs';
-import type { DataRow } from '../types/table';
+import { PARENT_CHILD_FIELD, type DataRow } from '../types/table';
 import logger from '../utils/logger';
 
 /**
@@ -22,7 +22,6 @@ export type NodeClipboard = {
   parentIdsAtCut?: Record<string, string[]>;
 };
 
-const PARENT_CHILD_FIELD = 'parent_child';
 const childIds = (row: DataRow): string[] => {
   const value = row[PARENT_CHILD_FIELD];
   return Array.isArray(value) ? value.map(String) : [];

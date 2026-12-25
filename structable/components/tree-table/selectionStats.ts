@@ -1,3 +1,4 @@
+import { dividedBy, sum } from '../../utils/decimal';
 import { formatDuration, formatNumber, formatUnit, quantityOf } from '../../utils/quantity';
 import { asTriangular, meanOf, modeOf } from './triangular';
 
@@ -5,7 +6,7 @@ import { asTriangular, meanOf, modeOf } from './triangular';
  * What the bottom bar says about the selected cells, as in Google Sheets: how many hold something, and for the
  * numbers among them their sum, average, minimum and maximum. Numbers with units add up too (1h + 30m = 90m;
  * "3 kg" + "5 kg"), as do three-point estimates (min – most likely – max, added part by part). Which of these
- * show is a setting.
+ * show is a setting. Added up as the decimals written (0.1 + 0.2 is 0.3).
  */
 export const STAT_KINDS = ['sum', 'average', 'min', 'max', 'count', 'words', 'characters'] as const;
 export type StatKind = (typeof STAT_KINDS)[number];
@@ -44,8 +45,11 @@ const WORD = /[\p{L}\p{N}][\p{L}\p{N}'’_-]*/gu;
 
 type Group = { values: number[]; format: (value: number) => string };
 
-/** The values grouped by kind of number (plain, durations in seconds, each other unit), plain numbers first. */
-function numberGroups(values: readonly unknown[]): Group[] {
+/**
+ * The values grouped by kind of number (plain, durations in seconds, each other unit), plain numbers first; plain
+ * numbers shown with `plainFormat` (the column's number format, when the cells share one).
+ */
+function numberGroups(values: readonly unknown[], plainFormat: (value: number) => string): Group[] {
   const groups = new Map<string, Group>();
   let unitSeconds = Infinity;
   const add = (key: string, value: number, format: (value: number) => string) => {
@@ -56,7 +60,7 @@ function numberGroups(values: readonly unknown[]): Group[] {
   for (const value of values) {
     const quantity = quantityOf(value);
     if (!quantity) continue;
-    if (quantity.kind === 'number') add('number', quantity.value, formatNumber);
+    if (quantity.kind === 'number') add('number', quantity.value, plainFormat);
     else if (quantity.kind === 'time') {
       // Shown in the smallest unit typed among them (1h + 30m = 90m).
       unitSeconds = Math.min(unitSeconds, quantity.unitSeconds);
@@ -66,13 +70,16 @@ function numberGroups(values: readonly unknown[]): Group[] {
       add(`unit:${prefix ? 'before' : 'after'}:${unit}`, quantity.value, (amount) => formatUnit(amount, unit, prefix));
     }
   }
-  return [...groups.values()];
+  // Plain numbers first, the others in the order first selected.
+  return [...groups.entries()]
+    .sort(([a], [b]) => Number(b === 'number') - Number(a === 'number'))
+    .map(([, group]) => group);
 }
 
 function totalsOf({ values, format }: Group): Totals {
   return {
     count: values.length,
-    sum: values.reduce((total, value) => total + value, 0),
+    sum: sum(values),
     min: Math.min(...values),
     max: Math.max(...values),
     format,
@@ -82,16 +89,16 @@ function totalsOf({ values, format }: Group): Totals {
 function triangularTotals(values: readonly unknown[]): TriangularTotals | null {
   const estimates = values.map(asTriangular).filter((estimate) => estimate !== null);
   if (estimates.length === 0) return null;
-  const add = (part: (estimate: (typeof estimates)[number]) => number) => estimates.reduce((total, estimate) => total + part(estimate), 0);
+  const add = (part: (estimate: (typeof estimates)[number]) => number) => sum(estimates.map(part));
   return { count: estimates.length, min: add((e) => e.min), mode: add(modeOf), max: add((e) => e.max), mean: add(meanOf) };
 }
 
-export function selectionStats(values: readonly unknown[]): SelectionStats {
+export function selectionStats(values: readonly unknown[], plainFormat: (value: number) => string = formatNumber): SelectionStats {
   const filled = values.filter((value) => !isEmpty(value));
   const texts = filled.filter((value): value is string => typeof value === 'string' && quantityOf(value) === null);
   return {
     count: filled.length,
-    totals: numberGroups(filled).map(totalsOf),
+    totals: numberGroups(filled, plainFormat).map(totalsOf),
     triangular: triangularTotals(filled),
     words: texts.reduce((total, text) => total + (text.match(WORD)?.length ?? 0), 0),
     characters: texts.reduce((total, text) => total + [...text].length, 0),
@@ -103,7 +110,7 @@ function totalsText(totals: Totals, shown: ReadonlySet<StatKind>): string {
   const parts: string[] = [];
   if (shown.has('sum')) parts.push(`Sum ${totals.format(totals.sum)}`);
   if (totals.count > 1) {
-    if (shown.has('average')) parts.push(`Average ${totals.format(totals.sum / totals.count)}`);
+    if (shown.has('average')) parts.push(`Average ${totals.format(dividedBy(totals.sum, totals.count))}`);
     if (shown.has('min')) parts.push(`Min ${totals.format(totals.min)}`);
     if (shown.has('max')) parts.push(`Max ${totals.format(totals.max)}`);
   }
@@ -112,8 +119,10 @@ function totalsText(totals: Totals, shown: ReadonlySet<StatKind>): string {
 
 /** "Sum 6 – 11 – 20 (mean 12.33)", and the same per estimate for the average. */
 function triangularText(totals: TriangularTotals, shown: ReadonlySet<StatKind>): string {
-  const estimate = (divisor: number) =>
-    `${formatNumber(totals.min / divisor)} – ${formatNumber(totals.mode / divisor)} – ${formatNumber(totals.max / divisor)} (mean ${formatNumber(totals.mean / divisor)})`;
+  const estimate = (divisor: number) => {
+    const [min, mode, max, mean] = [totals.min, totals.mode, totals.max, totals.mean].map((part) => formatNumber(dividedBy(part, divisor)));
+    return `${min} – ${mode} – ${max} (mean ${mean})`;
+  };
   const parts: string[] = [];
   if (shown.has('sum')) parts.push(`Sum ${estimate(1)}`);
   if (shown.has('average') && totals.count > 1) parts.push(`Average ${estimate(totals.count)}`);

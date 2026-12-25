@@ -61,10 +61,19 @@ struct DbSecrets {
 }
 
 /// Parsed secrets file: per-db passwords + optional extra env vars.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct SecretsFile {
     db_secrets: HashMap<String, DbSecrets>,
     extra_env: HashMap<String, String>,
+}
+
+/// The secrets file; none there: no secrets.
+fn read_secrets(path: &str) -> Result<SecretsFile> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => parse_secrets(&text, path),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(SecretsFile::default()),
+        Err(e) => Err(e.into()),
+    }
 }
 
 fn parse_secrets(text: &str, path: &str) -> Result<SecretsFile> {
@@ -107,8 +116,12 @@ pub fn load() -> Result<Option<Vec<(String, String)>>> {
         std::env::var("DATABASES_TOML").unwrap_or_else(|_| "databases.toml".to_string());
     let secrets_path = std::env::var("DATABASES_SECRETS_TOML")
         .unwrap_or_else(|_| "databases.secrets.toml".to_string());
+    load_from(&config_path, Some(&secrets_path))
+}
 
-    let config_text = match std::fs::read_to_string(&config_path) {
+/// `load` for these files; no `secrets_path`: databases that need none.
+pub(crate) fn load_from(config_path: &str, secrets_path: Option<&str>) -> Result<Option<Vec<(String, String)>>> {
+    let config_text = match std::fs::read_to_string(config_path) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e.into()),
@@ -125,14 +138,7 @@ pub fn load() -> Result<Option<Vec<(String, String)>>> {
         return Ok(None);
     }
 
-    let secrets = match std::fs::read_to_string(&secrets_path) {
-        Ok(t) => parse_secrets(&t, &secrets_path)?,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => SecretsFile {
-            db_secrets: HashMap::new(),
-            extra_env: HashMap::new(),
-        },
-        Err(e) => return Err(e.into()),
-    };
+    let secrets = secrets_path.map(read_secrets).transpose()?.unwrap_or_default();
 
     // Apply extra env vars (e.g. SUPABASE_URL, API keys) before anything else.
     for (k, v) in &secrets.extra_env {

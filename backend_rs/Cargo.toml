@@ -24,17 +24,20 @@ nanoid        = "0.4"
 futures-core  = "0.3"
 futures       = "0.3"
 structable_logger = { path = "../structable_logger" }
-sync_core         = { path = "../sync_core", features = ["server"] }
+sync_model        = { path = "../sync_model", features = ["server"] }
 reqwest    = { version = "0.12", features = ["json"] }
 toml       = "0.8"
 percent-encoding = "2"
 fractional_index = "2.0.2"
 jsonwebtoken = "9"
+ring          = "0.17"
+scraper       = "0.29"   # HTML of search results and pages read for the AI fill (web_tools.rs)
 
 [build-dependencies]
 tonic-build          = "0.12"
 protoc-bin-vendored  = "3"
 
 [dev-dependencies]
+tokio = { version = "1", features = ["test-util"] }
 p256 = { version = "0.13", features = ["pkcs8", "pem"] }
 rand_core = { version = "0.6", features = ["getrandom"] }

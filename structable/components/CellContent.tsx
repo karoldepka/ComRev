@@ -2,9 +2,12 @@
 
 import type { DataRow } from '../types/table';
 import { formatCell } from '../utils/formatting';
+import { formattedNumber, type NumberFormat } from '../services/viewFormats';
 import { rowVal } from '../utils/rowVal';
 import RatingStars, { isRatingColumnType, ratingMaxOf } from './RatingStars';
 import RichText from './RichText';
+import NodeLabel, { nodeTooltip } from './NodeLabel';
+import type { ClassBadge } from './tree-table/classBadges';
 
 const PINNED_COL = 'name';
 
@@ -14,12 +17,25 @@ type Props = {
   sourcePath?: string[] | null;
   types?: string[];
   formatNumericStrings?: boolean;
+  /** How the view shows the column's numbers (services/viewFormats.ts); other values are shown as they are. */
+  numberFormat?: NumberFormat;
   compiledExpr?: (row: DataRow) => unknown;
   hasNote?: boolean;
   hasComment?: boolean;
-  /** Reference columns: label of the referenced row (null = empty cell). Undefined for other columns. */
-  referenceLabel?: string | null;
+  /** Reference columns: the nodes the cell points to (null = empty cell). Undefined for other columns. */
+  referenceNodes?: ReferenceNode[] | null;
 };
+
+/** A node a reference cell points to, shown as everywhere else: its class icons, then its name. */
+export type ReferenceNode = { id: string; title: string; richTitle?: string; badges: ClassBadge[] };
+
+function ReferenceChips({ nodes }: { nodes: ReferenceNode[] }) {
+  return nodes.map((node) => (
+    <span key={node.id} className="reference-chip" title={nodeTooltip(node.title, node.badges)}>
+      <NodeLabel title={node.title} richTitle={node.richTitle} badges={node.badges} />
+    </span>
+  ));
+}
 
 function BooleanCell({ value }: { value: boolean }) {
   return (
@@ -35,23 +51,31 @@ function BooleanCell({ value }: { value: boolean }) {
   );
 }
 
-function renderCellValue(value: unknown, formatNumericStrings?: boolean): React.ReactNode {
+function renderCellValue(value: unknown, formatNumericStrings?: boolean, numberFormat?: NumberFormat): React.ReactNode {
   if (typeof value === 'boolean') return <BooleanCell value={value} />;
+  const formatted = formattedNumber(value, numberFormat);
+  if (formatted !== undefined) return formatted;
   if (typeof value === 'string') return <RichText text={value} formatNumericStrings={formatNumericStrings} />;
   return formatCell(value, { formatNumericStrings });
 }
 
-export default function CellContent({ row, colId, sourcePath, types, formatNumericStrings, compiledExpr, hasNote, hasComment, referenceLabel }: Props) {
+/** A formula's cell without a value: #ERR, and why on hover. */
+function formulaErrorContent(error: unknown): React.ReactNode {
+  const why = error instanceof Error ? error.message : String(error);
+  return <span className="cell-error" title={`The formula has no value here: ${why}`}>#ERR</span>;
+}
+
+export default function CellContent({ row, colId, sourcePath, types, formatNumericStrings, numberFormat, compiledExpr, hasNote, hasComment, referenceNodes }: Props) {
   let content: React.ReactNode;
 
-  if (referenceLabel !== undefined) {
-    content = referenceLabel === null ? '' : <span className="reference-chip">{referenceLabel}</span>;
+  if (referenceNodes !== undefined) {
+    content = referenceNodes === null ? '' : <ReferenceChips nodes={referenceNodes} />;
   } else if (isRatingColumnType(types)) {
     try {
       const value = compiledExpr ? compiledExpr(row) : rowVal(row, colId, sourcePath);
       content = <RatingStars value={value} max={ratingMaxOf(types)} readOnly />;
-    } catch {
-      content = '#ERR';
+    } catch (error) {
+      content = formulaErrorContent(error);
     }
   } else if (colId === PINNED_COL) {
     content = (
@@ -66,12 +90,12 @@ export default function CellContent({ row, colId, sourcePath, types, formatNumer
   } else if (compiledExpr) {
     try {
       const v = compiledExpr(row);
-      content = renderCellValue(v, formatNumericStrings);
-    } catch {
-      content = '#ERR';
+      content = renderCellValue(v, formatNumericStrings, numberFormat);
+    } catch (error) {
+      content = formulaErrorContent(error);
     }
   } else {
-    content = renderCellValue(rowVal(row, colId, sourcePath), formatNumericStrings);
+    content = renderCellValue(rowVal(row, colId, sourcePath), formatNumericStrings, numberFormat);
   }
 
   return (

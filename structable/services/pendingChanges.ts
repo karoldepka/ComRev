@@ -1,11 +1,14 @@
 import { descriptionParts, descriptionText, nodeMention, type FindNode, type NamedNode } from './nodeMentions';
-import { principalLabel, TABLES_REGISTRY } from './sharing';
+import { accessLabel, givenAccess, principalLabel, TABLES_REGISTRY } from './sharing';
 import type { PendingUpload } from './fileStore';
 import type { QueuedChange, RejectedChange, SentChange } from './syncClient';
 import type { RuleScope } from './validation';
 import { parseViewRuleField } from './viewRules';
+import { parseViewSummaryField } from './viewSummaries';
+import { COLUMN_OPTION_WORDS, parseColumnOptionField, parseFrozenField } from './viewColumnOptions';
 import { columnOfConflictField, companionFieldName } from './cellConflict';
 import { COLUMNS_SCOPE } from '../types/table';
+import { problemOf, type Problem } from '../utils/problems';
 import { plainText } from '../utils/richText';
 
 /** Names the UI knows, for describing queued changes in words instead of ids. */
@@ -14,6 +17,8 @@ export type ChangeNames = {
   node: FindNode;
   /** Label of a column of the current table, if known. */
   columnLabel: (columnId: string) => string | undefined;
+  /** Name of a table, if known (its former one, when it was renamed or deleted here). */
+  tableTitle: (tableId: string) => string | undefined;
 };
 
 const text = (value: unknown): string => (typeof value === 'string' ? value : '');
@@ -29,6 +34,16 @@ function preview(value: unknown): string {
   if (typeof value === 'string') return quote(value);
   if (Array.isArray(value)) return `${value.length} item${value.length === 1 ? '' : 's'}`;
   return quote(JSON.stringify(value));
+}
+
+/** Whether a value is a whole object as JSON text (a drawing's look, settings): no words to show in a sentence. */
+function isObjectText(value: unknown): boolean {
+  if (typeof value !== 'string' || !value.trimStart().startsWith('{')) return false;
+  try {
+    return typeof JSON.parse(value) === 'object';
+  } catch {
+    return false;
+  }
 }
 
 /** The node's name as text; undefined when it has none or is not known here. */
@@ -51,6 +66,16 @@ function namesWith(change: QueuedChange, names: ChangeNames): ChangeNames {
   return { ...names, node: (id) => names.node(id) ?? (id === ownId && own.full_name ? own : undefined) };
 }
 
+const isTable = (data: Record<string, unknown>): boolean => text(data['table_id']) === TABLES_REGISTRY;
+
+/** The table or node a change is about: 'the table "Plans"', or a mention of the node. */
+function changedThing(names: ChangeNames, data: Record<string, unknown>): string {
+  const id = text(data['row_id']);
+  if (!isTable(data)) return nodeMention(id);
+  const title = names.tableTitle(id);
+  return title ? `the table ${quote(title)}` : 'the table';
+}
+
 const columnName = (names: ChangeNames, columnId: string): string =>
   companionFieldName(columnId, (id) => columnName(names, id)) ?? names.columnLabel(columnId) ?? columnId;
 
@@ -62,6 +87,7 @@ const COLUMN_SETTING_WORDS: Record<string, string> = {
   data_types: 'the kind of data',
   source_path: 'the source',
   is_group: 'whether it is a group',
+  ref_class_ids: 'the allowed classes',
 };
 
 /** 'Rename column Stars to "Stars (total)"', 'Change the formula of column Score'. */
@@ -79,6 +105,21 @@ function describeRuleChange(names: ChangeNames, scope: RuleScope, targetId: stri
   return typeof value === 'string' && value.trim() ? `Set the rule of ${target} to ${preview(value)}` : `Remove the rule of ${target}`;
 }
 
+/** A setting a table keeps in one of its cells, in words; undefined: any other cell of it. */
+function describeTableSetting(names: ChangeNames, data: Record<string, unknown>): string | undefined {
+  const [field, value, table] = [text(data['col_id']), data['value'], changedThing(names, data)];
+  const rule = parseViewRuleField(field);
+  if (rule) return describeRuleChange(names, rule.scope, rule.targetId, value);
+  const option = parseColumnOptionField(field);
+  if (option) return `${value ? 'Set' : 'Remove'} ${COLUMN_OPTION_WORDS[option.key]} of column ${columnName(names, option.columnId)}`;
+  const frozenId = parseFrozenField(field);
+  if (frozenId) return `${value ? 'Freeze' : 'Unfreeze'} column ${columnName(names, frozenId)}`;
+  if (parseViewSummaryField(field)) return `Change a summary of ${table}`;
+  if (field === 'class_ids') return `Change which classes ${table} shows`;
+  if (field === 'child_class_ids') return `Change the classes of the sub-items of ${table}`;
+  return undefined;
+}
+
 /** A queued (not yet synced) change, in words and text only: 'Mark "Buy milk" complete', 'Set Notes of "Plan" to "…"'. */
 export const queuedChangeText = (change: QueuedChange, names: ChangeNames): string =>
   descriptionText(describeQueuedChange(change, names), (id) => quotedNode(namesWith(change, names).node(id)));
@@ -87,15 +128,20 @@ export const queuedChangeText = (change: QueuedChange, names: ChangeNames): stri
 function describeQueuedChange(change: QueuedChange, names: ChangeNames): string {
   const data = change.data ?? {};
   const rowId = text(data['row_id']);
+  const thing = changedThing(names, data);
   switch (change.kind) {
     case 'create_row': {
       const id = text(data['id']);
-      return nodeTitle(namesWith(change, names), id) ? `Add ${nodeMention(id)}` : 'Add a new node (no name yet)';
+      if (isTable(data)) return `Make ${changedThing({ ...names, tableTitle: () => nodeTitle(namesWith(change, names), id) }, data)}`;
+      const under = text(data['parent_id']) ? ` under ${nodeMention(text(data['parent_id']))}` : '';
+      return nodeTitle(namesWith(change, names), id) ? `Add ${nodeMention(id)}${under}` : `Add a new node (no name yet)${under}`;
     }
     case 'restore_row':
-      return `Restore ${nodeMention(rowId)}`;
+      return `Restore ${thing}`;
+    case 'touch_row':
+      return `Opened ${thing} (when it was last touched)`;
     case 'place_row':
-      return `Reorder ${nodeMention(rowId)}`;
+      return `Reorder ${thing}`;
     case 'place_relation_item': {
       const field = text(data['field_id']);
       const item = nodeMention(text(data['item_id']));
@@ -143,19 +189,19 @@ function describeQueuedChange(change: QueuedChange, names: ChangeNames): string 
     case 'delete_row_class':
       return 'Delete a class';
     case 'delete_row':
-      return `Delete ${nodeMention(rowId)}`;
+      return `Delete ${thing}`;
     case 'patch_cell': {
       const columnId = text(data['col_id']);
       const value = data['value'];
-      const node = text(data['table_id']) === TABLES_REGISTRY ? 'the table' : nodeMention(rowId);
       if (text(data['table_id']) === COLUMNS_SCOPE) return describeColumnSetting(names, rowId, columnId, value);
-      const rule = text(data['table_id']) === TABLES_REGISTRY ? parseViewRuleField(columnId) : undefined;
-      if (rule) return describeRuleChange(names, rule.scope, rule.targetId, value);
-      if (columnId === 'full_name') return `Rename ${node} to ${preview(value)}`;
-      if (columnId === 'when_done') return value ? `Mark ${node} complete` : `Mark ${node} not complete`;
-      if (columnId === 'position') return `Reorder ${node}`;
-      if (columnOfConflictField(columnId)) return `${value ? 'Reopen' : 'Settle'} ${columnName(names, columnId)} of ${node}`;
-      return `Set ${columnName(names, columnId)} of ${node} to ${preview(value)}`;
+      const setting = isTable(data) ? describeTableSetting(names, data) : undefined;
+      if (setting) return setting;
+      if (columnId === 'full_name') return `Rename ${thing} to ${preview(value)}`;
+      if (columnId === 'when_done') return value ? `Mark ${thing} complete` : `Mark ${thing} not complete`;
+      if (columnId === 'position') return `Reorder ${thing}`;
+      if (columnOfConflictField(columnId)) return `${value ? 'Reopen' : 'Settle'} ${columnName(names, columnId)} of ${thing}`;
+      if (isObjectText(value)) return `Change ${columnName(names, columnId)} of ${thing}`;
+      return `Set ${columnName(names, columnId)} of ${thing} to ${preview(value)}`;
     }
     case 'set_many_to_many': {
       const field = text(data['field_id']);
@@ -174,9 +220,8 @@ function describeQueuedChange(change: QueuedChange, names: ChangeNames): string 
       return `Show column ${columnName(names, text(data['column_id']))} again`;
     case 'set_node_grant': {
       const who = principalLabel(text(data['principal']));
-      const level = text(data['level']);
-      const node = text(data['table_id']) === TABLES_REGISTRY ? 'the table' : nodeMention(rowId);
-      return level ? `Share ${node} with ${who} (${level})` : `Stop sharing ${node} with ${who}`;
+      const given = givenAccess(data);
+      return given ? `Share ${thing} with ${who} (${accessLabel(given).toLowerCase()})` : `Stop sharing ${thing} with ${who}`;
     }
     default:
       return change.description;
@@ -211,10 +256,13 @@ export function queuedChangeDetails(change: QueuedChange, names: ChangeNames, st
   const data = change.data ?? {};
   const rowId = text(data['row_id']) || (change.kind === 'create_row' ? text(data['id']) : '');
   const columnId = text(data['col_id']) || text(data['field_id']) || text(data['column_id']);
+  const title = nodeTitle(namesWith(change, names), rowId);
   const details: (ChangeDetail | null)[] = [
     { label: 'Change', value: queuedChangeText(change, names) },
-    rowId ? { label: 'Node', value: named(nodeTitle(namesWith(change, names), rowId), rowId) } : null,
-    text(data['table_id']) ? { label: 'Table', value: text(data['table_id']) } : null,
+    ...(isTable(data) ? [{ label: 'Table', value: named(names.tableTitle(rowId) ?? title, rowId) }] : [
+      rowId ? { label: 'Node', value: named(title, rowId) } : null,
+      text(data['table_id']) ? { label: 'Table', value: text(data['table_id']) } : null,
+    ]),
     columnId ? { label: 'Column', value: named(names.columnLabel(columnId), columnId) } : null,
     text(data['item_id']) ? { label: 'Item', value: named(nodeTitle(names, text(data['item_id'])), text(data['item_id'])) } : null,
     'base' in data ? { label: 'Before', value: fullValue(data['base']) } : null,
@@ -245,7 +293,7 @@ export type ShownChange = {
   /** An edit of a cell: its text before and after, shown instead of only saying that it was edited. */
   edit?: TextEdit;
   /** Why it is not on the server yet, when the last try failed. */
-  problem?: string;
+  problem?: Problem;
   details?: ChangeDetail[];
 };
 
@@ -265,7 +313,7 @@ const TOLD_IN_WORDS = new Set(['when_done', 'position']);
 export function textEdit(change: QueuedChange): TextEdit | undefined {
   const data = change.data ?? {};
   const columnId = text(data['col_id']);
-  const ofNode = ![COLUMNS_SCOPE, TABLES_REGISTRY].includes(text(data['table_id']));
+  const ofNode = !isTable(data) && text(data['table_id']) !== COLUMNS_SCOPE;
   if (change.kind !== 'patch_cell' || !ofNode || !('base' in data) || TOLD_IN_WORDS.has(columnId) || columnOfConflictField(columnId)) return undefined;
   const before = cellText(data['base']);
   const after = cellText(data['value']);
@@ -309,13 +357,40 @@ function shown(change: QueuedChange, names: ChangeNames, status?: string): Shown
 }
 
 export const shownQueuedChange = (change: QueuedChange, names: ChangeNames): ShownChange =>
-  ({ ...shown(change, names), problem: change.last_error ?? undefined });
+  ({ ...shown(change, names), problem: change.last_error ? problemOf(change.last_error) : undefined });
 
 export const shownSyncedChange = ({ change, sentAt }: SentChange, names: ChangeNames): ShownChange =>
   ({ ...shown(change, names, `On the server since ${new Date(sentAt).toLocaleString()}`), timestamp: sentAt });
 
-export const shownRefusedChange = (change: RejectedChange, names: ChangeNames): ShownChange & { reason: string } =>
-  ({ ...shown(change, names, 'Refused by the server'), timestamp: change.rejected_at, reason: change.reason });
+/** A node in the recycle bin that a refused change needs back (restored, the change applies). */
+export type DeletedNode = { tableId: string; rowId: string };
+
+/** The node whose deletion the server refused the change for ("node X was deleted…"); undefined for other refusals. */
+export function deletedNodeOf(change: RejectedChange): DeletedNode | undefined {
+  const rowId = /\bnode '?([A-Za-z0-9_-]+)'? was deleted\b/.exec(change.reason)?.[1];
+  const tableId = text(change.data?.['table_id']);
+  return rowId && tableId ? { tableId, rowId } : undefined;
+}
+
+export const shownRefusedChange = (change: RejectedChange, names: ChangeNames): ShownChange & { reason: string; deletedNode?: DeletedNode } =>
+  ({ ...shown(change, names, 'Refused by the server'), timestamp: change.rejected_at, reason: readableReason(change, names), deletedNode: deletedNodeOf(change) });
+
+/** The server's reason with the change's nodes by name, not id: 'This node was deleted…', '"Plan" does not exist'. */
+function readableReason(change: RejectedChange, names: ChangeNames): string {
+  const data = change.data ?? {};
+  const known = namesWith(change, names);
+  let reason = change.reason;
+  for (const key of ['row_id', 'id', 'item_id']) {
+    const id = text(data[key]);
+    if (!/^[A-Za-z0-9_-]+$/.test(id)) continue;
+    const title = nodeTitle(known, id);
+    const said = title ? quote(title) : key === 'item_id' ? 'the node placed' : 'this node';
+    reason = reason.replace(new RegExp(`\\b(?:node|row) '?${id}'?(?: in table '[^']*')?`, 'g'), said);
+  }
+  // Where nodes are stored is no news to the user.
+  reason = reason.replace(/ in table 'nodes'/g, '');
+  return reason.charAt(0).toUpperCase() + reason.slice(1);
+}
 
 /** A file on its way to the server. */
 export function shownUpload({ ref, sourceUrl, since, attempts, problem }: PendingUpload): ShownChange {
@@ -325,7 +400,7 @@ export function shownUpload({ ref, sourceUrl, since, attempts, problem }: Pendin
     description: `Upload ${quote(ref.name)}`,
     nodes: {},
     timestamp: since,
-    problem,
+    problem: problem ? problemOf(problem) : undefined,
     details: [
       { label: 'File', value: ref.name },
       { label: 'Kind', value: ref.mime_type },

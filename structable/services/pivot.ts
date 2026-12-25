@@ -6,6 +6,7 @@
  * averages and medians stay right. The setup is plain data with lists everywhere (several fields down, across, several
  * values), so more can be added without changing what is stored.
  */
+import { cleanResult } from '../utils/decimal';
 import { asText, SHEET_FUNCTIONS } from './sheetFunctions';
 
 export const PIVOT_AGGREGATES = {
@@ -76,7 +77,7 @@ function total(value: PivotValue, read: unknown[]): number | null {
   if (!value.fieldId) return read.length;
   try {
     const result = (SHEET_FUNCTIONS[value.aggregate] as (...values: unknown[]) => unknown)(read);
-    return typeof result === 'number' ? Number(result.toPrecision(15)) : null;
+    return typeof result === 'number' ? cleanResult(result) : null;
   } catch {
     return null; // e.g. the average of no numbers
   }

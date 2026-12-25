@@ -12,7 +12,7 @@ Builds sync_core for the browser and writes wasm-pack output to
 structable/public/wasm/.
 
 Options:
-  -w, --watch   Rebuild when sync_core, structable_logger, or proto changes.
+  -w, --watch   Rebuild when sync_core, sync_model, structable_logger, or proto changes.
   -h, --help    Show this help.
 USAGE
 }
@@ -64,12 +64,13 @@ watch_wasm() {
 
   build_wasm || echo "Initial WASM build failed; watching for fixes."
 
-  echo "Watching sync_core, structable_logger, proto, and this script with watchexec."
+  echo "Watching sync_core, sync_model, structable_logger, proto, and this script with watchexec."
   echo "Press Ctrl+C to stop."
   cd "$REPO_ROOT"
 
   exec watchexec \
     --watch "$REPO_ROOT/sync_core" \
+    --watch "$REPO_ROOT/sync_model" \
     --watch "$REPO_ROOT/structable_logger" \
     --watch "$REPO_ROOT/proto" \
     --watch "$REPO_ROOT/scripts/build-wasm.sh" \

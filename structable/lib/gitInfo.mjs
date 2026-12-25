@@ -8,9 +8,27 @@ const STRUCTABLE_DIR = path.resolve(HERE, '..');
 const COMMIT_LIMIT = 10;
 
 /**
+ * The commits given to a build uploaded without `.git` (scripts/deploy-develop.mjs), as base64 of their JSON: no
+ * quotes or spaces, which a command line (Windows' especially) would mangle.
+ */
+export const COMMITS_BASE64_ENV = 'GIT_COMMITS_BASE64';
+
+/** `commits` for COMMITS_BASE64_ENV. */
+export const commitsAsBase64 = (commits) => Buffer.from(JSON.stringify(commits), 'utf8').toString('base64');
+
+function commitsFromBase64(encoded) {
+  try {
+    const parsed = JSON.parse(Buffer.from(encoded, 'base64').toString('utf8'));
+    return Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Reads the last N git commits (`sha`, `shortSha`, `title`, `date`, `author`) for the About dialog.
- * Prefers an explicit `NEXT_PUBLIC_GIT_COMMITS` env var (used in Docker builds without `.git`),
- * then `git log`, and finally Vercel's single-commit env vars when `.git` is unavailable.
+ * Prefers an explicit `NEXT_PUBLIC_GIT_COMMITS` env var (used in Docker builds without `.git`), or the commits sent
+ * with an upload (COMMITS_BASE64_ENV), then `git log`, and finally Vercel's single-commit env vars.
  */
 export function readRecentCommits(limit = COMMIT_LIMIT) {
   const fromEnv = process.env.NEXT_PUBLIC_GIT_COMMITS;
@@ -22,6 +40,8 @@ export function readRecentCommits(limit = COMMIT_LIMIT) {
       // Fall through to git / Vercel env if the provided value isn't valid JSON.
     }
   }
+  const uploaded = process.env[COMMITS_BASE64_ENV] && commitsFromBase64(process.env[COMMITS_BASE64_ENV]);
+  if (uploaded) return uploaded;
 
   try {
     const raw = execFileSync(

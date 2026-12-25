@@ -44,9 +44,7 @@ export function evaluateCellFormula(text: string): CellFormulaResult {
       return { ok: false, error: `${formulaFieldRef(compiled.fieldIds[0])} reads another column: make a calculated column for that` };
     }
     const result = compiled.evaluate({} as DataRow);
-    // 0.1 + 0.2 is 0.3, as in a spreadsheet.
-    if (typeof result === 'number') return { ok: true, formula, value: Number(result.toPrecision(15)) };
-    if (typeof result === 'string' || typeof result === 'boolean') return { ok: true, formula, value: result };
+    if (typeof result === 'number' || typeof result === 'string' || typeof result === 'boolean') return { ok: true, formula, value: result };
     return { ok: false, error: 'it has no result' };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };

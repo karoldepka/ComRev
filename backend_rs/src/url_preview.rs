@@ -5,9 +5,15 @@
 use std::net::{IpAddr, SocketAddr};
 use std::time::{Duration, Instant};
 
-use axum::{extract::Query, http::StatusCode, Json};
+use axum::extract::{Query, State};
+use axum::http::StatusCode;
+use axum::Json;
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
+use sync_model::access::AccessLevel;
+
+use crate::app_state::AppState;
+use crate::error::ApiResult;
 
 const FETCH_TIMEOUT: Duration = Duration::from_secs(8);
 /// Most pages end their `<head>` (where the tags are) early and reading stops there; some put megabytes of
@@ -33,19 +39,19 @@ pub struct UrlPreview {
     pub site_name: Option<String>,
 }
 
-type ApiError = (StatusCode, String);
+/// Why something could not be fetched: the status to answer with, and the reason in words.
+pub type FetchError = (StatusCode, String);
 
-pub async fn get(Query(params): Query<PreviewParams>) -> Result<Json<UrlPreview>, ApiError> {
+/// `GET /url-preview?url=…`: for everyone who has something of the app to look at.
+pub async fn get(State(state): State<AppState>, Query(params): Query<PreviewParams>) -> ApiResult<Json<UrlPreview>> {
+    state.needs_somewhere(AccessLevel::View).await?;
     let started = Instant::now();
-    let result = fetch_preview(&params.url).await;
-    match &result {
-        Ok(preview) => tracing::info!("url preview {} in {:?}: {:?}", params.url, started.elapsed(), preview.title),
-        Err((status, reason)) => tracing::warn!("url preview {} refused ({status}) in {:?}: {reason}", params.url, started.elapsed()),
-    }
-    result.map(Json)
+    let preview = fetch_preview(&params.url).await?;
+    tracing::info!("url preview in {:?}", started.elapsed());
+    Ok(Json(preview))
 }
 
-async fn fetch_preview(address: &str) -> Result<UrlPreview, ApiError> {
+async fn fetch_preview(address: &str) -> Result<UrlPreview, FetchError> {
     let (url, response) = fetch_public(address, "text/html,application/xhtml+xml").await?;
     let is_html = response
         .headers()
@@ -62,10 +68,10 @@ async fn fetch_preview(address: &str) -> Result<UrlPreview, ApiError> {
 /// GETs a public address (following redirects, each checked to be public): the final address and its answer.
 /// The site's own refusal (4xx) is UNPROCESSABLE_ENTITY (asking again will not help); a failure on the way is
 /// BAD_GATEWAY (it may work later).
-pub async fn fetch_public(address: &str, accept: &str) -> Result<(Url, reqwest::Response), ApiError> {
+pub async fn fetch_public(address: &str, accept: &str) -> Result<(Url, reqwest::Response), FetchError> {
     let mut url = parse_public_url(address)?;
     for _ in 0..=MAX_REDIRECTS {
-        let response = client_for_public_host(&url)
+        let response = client_for_public_host(&url, FETCH_TIMEOUT)
             .await?
             .get(url.clone())
             .header(reqwest::header::ACCEPT, accept)
@@ -93,7 +99,7 @@ pub async fn fetch_public(address: &str, accept: &str) -> Result<(Url, reqwest::
 }
 
 /// The page up to the end of its `<head>` (at most MAX_HTML_BYTES).
-async fn read_limited(mut response: reqwest::Response) -> Result<String, ApiError> {
+async fn read_limited(mut response: reqwest::Response) -> Result<String, FetchError> {
     let mut bytes = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(|e| (StatusCode::BAD_GATEWAY, format!("reading the page: {e}")))? {
         // Look for the end of the head in the new bytes (and the few before them, in case it was split).
@@ -110,23 +116,23 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
     haystack.windows(needle.len()).any(|window| window.eq_ignore_ascii_case(needle))
 }
 
-fn parse_public_url(address: &str) -> Result<Url, ApiError> {
+pub fn parse_public_url(address: &str) -> Result<Url, FetchError> {
     let url = Url::parse(address.trim()).map_err(|e| (StatusCode::BAD_REQUEST, format!("not a web address: {e}")))?;
     if !matches!(url.scheme(), "http" | "https") {
-        return Err((StatusCode::BAD_REQUEST, format!("only http(s) addresses are previewed, not {}", url.scheme())));
+        return Err((StatusCode::BAD_REQUEST, format!("only http(s) addresses are fetched, not {}", url.scheme())));
     }
     Ok(url)
 }
 
 /// A client for `url`'s host that connects only to the addresses checked here: looked up again on connecting, the
 /// host could by then name an internal one (DNS rebinding).
-async fn client_for_public_host(url: &Url) -> Result<reqwest::Client, ApiError> {
+pub async fn client_for_public_host(url: &Url, timeout: Duration) -> Result<reqwest::Client, FetchError> {
     let addresses = public_addresses(url).await?;
     reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .no_proxy()
         .resolve_to_addrs(url.host_str().unwrap_or_default(), &addresses)
-        .timeout(FETCH_TIMEOUT)
+        .timeout(timeout)
         .user_agent("Mozilla/5.0 (compatible; StructableLinkPreview/1.0)")
         .build()
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("http client: {e}")))
@@ -134,7 +140,7 @@ async fn client_for_public_host(url: &Url) -> Result<reqwest::Client, ApiError> 
 
 /// The host's addresses. Refuses ones on this machine or a private network (so the preview cannot reach internal
 /// services).
-async fn public_addresses(url: &Url) -> Result<Vec<SocketAddr>, ApiError> {
+async fn public_addresses(url: &Url) -> Result<Vec<SocketAddr>, FetchError> {
     let host = url.host_str().ok_or_else(|| (StatusCode::BAD_REQUEST, "address without a host".to_string()))?;
     let port = url.port_or_known_default().unwrap_or(80);
     let addresses: Vec<SocketAddr> = tokio::net::lookup_host((host.trim_matches(['[', ']']), port))

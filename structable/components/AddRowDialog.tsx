@@ -3,18 +3,21 @@
 import CellEditor from './CellEditor';
 import { plainText } from '../utils/richText';
 import DialogCloseButton from './ui/DialogCloseButton';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { newId } from '../utils/ids';
 import { useSimilarRows } from '../hooks/useSimilarRows';
 import { useUnloadWarning } from '../hooks/useUnloadWarning';
 import type { SyncClient } from '../services/syncClient';
 import type { DataRow } from '../types/table';
-import ItemPicker, { type PickerItem } from './ItemPicker';
+import ItemPicker, { type PickerItem, type ReferencePickerSetup } from './ItemPicker';
 import ClassChips from './ClassChips';
 import ItemLink from './ItemLink';
 import type { ClassBadge } from './tree-table/classBadges';
 import { rowTitle } from './tree-table/search';
+import { isReferenceColumn, type Column } from './tree-table/columns';
+import NewNodeAttributeFields from './tree-table/NewNodeAttributeFields';
+import { attributeValues } from './tree-table/newNodeAttributes';
 
 export type AddRowPayload = {
   id: string;
@@ -23,6 +26,10 @@ export type AddRowPayload = {
   parentId?: string | null;
   /** Classes the new node gets (chosen in the dialog); absent when the dialog offers no class choice. */
   classIds?: string[];
+  /** Values typed or picked for its attributes, by column id (blank ones left out). */
+  values?: Record<string, unknown>;
+  /** Nodes made in a reference attribute's picker (and still picked): to be made before the new node refers to them. */
+  newReferencedItems?: { refTableId: string; item: PickerItem }[];
   /** Whether to focus and scroll to the new node after creation. */
   goToLocationAfterCreating?: boolean;
 };
@@ -45,6 +52,12 @@ type Props = {
   defaultClassIds?: (isChild: boolean) => string[];
   /** Class icons of an existing row (shown on the links to similar rows). */
   badgesOf?: (row: DataRow) => ClassBadge[];
+  /** The attributes a new node of these classes has (their values can be typed in here); absent: none asked. */
+  attributesFor?: (classIds: string[]) => Column[];
+  /** A reference attribute's picker, as its cells have it. */
+  referencePicker?: (column: Column & { refTableId: string }) => ReferencePickerSetup;
+  /** The name to start from (what was searched for); empty by default. */
+  initialName?: string;
 };
 
 function titleToId(t: string): string {
@@ -52,11 +65,18 @@ function titleToId(t: string): string {
 }
 
 export default function AddRowDialog({
-  onConfirm, onClose, parentRows = [], parentChoices, api, tableId, classChoices, defaultClassIds, badgesOf,
+  onConfirm, onClose, parentRows = [], parentChoices, api, tableId, classChoices, defaultClassIds, badgesOf, attributesFor, referencePicker,
+  initialName = '',
 }: Props) {
   const [parentChoiceIndex, setParentChoiceIndex] = useState(0);
-  const [title, setTitle]         = useState('');
-  useUnloadWarning(plainText(title).trim() !== '');
+  const [title, setTitle]         = useState(initialName);
+  const [attributeTexts, setAttributeTexts] = useState<Record<string, string>>({});
+  const [attributeErrors, setAttributeErrors] = useState<Record<string, string>>({});
+  const [pickedNodes, setPickedNodes] = useState<Record<string, PickerItem[]>>({});
+  const [nodePick, setNodePick] = useState<{ column: Column & { refTableId: string }; anchor: { top: number; left: number } } | null>(null);
+  const nodePickSetup = nodePick && referencePicker ? referencePicker(nodePick.column) : null;
+  useUnloadWarning(plainText(title).trim() !== '' || Object.values(attributeTexts).some((text) => text.trim() !== '')
+    || Object.values(pickedNodes).some((nodes) => nodes.length > 0));
   const similarRows = useSimilarRows(api, tableId, plainText(title));
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [customId, setCustomId]   = useState('');
@@ -71,6 +91,10 @@ export default function AddRowDialog({
   // Untouched (null), the classes follow the default for where the node goes (top level or child).
   const [chosenClassIds, setChosenClassIds] = useState<string[] | null>(null);
   const classIds = chosenClassIds ?? defaultClassIds?.(isChild) ?? [];
+  const classKey = classIds.join('|');
+  // Keyed by the classes' ids: `classIds` is a new array each render.
+  const attributes = useMemo(() => attributesFor?.(classKey ? classKey.split('|') : []) ?? [], [attributesFor, classKey]);
+  const dialogRef = useRef<HTMLDivElement>(null);
   // A top-level node without any of the table's classes is not listed here: say so before it "disappears".
   const viewClassIds = defaultClassIds?.(false) ?? [];
   const hiddenFromView = !isChild && viewClassIds.length > 0 && !viewClassIds.some((id) => classIds.includes(id));
@@ -97,11 +121,55 @@ export default function AddRowDialog({
     setIdEdited(true);
   };
 
+  const handleAttributeChange = (columnId: string, text: string) => {
+    setAttributeTexts((previous) => ({ ...previous, [columnId]: text }));
+    setAttributeErrors(({ [columnId]: _fixed, ...others }) => others);
+  };
+
+  const handleChooseNodes = (columnId: string, anchor: { top: number; left: number }) => {
+    const column = attributes.find((candidate) => candidate.id === columnId);
+    if (column && isReferenceColumn(column)) setNodePick({ column, anchor });
+  };
+
+  /** Back to the attribute's button. */
+  const closeNodePick = () => {
+    const label = nodePick?.column.label;
+    setNodePick(null);
+    if (label) dialogRef.current?.querySelector<HTMLElement>(`button[aria-label="${CSS.escape(label)}"]`)?.focus();
+  };
+
+  const handleNodesPicked = (columnId: string, pickedIds: string[], newItems: PickerItem[], offered: PickerItem[]) => {
+    const known = new Map([...(pickedNodes[columnId] ?? []), ...offered, ...newItems].map((item) => [item.id, item]));
+    setPickedNodes((previous) => ({ ...previous, [columnId]: pickedIds.flatMap((id) => known.get(id) ?? []) }));
+    setAttributeErrors(({ [columnId]: _answered, ...others }) => others);
+  };
+
+  /** The nodes made in the pickers that the new node refers to (made first, so the links point somewhere). */
+  const newReferencedItems = (values: Record<string, unknown>) => attributes.flatMap((column) => (
+    isReferenceColumn(column) && column.id in values
+      ? (pickedNodes[column.id] ?? []).filter((node) => node.newClassId).map((item) => ({ refTableId: column.refTableId, item }))
+      : []
+  ));
+
+  const handleRemoveNode = (columnId: string, nodeId: string) =>
+    setPickedNodes((previous) => ({ ...previous, [columnId]: (previous[columnId] ?? []).filter((node) => node.id !== nodeId) }));
+
   const handleSubmit = () => {
     if (!canSubmit) return;
+    // A value that can't be read keeps the dialog open, its box marked (nothing typed is dropped silently).
+    const pickedIds = Object.fromEntries(Object.entries(pickedNodes).map(([columnId, nodes]) => [columnId, nodes.map((node) => node.id)]));
+    const isMultiple = (column: Column) => isReferenceColumn(column) && referencePicker?.(column).single === false;
+    const { values, errors } = attributeValues(attributes, attributeTexts, pickedIds, isMultiple);
+    if (Object.keys(errors).length > 0) {
+      setAttributeErrors(errors);
+      window.setTimeout(() => dialogRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus(), 0);
+      return;
+    }
     onConfirm({
       id: customId.trim() || newId(),
       title: title.trim(),
+      ...(Object.keys(values).length > 0 ? { values } : {}),
+      newReferencedItems: newReferencedItems(values),
       ...(chosenParent ? { parentId: chosenParent.id } : {}),
       ...(classChoices ? { classIds } : {}),
       goToLocationAfterCreating,
@@ -109,18 +177,19 @@ export default function AddRowDialog({
   };
 
   useEffect(() => {
-    // Escape in the class picker closes only the picker (it listens itself).
-    if (classPickerAnchor) return;
+    // Escape in a picker closes only the picker (it listens itself).
+    if (classPickerAnchor || nodePick) return;
     const handler = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
     document.addEventListener('keydown', handler);
     return () => document.removeEventListener('keydown', handler);
-  }, [onClose, classPickerAnchor]);
+  }, [onClose, classPickerAnchor, nodePick]);
 
   if (typeof document === 'undefined') return null;
 
   return createPortal(
     <div className="dialog-backdrop" onMouseDown={onClose}>
       <div
+        ref={dialogRef}
         className="dialog"
         role="dialog"
         aria-modal="true"
@@ -170,6 +239,18 @@ export default function AddRowDialog({
         {classChoices && hiddenFromView && (
           <p className="dialog-hint" role="status">Without one of this table&apos;s classes, the new node won&apos;t be listed in this table.</p>
         )}
+
+        <NewNodeAttributeFields
+          attributes={attributes}
+          texts={attributeTexts}
+          errors={attributeErrors}
+          onChange={handleAttributeChange}
+          picked={pickedNodes}
+          onChooseNodes={handleChooseNodes}
+          onRemoveNode={handleRemoveNode}
+          onSubmit={handleSubmit}
+          onEscape={onClose}
+        />
 
         {similarRows.length > 0 && (
           <div className="dialog-similar-rows" role="status">
@@ -239,6 +320,20 @@ export default function AddRowDialog({
           </button>
         </div>
       </div>
+      {nodePick && nodePickSetup && (
+        // Outside .dialog, as the class picker.
+        <div onMouseDown={(e) => e.stopPropagation()}>
+          <ItemPicker
+            {...nodePickSetup}
+            // Made here before: offered again (they exist only in this dialog until it adds the node).
+            items={[...nodePickSetup.items, ...(pickedNodes[nodePick.column.id] ?? []).filter((node) => node.newClassId)]}
+            selectedIds={(pickedNodes[nodePick.column.id] ?? []).map((node) => node.id)}
+            anchor={nodePick.anchor}
+            onConfirm={(ids, newItems) => { handleNodesPicked(nodePick.column.id, ids, newItems, nodePickSetup.items); closeNodePick(); }}
+            onClose={closeNodePick}
+          />
+        </div>
+      )}
       {classPickerAnchor && classChoices && (
         // Outside .dialog: its backdrop blur would make it the containing block of the fixed picker.
         <div onMouseDown={(e) => e.stopPropagation()}>

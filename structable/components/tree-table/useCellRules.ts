@@ -32,6 +32,11 @@ export function cellRuleValue(row: DataRow, col: Column, computed: ComputedValue
 /** The node itself, then the nodes above it (a displayed row's path: ancestor ids and its own, by "/"). */
 const selfAndAncestors = (pathKey: string) => pathKey.split('/').reverse();
 
+/** The rule a required attribute adds: its cells must not be empty (where the node has the attribute at all). */
+export function requiredRule(col: Column): string {
+  return `required; ${col.label} is required: give it a value`;
+}
+
 /** Lazily built, per render: one list per column / row, so `unique` counts each list once. */
 function usePeers(treeRows: RuleRow[], columns: Column[], computed: ComputedValues) {
   return useMemo(() => {
@@ -53,8 +58,9 @@ function usePeers(treeRows: RuleRow[], columns: Column[], computed: ComputedValu
 }
 
 /**
- * The rules of a view applied to its cells: a cell answers to its column's rule, its row's rule, and the
- * subtree rules of its row and every node above it (outline-style inheritance).
+ * The rules of a view applied to its cells: a cell answers to its column's rule (and, for a required attribute, to
+ * having a value where its node has the attribute), its row's rule, and the subtree rules of its row and every node
+ * above it (outline-style inheritance).
  */
 export function useCellRules(
   rules: ViewRules | undefined,
@@ -62,15 +68,19 @@ export function useCellRules(
   treeRows: RuleRow[],
   columns: Column[],
   titleOf: (rowId: string) => string,
+  /** Whether the node has the column's attribute (a greyed cell of another class's attribute is never required). */
+  hasAttribute: (row: DataRow, columnId: string) => boolean = () => true,
 ) {
   const hasRules = useMemo(
-    () => [rules?.column_validations, rules?.row_validations, rules?.subtree_validations].some((map) => Object.keys(map ?? {}).length > 0),
-    [rules],
+    () => columns.some((col) => col.required)
+      || [rules?.column_validations, rules?.row_validations, rules?.subtree_validations].some((map) => Object.keys(map ?? {}).length > 0),
+    [rules, columns],
   );
   const peers = usePeers(treeRows, columns, computed);
 
   const rulesOf = useCallback((ruleRow: RuleRow, col: Column): ScopedRule[] => {
     const scoped: ScopedRule[] = [{ scope: 'column', rule: viewRule(rules, 'column', col.id), peers: peers.ofColumn(col) }];
+    if (col.required && hasAttribute(ruleRow.row, col.id)) scoped.push({ scope: 'column', rule: requiredRule(col) });
     if (!judgedByRowRule(col)) return scoped;
     scoped.push({ scope: 'row', rule: viewRule(rules, 'row', ruleRow.rowId), peers: peers.ofRow(ruleRow) });
     for (const nodeId of selfAndAncestors(ruleRow.pathKey)) {
@@ -78,7 +88,7 @@ export function useCellRules(
       if (rule) scoped.push({ scope: 'subtree', rule, origin: titleOf(nodeId), peers: peers.ofRow(ruleRow) });
     }
     return scoped;
-  }, [peers, rules, titleOf]);
+  }, [peers, rules, titleOf, hasAttribute]);
 
   const failuresOf = useCallback((ruleRow: RuleRow, col: Column): RuleFailure[] => {
     const typeError = columnTypeFailure(cellRuleValue(ruleRow.row, col, computed), col.dataTypes);

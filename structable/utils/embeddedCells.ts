@@ -2,6 +2,8 @@ import { addFileNow, fileUrl, imageLink, imageLinkPattern } from '../services/fi
 import { imageResizeHandle } from './imageResizing';
 import { imageNameAndWidth, showImageWidth, shownImageWidth } from './imageSize';
 import { knownUrlPreview, urlPreview, type UrlPreview } from '../services/urlPreview';
+import { boardLink, boardLinkPattern, NEW_DRAWING_NAME } from '../services/boardCells';
+import { BOARD_CELL_CLASS, boardPictureElement, emptyDrawingElement, fillBoardPictures } from './boardCellElements';
 
 /**
  * Cells inside a cell's text: an image (ImageCell, stored as `![name](files/<id>)`, resizable) and a web page's preview
@@ -65,12 +67,25 @@ function removeButton(label: string): HTMLElement {
   return button;
 }
 
-function embeddedCell(kind: 'image' | 'url', className: string): HTMLElement {
+type EmbeddedKind = 'image' | 'url' | 'board';
+
+const REMOVE_LABELS: Record<EmbeddedKind, string> = { image: 'Remove the picture', url: 'Remove the link', board: 'Remove the drawing' };
+
+function embeddedCell(kind: EmbeddedKind, className: string): HTMLElement {
   const cell = document.createElement('span');
   cell.className = `embedded-cell ${className}`;
   cell.dataset.embeddedCell = kind;
   cell.contentEditable = 'false';
-  cell.append(removeButton(kind === 'image' ? 'Remove the picture' : 'Remove the link'));
+  cell.append(removeButton(REMOVE_LABELS[kind]));
+  return cell;
+}
+
+/** DrawingCell in the editor: the picture of its board (a click opens it to draw on) and its editable name. */
+function boardEditorCell(name: string, boardId: string): HTMLElement {
+  const cell = embeddedCell('board', BOARD_CELL_CLASS);
+  cell.dataset.boardId = boardId;
+  cell.title = 'Click the drawing to draw on it';
+  cell.append(boardPictureElement(name), emptyDrawingElement(), titleElement(name || NEW_DRAWING_NAME));
   return cell;
 }
 
@@ -130,7 +145,7 @@ export function urlPreviewElement(title: string, url: string, interactive: boole
 }
 
 /** Replaces the links in the text nodes under `root` (formatting stays) with what `make` builds of each. */
-function replaceLinks(root: HTMLElement, pattern: () => RegExp, make: (match: RegExpMatchArray) => Node): void {
+export function replaceLinks(root: HTMLElement, pattern: () => RegExp, make: (match: RegExpMatchArray) => Node): void {
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   const textNodes: Text[] = [];
   for (let node = walker.nextNode(); node; node = walker.nextNode()) textNodes.push(node as Text);
@@ -155,7 +170,9 @@ function replaceLinks(root: HTMLElement, pattern: () => RegExp, make: (match: Re
 export function showEmbeddedCells(editor: HTMLElement): void {
   replaceLinks(editor, imageLinkPattern, (match) => imageCell(match[1], match[2]));
   replaceLinks(editor, urlLinkPattern, (match) => urlPreviewCell(match[1], match[2]));
+  replaceLinks(editor, boardLinkPattern, (match) => boardEditorCell(match[1], match[2]));
   fillUrlPreviews(editor);
+  fillBoardPictures(editor);
 }
 
 /** Shows the page links in rendered cell text as previews (images are shown by their own renderer). */
@@ -169,9 +186,10 @@ const cellTitle = (cell: Element): string => cell.querySelector(`.${TITLE_CLASS}
 export function withEmbeddedLinks(editor: HTMLElement): HTMLElement {
   const copy = editor.cloneNode(true) as HTMLElement;
   copy.querySelectorAll<HTMLElement>(EMBEDDED_SELECTOR).forEach((cell) => {
-    const link = cell.dataset.embeddedCell === 'image'
+    const kind = cell.dataset.embeddedCell as EmbeddedKind;
+    const link = kind === 'image'
       ? imageLink(cellTitle(cell) || 'image', cell.dataset.fileId ?? '', shownImageWidth(cell.querySelector<HTMLImageElement>('img.cell-editor-image')))
-      : urlLink(cellTitle(cell), cell.dataset.url ?? '');
+      : kind === 'board' ? boardLink(cellTitle(cell), cell.dataset.boardId ?? '') : urlLink(cellTitle(cell), cell.dataset.url ?? '');
     cell.replaceWith(link);
   });
   return copy;
@@ -228,4 +246,17 @@ export function insertUrlPreview(editor: HTMLElement, url: string): void {
     showPreview(inserted, preview);
     editor.dispatchEvent(new InputEvent('input', { bubbles: true }));
   });
+}
+
+/** A drawing (its board) at the caret; `editor` gets an input event once it is in. */
+export function insertEditorDrawing(editor: HTMLElement, boardId: string): void {
+  const marker = `drawing-${boardId}`;
+  const cell = boardEditorCell(NEW_DRAWING_NAME, boardId);
+  cell.dataset.marker = marker;
+  document.execCommand('insertHTML', false, cell.outerHTML);
+  const inserted = editor.querySelector<HTMLElement>(`[data-marker="${marker}"]`);
+  if (!inserted) return;
+  delete inserted.dataset.marker;
+  fillBoardPictures(editor);
+  editor.dispatchEvent(new InputEvent('input', { bubbles: true }));
 }

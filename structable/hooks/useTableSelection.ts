@@ -10,12 +10,23 @@ type ArrowDirection = 'ArrowUp' | 'ArrowDown' | 'ArrowLeft' | 'ArrowRight';
  * So adding, deleting, moving, filtering or completing rows never shifts the selection onto other rows.
  * Positions ({row, col}) are derived from the current rows, for arrow-key arithmetic only.
  */
-type Layout = { cols: Column[]; headerKeys: Map<string, string>; rowIds: string[]; rowIndexById: Map<string, number> };
+export type Layout = {
+  cols: Column[];
+  headerKeys: Map<string, string>;
+  rowIds: string[];
+  rowIndexById: Map<string, number>;
+  /** Whether the line to add a row follows the rows (not where none may be added). */
+  hasAddRow: boolean;
+};
+
+/** A whole column (its header and every cell) or a whole row (every cell, the first `lastCol + 1` columns). */
+/** A whole column (header click), row ('#' cell click), or everything (the '#' header, as Sheets' corner). */
+export type Line = 'column' | 'row' | 'all';
 
 /** The row id inside a `cell:` key. */
 export const cellKeyRowId = (key: string): string | null => (key.startsWith('cell:') ? key.split(':')[1] ?? null : null);
 
-function keyToCursor(key: string, layout: Layout): CursorPos | null {
+export function keyToCursor(key: string, layout: Layout): CursorPos | null {
   const parts = key.split(':');
   const col = layout.cols.findIndex((c) => c.id === (key.startsWith('cell:') ? parts.slice(2).join(':') : parts[1]));
   if (col < 0) return null;
@@ -32,7 +43,7 @@ function cursorToKey(pos: CursorPos, layout: Layout): string | null {
   if (pos.col < 0 || pos.col >= layout.cols.length) return null;
   const col = layout.cols[pos.col];
   if (pos.row === -1) return layout.headerKeys.get(col.id) ?? null;
-  if (pos.row === layout.rowIds.length) return `add-row:${col.id}`;
+  if (pos.row === layout.rowIds.length) return layout.hasAddRow ? `add-row:${col.id}` : null;
   if (pos.row < 0 || pos.row > layout.rowIds.length) return null;
   return `cell:${layout.rowIds[pos.row]}:${col.id}`;
 }
@@ -46,6 +57,14 @@ function keysInRange(anchor: CursorPos, pos: CursorPos, layout: Layout): string[
     }
   }
   return keys;
+}
+
+/** The keys of the whole columns (or rows) from `anchor`'s to `pos`'s, as a header (or '#' cell) click selects them. */
+export function lineKeys(line: Line, anchor: CursorPos, pos: CursorPos, layout: Layout, lastCol: number): string[] {
+  if (line === 'all') return keysInRange({ row: -1, col: 0 }, { row: layout.rowIds.length - 1, col: lastCol }, layout);
+  return line === 'column'
+    ? keysInRange({ row: -1, col: anchor.col }, { row: layout.rowIds.length - 1, col: pos.col }, layout)
+    : keysInRange({ row: anchor.row, col: 0 }, { row: pos.row, col: lastCol }, layout);
 }
 
 function movePosition(pos: CursorPos, direction: ArrowDirection, leafColumnCount: number, numRows: number): CursorPos {
@@ -69,13 +88,15 @@ export function useTableSelection(
   visibleLeafColumns: Column[],
   leafHeaderKey: Map<string, string>,
   rowIds: string[],
+  hasAddRow: boolean,
 ) {
   const layout = useMemo<Layout>(() => ({
     cols: visibleLeafColumns,
     headerKeys: leafHeaderKey,
     rowIds,
     rowIndexById: new Map(rowIds.map((id, index) => [id, index])),
-  }), [visibleLeafColumns, leafHeaderKey, rowIds]);
+    hasAddRow,
+  }), [visibleLeafColumns, leafHeaderKey, rowIds, hasAddRow]);
   const layoutRef = useRef(layout);
   layoutRef.current = layout;
 
@@ -174,6 +195,21 @@ export function useTableSelection(
     setCursorKey(key);
   }, [cursorKey]);
 
+  /**
+   * A header (or '#' cell) clicked: its whole column (or row) selected, the cursor on what was clicked. `shift`: every
+   * column (row) from the anchor's; `multi`: added to what is selected. `lastCol`: the last column a row spans.
+   */
+  const selectLine = useCallback((key: string, line: Line, lastCol: number, multi: boolean, shift?: boolean) => {
+    const current = layoutRef.current;
+    const pos = keyToCursor(key, current);
+    if (!pos) return;
+    const anchor = (shift && anchorKeyRef.current && keyToCursor(anchorKeyRef.current, current)) || pos;
+    const keys = lineKeys(line, anchor, pos, current, lastCol);
+    setSelectedKeys((prev) => (multi ? [...new Set([...prev, ...keys])] : keys));
+    if (!shift) anchorKeyRef.current = key;
+    setCursorKey(key);
+  }, []);
+
   /** Selects the block between two positions (a whole row / column); the cursor stays where it is. */
   const selectBlock = useCallback((from: CursorPos, to: CursorPos) => {
     setSelectedKeys(keysInRange(from, to, layoutRef.current));
@@ -203,7 +239,7 @@ export function useTableSelection(
     addRowIsSelected,
     selectKey,
     moveCursor,
-    selectBlock, collapseToCursor,
+    selectBlock, selectLine, collapseToCursor,
     beginDrag, extendDrag, endDrag,
     cursorToKey: (pos: CursorPos) => cursorToKey(pos, layoutRef.current),
   };

@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { useVisibleViewport, type VisibleViewport } from '../hooks/useVisibleViewport';
 import SearchFilterPopup, { type SearchFilterItemProps } from './SearchFilterPopup';
@@ -27,6 +28,9 @@ export type PickerItem = {
   newClassId?: string;
 };
 
+/** Escape belongs to an open picker, not to the dialog under it. */
+export const isEscapeForPicker = (event: KeyboardEvent): boolean => event.defaultPrevented || document.querySelector('.item-picker') !== null;
+
 type Props = {
   /** All available items to pick from. */
   items: PickerItem[];
@@ -47,6 +51,8 @@ type Props = {
   createFromSearch?: { classChoices: ClassChoice[]; createItem: (name: string, classId: string) => PickerItem };
   /** Single choice: clicking an item confirms it immediately; footer offers Clear instead of Apply. */
   single?: boolean;
+  /** Single choice: something must be chosen (no Clear). */
+  required?: boolean;
   /** Items are still on their way (shows "Loading…" instead of "nothing here"). */
   loading?: boolean;
   /** Choices about what happens after picking (e.g. "Go to its new place"), shown under the search. */
@@ -54,6 +60,9 @@ type Props = {
   /** What the pick applies to (e.g. the nodes about to be moved), shown under the title. */
   subject?: React.ReactNode;
 };
+
+/** What a reference column's picker offers: the same for its cells and wherever else its nodes are picked. */
+export type ReferencePickerSetup = Pick<Props, 'single' | 'title' | 'items' | 'createFromSearch'>;
 
 /** A shown row: an item at a place in the tree (`key`: its path there; an item may show more than once). */
 type PickerRow = { item: PickerItem; depth: number; key: string; open: boolean; isMatch?: boolean };
@@ -144,6 +153,7 @@ export default function ItemPicker({
   colorChoices = DEFAULT_COLORS,
   createFromSearch,
   single = false,
+  required = false,
   loading = false,
   options,
   subject,
@@ -184,9 +194,19 @@ export default function ItemPicker({
   }, [items, pendingNew]);
 
   useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    // A picker opened from a picker (e.g. the class of a new item) is on top: only the topmost one answers
+    // Escape and clicks outside it, so the one under it stays open.
+    const isTopmost = () => {
+      const open = document.querySelectorAll('.item-picker');
+      return open[open.length - 1] === panelRef.current;
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || !isTopmost()) return;
+      e.preventDefault(); // used up here: a dialog under the picker stays open
+      onClose();
+    };
     const onPointerDown = (e: PointerEvent) => {
-      if (panelRef.current && !panelRef.current.contains(e.target as Node)) onClose();
+      if (panelRef.current && isTopmost() && !panelRef.current.contains(e.target as Node)) onClose();
     };
     document.addEventListener('keydown', onKeyDown);
     document.addEventListener('pointerdown', onPointerDown);
@@ -293,7 +313,8 @@ export default function ItemPicker({
     setNewColor(colorChoices[0] ?? '#6366f1');
   }
 
-  return (
+  // Its own layer on top: inside a dialog, the dialog's styling would move it and cut it off.
+  return createPortal(
     <div className="item-picker-overlay">
       <div className={`item-picker${single && viewport.height < CRAMPED_HEIGHT ? ' item-picker-cramped' : ''}`} style={placePanel(anchor, viewport, panelHeight)} ref={panelRef} role="dialog" aria-label={title}>
         <div className="item-picker-header">
@@ -373,11 +394,12 @@ export default function ItemPicker({
 
         <div className="item-picker-footer">
           <button type="button" className="row-class-editor-cancel" onClick={onClose}>Cancel</button>
-          {single ? (
+          {single && !required && (
             <button type="button" className="row-class-editor-cancel" onClick={() => onConfirm([], pendingNew)}>
               Clear
             </button>
-          ) : (
+          )}
+          {!single && (
             <button
               type="button"
               className="row-class-editor-confirm"
@@ -388,7 +410,8 @@ export default function ItemPicker({
           )}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

@@ -17,11 +17,13 @@ use std::time::Instant;
 use serde_json::Value;
 
 use super::divergence_log::{item_label, item_pair_details};
-use super::{DataStore, RowSyncState};
+use super::pg::TABLES_REGISTRY_ID;
+use super::{DatabaseStore, RowSyncState};
 
-/// Bookkeeping fields: not compared, not repaired cell by cell.
+/// Bookkeeping fields: not compared, not repaired cell by cell. Each store stamps its own times (when_last_touched
+/// too: a node made or edited is touched at that store's now).
 const META_FIELDS: &[&str] = &[
-    "id", "table_id", "when_created", "when_last_modified", "who_created", "who_last_modified",
+    "id", "table_id", "when_created", "when_last_modified", "when_last_touched", "who_created", "who_last_modified",
     "modify_count", "user_ids_can_read", "when_deleted", "cell_hlc",
 ];
 
@@ -151,7 +153,7 @@ fn with_fresh_cells(row: &Value, state: Option<&RowSyncState>) -> Value {
 
 /// A store, its name (for logs) and the rows of one page it returned, by id.
 pub(super) struct Side<'a> {
-    pub store: &'a Arc<dyn DataStore>,
+    pub store: &'a Arc<dyn DatabaseStore>,
     pub name: &'a str,
     pub rows: &'a HashMap<String, Value>,
 }
@@ -198,8 +200,8 @@ fn differing_fields_summary(a: &Side<'_>, b: &Side<'_>, row_ids: &[String]) -> S
     fields.iter().map(|(field, (count, example))| format!("{field} ×{count} ({example})")).collect::<Vec<_>>().join(", ")
 }
 
-/// Brings the rows both pages hold but with different cells to the same cells in both stores.
-pub(super) async fn repair_common_rows(method: &str, table_id: &str, a: &Side<'_>, b: &Side<'_>) {
+/// Brings the rows both pages hold but with different cells to the same cells in both stores. Returns their ids.
+pub(super) async fn repair_common_rows(method: &str, table_id: &str, a: &Side<'_>, b: &Side<'_>) -> Vec<String> {
     let differing: Vec<String> = a
         .rows
         .iter()
@@ -207,7 +209,11 @@ pub(super) async fn repair_common_rows(method: &str, table_id: &str, a: &Side<'_
         .map(|(id, _)| id.clone())
         .collect();
     if differing.is_empty() {
-        return;
+        return differing;
+    }
+    if table_id == TABLES_REGISTRY_ID {
+        repair_tables(method, a, b, &differing).await;
+        return differing;
     }
     let started = Instant::now();
     let (states_a, states_b) = futures::join!(sync_states(a, table_id, &differing), sync_states(b, table_id, &differing));
@@ -236,6 +242,19 @@ pub(super) async fn repair_common_rows(method: &str, table_id: &str, a: &Side<'_
     write_rows(a, table_id, &rows_into_a).await;
     write_rows(b, table_id, &rows_into_b).await;
     tracing::info!("REPAIR [{method}]: {} differing row(s) repaired in {}ms", differing.len(), started.elapsed().as_millis());
+    differing
+}
+
+/// Tables carry the edit times of their cells with them: each store takes over from the other's copy what is later there.
+async fn repair_tables(method: &str, a: &Side<'_>, b: &Side<'_>, table_ids: &[String]) {
+    tracing::warn!(
+        "DATA DIVERGENCE [{method}]: {} table(s) differ between store[{}] and store[{}] ({}); each takes over what is later in the other:{}",
+        table_ids.len(), a.name, b.name, differing_fields_summary(a, b, table_ids),
+        item_pair_details(a.name, b.name, &table_ids.iter().map(|id| (id.clone(), &a.rows[id], &b.rows[id])).collect::<Vec<_>>()),
+    );
+    let copies_of = |side: &Side<'_>| table_ids.iter().map(|id| side.rows[id].clone()).collect::<Vec<Value>>();
+    let (from_a, from_b) = (copies_of(a), copies_of(b));
+    futures::join!(write_rows(a, TABLES_REGISTRY_ID, &from_b), write_rows(b, TABLES_REGISTRY_ID, &from_a));
 }
 
 /// What to do with a row one store holds deleted and the other live.
@@ -309,6 +328,13 @@ mod tests {
     }
 
     #[test]
+    fn each_store_s_own_times_are_no_difference() {
+        let a = json!({"id": "n1", "full_name": "Same", "when_last_modified": "2026-12-21T21:00:00.1Z", "when_last_touched": "2026-12-21T21:00:00.1Z"});
+        let b = json!({"id": "n1", "full_name": "Same", "when_last_modified": "2026-12-21T21:00:00.2Z", "when_last_touched": "2026-12-21T21:00:00.3Z"});
+        assert!(differing_cells(&a, &b).is_empty());
+    }
+
+    #[test]
     fn edits_of_different_cells_in_different_stores_both_survive() {
         let a = json!({"id": "n1", "full_name": "Renamed", "status": "old", "when_last_modified": "2026-12-05T10:00:00Z"});
         let b = json!({"id": "n1", "full_name": "Original", "status": "done", "when_last_modified": "2026-12-05T11:00:00Z"});
@@ -374,6 +400,7 @@ mod tests {
             when_deleted: None,
             cell_clocks: clocks(&[("note", "0005")]),
             cell_values: [("note".to_string(), value)].into(),
+            ..Default::default()
         };
         let (a, b) = (with_fresh_cells(&page_a, Some(&state(Value::Null))), with_fresh_cells(&page_b, Some(&state(Value::Null))));
         assert_eq!(plan_row(&a, &b, &clocks(&[("note", "0005")]), &clocks(&[("note", "0005")])), RowPlan::default());

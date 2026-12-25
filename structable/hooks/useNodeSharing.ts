@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { pairwise } from 'rxjs';
-import { withDirectGrant, type AccessLevel, type NodeSharing } from '../services/sharing';
+import { withDirectGrant, type GivenAccess, type NodeSharing } from '../services/sharing';
 import type { SyncClient } from '../services/syncClient';
 import logger from '../utils/logger';
 
@@ -11,8 +11,8 @@ export type NodeSharingState = {
   sharing: NodeSharing | null;
   /** Why nothing could be read (offline with no copy, server refused, …). */
   loadError: string | null;
-  /** Show a change at once (it is queued separately). */
-  applyLocally: (principal: string, level: AccessLevel | '') => void;
+  /** Show a change at once (it is queued separately); null: the access is taken away. */
+  applyLocally: (principal: string, given: GivenAccess | null) => void;
 };
 
 /**
@@ -46,19 +46,21 @@ export function useNodeSharing(api: SyncClient, tableId: string, rowId: string |
     const events = api.events$.subscribe((event) => {
       if ('node_grant' in event && event.node_grant.table_id === tableId && event.node_grant.row_id === rowId) reload();
     });
+    const missed = api.missed$.subscribe(reload);
     const synced = api.queueLength$.pipe(pairwise()).subscribe(([before, now]) => {
       if (before > 0 && now === 0) reload();
     });
     return () => {
       readCount.current++; // answers still on their way are for a closed dialog
       events.unsubscribe();
+      missed.unsubscribe();
       synced.unsubscribe();
     };
   }, [api, tableId, rowId, reload]);
 
-  const applyLocally = useCallback((principal: string, level: AccessLevel | '') => {
+  const applyLocally = useCallback((principal: string, given: GivenAccess | null) => {
     if (!rowId) return;
-    setSharing((prev) => prev && { ...prev, grants: withDirectGrant(prev.grants, tableId, rowId, principal, level) });
+    setSharing((prev) => prev && { ...prev, grants: withDirectGrant(prev.grants, tableId, rowId, principal, given) });
   }, [tableId, rowId]);
 
   return { sharing, loadError, applyLocally };

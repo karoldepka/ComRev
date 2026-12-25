@@ -25,7 +25,7 @@ export const SHORTCUT_SECTIONS: Section[] = [
       { keys: 'PageUp / PageDown', action: 'Up / down by a screenful of rows' },
       { keys: SHORTCUT_HINTS.zoomIn, action: 'Zoom into the node' },
       { keys: SHORTCUT_HINTS.zoomOut, action: 'Zoom out to the parent' },
-      { keys: 'Ctrl+Alt+F', action: 'Search everything' },
+      { keys: 'Ctrl+Alt+F', action: 'Search everything; before typing: the recently used nodes' },
       commandHelp('menu'),
       commandHelp('showCursor'),
     ],
@@ -58,9 +58,10 @@ export const SHORTCUT_SECTIONS: Section[] = [
       { keys: 'Ctrl+C / X / V in other columns', action: 'Copy, cut, paste the cell values (to and from spreadsheets; see Settings)' },
       { keys: 'Backspace in other columns', action: 'Clear the selected cells' },
       { keys: 'Ctrl+D', action: 'Fill down: the top selected value into the selected cells below it' },
-      { keys: 'Ctrl+R', action: 'Fill right: the leftmost selected value into the selected cells right of it' },
+      { keys: 'Alt+R', action: 'Fill right: the leftmost selected value into the selected cells right of it' },
       { keys: 'Ctrl+H', action: 'Find and replace (in the selected cells, or all shown)' },
       { keys: 'Ctrl+; / Ctrl+Shift+;', action: 'Today’s date / the time (with Ctrl+Alt+Shift+;: both), into the selected cells or at the caret' },
+      { keys: 'Ctrl+Alt+D while editing', action: 'Insert a drawing (a whiteboard in the cell, shown as its picture; click it to draw). Also in the cell’s menu' },
       { keys: 'Ctrl+Alt+M while editing', action: 'Comment on the selected text (the buttons over the selection add a note too)' },
       { keys: 'Ctrl+B / I / U, Ctrl+Shift+X / H', action: 'Bold, italic, underline, strikethrough, highlight the selected text (while editing; again to remove)' },
       { keys: 'Ctrl+Shift+1 … 4', action: 'Text styles of the selected text (while editing; again to remove)' },
@@ -92,8 +93,19 @@ export const SHORTCUT_SECTIONS: Section[] = [
     ],
   },
   {
+    title: 'Slideshow',
+    shortcuts: [
+      commandHelp('slideshow'),
+      { keys: '→ / ← or Space / Shift+Space', action: 'In the slideshow: next / previous (or swipe)' },
+      { keys: 'Enter or F2', action: 'In the slideshow: edit the name (double-click any cell to edit it)' },
+      { keys: 'P / S / I / F', action: 'In the slideshow: play, shuffle, pictures, full screen' },
+      { keys: 'H', action: 'In the slideshow: focus, only the slide (Esc or a tap brings the controls back)' },
+      { keys: 'N / B / D', action: 'In the slideshow: name only, path (the ancestors), details (the other cells)' },
+    ],
+  },
+  {
     title: 'More',
-    shortcuts: (['comment', 'note', 'copyLink', 'pin', 'history', 'hideNodes', 'hideColumns', 'export', 'recycleBin', 'chat', 'settings'] as const).map(commandHelp),
+    shortcuts: (['comment', 'note', 'valueNote', 'copyLink', 'pin', 'history', 'hideNodes', 'hideColumns', 'export', 'import', 'recycleBin', 'aiFill', 'chat', 'settings'] as const).map(commandHelp),
   },
 ];
 

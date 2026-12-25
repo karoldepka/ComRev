@@ -6,9 +6,12 @@ import VisibleViewportVars from '../components/VisibleViewportVars';
 import ImageResizing from '../components/ImageResizing';
 import TextStyleMotion from '../components/TextStyleMotion';
 import ThemedToaster from '../components/ThemedToaster';
+import NewVersionNotice from '../components/NewVersionNotice';
+import BoardDialog from '../components/board/BoardDialog';
 import { THEME_BOOT_SCRIPT } from '../services/themeBoot';
 import 'yet-another-react-lightbox/styles.css';
 import './globals.css';
+import './cursors.css';
 
 // Android Chrome: the on-screen keyboard shrinks the layout, so bottom bars (outliner toolbar) stay above it.
 export const viewport: Viewport = {
@@ -36,6 +39,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           </CopilotProvider>
         </AuthGate>
         <ThemedToaster />
+        <NewVersionNotice />
+        <BoardDialog />
         <ServiceWorkerRegistrar />
         <VisibleViewportVars />
         <TextStyleMotion />

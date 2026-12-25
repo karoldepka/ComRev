@@ -2,6 +2,8 @@ import DOMPurify from 'dompurify';
 import { Marked, type Tokens } from 'marked';
 import { FILE_LINK_PREFIX, fileUrl } from '../services/fileStore';
 import { urlPreviewElement } from './embeddedCells';
+import { boardCellElement } from './boardCellElements';
+import { BOARD_LINK_PREFIX, NEW_DRAWING_NAME } from '../services/boardCells';
 import { imageResizeHandle } from './imageResizing';
 import { imageNameAndWidth, showImageWidth } from './imageSize';
 
@@ -74,8 +76,14 @@ function sanitize(html: string, interactive: boolean): string {
       link.replaceWith(...Array.from(link.childNodes));
     }
   });
+  // A drawing in a cell: the picture of its board, opened to draw on.
+  clean.querySelectorAll('img').forEach((image) => {
+    const boardId = (image.getAttribute('src') ?? '').slice(BOARD_LINK_PREFIX.length);
+    if (!image.getAttribute('src')?.startsWith(BOARD_LINK_PREFIX) || !/^[A-Za-z0-9_-]+$/.test(boardId)) return;
+    image.replaceWith(boardCellElement(image.getAttribute('alt') || NEW_DRAWING_NAME, boardId, interactive));
+  });
   // An image pasted into a cell: its file (the copy on this device until uploaded, then the server's).
-  clean.querySelectorAll('img:not(.url-preview-image)').forEach((image) => {
+  clean.querySelectorAll('img:not(.url-preview-image):not(.board-cell-picture)').forEach((image) => {
     const source = image.getAttribute('src') ?? '';
     const fileId = source.startsWith(FILE_LINK_PREFIX) ? source.slice(FILE_LINK_PREFIX.length) : undefined;
     const resolvedSource = fileId ? fileUrl({ id: fileId }) : source;

@@ -1,0 +1,35 @@
+[package]
+name = "sync_model"
+version = "0.1.0"
+edition = "2021"
+description = "What the browser and the server agree on: the protocol, operations, clocks, access, conflicts, history"
+
+[features]
+# The gRPC server service (SyncServiceImpl, SyncBackend trait), for backend_rs. Not for WASM.
+server = ["tonic/server", "tokio", "tokio-stream", "async-trait", "futures-core", "anyhow", "tracing"]
+
+[dependencies]
+# Proto + gRPC (client stubs always: the browser's sync_core uses them)
+prost = "0.13"
+tonic = { version = "0.12", default-features = false, features = ["prost", "codegen"] }
+
+serde      = { version = "1", features = ["derive"] }
+# float_roundtrip: a number of 16-17 digits is read exactly (tests/decimals.rs). Set here for the server and the
+# browser's sync core alike: both are built with this crate.
+serde_json = { version = "1", features = ["float_roundtrip"] }
+nanoid     = "0.4"
+
+# Word-level diff for merging concurrent edits of one text cell (src/text_merge.rs)
+similar = "3"
+
+# Server-only (enabled via the `server` feature)
+tokio        = { version = "1",   features = ["sync", "rt", "time", "macros"], optional = true }
+tokio-stream = { version = "0.1", features = ["sync"],       optional = true }
+async-trait  = { version = "0.1",                            optional = true }
+futures-core = { version = "0.3",                            optional = true }
+anyhow       = { version = "1",                              optional = true }
+tracing      = { version = "0.1",                            optional = true }
+
+[build-dependencies]
+tonic-build         = "0.12"
+protoc-bin-vendored = "3"

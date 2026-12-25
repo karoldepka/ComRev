@@ -7,12 +7,18 @@ import logger from '../../utils/logger';
 import { formatNumericStringWithSpaces } from '../../utils/formatting';
 import type { ApiCustomColumn, DataRow } from '../../types/table';
 import type { StoredSort } from '../../services/localStore';
+import { readTypedNumber, typedNumberProblem } from '../../services/numberInput';
 
-/** `sort` query param for the rows API: `col:dir[:type]`. */
-export function sortParam(sort: StoredSort, customColumns: ApiCustomColumn[]): string {
+/** One sort level as the rows API reads it: `col:dir[:type]`. */
+function sortLevelParam(sort: StoredSort, customColumns: ApiCustomColumn[]): string {
   const sortColumn = customColumns.find((cc) => cc.id === sort.col);
   const sortType = sortColumn?.data_types?.[0] ?? sort.colType ?? sortColumn?.types?.[0];
   return sortType ? `${sort.col}:${sort.dir}:${sortType}` : `${sort.col}:${sort.dir}`;
+}
+
+/** `sort` query param for the rows API: the levels, first first, comma-separated (services/sortLevels.ts). */
+export function sortParam(sort: StoredSort, customColumns: ApiCustomColumn[], thenBy: readonly StoredSort[] = []): string {
+  return [sort, ...thenBy].map((level) => sortLevelParam(level, customColumns)).join(',');
 }
 
 // ── Constants ──────────────────────────────────────────────────────────────────
@@ -30,6 +36,8 @@ export const ROW_NUM_COL_MIN_WIDTH = 40;
 export const NODE_REMARK_COLUMN_ID = '__node__';
 
 export const CLASSES_COL_ID = 'classes';
+/** Built-in: a node's classes with every class they inherit from (see `effectiveClassIds`). */
+export const EFFECTIVE_CLASSES_COL_ID = 'effective_classes';
 export const FULL_NAME_COL_ID = 'full_name';
 export const ID_COL_ID = 'id';
 export const PARENT_CHILD_FIELD_ID = 'parent_child';
@@ -38,7 +46,7 @@ export const PARENT_CHILD_FIELD_ID = 'parent_child';
 export const NOT_TOTALLED_COLUMNS: ReadonlySet<string> = new Set([
   FULL_NAME_COL_ID, ID_COL_ID, CLASSES_COL_ID, PARENT_CHILD_FIELD_ID, ROW_NUM_COL_ID, ADD_COL_VIRTUAL_ID,
 ]);
-export const TABLES_TABLE_ID = 'tables';
+export { TABLES_TABLE_ID } from '../../services/nodeScope';
 export const TABLES_TABLE_PATH = '/tables';
 export const OPENABLE_TABLE_CELL_COLUMNS = new Set([ID_COL_ID, FULL_NAME_COL_ID]);
 
@@ -67,6 +75,8 @@ export type Column = {
   formula?: string;
   /** Header-only column that groups its sub-columns and has no value cells. */
   isGroup?: boolean;
+  /** Every node with this attribute should have a value in it (an empty cell is marked, never refused). */
+  required?: boolean;
   subColumns?: Column[];
 };
 
@@ -242,15 +252,12 @@ export function isNumberColumn(column: Column): boolean {
 }
 
 /**
- * Text typed into a number cell: blank → null; digit-group spaces and a decimal comma are accepted
- * ("1 234,5" → 1234.5). Anything else is not a number.
+ * Text typed or pasted into a number cell: blank → null; numbers as Sheets reads them (services/numberInput.ts); or
+ * why it is not one, in words.
  */
-export function parseNumberInput(text: string): { ok: true; value: number | null } | { ok: false } {
-  const compact = text.replace(/\s/g, ''); // \s includes the non-breaking space
-  if (compact === '') return { ok: true, value: null };
-  const normalized = compact.includes('.') ? compact : compact.replace(',', '.');
-  const value = /^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(normalized) ? Number(normalized) : NaN;
-  return Number.isFinite(value) ? { ok: true, value } : { ok: false };
+export function parseNumberInput(text: string): { ok: true; value: number | null } | { ok: false; reason: string } {
+  const read = readTypedNumber(text);
+  return read.ok ? read : { ok: false, reason: typedNumberProblem(text, read) };
 }
 
 /** A cell showing a number (right-aligned): a JSON number, or a numeric string in a numeric column. Ratings render as stars. */
@@ -331,11 +338,12 @@ export function columnsFromMetadata(customColumns: ApiCustomColumn[]): Column[] 
       ...(cc.is_group ? { subColumns: [] } : {}),
       types: cc.types ?? ['text'],
       dataTypes: cc.data_types ?? ['text'],
-      filterType: (cc.data_types?.[0] as ColType | undefined) ?? null,
+      filterType: cc.types?.includes(REFERENCE_TYPE) ? 'reference' : (cc.data_types?.[0] as ColType | undefined) ?? null,
       sourcePath: cc.source_path ?? null,
       refTableId: cc.ref_table_id ?? null,
       refClassIds: cc.ref_class_ids ?? [],
       formula: cc.expression?.trim() || undefined,
+      ...(cc.required ? { required: true } : {}),
     });
   }
 
@@ -421,6 +429,22 @@ export function isGroupColumn(column: ApiCustomColumn, all: readonly ApiCustomCo
   return Boolean(column.is_group) || all.some((other) => other.parent_ids?.at(-1) === column.id);
 }
 
+/** Column `columnId` and every group above it, nearest first (cycle-safe). */
+export function columnLineage(columns: readonly ApiCustomColumn[], columnId: string): string[] {
+  const lineage: string[] = [];
+  let current: string | undefined = columnId;
+  while (current && !lineage.includes(current)) {
+    lineage.push(current);
+    current = columns.find((column) => column.id === current)?.parent_ids?.at(-1);
+  }
+  return lineage;
+}
+
+/** Why column `columnId` can't go under group `groupId`; null: it can (groups hold groups, to any depth). */
+export function intoGroupRefusal(columns: readonly ApiCustomColumn[], columnId: string, groupId: string): string | null {
+  return columnLineage(columns, groupId).includes(columnId) ? 'A group cannot go into itself or into a group inside it.' : null;
+}
+
 /** A group a new column can go under, named as on screen. */
 export type GroupChoice = { id: string; label: string };
 
@@ -432,11 +456,16 @@ export function groupChoicesOf(tree: readonly Column[]): GroupChoice[] {
   });
 }
 
-/** Columns in this device's order (ids listed first, in that order; the rest after, as they were), inside groups too. */
+/**
+ * Columns in this device's order (ids listed first, in that order; the rest after, as they were), inside groups too.
+ * A group stands where the first of its columns is listed.
+ */
 export function orderColumns(columns: Column[], order: string[]): Column[] {
   if (order.length === 0) return columns;
   const rank = new Map(order.map((id, index) => [id, index]));
-  const rankOf = (column: Column) => rank.get(column.id) ?? Number.MAX_SAFE_INTEGER;
+  const rankOf = (column: Column): number => (column.subColumns?.length
+    ? Math.min(...column.subColumns.map(rankOf))
+    : rank.get(column.id) ?? Number.MAX_SAFE_INTEGER);
   return columns
     .map((column, index) => ({ column, index }))
     .sort((a, b) => rankOf(a.column) - rankOf(b.column) || a.index - b.index)

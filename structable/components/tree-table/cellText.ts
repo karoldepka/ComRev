@@ -78,7 +78,7 @@ export function parseCellText(column: Column, text: string): ParsedCell {
     const calculated = parseCellFormula(column, text);
     if (calculated?.ok) return { ok: true, value: calculated.value };
     const parsed = parseNumberInput(text);
-    return parsed.ok ? { ok: true, value: parsed.value } : { ok: false, reason: `"${text.trim()}" is not a number` };
+    return parsed.ok ? { ok: true, value: parsed.value } : { ok: false, reason: parsed.reason };
   }
   return { ok: true, value: text };
 }

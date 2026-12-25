@@ -61,7 +61,13 @@ const VALUE_CELL_CHOICES: { value: Settings['valueCells']; label: string }[] = [
   { value: 'nodes', label: 'Act on the nodes' },
 ];
 
-function Choice<K extends 'nameEditing' | 'valueCells'>({ name, label, choices }: {
+const TEXT_STYLE_MOTION_CHOICES: { value: Settings['textStyleMotion']; label: string }[] = [
+  { value: 'vibrant', label: 'Vibrates' },
+  { value: 'gentle', label: 'Drifts slowly' },
+  { value: 'still', label: 'Stays still' },
+];
+
+function Choice<K extends 'nameEditing' | 'valueCells' | 'textStyleMotion'>({ name, label, choices }: {
   name: K; label: string; choices: { value: Settings[K]; label: string }[];
 }) {
   const settings = useBehaviorSubject(settings$, DEFAULT_SETTINGS);
@@ -95,7 +101,7 @@ const SETTINGS: SettingEntry[] = [
   {
     label: 'Cells outside the name column',
     description:
-      'Like a spreadsheet: Ctrl+C / Ctrl+X / Ctrl+V copy and paste their values (to and from Google Sheets, Excel…), Backspace clears them, Ctrl+D fills down. Act on the nodes: Ctrl+C / X / V copy and paste whole nodes there too.',
+      'Like a spreadsheet: Ctrl+C / Ctrl+X / Ctrl+V copy and paste their values (to and from Google Sheets, Excel…), Backspace clears them, Ctrl+D fills down, Alt+R fills right. Act on the nodes: Ctrl+C / X / V copy and paste whole nodes there too.',
     control: <Choice name="valueCells" label="Cells outside the name column" choices={VALUE_CELL_CHOICES} />,
   },
   {
@@ -103,6 +109,12 @@ const SETTINGS: SettingEntry[] = [
     description:
       'Moved rows glide to their new place, collapsing folds, the sync status fades. Off: every change shows at once. (Your system\'s “reduce motion” turns them off too.)',
     control: <Toggle name="animations" label="Animations" />,
+  },
+  {
+    label: 'Colours of styled text',
+    description:
+      'Positive, fancy, warning and negative text (Ctrl+Shift+1 to 4): its colours vibrate, drift slowly or stay still. With Animations off they stay still too.',
+    control: <Choice name="textStyleMotion" label="Colours of styled text" choices={TEXT_STYLE_MOTION_CHOICES} />,
   },
   {
     label: 'Say what was undone',
@@ -145,6 +157,18 @@ const SETTINGS: SettingEntry[] = [
     description:
       'A table in manual order, without filters, shows every node under its parent on one page, as in an outliner. Off: in pages of rows, as when sorted or filtered (a very large table opens quicker).',
     control: <Toggle name="wholeOutline" label="Whole outline" />,
+  },
+  {
+    label: 'Subclasses’ columns',
+    description:
+      'A class’s table also shows the columns of its subclasses, after its own (and its superclasses’ before them); cells of items without that attribute show greyed. Off: only the columns its items all have.',
+    control: <Toggle name="subclassColumns" label="Subclasses’ columns" />,
+  },
+  {
+    label: 'Update open tabs',
+    description:
+      'When a newer version of the app is out, a tab you are not looking at (for a minute, nothing being edited) reloads by itself; what you changed is kept on this device first, so nothing is lost. Off: tabs only show a notice with a Reload button.',
+    control: <Toggle name="reloadForNewVersion" label="Update open tabs" />,
   },
   {
     label: 'Email when sharing',

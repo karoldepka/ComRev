@@ -2,6 +2,8 @@ import { BehaviorSubject } from 'rxjs';
 import logger from '../utils/logger';
 import { STAT_KINDS, type StatKind } from '../components/tree-table/selectionStats';
 import { SYSTEM_THEME_ID, type Theme } from './themes';
+import { DEFAULT_SLIDESHOW_PREFS, type SlideshowPrefs } from '../components/tree-table/slideshowModel';
+import { DEFAULT_AI_FILL_PREFS, type AiFillPrefs } from './aiFill/prefs';
 
 /**
  * Preferences for behaviour that helps some people and distracts others. Kept on this device (each device
@@ -17,6 +19,8 @@ export type Settings = {
   valueCells: 'sheet' | 'nodes';
   /** Rows glide when moved, fold when collapsed, the sync status fades; off: changes show at once. */
   animations: boolean;
+  /** The colours of styled text (positive, fancy, warning, negative) vibrate, drift slowly or stay still. */
+  textStyleMotion: 'vibrant' | 'gentle' | 'still';
   /** After Ctrl+Z / Ctrl+Y, a short message says what was undone or redone. */
   undoMessages: boolean;
   /** A soft click when an item is tapped or clicked. */
@@ -34,6 +38,10 @@ export type Settings = {
    * outliner); off: in pages of rows, as when sorted or filtered (quicker to open for a very large table).
    */
   wholeOutline: boolean;
+  /** A class's table also shows its subclasses' columns (greyed for items without them); off: its own and inherited ones only. */
+  subclassColumns: boolean;
+  /** An open tab whose app is out of date (a newer version is out) reloads by itself while out of view, nothing being edited. */
+  reloadForNewVersion: boolean;
   /** After sharing with people by email, your email app opens a message to them with the link. */
   shareNotifyByEmail: boolean;
   /** What the bottom bar shows about the selected cells / nodes: sum, average, min, max, count, words, characters. */
@@ -42,12 +50,17 @@ export type Settings = {
   themeId: string;
   /** Themes the user made, newest first. */
   customThemes: Theme[];
+  /** The slideshow of nodes: seconds per slide when playing, shuffled or not, with the nodes' other cells or not. */
+  slideshow: SlideshowPrefs;
+  /** The AI fill: the local model, and what it last did (fill cells, add columns, add rows…). */
+  aiFill: AiFillPrefs;
 };
 
 export const DEFAULT_SETTINGS: Settings = {
   nameEditing: 'sheet',
   valueCells: 'sheet',
   animations: true,
+  textStyleMotion: 'vibrant',
   undoMessages: true,
   tapSound: false,
   ruleWarnings: false,
@@ -55,19 +68,38 @@ export const DEFAULT_SETTINGS: Settings = {
   closeBrackets: true,
   urlPreviewOnPaste: true,
   wholeOutline: true,
+  subclassColumns: true,
+  reloadForNewVersion: true,
   shareNotifyByEmail: true,
   selectionStats: [...STAT_KINDS],
   themeId: SYSTEM_THEME_ID,
   customThemes: [],
+  slideshow: DEFAULT_SLIDESHOW_PREFS,
+  aiFill: DEFAULT_AI_FILL_PREFS,
 };
 
 const STORAGE_KEY = 'structable.settings';
 
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+
+/**
+ * Saved settings over the defaults; a group of settings (the slideshow's) one by one too, so one added later
+ * gets its default instead of "unset".
+ */
+export function settingsFrom(saved: unknown): Settings {
+  if (!isPlainObject(saved)) return DEFAULT_SETTINGS;
+  const merged: Record<string, unknown> = { ...DEFAULT_SETTINGS, ...saved };
+  for (const [key, fallback] of Object.entries(DEFAULT_SETTINGS)) {
+    if (isPlainObject(fallback) && isPlainObject(saved[key])) merged[key] = { ...fallback, ...saved[key] };
+  }
+  return merged as Settings;
+}
+
 function load(): Settings {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
-    const saved: unknown = raw ? JSON.parse(raw) : {};
-    return { ...DEFAULT_SETTINGS, ...(saved && typeof saved === 'object' ? saved as Partial<Settings> : {}) };
+    return settingsFrom(raw ? JSON.parse(raw) : {});
   } catch (error) {
     logger.warn({ error: String(error) }, 'settings: could not read the saved settings; using the defaults');
     return DEFAULT_SETTINGS;
@@ -98,6 +130,9 @@ if (typeof window !== 'undefined') {
   window.addEventListener('storage', (event) => {
     if (event.key === STORAGE_KEY) settings$.next(load());
   });
-  // CSS transitions and animations follow the setting too (`html.no-animations`).
-  settings$.subscribe((settings) => document.documentElement.classList.toggle('no-animations', !settings.animations));
+  // CSS transitions and animations follow the settings too (`html.no-animations`, `html[data-text-style-motion]`).
+  settings$.subscribe((settings) => {
+    document.documentElement.classList.toggle('no-animations', !settings.animations);
+    document.documentElement.dataset.textStyleMotion = settings.textStyleMotion;
+  });
 }

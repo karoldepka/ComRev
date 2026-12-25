@@ -3,7 +3,7 @@
 import SelectionStatsButton, { type SelectionSummary } from './SelectionStatsButton';
 import React, { useState } from 'react';
 import * as Popover from '@radix-ui/react-popover';
-import { Download, Ellipsis, EyeOff, History, Replace, SlidersHorizontal, Trash2, type LucideIcon } from 'lucide-react';
+import { Download, Ellipsis, FileUp, EyeOff, History, Replace, SlidersHorizontal, Trash2, type LucideIcon } from 'lucide-react';
 import JobsIndicator from '../JobsIndicator';
 import { actionMatches } from '../MenuFilter';
 import SearchFilterPopup, { type SearchFilterItemProps } from '../SearchFilterPopup';
@@ -12,10 +12,11 @@ import ChildClassesSection from './ChildClassesSection';
 import { MAX_CELL_LINES_OPTIONS } from './cellLines';
 import { commandHint } from './tableCommands';
 import type { RowClass } from '../../types/table';
+import { ALL_ROWS } from '../../services/pagedRows';
 import type { Column } from './columns';
 import { DONE_FILTER_OPTIONS, type DoneFilter } from './useNodeCompletion';
 
-const PER_PAGE_OPTIONS = [25, 50, 100, 250, 500, 1000];
+const PER_PAGE_OPTIONS = [25, 50, 100, 250, 500, 1000, ALL_ROWS];
 
 type Jobs = ReturnType<typeof useJobs>;
 
@@ -32,6 +33,9 @@ type Props = {
   onMaxCellLinesChange: (maxLines: number) => void;
   hiddenRowCount: number;
   hiddenColumnIds: string[];
+  /** Subclasses' columns left out by the setting (0: none); shown with the hidden columns, with how to show them. */
+  leftOutSubclassColumns: number;
+  onShowSubclassColumns: () => void;
   allLeafColumns: Column[];
   showRowNumbers: boolean;
   onShowRowNumbers: () => void;
@@ -44,6 +48,8 @@ type Props = {
   onHideAllExceptTree?: () => void;
   /** Open the Columns setup TreeTable view for the current table. */
   onOpenColumnsSetup?: () => void;
+  /** Whether the table may be changed: offers what changes it, and its history and bin. */
+  mayEdit: boolean;
   onAiFill: () => void;
   onAiFillClasses: () => void;
   jobs: Jobs['jobs'];
@@ -55,6 +61,8 @@ type Props = {
   onOpenHistory: () => void;
   /** Download or copy the table as CSV, Markdown, OPML or text. */
   onOpenExport: () => void;
+  /** Bring rows or an outline in from a file; undefined where the table takes none (columns setup). */
+  onOpenImport?: () => void;
   /** Find and replace in the cells shown (Ctrl+H). */
   onOpenFindReplace: () => void;
   /** About the selected cells (count, and sum / average… of numbers), when more than one is selected. */
@@ -95,7 +103,7 @@ export default function TableFooter(props: Props) {
       {/* Pagination together: where you are, how to move, how many per page. */}
       <span className="table-pagination">
         <span className="table-note-count">
-          {total.toLocaleString()} rows{paged && <span className="hidden md:inline"> — page {page} of {totalPages}</span>}
+          {total.toLocaleString()} {total === 1 ? 'row' : 'rows'}{paged && <span className="hidden md:inline"> — page {page} of {totalPages}</span>}
         </span>
         {props.filterChips}
         {props.selectionSummary && (
@@ -116,7 +124,7 @@ export default function TableFooter(props: Props) {
               title="Rows per page"
               label="Rows per page:"
               value={perPage}
-              options={PER_PAGE_OPTIONS.map((n) => ({ value: n, text: String(n) }))}
+              options={PER_PAGE_OPTIONS.map((n) => ({ value: n, text: n === ALL_ROWS ? '(All)' : String(n) }))}
               onChange={onPerPageChange}
             />
           </>
@@ -142,11 +150,16 @@ function TableActionButtons({ props, onClose }: { props: Props; onClose: () => v
   };
   return (
     <>
-      <AiMenu onAiFill={props.onAiFill} onAiFillClasses={props.onAiFillClasses} onActionSelected={onClose} />
+      {props.mayEdit && <AiMenu onAiFill={props.onAiFill} onAiFillClasses={props.onAiFillClasses} onActionSelected={onClose} />}
       <ViewSettings {...props} />
-      <FooterAction label="Recycle bin" title={`Recycle bin: deleted nodes (${commandHint('recycleBin')})`} Icon={Trash2} onClick={run(props.onOpenRecycleBin)} />
-      <FooterAction label="History" title="History: who changed what, and when" Icon={History} onClick={run(props.onOpenHistory)} />
-      <FooterAction label="Find and replace" title="Find and replace (Ctrl+H)" Icon={Replace} onClick={run(props.onOpenFindReplace)} />
+      {props.mayEdit && (
+        <>
+          <FooterAction label="Recycle bin" title={`Recycle bin: deleted nodes (${commandHint('recycleBin')})`} Icon={Trash2} onClick={run(props.onOpenRecycleBin)} />
+          <FooterAction label="History" title="History: who changed what, and when" Icon={History} onClick={run(props.onOpenHistory)} />
+          <FooterAction label="Find and replace" title="Find and replace (Ctrl+H)" Icon={Replace} onClick={run(props.onOpenFindReplace)} />
+        </>
+      )}
+      {props.onOpenImport && <FooterAction label="Import" title={`Import a file: CSV, TSV, OPML, Markdown or text (${commandHint('import')})`} Icon={FileUp} onClick={run(props.onOpenImport)} />}
       <FooterAction label="Export" title={`Export: download or copy as CSV, Markdown, OPML or text (${commandHint('export')})`} Icon={Download} onClick={run(props.onOpenExport)} />
       <HiddenColumnsControls {...props} />
     </>
@@ -211,8 +224,8 @@ function AiMenu({ onAiFill, onAiFillClasses, onActionSelected }: Pick<Props, 'on
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Content side="top" align="start" sideOffset={6} collisionPadding={16} className="ai-menu-popover" role="menu">
-          <button type="button" role="menuitem" onClick={run(onAiFill)} title="Fill columns using AI">
-            AI Fill columns
+          <button type="button" role="menuitem" onClick={run(onAiFill)} title={`A local model looks things up and fills cells (each with a note), adds columns or rows (${commandHint('aiFill')})`}>
+            AI fill: cells, columns, rows
           </button>
           <button type="button" role="menuitem" onClick={run(onAiFillClasses)} title="Auto-assign Classes using local Ollama">
             AI Fill Classes
@@ -321,6 +334,7 @@ function HiddenColumnFilterItem({ item }: SearchFilterItemProps<HiddenColumnChip
 /** The columns hidden here, each with how to show it again. */
 function hiddenColumnChips({
   hiddenColumnIds, allLeafColumns, showRowNumbers, onShowRowNumbers, showAddColumn, onShowAddColumn, onShowColumn,
+  leftOutSubclassColumns, onShowSubclassColumns,
 }: Props): HiddenColumnChip[] {
   // Hidden-column prefs are not per table; only offer columns that exist in this one.
   return [
@@ -329,6 +343,9 @@ function hiddenColumnChips({
       .filter((col) => hiddenColumnIds.includes(col.id))
       .map((col) => ({ id: col.id, label: col.label, show: () => onShowColumn(col.id) })),
     ...(showAddColumn ? [] : [{ id: '+', label: '+ (add column)', show: onShowAddColumn }]),
+    ...(leftOutSubclassColumns > 0
+      ? [{ id: 'subclass-columns', label: `${leftOutSubclassColumns} column${leftOutSubclassColumns === 1 ? '' : 's'} of subclasses`, show: onShowSubclassColumns }]
+      : []),
   ];
 }
 

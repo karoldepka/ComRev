@@ -6,7 +6,8 @@
  * A cell is the page's hash (#<row>--<column>).
  */
 const COLUMNS_PAGE = 'columns';
-const TABLES_PAGE = '/tables';
+const TABLES_ID = 'tables';
+const TABLES_PAGE = `/${TABLES_ID}`;
 
 /** The node as a query (`?node=<id>`): how it was written before; still opened, and kept for an id the path can't hold. */
 export const NODE_PARAM = 'node';
@@ -17,6 +18,18 @@ const segmentsOf = (path: string): string[] => path.split('/').filter(Boolean);
 function pageLength(segments: string[]): number {
   if (segments[0] === 't') return segments[2] === COLUMNS_PAGE ? 3 : 2;
   return 1;
+}
+
+/** What the page at an address shows. */
+export type ShownPage = { kind: 'table' | 'columns' | 'board'; id: string } | { kind: 'new-board' };
+
+/** The page of an address (`/b/<board>`: a whiteboard, `/b`: a new one); null: none of these. */
+export function pageAt(path: string): ShownPage | null {
+  const [page, id, part] = segmentsOf(path).map(decodeURIComponent);
+  if (!page || page === TABLES_ID) return { kind: 'table', id: TABLES_ID };
+  if (page === 'b') return id ? { kind: 'board', id } : { kind: 'new-board' };
+  if (page !== 't' || !id) return null;
+  return { kind: part === COLUMNS_PAGE ? 'columns' : 'table', id };
 }
 
 /** The page without the node: `/t/<table>/<node>` → `/t/<table>`. */
@@ -45,3 +58,17 @@ export const tablePath = (tableId: string): string => `/t/${encodeURIComponent(t
 
 /** Address of an item: its table, zoomed into it. */
 export const itemHref = (tableId: string, rowId: string): string => nodeAddress(tablePath(tableId), rowId);
+
+/** The slideshow's node (`?slide=<id>`): the page opens the slideshow there (a reload, a bookmark, a shared link). */
+export const SLIDE_PARAM = 'slide';
+
+export const slideOfSearch = (search: string): string | null => new URLSearchParams(search).get(SLIDE_PARAM) || null;
+
+/** `search` with the slideshow at `rowId` (null: none), the rest of it kept. */
+export function searchWithSlide(search: string, rowId: string | null): string {
+  const params = new URLSearchParams(search);
+  if (rowId) params.set(SLIDE_PARAM, rowId);
+  else params.delete(SLIDE_PARAM);
+  const query = params.toString();
+  return query ? `?${query}` : '';
+}

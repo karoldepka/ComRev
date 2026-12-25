@@ -1,10 +1,10 @@
-import type { ApiCustomColumn, ApiFlag, ApiHiddenColumn, ApiHiddenRow, ApiRemark, ApiTable, ColumnSetting, DataRow, PagedResponse, ViewOptions } from '../types/table';
-import { COLUMN_SETTING_FIELDS, COLUMNS_SCOPE, withColumnSetting } from '../types/table';
-import { parseViewRuleField, withViewRule } from './viewRules';
-import { parseViewSummaryField, withViewSummary } from './viewSummaries';
-import { withDirectGrant, type AccessLevel, type NodeSharing } from './sharing';
-import { nodeScope } from './nodeScope';
+import type { ApiCustomColumn, ApiFlag, ApiHiddenColumn, ApiHiddenRow, ApiRemark, ColumnSetting, DataRow, PagedResponse } from '../types/table';
+import { COLUMN_SETTING_FIELDS, COLUMNS_SCOPE, PARENT_CHILD_FIELD, withColumnOwner, withColumnSetting, withFrozenColumn } from '../types/table';
+import { parseFrozenField } from './viewColumnOptions';
+import { givenAccess, withDirectGrant, type NodeSharing } from './sharing';
+import { nodeScope, TABLES_TABLE_ID } from './nodeScope';
 import { moveRowInList, POSITION_FIELD } from './rowOrder';
+import { laterTime, madeAt, WHEN_LAST_TOUCHED } from './lastTouched';
 import type { QueuedChange, ServerEvent } from './syncClient';
 
 /**
@@ -14,14 +14,15 @@ import type { QueuedChange, ServerEvent } from './syncClient';
  * (each one sets a value or places an item, so applying it twice gives the same result).
  */
 
-const text = (value: unknown): string => (typeof value === 'string' ? value : '');
+export const text = (value: unknown): string => (typeof value === 'string' ? value : '');
 const idOf = (row: DataRow) => String(row['id'] ?? '');
 /** Whether a change or event in one view is about nodes `tableId` may show too (nodes are shared by all views). */
 const inScopeOf = (changedTableId: unknown, tableId: string) => nodeScope(text(changedTableId)) === nodeScope(tableId);
-const listOf = (value: unknown): string[] => (Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []);
+export const listOf = (value: unknown): string[] => (Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []);
 
 /** Paging params: any other one (search, filters, the bin) narrows the rows, so new rows are not added to it. */
 const PLAIN_PAGE_PARAMS = new Set(['page', 'per_page', 'sort']);
+export const isPlainPage = (params: URLSearchParams): boolean => [...params.keys()].every((key) => PLAIN_PAGE_PARAMS.has(key));
 
 function placeItem(list: string[], itemId: string, afterId: string, beforeId: string): string[] {
   const rest = list.filter((id) => id !== itemId);
@@ -32,9 +33,16 @@ function placeItem(list: string[], itemId: string, afterId: string, beforeId: st
   return afterId ? [...rest, itemId] : [itemId, ...rest]; // as the server: no neighbour found = first, unless it came after one
 }
 
+/** The node a queued creation makes its node under ('': none, or no creation). */
+const parentOfNew = (change: QueuedChange): string => (change.kind === 'create_row' ? text(change.data['parent_id']) : '');
+
 /** One queued change applied to one row (the row is returned unchanged when the change is about another row). */
 function applyToRow(row: DataRow, change: QueuedChange): DataRow {
   const data = change.data ?? {};
+  if (change.kind === 'create_row') {
+    if (parentOfNew(change) !== idOf(row)) return row;
+    return { ...row, [PARENT_CHILD_FIELD]: placeItem(listOf(row[PARENT_CHILD_FIELD]), text(data['id']), text(data['after_id']), text(data['before_id'])) };
+  }
   if (change.kind === 'move_relation_item' && text(data['from_row_id']) === idOf(row)) {
     // Moved out of this row (and into data.row_id, handled below as a place).
     const field = text(data['field_id']);
@@ -63,6 +71,8 @@ function applyToRow(row: DataRow, change: QueuedChange): DataRow {
       const field = text(data['field_id']);
       return { ...row, [field]: listOf(row[field]).filter((id) => id !== text(data['item_id'])) };
     }
+    case 'touch_row':
+      return { ...row, [WHEN_LAST_TOUCHED]: laterTime(row[WHEN_LAST_TOUCHED], data['when']) };
     default:
       return row;
   }
@@ -95,10 +105,11 @@ const RELATION_CHANGE_KINDS = new Set(['set_many_to_many', 'place_relation_item'
 export function relationEditedBy(event: ServerEvent, changes: QueuedChange[]): boolean {
   if (!('many_to_many' in event)) return false;
   const { table_id: tableId, row_id: rowId, field_id: fieldId } = event.many_to_many.data;
-  return changes.some((change) => RELATION_CHANGE_KINDS.has(change.kind)
-    && inScopeOf(change.data?.['table_id'], tableId)
+  const editsList = (change: QueuedChange) => RELATION_CHANGE_KINDS.has(change.kind)
     && text(change.data?.['field_id']) === fieldId
-    && (text(change.data?.['row_id']) === rowId || text(change.data?.['from_row_id']) === rowId));
+    && (text(change.data?.['row_id']) === rowId || text(change.data?.['from_row_id']) === rowId);
+  const makesChild = (change: QueuedChange) => fieldId === PARENT_CHILD_FIELD && parentOfNew(change) === rowId;
+  return changes.some((change) => inScopeOf(change.data?.['table_id'], tableId) && (editsList(change) || makesChild(change)));
 }
 
 /**
@@ -116,27 +127,40 @@ export function existenceEditedBy(event: ServerEvent, changes: QueuedChange[]): 
   return last?.kind === (created ? 'delete_row' : 'restore_row');
 }
 
+/**
+ * Whether a server event is this device's own earlier state coming back after a newer change of the same thing, one
+ * of `changes`: those sent just now (the event stream lags the replies), then those still queued. Showing it would
+ * undo the newer change on screen, e.g. quick toggles of a checkbox, the echo of the one before arriving after the
+ * next one was already answered (it showed the older value, and kept it); an indent then an outdent at once; a node
+ * made and deleted at once.
+ */
+export function supersededByOwnChanges(event: ServerEvent, changes: QueuedChange[]): boolean {
+  return olderThanQueued(event, changes) || relationEditedBy(event, changes) || existenceEditedBy(event, changes);
+}
+
 /** A row created on this device and not yet synced, as a read would return it. */
 function createdRow(change: QueuedChange): DataRow {
   const values = (change.data['values'] ?? {}) as Record<string, unknown>;
-  return { classes: [], parent_child: [], ...values, id: text(change.data['id']), when_created: values['when_created'] ?? new Date(change.enqueued_at).toISOString() };
+  const whenCreated = text(values['when_created']) || new Date(change.enqueued_at).toISOString();
+  const classes = change.data['table_id'] === TABLES_TABLE_ID ? [TABLES_TABLE_ID] : [];
+  return { classes, parent_child: [], ...values, id: text(change.data['id']), ...madeAt(whenCreated) };
 }
 
 /** Whether the deletion was undone by a later one of `changes`. */
-const restoredAfter = (deletion: QueuedChange, changes: QueuedChange[]) => changes.slice(changes.indexOf(deletion) + 1)
+export const restoredAfter = (deletion: QueuedChange, changes: readonly QueuedChange[]) => changes.slice(changes.indexOf(deletion) + 1)
   .some((change) => change.kind === 'restore_row' && change.data['row_id'] === deletion.data['row_id']);
 
 /** A page of a table's rows with this device's queued row changes applied, in queue order. */
 export function overlayRows(page: PagedResponse, tableId: string, params: URLSearchParams, queue: QueuedChange[]): PagedResponse {
-  // Cells, lists and deletions are the node's, whichever view they were made in; new rows and places are the view's.
-  const changes = queue.filter((change) => (change.kind === 'create_row' || change.kind === 'place_row'
-    ? text(change.data?.['table_id']) === tableId
-    : inScopeOf(change.data?.['table_id'], tableId)));
+  // Cells, lists and deletions are the node's, whichever view they were made in; new rows and places are the view's
+  // (a row made under a node is in the list of its children everywhere).
+  const isViews = (change: QueuedChange) => change.kind === 'place_row' || (change.kind === 'create_row' && !parentOfNew(change));
+  const changes = queue.filter((change) => (isViews(change) ? text(change.data?.['table_id']) === tableId : inScopeOf(change.data?.['table_id'], tableId)));
   if (changes.length === 0) return page;
   const deletedOnly = params.get('deleted') === 'only';
   let rows = page.data;
   let total = page.total;
-  const plainPage = [...params.keys()].every((key) => PLAIN_PAGE_PARAMS.has(key));
+  const plainPage = isPlainPage(params);
   const isLastPage = page.page * page.per_page >= page.total;
   const manualOrder = (params.get('sort') ?? '').split(':')[0] === POSITION_FIELD;
   for (const change of changes) {
@@ -147,7 +171,9 @@ export function overlayRows(page: PagedResponse, tableId: string, params: URLSea
     }
     if (change.kind === 'create_row') {
       const rowId = text(change.data['id']);
-      if (deletedOnly || !plainPage || rows.some((row) => idOf(row) === rowId)) continue;
+      if (parentOfNew(change)) rows = rows.map((row) => applyToRow(row, change));
+      const isShownHere = text(change.data['table_id']) === tableId && !deletedOnly && plainPage;
+      if (!isShownHere || rows.some((row) => idOf(row) === rowId)) continue;
       total += 1;
       if (isLastPage) rows = [...rows, createdRow(change)];
     } else if (change.kind === 'delete_row') {
@@ -162,7 +188,15 @@ export function overlayRows(page: PagedResponse, tableId: string, params: URLSea
   return { ...page, data: rows, total: Math.max(total, rows.length) };
 }
 
-/** A table's columns with queued column creations / deletions / moves / setting edits applied. */
+/** A column created on this device and not yet in a read, as the read would return it: with its place in the column tree. */
+function createdColumn(data: Record<string, unknown>): ApiCustomColumn {
+  const column = data as unknown as ApiCustomColumn;
+  const ownerId = text(data['table_id']);
+  return {
+    ...column, id: text(data['id']), title: text(data['title']) || null, tree_parent_id: column.parent_ids?.at(-1) ?? ownerId, owner_ids: [ownerId],
+  };
+}
+
 /** Each column once (the first copy): a list saved by an older server may hold one twice (a moved built-in column). */
 function distinctColumns(columns: ApiCustomColumn[], tableId: string): ApiCustomColumn[] {
   const seen = new Set<string>();
@@ -172,13 +206,14 @@ function distinctColumns(columns: ApiCustomColumn[], tableId: string): ApiCustom
   return distinct;
 }
 
+/** A table's columns with queued column creations / deletions / moves / setting edits applied. */
 export function overlayColumns(columns: ApiCustomColumn[], tableId: string, queue: QueuedChange[]): ApiCustomColumn[] {
   let result = distinctColumns(columns, tableId);
   for (const change of queue) {
     const data = change.data ?? {};
     const forThisTable = text(data['table_id']) === tableId || text(data['view_id']) === tableId;
     if (change.kind === 'create_custom_col' && forThisTable && !result.some((column) => column.id === data['id'])) {
-      result = [...result, { ...(data as unknown as ApiCustomColumn), id: text(data['id']), title: text(data['title']) || null }];
+      result = [...result, createdColumn(data)];
     } else if (change.kind === 'delete_custom_col') {
       result = result.filter((column) => column.id !== data['id']);
     } else if (change.kind === 'move_relation_item' && text(data['table_id']) === COLUMNS_SCOPE && text(data['field_id']) === 'parent_child') {
@@ -187,10 +222,16 @@ export function overlayColumns(columns: ApiCustomColumn[], tableId: string, queu
       const to = text(data['row_id']);
       const intoGroup = result.some((column) => column.id === to);
       result = result.map((column) => (column.id === columnId ? { ...column, parent_ids: intoGroup ? [to] : [], tree_parent_id: to } : column));
+    } else if ((change.kind === 'place_relation_item' || change.kind === 'remove_relation_item') && text(data['table_id']) === COLUMNS_SCOPE && text(data['field_id']) === 'parent_child') {
+      // An attribute given to one more class, or taken from it again.
+      result = withColumnOwner(result, text(data['item_id']), text(data['row_id']), change.kind === 'place_relation_item');
     } else if (change.kind === 'patch_cell' && text(data['table_id']) === COLUMNS_SCOPE && text(data['col_id']) in COLUMN_SETTING_FIELDS) {
       // A column's setting, written as its cell.
       const setting = text(data['col_id']) as ColumnSetting;
       result = result.map((column) => (column.id === data['row_id'] ? withColumnSetting(column, setting, data['value']) : column));
+    } else if (change.kind === 'patch_cell' && text(data['table_id']) === TABLES_TABLE_ID && text(data['row_id']) === tableId) {
+      const frozenId = parseFrozenField(text(data['col_id']));
+      if (frozenId) result = withFrozenColumn(result, frozenId, data['value'] === true);
     }
   }
   return result;
@@ -248,43 +289,6 @@ export function overlayRemarks(remarks: ApiRemark[], queue: QueuedChange[]): Api
   return result;
 }
 
-/** A view's options with one queued view-option cell applied; undefined when the cell is not a view option. */
-function withViewOption(options: ViewOptions, colId: string, value: unknown): ViewOptions | undefined {
-  if (colId === 'child_class_ids') return { ...options, child_class_ids: Array.isArray(value) ? listOf(value) : undefined };
-  const summary = parseViewSummaryField(colId);
-  if (summary) return withViewSummary(options, summary.summaryId, summary.part, typeof value === 'string' ? value : null);
-  const rule = parseViewRuleField(colId);
-  return rule && withViewRule(options, rule.scope, rule.targetId, typeof value === 'string' ? value : null);
-}
-
-/** A table created on this device (sent directly, not queued): read copies list it from the moment it is sent. */
-export const CREATE_TABLE_KIND = 'create_table';
-
-/** Tables (views) with this device's queued view-option changes applied (child classes, validation rules, summaries). */
-export function overlayTables(tables: ApiTable[], queue: QueuedChange[]): ApiTable[] {
-  let result = tables;
-  for (const change of queue) {
-    const data = change.data ?? {};
-    // A table being created (or created after this copy was read): listed already, so its page shows its name.
-    if (change.kind === CREATE_TABLE_KIND) {
-      const id = text(data['id']);
-      if (id && !result.some((table) => table.id === id)) {
-        result = [...result, { id, title: text(data['title']), tagline: (data['tagline'] as string | null | undefined) ?? null, description: (data['description'] as string | null | undefined) ?? null }];
-      }
-      continue;
-    }
-    if (change.kind !== 'patch_cell' || text(data['table_id']) !== 'tables') continue;
-    const viewId = text(data['row_id']);
-    result = result.map((table) => {
-      if (table.id !== viewId) return table;
-      if (text(data['col_id']) === 'class_ids') return Array.isArray(data['value']) ? { ...table, class_ids: listOf(data['value']) } : table;
-      const options = withViewOption(table.view_options ?? {}, text(data['col_id']), data['value']);
-      return options ? { ...table, view_options: options } : table;
-    });
-  }
-  return result;
-}
-
 export function overlayFlags(flags: ApiFlag[], queue: QueuedChange[]): ApiFlag[] {
   let result = flags;
   for (const change of queue) {
@@ -304,7 +308,7 @@ export function overlayGrants(sharing: NodeSharing, tableId: string, rowId: stri
   for (const change of queue) {
     const data = change.data ?? {};
     if (change.kind !== 'set_node_grant' || text(data['table_id']) !== tableId || text(data['row_id']) !== rowId) continue;
-    grants = withDirectGrant(grants, tableId, rowId, text(data['principal']), text(data['level']) as AccessLevel | '');
+    grants = withDirectGrant(grants, tableId, rowId, text(data['principal']), givenAccess(data));
   }
   return { ...sharing, grants };
 }

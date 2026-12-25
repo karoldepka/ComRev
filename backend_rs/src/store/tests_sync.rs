@@ -7,32 +7,34 @@
 //!
 //!   cargo test tests_sync -- --nocapture
 
-use super::tests_integration::{fetch_row, make_multi_test_store};
-use super::DataStore;
-use crate::data_row::AppState;
+use super::{test_databases::make_telling_multi_test_store, tests_integration::fetch_row};
+use super::{DataStore, DatabaseStore};
+use crate::app_state::AppState;
+use crate::sync_backend::Backend;
 use std::sync::Arc;
-use sync_core::hlc::Clock;
-use sync_core::proto::{
+use sync_model::access::AccessLevel;
+use sync_model::hlc::Clock;
+use sync_model::proto::{
     client_op::Payload, server_event, sync_server::Sync, ClientOp, CreateRowOp, DeleteRowOp, MoveRelationItemOp, OpResult,
-    PatchCellOp, PlaceRelationItemOp, ServerEvent,
+    PatchCellOp, PlaceRelationItemOp, ServerEvent, TouchRowOp,
 };
-use sync_core::service::{make_channel, SyncServiceImpl};
+use sync_model::service::{Announced, Announcer, SyncService};
 
 const CHILDREN: &str = "parent_child";
 /// Scenarios running at once (each holds a database connection while it applies an op).
 const CONCURRENT_SCENARIOS: usize = 4;
 
 /// Each database on its own, for scenarios that make them diverge on purpose (set before scenarios run).
-static DATABASES: std::sync::OnceLock<Vec<Arc<dyn DataStore>>> = std::sync::OnceLock::new();
+static DATABASES: std::sync::OnceLock<Vec<Arc<dyn DatabaseStore>>> = std::sync::OnceLock::new();
 
 /// One scenario: its own table (open for editing to everyone; access is tested elsewhere) in the shared store.
 /// Node ids are global (all tables share one node store), so a scenario's node "plan" is `plan_<suffix>`.
 struct Scenario {
     table: String,
     suffix: String,
-    service: SyncServiceImpl<AppState>,
+    service: SyncService<Backend>,
     store: Arc<dyn DataStore>,
-    events: tokio::sync::broadcast::Receiver<ServerEvent>,
+    events: tokio::sync::broadcast::Receiver<Arc<Announced>>,
 }
 
 impl Scenario {
@@ -40,15 +42,15 @@ impl Scenario {
         let started = std::time::Instant::now();
         let suffix = nanoid::nanoid!(6, &ALPHANUMERIC);
         let table = format!("sync_{name}_{suffix}");
-        store.create_table(&table, name, None, None, None).await.unwrap();
-        store.set_node_grant("tables", &table, "public", Some("edit")).await.unwrap();
+        store.create_table(&table, name).await.unwrap();
+        store.set_node_grant("tables", &table, "public", AccessLevel::Edit.into(), &super::pg::write_hlc()).await.unwrap();
         for node in nodes {
             store.create_row(&table, &format!("{node}_{suffix}"), Some(node), None).await.unwrap();
         }
         eprintln!("[{name}] table + {} nodes in {} ms", nodes.len(), started.elapsed().as_millis());
-        let event_tx = make_channel();
-        let events = event_tx.subscribe();
-        let service = SyncServiceImpl::new(AppState { store: store.clone(), event_tx });
+        let announcer = Announcer::default();
+        let events = announcer.listen();
+        let service = AppState::new(store.clone(), announcer).sync_service();
         Self { table, suffix, service, store, events }
     }
 
@@ -84,6 +86,10 @@ impl Scenario {
             value_json: value.to_string(),
             base_json: base.to_string(),
         })
+    }
+
+    fn open(&self, node: &str) -> Payload {
+        Payload::TouchRow(TouchRowOp { table_id: self.table.clone(), row_id: self.id(node), when: chrono::Utc::now().to_rfc3339() })
     }
 
     fn delete(&self, node: &str) -> Payload {
@@ -139,7 +145,7 @@ impl Scenario {
 
     /// The edits of this scenario's table, of node `node`, or of its cell `column` (by `who`), newest first.
     async fn history(&self, node: Option<&str>, column: Option<&str>, who: Option<&str>) -> super::HistoryPage {
-        let query = sync_core::history::HistoryQuery {
+        let query = sync_model::history::HistoryQuery {
             table_ids: Some(vec![self.table.clone()]),
             row_id: node.map(|node| self.id(node)),
             column_id: column.map(str::to_owned),
@@ -148,6 +154,13 @@ impl Scenario {
             ..Default::default()
         };
         self.store.edit_history(&query).await.expect("history read")
+    }
+
+    /// The nodes `who` used last (in this scenario's table, or in any), the latest first.
+    async fn recently_used(&self, who: &str, in_any_table: bool) -> Vec<super::RecentNode> {
+        let table_id = (!in_any_table).then(|| self.table.clone());
+        let query = sync_model::history::UsesQuery { who: Some(self.id(who)), table_id, limit: 10 };
+        self.store.recently_used(&query).await.expect("recently used read")
     }
 
     async fn row(&self, node: &str) -> serde_json::Value {
@@ -170,15 +183,20 @@ impl Scenario {
         parents
     }
 
-    /// The operation (and which of its events) of each event broadcast since the last look.
+    /// The events announced since the last look.
+    fn announced(&mut self) -> Vec<ServerEvent> {
+        std::iter::from_fn(|| self.events.try_recv().ok()).map(|announced| announced.event.clone()).collect()
+    }
+
+    /// The operation (and which of its events) of each event announced since the last look.
     fn announced_operations(&mut self) -> Vec<(String, u32)> {
-        std::iter::from_fn(|| self.events.try_recv().ok()).map(|event| (event.operation_id, event.operation_part)).collect()
+        self.announced().into_iter().map(|event| (event.operation_id, event.operation_part)).collect()
     }
 
     /// The last cell value broadcast for `node`'s `column`.
     fn last_cell_event(&mut self, node: &str, column: &str) -> Option<String> {
         let mut last = None;
-        while let Ok(event) = self.events.try_recv() {
+        for event in self.announced() {
             if let Some(server_event::Payload::CellValue(value)) = event.payload {
                 if value.table_id == self.table && value.row_id == self.id(node) && value.col_id == column {
                     last = Some(value.value_json);
@@ -214,7 +232,7 @@ impl Device {
             op_id: nanoid::nanoid!(),
             seq: 0,
             hlc: self.clock.tick(now_ms() - ago_ms),
-            operation_id: sync_core::operations::new_operation_id(),
+            operation_id: sync_model::operations::new_operation_id(),
             payload: Some(payload),
         }
     }
@@ -225,8 +243,11 @@ type ScenarioFuture = std::pin::Pin<Box<dyn std::future::Future<Output = ()> + S
 /// Every scenario, concurrently, in one shared schema; then one report naming each that failed.
 #[tokio::test]
 async fn sync_corner_cases() {
-    let Some((store, databases)) = make_multi_test_store().await else { return };
-    let _ = DATABASES.set(databases.iter().map(|database| database.inner.clone()).collect());
+    let problems = Announcer::default();
+    let mut told_problems = problems.listen();
+    let (store, databases) = make_telling_multi_test_store(problems).await;
+    let store: Arc<dyn DataStore> = store;
+    let _ = DATABASES.set(databases.iter().map(|database| database.database.clone()).collect());
     let started = std::time::Instant::now();
     let scenarios: Vec<(&str, fn(Arc<dyn DataStore>) -> ScenarioFuture)> = vec![
         ("later_edit_wins_when_the_earlier_arrives_last", |store| Box::pin(later_edit_of_a_cell_wins_when_the_earlier_arrives_last(store))),
@@ -249,6 +270,7 @@ async fn sync_corner_cases() {
         ("names_merge_too", |store| Box::pin(concurrent_renames_of_different_words_merge(store))),
         ("diverged_databases_converge", |store| Box::pin(databases_that_diverged_converge_on_the_next_read(store))),
         ("history", |store| Box::pin(every_edit_is_in_the_history_with_who_and_when(store))),
+        ("recently_used", |store| Box::pin(the_recently_used_are_each_persons_own(store))),
     ];
     let count = scenarios.len();
     let limit = Arc::new(tokio::sync::Semaphore::new(CONCURRENT_SCENARIOS));
@@ -274,9 +296,12 @@ async fn sync_corner_cases() {
         }
     }
     eprintln!("sync corner cases: {count} scenarios ({} failed) in {} ms", failed.len(), started.elapsed().as_millis());
-    futures::future::join_all(databases.iter().map(|database| database.drop_schema_now())).await;
     // A write that one database took and another did not is a divergence, even when the op reported ok.
-    let partial_failures = crate::write_errors::take();
+    let told = std::iter::from_fn(|| told_problems.try_recv().ok()).filter_map(|announced| match &announced.event.payload {
+        Some(server_event::Payload::StoreError(problem)) => Some(problem.message.clone()),
+        _ => None,
+    });
+    let partial_failures: Vec<String> = told.filter(|message| message.contains(" refused: ")).collect();
     for failure in &partial_failures {
         eprintln!("partial write failure: {failure}");
     }
@@ -344,7 +369,7 @@ async fn a_clock_running_far_ahead_does_not_win_forever(store: Arc<dyn DataStore
     let h = Scenario::new(store.clone(), "a_clock_running_far_ahead_does_not_win_forever", &["plan"]).await;
     let mut fast = Device::new("fast");
     let mut laptop = Device::new("laptop");
-    let a_day_ahead = ClientOp { hlc: sync_core::hlc::format(now_ms() + 86_400_000, 0, "fast"), ..fast.op(0, h.rename("plan", "Fast clock")) };
+    let a_day_ahead = ClientOp { hlc: sync_model::hlc::format(now_ms() + 86_400_000, 0, "fast"), ..fast.op(0, h.rename("plan", "Fast clock")) };
     assert!(h.applied(a_day_ahead).await);
     tokio::time::sleep(std::time::Duration::from_millis(5)).await;
     assert!(h.applied(laptop.op(0, h.rename("plan", "Edited after it"))).await, "the far-future stamp was taken as the server's now");
@@ -523,7 +548,7 @@ async fn a_created_nodes_values_carry_the_devices_clock(store: Arc<dyn DataStore
     let h = Scenario::new(store, "a_created_nodes_values_carry_the_devices_clock", &[]).await;
     let mut phone = Device::new("phone");
     let values_json = serde_json::json!({ "full_name": "Book", "price": 5 }).to_string();
-    let create = phone.op(60_000, Payload::CreateRow(CreateRowOp { table_id: h.table.clone(), row_id: h.id("book"), values_json }));
+    let create = phone.op(60_000, Payload::CreateRow(CreateRowOp { table_id: h.table.clone(), row_id: h.id("book"), values_json, ..Default::default() }));
     let hlc = create.hlc.clone();
     assert!(h.applied(create).await);
     for database in DATABASES.get().expect("databases set before the scenarios") {
@@ -586,7 +611,7 @@ async fn databases_that_diverged_converge_on_the_next_read(store: Arc<dyn DataSt
     let h = Scenario::new(store, "databases_that_diverged_converge_on_the_next_read", &["task", "gone"]).await;
     let (task, gone) = (h.id("task"), h.id("gone"));
     let (mut phone, mut laptop) = (Device::new("phone"), Device::new("laptop"));
-    let write = |database: &Arc<dyn DataStore>, column: &str, value: &str, hlc: String| {
+    let write = |database: &Arc<dyn DatabaseStore>, column: &str, value: &str, hlc: String| {
         let (database, table, task, column, value) = (database.clone(), h.table.clone(), task.clone(), column.to_string(), value.to_string());
         async move {
             let written = database.patch_cell_at(&table, &task, &column, serde_json::json!(value), None, &hlc).await.unwrap();
@@ -657,4 +682,32 @@ async fn every_edit_is_in_the_history_with_who_and_when(store: Arc<dyn DataStore
     let table = h.history(None, None, None).await;
     assert!(table.entries.len() >= 4, "the table's edits");
     assert!(table.entries.windows(2).all(|pair| pair[0].when >= pair[1].when), "newest first");
+}
+
+/// The recently used nodes are what each person opened or edited, once each, named as they are now; not what others
+/// or an import did, and not a node deleted since.
+async fn the_recently_used_are_each_persons_own(store: Arc<dyn DataStore>) {
+    let h = Scenario::new(store, "the_recently_used_are_each_persons_own", &["plan", "step", "idea"]).await;
+    let (ana, bo) = (h.id("ana"), h.id("bo"));
+    let mut laptop = Device::new("laptop");
+    h.applied_as(&ana, laptop.op(0, h.rename("plan", "Plan B"))).await;
+    h.applied_as(&ana, laptop.op(0, h.open("step"))).await;
+    h.applied_as(&ana, laptop.op(0, h.cell("plan", "status", serde_json::json!("doing")))).await;
+    h.applied_as(&bo, laptop.op(0, h.open("idea"))).await;
+    let import = [serde_json::json!({"id": h.id("idea"), "full_name": "Idea, imported"})];
+    h.store.upsert_rows_batch(&h.table, &import).await.expect("imported");
+
+    let shown = |nodes: &[super::RecentNode]| nodes.iter().map(|node| (h.name_of(&node.used.row_id), node.node.full_name.clone())).collect::<Vec<_>>();
+    let describe_table = PatchCellOp { table_id: "tables".into(), row_id: h.table.clone(), col_id: "description".into(), value_json: "\"Plans\"".into(), base_json: String::new() };
+    h.applied_as(&ana, laptop.op(0, Payload::PatchCell(describe_table))).await;
+    let of_ana = h.recently_used("ana", false).await;
+    assert_eq!(shown(&of_ana)[0], ("plan".to_string(), "Plan B".to_string()), "used last, by its name now");
+    assert_eq!(of_ana.iter().map(|node| h.name_of(&node.used.row_id)).collect::<Vec<_>>(), ["plan", "step"], "each once, the latest first");
+    assert!(of_ana.iter().all(|node| node.used.table_id == h.table), "in the table it was used in");
+    assert_eq!(h.recently_used("ana", true).await, of_ana, "in any table: the same, not the table that was described");
+    assert_eq!(h.recently_used("bo", false).await.len(), 1, "what was opened is used too");
+    assert!(h.recently_used("cy", true).await.is_empty(), "someone who used nothing");
+
+    h.applied_as(&bo, laptop.op(0, h.delete("step"))).await;
+    assert_eq!(h.recently_used("ana", false).await.len(), 1, "a node deleted since is not listed");
 }

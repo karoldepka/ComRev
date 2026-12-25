@@ -1,7 +1,8 @@
 'use client';
 
 import { useRef, useState } from 'react';
-import { FORMULA_FUNCTIONS, compileFormula, formulaError, formulaFieldRef } from '../services/formula';
+import { FORMULA_FUNCTIONS, formulaFieldRef } from '../services/formula';
+import { columnFormulaError, compileColumnFormula } from '../services/columnFormulas';
 import { actionMatches } from './MenuFilter';
 import SearchFilterPopup, { type SearchFilterItemProps } from './SearchFilterPopup';
 
@@ -27,7 +28,7 @@ const SEARCH_FROM = 6;
 export default function FormulaField({ value, onChange, fields, onSubmit, autoFocus }: Props) {
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const [query, setQuery] = useState('');
-  const error = value.trim() ? formulaError(value) : null;
+  const error = value.trim() ? columnFormulaError(value) : null;
   const unknownIds = unknownFieldIds(value, fields);
   const shown = fields.filter((field) => actionMatches(field.label, query, field.id));
 
@@ -48,7 +49,7 @@ export default function FormulaField({ value, onChange, fields, onSubmit, autoFo
     <div className="dialog-field">
       <span className="dialog-label">
         Formula
-        <span className="dialog-hint"> — e.g. <code>_.price * _.count</code>, <code>round(_.a / _.b, 2)</code>, <code>_.done ? &quot;✓&quot; : &quot;&quot;</code></span>
+        <span className="dialog-hint"> — e.g. <code>_.price * _.count</code>, <code>round(_.a / _.b, 2)</code>, <code>_.done ? &quot;✓&quot; : &quot;&quot;</code>, <code>SUM(children.hours)</code></span>
       </span>
       <textarea
         ref={inputRef}
@@ -98,6 +99,7 @@ export default function FormulaField({ value, onChange, fields, onSubmit, autoFo
         </div>
       )}
       <span className="dialog-hint">Functions as in Google Sheets: {FORMULA_FUNCTIONS.join(', ')}. Text in quotes; <code>&amp;</code> joins text; <code>=</code> and <code>&lt;&gt;</code> compare.</span>
+      <span className="dialog-hint">The nodes under a row, as lists (like a range in Sheets): <code>children.hours</code> (its children&apos;s), <code>descendants.hours</code> (everything under it), e.g. <code>SUM(descendants.hours)</code>, <code>COUNTA(children.full_name)</code>.</span>
     </div>
   );
 }
@@ -107,7 +109,8 @@ function unknownFieldIds(text: string, fields: FormulaFieldChoice[]): string[] {
   if (!text.trim()) return [];
   const known = new Set(fields.map((field) => field.id));
   try {
-    return compileFormula(text).fieldIds.filter((id) => !known.has(id));
+    const formula = compileColumnFormula(text);
+    return [...new Set([...formula.fieldIds, ...Object.values(formula.namedFieldIds).flat()])].filter((id) => !known.has(id));
   } catch {
     return []; // a syntax error, reported on its own
   }

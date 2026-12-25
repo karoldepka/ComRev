@@ -1,15 +1,16 @@
 'use client';
 
-import React, { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { InSlot, TABLE_BAR_SLOT_ID } from './tableBarSlot';
 import { uniqueRows } from './tree-table/uniqueRows';
-import { useUnloadWarning } from '../hooks/useUnloadWarning';
 import { useFrozenColumnAxisLock } from './tree-table/useFrozenColumnAxisLock';
 import { toast } from 'sonner';
 import { newId } from '../utils/ids';
+import { goTo } from '../services/goTo';
+import { madeAt } from '../services/lastTouched';
 import { nodeScope } from '../services/nodeScope';
 import { getSyncClient, isRowDeletedError, peekSyncClient, SyncClient, type TableExtras } from '../services/syncClient';
-import { queuedChangeText, shownQueuedChange, shownRefusedChange, shownSyncedChange, shownUpload, type ChangeNames } from '../services/pendingChanges';
-import { useSyncChanges } from '../hooks/useSyncChanges';
+import { queuedChangeText, type ChangeNames } from '../services/pendingChanges';
 import { commandHint, tableCommandOf, type TableCommand } from './tree-table/tableCommands';
 import { copyLink } from '../utils/copyLink';
 import { sharedLink } from '../services/sharing';
@@ -19,20 +20,29 @@ import type { FindNode } from '../services/nodeMentions';
 import { MANUAL_ORDER_SORT, moveRowInList, planChildPlace, POSITION_FIELD, sortByPosition, type MoveDelta } from '../services/rowOrder';
 import { useColumnPrefs } from '../hooks/useColumnPrefs';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
-import { useAppClipboard } from '../hooks/useAppClipboard';
+import { useNodeClipboard } from './tree-table/useNodeClipboard';
+import { useColumnVisibility } from './tree-table/useColumnVisibility';
 import {
-  appClipboard$, clipboardFromHtml, clipboardTitles, cutWasPasted, parentIdsOf, sameClipboardText, setAppClipboard, writeSystemClipboard, type NodeClipboard,
+  appClipboard$, clipboardFromHtml, clipboardTitles, sameClipboardText,
 } from '../services/appClipboard';
-import { localStore } from '../services/localStore';
-import { cellKeyRowId, useTableSelection } from '../hooks/useTableSelection';
-import { editorValue, hasFormatting, plainText, sanitizeFormatting } from '../utils/richText';
+import { flagsAfter, idsAfter, remarksAfter, remarksByCell } from '../services/liveExtras';
+import { localStore, type StoredSort } from '../services/localStore';
+import { sortLevelOf, thenByUnder, withoutSortColumn, withThenBy, type SortDirection } from '../services/sortLevels';
+import SortIndicator from './tree-table/SortIndicator';
+import { cellKeyRowId, useTableSelection, type Line } from '../hooks/useTableSelection';
+import { editorValue, hasFormatting, sanitizeFormatting } from '../utils/richText';
 import CellEditor from './CellEditor';
-import { placeCellEditor } from './tree-table/cellEditorPlacement';
+import { floatOverCell, placeCellEditor } from './tree-table/cellEditorPlacement';
+import { useTouchLayout } from '../hooks/useTouchLayout';
 import type { MenuAnchor } from '../hooks/useClampedMenuPosition';
+import { AccessScope, IfMay } from './AccessScope';
 import AnchoredMenu from './AnchoredMenu';
 import ContextMenu from './ContextMenu';
 import AddColumnDialog, { type AddColumnPayload, type ColumnOwnerChoice } from './AddColumnDialog';
 import AddRowDialog from './AddRowDialog';
+import DeletedNodeAttributes from './tree-table/DeletedNodeAttributes';
+import { nodeAttributeValues } from './tree-table/nodeAttributeValues';
+import { newNodeAttributes } from './tree-table/newNodeAttributes';
 import type { AddRowPayload, ParentChoice } from './AddRowDialog';
 import ColumnDeleteConfirmDialog from './ColumnDeleteConfirmDialog';
 import RowDeleteConfirmDialog from './RowDeleteConfirmDialog';
@@ -40,16 +50,25 @@ import ColumnPropertiesDialog, { type ColumnPropertiesPayload } from './ColumnPr
 import AiFillDialog from './AiFillDialog';
 import AiFillClassesDialog from './AiFillClassesDialog';
 import { useJobs } from '../hooks/useJobs';
-import CellContent from './CellContent';
+import CellContent, { type ReferenceNode } from './CellContent';
+import Slideshow, { type SlideSave } from './tree-table/Slideshow';
+import ValueNote from './ValueNote';
+import { useTablePresence } from './tree-table/useTablePresence';
+import { cellOfKey, othersCursorsCss, type CellAt } from './tree-table/tablePresence';
+import { columnOfValueNoteField, storedValueNote, valueNoteField, valueNoteOf } from '../services/valueNote';
+import { slidesOf } from './tree-table/slideshowModel';
+import { filtersOfSearch, keepFilterParams, showFiltersInAddress } from '../services/filterAddress';
 import NodeRemarkDot from './tree-table/NodeRemarkDot';
 import RatingStars, { DEFAULT_RATING_MAX, ratingMaxOf } from './RatingStars';
 import BooleanCheckbox from './BooleanCheckbox';
-import SyncIndicator from './SyncIndicator';
+import SyncStatus from './SyncStatus';
+import { BOARD_CLASS_ID, boardHref } from '../services/boards';
 import { hasValue, rowVal } from '../utils/rowVal';
 import { parseTimestampInput } from '../utils/formatting';
 import { useAllRowSearch } from '../hooks/useAllRowSearch';
+import { useRecentSearch } from '../hooks/useRecentSearch';
 import { useRowAnimations } from '../hooks/useRowAnimations';
-import { cachedTablePage, fetchTablePage, peekTablePage } from '../services/pagedRows';
+import { ALL_ROWS, cachedTablePage, fetchTablePage, pageCount, peekTablePage } from '../services/pagedRows';
 import { CLASSES_TABLE_ID, HARDCODED_CLASSES, HARDCODED_CLASS_IDS, isSetInCode } from '../services/hardcodedClasses';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import GlobalSearchDialog from './tree-table/GlobalSearchDialog';
@@ -57,24 +76,26 @@ import { cellMaxHeightStyle, DEFAULT_MAX_CELL_LINES } from './tree-table/cellLin
 import { changeRowsAnimated } from './tree-table/rowMotion';
 import TableFooter from './tree-table/TableFooter';
 import RowClassEditor from './RowClassEditor';
-import ItemPicker, { type PickerItem } from './ItemPicker';
+import ItemPicker, { type PickerItem, type ReferencePickerSetup } from './ItemPicker';
 import type { ClassChoice } from './CreateFromSearch';
 import NodeLabel from './NodeLabel';
 import { remarkQuoteOn, useRemarkQuoteHighlights } from './tree-table/remarkQuotes';
-import { singleUrl, urlLink, urlShortName } from '../utils/embeddedCells';
-import { urlPreview } from '../services/urlPreview';
 import { useReferenceRows } from '../hooks/useReferenceRows';
-import { classInheritanceChildrenByParent, classesInHierarchies, classesWithSubclasses, classesWithSuperclasses, instancesFor } from './tree-table/classInstances';
+import { classInheritanceChildrenByParent, classesInHierarchies, classesWithSubclasses, effectiveClassIds, instancesFor } from './tree-table/classInstances';
 import { expandMatrixColumns, isMatrixTypes, matrixValueOf, withMatrixValue, type MatrixCell } from './tree-table/matrix';
-import { isTriangularTypes, parseTriangular, triangularEditText } from './tree-table/triangular';
+import { isTriangularTypes, parseTriangular } from './tree-table/triangular';
 import TriangularCell from './TriangularCell';
 import { outlineClipboard } from '../services/outlineText';
-import { ancestorIds, applyChildEdits, applyMove, cachedAllRows, childEditsForItem, childEditsForList, childIdsOf, copySubtrees, descendantIds, fetchAllRows, peekAllRows, planMove, subtreeRows, subtreeView, treePickerItems as treePickerItemsFor, wholeTableRows as wholeTableRowsOf, wholeTableRowsNow } from '../services/rowTree';
-import { colFilterParam } from '../utils/columnFilters';
+import { ancestorIds, applyChildEdits, applyMove, cachedAllRows, childEditsForItem, childEditsForList, childIdsOf, descendantIds, fetchAllRows, matchesInTree, peekAllRows, placeAmong, planMove, subtreeRows, subtreeView, treePickerItems as treePickerItemsFor, wholeTableRows as wholeTableRowsOf, wholeTableRowsNow } from '../services/rowTree';
+import { colFilterParam, hasColumnFilter, valuesWords, withFilter, yesNoWords, type Filters } from '../utils/columnFilters';
+import { filterRowsLocally, pageRowsLocally } from '../services/localRowQuery';
+import { askRows } from '../services/leftOutRows';
+import { showLinks } from '../services/links';
+import { useLeftOutRows } from '../hooks/useLeftOutRows';
 import logger from '../utils/logger';
 
 import type { ApiCustomColumn, ApiRemark, ApiTable, CellTarget, ColumnSetting, PagedResponse, RemarkTarget, DataRow, RowClass, ViewRules } from '../types/table';
-import { COLUMN_SETTING_FIELDS, COLUMNS_SCOPE, columnSettingValue, withColumnSetting } from '../types/table';
+import { COLUMN_SETTING_FIELDS, COLUMNS_SCOPE, withColumnSetting, withFrozenColumn } from '../types/table';
 import {
   ADD_COL_VIRTUAL_ID,
   ADD_COL_HEADER_KEY,
@@ -85,6 +106,7 @@ import {
   ROW_NUM_COL_MIN_WIDTH,
   NODE_REMARK_COLUMN_ID,
   CLASSES_COL_ID,
+  EFFECTIVE_CLASSES_COL_ID,
   FULL_NAME_COL_ID,
   PARENT_CHILD_FIELD_ID,
   TABLES_TABLE_ID,
@@ -100,6 +122,8 @@ import {
   rowClassIds,
   relationshipIds,
   orderColumns,
+  columnLineage,
+  intoGroupRefusal,
   isGroupColumn,
   groupChoicesOf,
   columnTreeMove,
@@ -107,7 +131,6 @@ import {
   type GroupChoice,
   deriveColumns,
   isColumnReadOnly,
-  columnTypesForDataType,
   isBooleanColumn,
   isTimestampColumn,
   isTriStateColumn,
@@ -135,7 +158,8 @@ import { useOutliner } from './tree-table/useOutliner';
 import { useNodeZoom } from './tree-table/useNodeZoom';
 import { cellFormulaField, formulaOfCell } from '../services/cellFormula';
 import { cellConflictField, conflictOfCell, conflictsIn, type CellConflict } from '../services/cellConflict';
-import { nodeAddress } from '../services/nodeAddress';
+import { nodeAddress, slideOfSearch } from '../services/nodeAddress';
+import { useNodeTouch } from '../hooks/useNodeTouch';
 import NodeBreadcrumb from './tree-table/NodeBreadcrumb';
 import PivotButton from './tree-table/PivotButton';
 import AddNodeButton from './tree-table/AddNodeButton';
@@ -166,42 +190,56 @@ import { useFindReplace } from './tree-table/useFindReplace';
 import { numberStatsTexts, selectionStats, selectionStatsText, STAT_KINDS } from './tree-table/selectionStats';
 import type { SelectionSummary } from './tree-table/SelectionStatsButton';
 import FilterChips, { activeFilters } from './tree-table/FilterChips';
+import ColumnFilterSection from './tree-table/ColumnFilterSection';
+import LeftOutRows from './tree-table/LeftOutRows';
 import { TagClickContext } from './TaggedText';
 import ExportDialog from './tree-table/ExportDialog';
+import ImportDialog from './tree-table/ImportDialog';
+import { importableColumns, useImportFile } from './tree-table/useImportFile';
+import { useMakeColumn } from './tree-table/useMakeColumn';
+import { useAiFill } from './tree-table/useAiFill';
+import { useSlideshowAddress } from './tree-table/useSlideshowAddress';
 import FillHandle from './tree-table/FillHandle';
-import { numberSeries, type FillTarget } from './tree-table/fill';
+import { useTableAccess } from './tree-table/useTableAccess';
+import { useValueCells } from './tree-table/useValueCells';
 import type { ExportInput } from '../services/exportOutline';
-import ItemLink from './ItemLink';
 import { isPinned, refreshPins, togglePin, toolbarPins$, type PinLook } from '../services/toolbarPins';
-import { DEFAULT_SETTINGS, settings$ } from '../services/settings';
+import { DEFAULT_SETTINGS, settings$, updateSetting } from '../services/settings';
 import { createUndoHistory } from '../services/undoHistory';
 import { placeAsIn } from '../services/childPlace';
-import { parseTsv } from '../services/tsv';
-import { copiedCellsFromHtml, copyCells, type CopiedCells } from '../services/cellClipboard';
-import { describeFailures, ruleOptions, type RuleScope } from '../services/validation';
+import { copiedCellsFromHtml } from '../services/cellClipboard';
+import { describeFailures, isEmptyValue, ruleOptions, type RuleScope } from '../services/validation';
 import { nodeHasRule, nodeRuleLabel, viewRule } from '../services/viewRules';
 import { cellRuleValue, useCellRules } from './tree-table/useCellRules';
 import ValidationRuleDialog, { type RuleReach } from './ValidationRuleDialog';
+import ColumnOptionDialog, { type ColumnOptionEditor } from './tree-table/ColumnOptionDialog';
+import { cellColor, scaleRange, scaleShade, type ColumnColors } from '../services/viewColors';
+import { parseFrozenField, type ColumnOptionKey } from '../services/viewColumnOptions';
+import { numberFormatter, numberFormatText, type NumberFormat } from '../services/viewFormats';
 import ColumnRuleBadge from './tree-table/ColumnRuleBadge';
 import RuleOptions from './tree-table/RuleOptions';
-import { cellCopyText, cellEditText, copiedCellValue, imagePasteKind, parseCellFormula, parseCellText } from './tree-table/cellText';
-import { NOW_LABELS, nowShortcut, nowText, type NowKind } from './tree-table/insertNow';
+import { cellCopyText, cellEditText, imagePasteKind, parseCellFormula } from './tree-table/cellText';
+import { nowShortcut } from './tree-table/insertNow';
 import { useBehaviorSubject } from '../hooks/useBehaviorSubject';
 import FileCell from './FileCell';
 import { actionsForClass, type ObjectAction } from '../services/objectActions';
-import { compileFormula } from '../services/formula';
+import { columnFormulaEvaluators, compileColumnFormulas, readsOtherRows } from '../services/columnFormulas';
 import type { FormulaFieldChoice } from './FormulaField';
 import MemoRow from './tree-table/MemoRow';
+import AddAttributeToClassDialog from './tree-table/AddAttributeToClassDialog';
+import { useItemAttributes } from './tree-table/useItemAttributes';
+import { columnPropertyChanges } from './tree-table/columnProperties';
 import SummaryBar from './tree-table/SummaryBar';
 import type { SummaryPart, ViewSummary } from '../services/viewSummaries';
 import { useSummaryResults } from './tree-table/useSummaryResults';
 import MenuIcon from './MenuIcon';
 import {
-  ArrowDown, ArrowRight, ArrowUp, ChevronDown, ChevronRight, CircleCheck, ClipboardPaste, Columns3, Copy, CopyPlus, CornerDownRight, EyeOff, FolderInput,
+  ArrowDown, ArrowRight, ArrowUp, ChevronDown, ChevronRight, CircleCheck, ClipboardPaste, Columns3, Copy, CopyPlus, CornerDownRight, EyeOff, FolderInput, Funnel,
   History, Info, ListPlus, ListTree, MessageSquare, Pin, Plus, Scissors, Shapes, Share2, ShieldCheck, Split, StickyNote,
-  Table2, Timer, X, Zap, ZoomIn,
-  Link2,
+  NotebookPen, Presentation, Table2, Timer, X, Zap, ZoomIn,
+  Link2, PenLine,
 } from 'lucide-react';
+import { boardLink, boardLinkPattern, NEW_DRAWING_NAME, newDrawing, openBoardInDialog } from '../services/boardCells';
 import { columnCreateBody, newColumnFromPayload } from './tree-table/newColumn';
 import { formatPx, parseCssLength } from '../utils/cssLength';
 import { addFileNow, addImageFromSource, clipboardImageSources, clipboardImages, fileRefsOf, imageLink, resumePendingUploads, subscribeFileFailures, type FileRef } from '../services/fileStore';
@@ -219,6 +257,7 @@ import {
   setupDataWithoutColumns,
   type ColumnsSetupData,
   isColumnSetupCellEditable,
+  isOwnColumnSetting,
   queryColumnsSetupRows,
 } from '../services/columnsSetup';
 
@@ -234,8 +273,6 @@ import { coloredStyle } from '../services/themeColors';
 // ── Component ──────────────────────────────────────────────────────────────────
 
 const GLOBAL_SEARCH_DEBOUNCE_MS = 250;
-/** Changes the sync panel lists as synced lately (below those still waiting). */
-const SHOWN_SYNCED_CHANGES = 30;
 /**
  * Tint of the selected columns' body cells, as a style rule on their data-col: a horizontal cursor move changes
  * only this rule, not every row (which would re-render the whole table). Same looks as .row-highlight/.col-highlight.
@@ -287,6 +324,12 @@ type Props = {
   /** The view's validation rules, by column and by row (cells breaking them are marked). */
   viewRules?: ViewRules;
   onViewRuleChange?: (scope: RuleScope, targetId: string, rule: string | null) => void;
+  /** The view's color rules, by column (cells are tinted by the first rule that holds). */
+  columnColors?: ReadonlyMap<string, ColumnColors>;
+  /** The view's number formats, by column. */
+  numberFormats?: ReadonlyMap<string, NumberFormat>;
+  /** Sets a column's setting in the view (color rules, number format; null removes it); without it, they can't be edited. */
+  onColumnOptionChange?: (key: ColumnOptionKey, columnId: string, text: string | null) => void;
   /** The view's summaries over its rows (formulas, shown above the table). */
   summaries?: ViewSummary[];
   /** The view's pivot tables (setups by id). */
@@ -298,26 +341,42 @@ type Props = {
   /** Open the Columns setup view for the current table. */
   onOpenColumnsSetup?: () => void;
   /** Permanently remove a table view (the row menu is shown in the tables registry). */
-  onDeleteTable?: (tableId: string) => void;
+  /** Asks first; answers whether it goes. */
+  onDeleteTable?: (tableId: string) => boolean;
 };
 
 const NO_SUMMARIES: ViewSummary[] = [];
+const NO_SORT_LEVELS: StoredSort[] = [];
+const NO_ROW_IDS: ReadonlySet<string> = new Set();
+const NO_COLUMN_COLORS: ReadonlyMap<string, ColumnColors> = new Map();
+const NO_NUMBER_FORMATS: ReadonlyMap<string, NumberFormat> = new Map();
 
 type ParsedEditorValue = { ok: true; value: unknown; base?: unknown; formula?: string } | { ok: false };
 
+/** How long the cursor waits for a node it follows to show (a parent unfolding, rows arriving). */
+const CURSOR_WAIT_MS = 2000;
+
+/** Whether an editor's text is the cell's as it was (nothing typed: no change made, nothing queued or sent). */
+const unchangedEdit = (committed: string, startText: string): boolean =>
+  committed === (hasFormatting(startText) ? sanitizeFormatting(startText) : startText);
+
+/** How long column events are gathered before the view's columns are read again (one read for a burst). */
+const COLUMNS_REFRESH_DELAY_MS = 300;
+
 export default function TreeTable({
   tableId, searchTables, onNavigateSearchTarget, onRowClick, onOpenRowAsTable, onOpenClass, searchOpenRequest = 0, childClassIds = [], viewClassIds = [tableId], columnOwnerClasses = [],
-  onChildClassIdsChange, viewTitle, viewRules, onViewRuleChange, summaries = NO_SUMMARIES, pivots, onSummaryChange, columnsSetupForTableId,
+  onChildClassIdsChange, viewTitle, viewRules, onViewRuleChange, columnColors = NO_COLUMN_COLORS, numberFormats = NO_NUMBER_FORMATS, onColumnOptionChange, summaries = NO_SUMMARIES, pivots, onSummaryChange, columnsSetupForTableId,
   onOpenColumnsSetup, onDeleteTable,
 }: Props) {
   const isColumnsSetup = Boolean(columnsSetupForTableId);
+  /** What whoever uses the app may do here, with the table and with each row. */
+  const access = useTableAccess(tableId);
   const setupAllRowsRef = useRef<DataRow[]>([]);
   const setupDataRef = useRef<ColumnsSetupData | null>(null);
   const targetCustomColsRef = useRef<ApiCustomColumn[]>([]);
   const targetCustomColIdsRef = useRef<Set<string>>(new Set());
   // Ready at once when this tab has shown a table before (browser Back): the view paints from RAM copies.
   const [api, setApi] = useState<SyncClient | null>(() => peekSyncClient());
-  const syncChanges = useSyncChanges(api);
 
   // Resume file uploads left from a previous session (the sync indicator counts them).
   useEffect(() => {
@@ -332,6 +391,8 @@ export default function TreeTable({
   /** The latest rule handler (undo steps outlive the render that recorded them). */
   const onViewRuleChangeRef = useRef(onViewRuleChange);
   onViewRuleChangeRef.current = onViewRuleChange;
+  const onColumnOptionChangeRef = useRef(onColumnOptionChange);
+  onColumnOptionChangeRef.current = onColumnOptionChange;
   const undoOrRedo = useCallback((direction: 'undo' | 'redo') => {
     const label = direction === 'undo' ? undoHistory.undo() : undoHistory.redo();
     if (!label) {
@@ -348,6 +409,11 @@ export default function TreeTable({
   type EditingCell = { rowIndex: number; rowId: string; colId: string; value: string; stored?: unknown };
   const [editingCell, setEditingCell] = useState<EditingCell | null>(null);
   const cellEditorRef = useRef<HTMLDivElement | null>(null);
+  /** Laid out for touch (a phone): the cell editor floats over everything. */
+  const touchLayout = useTouchLayout();
+  /** The page's top bar's place for this table's bar (breadcrumb, totals): one row instead of two; none when embedded. */
+  const [tableBarSlot, setTableBarSlot] = useState<HTMLElement | null>(null);
+  useEffect(() => setTableBarSlot(document.getElementById(TABLE_BAR_SLOT_ID)), []);
 
   // ── Global search ──────────────────────────────────────────────────────────
   const [isGlobalSearchOpen, setIsGlobalSearchOpen] = useState(false);
@@ -431,8 +497,10 @@ export default function TreeTable({
     }, 330);
   }, []);
 
+  /** Whether a node made in another table is an item of this one (set below, where the classes are known). */
+  const isItemHereRef = useRef<(madeInTableId: string, row: DataRow) => boolean>(() => false);
   /** Names for describing changes to the user, as of the last render (set where they are worked out, below). */
-  const changeNamesRef = useRef<ChangeNames>({ node: () => undefined, columnLabel: () => undefined });
+  const changeNamesRef = useRef<ChangeNames>({ node: () => undefined, columnLabel: () => undefined, tableTitle: () => undefined });
   useEffect(() => {
     if (!api) return;
     // A change the server refused is not sent again by itself: say which and why, never fail silently.
@@ -450,11 +518,33 @@ export default function TreeTable({
     /** The event is about a row of this table, or about a node shown here that was changed in another view of it. */
     const isAboutRowHere = (changedTableId: string, rowId: string) => changedTableId === tableId
       || (nodeScope(changedTableId) === nodeScope(tableId) && rowsRef.current.some((row) => String(row['id'] ?? '') === rowId));
+    /** Columns made, changed or deleted elsewhere: the view's columns read again, once for a burst of them. */
+    let columnsRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+    const refreshColumnsSoon = () => {
+      if (columnsRefreshTimer !== null) return;
+      columnsRefreshTimer = setTimeout(() => {
+        columnsRefreshTimer = null;
+        setCustomColsRetryKey((key) => key + 1);
+      }, COLUMNS_REFRESH_DELAY_MS);
+    };
+    const readAgainQuietly = (reason: string) => {
+      logger.info({ tableId }, `${reason}: reading the table again`);
+      quietRefreshRef.current = true;
+      for (const readAgain of [setRetryKey, setCustomColsRetryKey, setBootstrapRetryKey, setRowClassesRetryKey]) readAgain((key) => key + 1);
+    };
     const sub = api.events$.subscribe((ev) => {
-      // A row created on another device (or tab) of this table: show it unless it is already here.
-      if ('row_created' in ev && ev.row_created.table_id === tableId && ev.row_created.row) {
+      if ('custom_col' in ev) refreshColumnsSoon();
+      // Made here: the server has it now, with the columns its classes give it.
+      if ('row_created' in ev && ev.row_created.table_id === TABLES_TABLE_ID && ev.row_created.row_id === tableId) readAgainQuietly('the server has it now');
+      // A row created on another device (or tab) of this table, or an item of its classes (or their subclasses) made
+      // in another one: show it unless it is already here.
+      if ('row_created' in ev && ev.row_created.row
+        && (ev.row_created.table_id === tableId || isItemHereRef.current(ev.row_created.table_id, ev.row_created.row as DataRow))) {
         const created = ev.row_created.row as DataRow;
-        setRows((prev) => (prev.some((row) => String(row['id'] ?? '') === ev.row_created.row_id) ? prev : [...prev, created]));
+        const isNew = (rows: DataRow[]) => !rows.some((row) => String(row['id'] ?? '') === ev.row_created.row_id);
+        // Counted once: a row made here was counted when it was added (its echo finds it already here).
+        if (isNew(rowsRef.current)) setTotal((count) => count + 1);
+        setRows((prev) => (isNew(prev) ? [...prev, created] : prev));
       }
       if ('store_error' in ev) {
         // Full text to the console; the toast stays readable (divergence messages can list many ids).
@@ -530,21 +620,27 @@ export default function TreeTable({
           return prev.map((candidate) => (candidate.id === columnId ? updated : candidate));
         });
       }
+      if ('cell_value' in ev && ev.cell_value.table_id === TABLES_TABLE_ID && ev.cell_value.row_id === tableId) {
+        const [frozenId, isFrozen] = [parseFrozenField(ev.cell_value.col_id), ev.cell_value.value === true];
+        if (frozenId) setCustomColumns((prev) => withFrozenColumn(prev, frozenId, isFrozen));
+      }
       if ('row_deleted' in ev && isAboutRowHere(ev.row_deleted.table_id, ev.row_deleted.row_id)) {
         removeLocalRow(ev.row_deleted.row_id);
       }
-      if ('resync' in ev) {
-        // The live stream was down: what other devices changed meanwhile never arrived. Re-read in place.
-        logger.info({ tableId }, 'live stream reconnected: refreshing rows');
-        quietRefreshRef.current = true;
-        setRetryKey((key) => key + 1);
-      }
+      if ('flag' in ev) setCellFlags((prev) => flagsAfter(prev, ev.flag));
+      if ('remark' in ev) setCellRemarks((prev) => remarksAfter(prev, ev.remark));
+      if ('hidden_row' in ev) setHiddenRowIds((prev) => new Set(idsAfter([...prev], ev.hidden_row.kind, ev.hidden_row.data.row_id)));
+      if ('hidden_col' in ev && !isColumnsSetup) setHiddenColumns((prev) => idsAfter(prev, ev.hidden_col.kind, ev.hidden_col.data.column_id));
     });
+    // What other devices changed while the live stream was down never arrived: all that is shown is read again in place.
+    const missed = api.missed$.subscribe(() => readAgainQuietly('changes may have been missed'));
     return () => {
       sub.unsubscribe();
+      missed.unsubscribe();
       rejectionsSub.unsubscribe();
+      if (columnsRefreshTimer !== null) clearTimeout(columnsRefreshTimer);
     };
-  }, [api, tableId, flashCell, removeLocalRow]);
+  }, [api, tableId, isColumnsSetup, flashCell, removeLocalRow]);
 
   // ── Repo data ──────────────────────────────────────────────────────────────
   const [rows, setRowsAsIs] = useState<DataRow[]>([]);
@@ -554,9 +650,12 @@ export default function TreeTable({
   }, []);
   /** Node the view is zoomed into (null = the virtual root: the whole table) and the path down to it. */
   const { zoomRowId, zoomTo } = useNodeZoom(tableId);
+  /** Whether nodes may be added to what is shown: under the zoomed node, else at the top level. */
+  const mayAddHere = access.mayAdd([zoomRowId ?? null]);
   const zoomedNode = zoomRowId ? rows.find((row) => String(row['id'] ?? '') === zoomRowId) : undefined;
-  useDocumentTitle(zoomedNode && rowTitle(zoomedNode), viewTitle);
   const [zoomPath, setZoomPath] = useState<DataRow[]>([]);
+  /** Nodes that don't match the filters, shown (muted) as they lead to some that do. */
+  const [leadingRowIds, setLeadingRowIds] = useState<ReadonlySet<string>>(NO_ROW_IDS);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
@@ -597,9 +696,10 @@ export default function TreeTable({
   const [showRowNumbers, setShowRowNumbers] = useState(
     () => localStore.getShowRowNumbers(tableId) ?? true,
   );
-  const [showAddColumn, setShowAddColumn] = useState(
+  const [wantsAddColumn, setShowAddColumn] = useState(
     () => localStore.getShowAddColumn(tableId) ?? !isColumnsSetup,
   );
+  const showAddColumn = wantsAddColumn && access.may('edit');
   const [hiddenColumns, setHiddenColumns] = useState<string[]>([]);
   const [customColumns, setCustomColumns] = useState<ApiCustomColumn[]>(
     () => (isColumnsSetup ? COLUMNS_SETUP_COLUMNS : []),
@@ -629,6 +729,8 @@ export default function TreeTable({
   });
   type ReferenceEditorState = { rowIndex: number; rowId: string; colId: string; anchor: { top: number; left: number } };
   const [referenceEditor, setReferenceEditor] = useState<ReferenceEditorState | null>(null);
+  /** The list of nodes a reference column's filter keeps, open under its menu. */
+  const [referenceFilter, setReferenceFilter] = useState<{ colId: string; anchor: { top: number; left: number } } | null>(null);
   const [referenceTargetTables, setReferenceTargetTables] = useState<ApiTable[]>([]);
   const [rowClassesRetryKey, setRowClassesRetryKey] = useState(0);
   const rowClassesRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -667,6 +769,16 @@ export default function TreeTable({
   const [shortcutsHelpOpen, setShortcutsHelpOpen] = useState(false);
   const [findReplaceOpen, setFindReplaceOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
+  /** The slideshow open: from which node, of which nodes (null: all shown). */
+  const [slideshow, setSlideshow] = useState<{ startId: string | null; rowIds: string[] | null } | null>(null);
+  /**
+   * The slideshow owns the address while open (its ?slide=): the cursor's cell does not write it then, nor while the
+   * address names a slide (an effect of an earlier render may come after the slideshow pushed its entry).
+   */
+  const slideshowOpenRef = useRef(false);
+  slideshowOpenRef.current = slideshow !== null;
+  useDocumentTitle(zoomedNode && rowTitle(zoomedNode), slideshow ? `${viewTitle} - Slideshow` : viewTitle);
+  const [importOpen, setImportOpen] = useState(false);
   /**
    * The node picker (searchable, whole table): `move` the nodes `rowIds` into the picked node, or `add-child`:
    * put the picked existing node under `rowIds[0]` too (it then shows in both places).
@@ -679,6 +791,10 @@ export default function TreeTable({
   // ── Column menu state ──────────────────────────────────────────────────────
   const [openMenuColumn, setOpenMenuColumn] = useState<string | null>(null);
   const [menuAnchor, setMenuAnchor] = useState<{ top: number; left: number } | null>(null);
+  const closeColumnMenu = useCallback(() => {
+    setOpenMenuColumn(null);
+    setMenuAnchor(null);
+  }, []);
   const [headerMenuMode, setHeaderMenuMode] = useState<'menu' | 'flag' | 'note' | 'comment'>('menu');
   // ── Add-column / add-row dialogs ──────────────────────────────────────────
   const [addColAfter, setAddColAfter] = useState<string | null>(null);
@@ -693,8 +809,21 @@ export default function TreeTable({
   const [addColumnMenu, setAddColumnMenu] = useState<MenuAnchor | null>(null);
   /** Node whose Properties dialog is open. */
   const [propertiesRowId, setPropertiesRowId] = useState<string | null>(null);
+  // Opening a node is touching it (When Last Touched, the recently used): zoomed into, its properties, a cell of it edited.
+  useNodeTouch(tableId, zoomRowId);
+  useNodeTouch(tableId, propertiesRowId);
+  useNodeTouch(tableId, editingCell?.rowId);
   /** The Add-row dialog lets the user pick the parent (view root or an ancestor) instead of a fixed relation. */
   const [addRowChoosesParent, setAddRowChoosesParent] = useState(false);
+  /** The name the Add-row dialog starts with (what was searched for). */
+  const [addRowInitialName, setAddRowInitialName] = useState('');
+  /** Closes the Add-row dialog, forgetting where its node was to go and the name it started with. */
+  const closeAddRowDialog = useCallback(() => {
+    setShowAddRowDialog(false);
+    setAddRowRelation(null);
+    setAddRowChoosesParent(false);
+    setAddRowInitialName('');
+  }, []);
   /** `values`: cells holding a value in the column (null while the whole table is being counted). */
   type PendingDelete = { colId: string; label: string; notes: number; comments: number; flags: number; values: number | null };
   const [pendingDeleteCol, setPendingDeleteCol] = useState<PendingDelete | null>(null);
@@ -711,9 +840,12 @@ export default function TreeTable({
   const [sort, setSort] = useState<{ col: string; dir: 'asc' | 'desc'; colType?: string }>(
     () => localStore.getSort(tableId) ?? { ...MANUAL_ORDER_SORT },
   );
-  const [filters, setFilters] = useState<Record<string, string>>(() => localStore.getFilters(tableId));
+  /** The address's filters (a shared link, a reload) win; without any, this device's last filters of the table. */
+  const startingFilters = (): Filters =>
+    (typeof window === 'undefined' ? null : filtersOfSearch(window.location.search)) ?? localStore.getFilters(tableId);
+  const [filters, setFilters] = useState<Filters>(startingFilters);
   const filtersTableRef = useRef(tableId);
-  const [filterDraft, setFilterDraft] = useState<Record<string, string>>({});
+  const isFiltered = Object.keys(filters).length > 0;
 
   // ── Cell remarks (unified notes + comments) ───────────────────────────────
   const [cellRemarks, setCellRemarks] = useState<Record<string, ApiRemark[]>>({});
@@ -738,9 +870,8 @@ export default function TreeTable({
   const isRemarkMode = (mode: string) => mode === 'note' || mode === 'comment';
   const remarkDraftOpen = draftText.trim() !== ''
     && ((cellMenu !== null && isRemarkMode(cellMenuMode)) || (openMenuColumn !== null && isRemarkMode(headerMenuMode)));
-  // Leaving the page asks first only while something is unsaved: typed text not committed (cell edit, note or
-  // comment), or changes not on the server yet (kept on this device, but only sent while a tab is open).
-  useUnloadWarning(syncChanges.queued.length + syncChanges.uploads.length > 0 || (editorTyped && editingCell !== null) || remarkDraftOpen);
+  /** Typed text not committed (a cell edit, a note or comment): leaving the page asks first (SyncStatus). */
+  const hasUnsavedInput = (editorTyped && editingCell !== null) || remarkDraftOpen;
 
   const resizingRef = useRef<{ id: string; startX: number; startWidth: number } | null>(null);
   const pendingFocusColRef = useRef<string | null>(null);
@@ -748,6 +879,14 @@ export default function TreeTable({
   const [maxCellLines, setMaxCellLines] = useState(() => localStore.getMaxCellLines(tableId) ?? DEFAULT_MAX_CELL_LINES);
 
   const isManualOrder = sort.col === MANUAL_ORDER_SORT.col && sort.dir === MANUAL_ORDER_SORT.dir;
+  /** The sort's further levels ("then by", services/sortLevels.ts); none in manual order. */
+  const [storedThenBy, setThenBy] = useState<StoredSort[]>(() => localStore.getThenBy(tableId));
+  const thenBy = useMemo(() => (isManualOrder ? NO_SORT_LEVELS : thenByUnder(sort, storedThenBy, () => true)), [isManualOrder, sort, storedThenBy]);
+  /** The levels as the loading effect follows them (a new array each time would reload). */
+  const thenByKey = thenBy.map((level) => `${level.col}:${level.dir}`).join(',');
+  useEffect(() => { localStore.setThenBy(tableId, storedThenBy); }, [tableId, storedThenBy]);
+  // Back to manual order: the levels go too (a later sort starts afresh).
+  useEffect(() => { if (isManualOrder) setThenBy((prev) => (prev.length > 0 ? [] : prev)); }, [isManualOrder]);
   const isManualOrderRef = useRef(isManualOrder);
   isManualOrderRef.current = isManualOrder;
   const appSettings = useBehaviorSubject(settings$, DEFAULT_SETTINGS);
@@ -756,22 +895,31 @@ export default function TreeTable({
    * The unzoomed table as one whole outline (every node, each under its parent) rather than pages of rows that
    * cut the tree apart: in manual order without filters, when the setting allows. Sorted or filtered: pages.
    */
-  const wholeOutline = wholeOutlineSetting && !isColumnsSetup && isManualOrder && Object.keys(filters).length === 0;
+  const wholeOutline = wholeOutlineSetting && !isColumnsSetup && isManualOrder && !isFiltered;
 
   // ── Persist view prefs (sort/filters/per-page/row-numbers) per table ──────
   useEffect(() => { localStore.setSort(tableId, sort); }, [tableId, sort]);
   useEffect(() => {
     if (filtersTableRef.current !== tableId) {
       filtersTableRef.current = tableId;
-      setFilters(localStore.getFilters(tableId));
+      setFilters(startingFilters());
       return;
     }
     localStore.setFilters(tableId, filters);
-  }, [tableId, filters]);
+    showFiltersInAddress(filters);
+  }, [tableId, filters]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Back / Forward (cells, zooms) never change the filters by surprise: the address is made to name them again.
+  const filtersRef = useRef(filters);
+  filtersRef.current = filters;
+  useEffect(() => {
+    const onPopState = () => showFiltersInAddress(filtersRef.current);
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
   useEffect(() => { localStore.setPerPage(tableId, perPage); }, [tableId, perPage]);
   useEffect(() => { localStore.setMaxCellLines(tableId, maxCellLines); }, [tableId, maxCellLines]);
   useEffect(() => { localStore.setShowRowNumbers(tableId, showRowNumbers); }, [tableId, showRowNumbers]);
-  useEffect(() => { localStore.setShowAddColumn(tableId, showAddColumn); }, [tableId, showAddColumn]);
+  useEffect(() => { localStore.setShowAddColumn(tableId, wantsAddColumn); }, [tableId, wantsAddColumn]);
 
   // ── Bootstrap: load flags, hidden columns, hidden rows, remarks ───────────
   const showTableExtras = ({ flags, hiddenColumns: hiddenColsData, hiddenRows, remarks }: TableExtras) => {
@@ -780,16 +928,7 @@ export default function TreeTable({
     if (!isColumnsSetup) setHiddenColumns(hiddenColsData.map((c) => c.column_id));
     setCellFlags(flagMap);
     setHiddenRowIds(new Set(hiddenRows.map((r) => r.row_id)));
-    // Build cellRemarks: each remark appears in every target cell's list
-    const remarkMap: Record<string, ApiRemark[]> = {};
-    for (const r of remarks) {
-      for (const t of r.targets) {
-        const key = `${t.row_id}:${t.column_id}`;
-        if (!remarkMap[key]) remarkMap[key] = [];
-        remarkMap[key].push(r);
-      }
-    }
-    setCellRemarks(remarkMap);
+    setCellRemarks(remarksByCell(remarks));
   };
 
   // A view opened again: this tab's copies before the first paint (hidden columns must not flash in).
@@ -826,29 +965,46 @@ export default function TreeTable({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api, bootstrapRetryKey]);
 
-  type ViewRows = { rows: DataRow[]; total: number; zoomPath: DataRow[] };
-  /** Zoomed view: the node's whole subtree plus its ancestors (null when the node is gone). */
-  const zoomedView = (allRows: DataRow[], nodeId: string): ViewRows | null => {
+  /** `total`: how many rows there are in all (that match the filters); `leading`: those shown only as they lead to one. */
+  type ViewRows = { rows: DataRow[]; total: number; zoomPath: DataRow[]; leading?: ReadonlySet<string> };
+  /**
+   * Zoomed view: the node's whole subtree plus its ancestors (null when the node is gone). Filtered: of the subtree
+   * the nodes that match, in their places in it.
+   */
+  const zoomedView = (allRows: DataRow[], nodeId: string, columns: ApiCustomColumn[]): ViewRows | null => {
     const view = subtreeView(allRows, nodeId);
-    return view && { rows: view.rows, total: view.rows.length - view.path.length, zoomPath: view.path };
+    if (!view) return null;
+    const under = view.rows.slice(view.path.length);
+    const matching = isFiltered ? filterRowsLocally(under, pageQuery(columns), columns) : null;
+    if (!matching) return { rows: view.rows, total: under.length, zoomPath: view.path };
+    const shown = matchesInTree(under, matching);
+    return { rows: [...view.path, ...shown.rows], total: matching.length, zoomPath: view.path, leading: shown.leading };
   };
   const pagedView = (payload: PagedResponse): ViewRows => ({ rows: payload.data, total: payload.total, zoomPath: [] });
   /** Whole outline: every row, top-level nodes in their manual order. */
   const wholeOutlineView = (allRows: DataRow[]): ViewRows => ({ rows: sortByPosition(allRows), total: allRows.length, zoomPath: [] });
   /** The view built from every row of the table: zoomed, or the whole outline. */
-  const allRowsView = (allRows: DataRow[]): ViewRows | null => (zoomRowId ? zoomedView(allRows, zoomRowId) : wholeOutlineView(allRows));
+  const allRowsView = (allRows: DataRow[], columns: ApiCustomColumn[]): ViewRows | null =>
+    (zoomRowId ? zoomedView(allRows, zoomRowId, columns) : wholeOutlineView(allRows));
   const showViewRows = (view: ViewRows) => {
     setRows(view.rows);
     setTotal(view.total);
     setZoomPath(view.zoomPath);
+    setLeadingRowIds(view.leading ?? NO_ROW_IDS);
   };
   /** Sort and filters of the paged view, as query params. */
   const pageQuery = (columns: ApiCustomColumn[]) => {
-    const params = new URLSearchParams({ sort: sortParam(sort, columns) });
+    const params = new URLSearchParams({ sort: sortParam(sort, columns, thenBy) });
     Object.entries(filters).forEach(([k, v]) => params.set(k, v));
     return params;
   };
-  /** This view from this tab's RAM copies, synchronously (undefined when it was not shown before). */
+  /** The same with the page to show, for `rowCount` rows sorted and filtered here. */
+  const localPageQuery = (columns: ApiCustomColumn[], rowCount: number) => {
+    const params = pageQuery(columns);
+    params.set('page', String(page));
+    params.set('per_page', String(perPage === ALL_ROWS ? Math.max(1, rowCount) : perPage));
+    return params;
+  };
   const rememberSetup = (setup: ColumnsSetupData) => {
     setupDataRef.current = setup;
     setupAllRowsRef.current = setup.rows;
@@ -857,54 +1013,67 @@ export default function TreeTable({
   };
   const setupView = (setup: ColumnsSetupData): ViewRows => {
     rememberSetup(setup);
-    const params = pageQuery(customColumnsRef.current);
-    params.set('page', String(page));
-    params.set('per_page', String(perPage));
-    return pagedView(queryColumnsSetupRows(setup.rows, params));
+    return pagedView(queryColumnsSetupRows(setup.rows, localPageQuery(customColumnsRef.current, setup.rows.length)));
   };
+  /** This view from this tab's RAM copies, synchronously (undefined when it was not shown before). */
   const peekViewRows = (client: SyncClient): ViewRows | undefined => {
     if (columnsSetupForTableId) {
       const setup = peekColumnsSetupData(client, columnsSetupForTableId, setupDataRef.current);
       return setup && setupView(setup);
     }
+    const columns = client.peekCustomColumns(tableId) ?? customColumnsRef.current;
     if (zoomRowId || wholeOutline) {
       const allRows = peekAllRows(client, tableId);
-      return (allRows && allRowsView(allRows)) ?? undefined;
+      return (allRows && allRowsView(allRows, columns)) ?? undefined;
     }
-    const columns = client.peekCustomColumns(tableId) ?? customColumnsRef.current;
-    const payload = peekTablePage((params) => client.peekDataRows(tableId, params), pageQuery(columns), page, perPage);
+    const payload = peekTablePage((params) => client.peekDataRows(tableId, params), pageQuery(columns), page, perPage)
+      ?? localTablePage(peekAllRows(client, tableId), columns);
     return payload && pagedView(payload);
+  };
+  /** This page worked out from the whole table kept here (a filter or sort not asked before): shown at once. */
+  const localTablePage = (allRows: DataRow[] | undefined, columns: ApiCustomColumn[]): PagedResponse | undefined => {
+    if (!allRows) return undefined;
+    const params = localPageQuery(columns, allRows.length);
+    const matching = filterRowsLocally(allRows, params, columns);
+    return matching ? pageRowsLocally(matching, params) : undefined;
   };
   /** This view from this device's copies (RAM, else IndexedDB) — for a fresh page load. */
   const cachedViewRows = async (client: SyncClient): Promise<ViewRows | undefined> => {
     if (isColumnsSetup) return undefined;
+    const columns = await client.cachedCustomColumns(tableId) ?? customColumnsRef.current;
     if (zoomRowId || wholeOutline) {
       const allRows = await cachedAllRows(client, tableId);
-      return (allRows && allRowsView(allRows)) ?? undefined;
+      return (allRows && allRowsView(allRows, columns)) ?? undefined;
     }
-    const payload = await cachedTablePage((params) => client.cachedDataRows(tableId, params), pageQuery(customColumnsRef.current), page, perPage);
+    const payload = await cachedTablePage((params) => client.cachedDataRows(tableId, params), pageQuery(columns), page, perPage)
+      ?? localTablePage(await cachedAllRows(client, tableId), columns);
     return payload && pagedView(payload);
   };
 
-  /**
-   * Zoomed view (the node's whole subtree plus its ancestors, independent of paging and filters) or the whole
-   * outline: every row of the table.
-   */
+  /** Zoomed view (the node's whole subtree plus its ancestors, never in pages) or the whole outline: every row of the table. */
   const loadAllRowsView = (signal: AbortSignal, elapsedMs: () => number) => {
     if (!api) return;
+    // Filters need the columns' types; a page just opened may not have them yet.
+    const columnsPromise = isFiltered && !isColumnsSetup ? api.peekCustomColumns(tableId) ?? api.fetchCustomColumns(tableId) : undefined;
     const rowsPromise = columnsSetupForTableId
       ? fetchColumnsSetupData(api, columnsSetupForTableId).then((setup) => {
           rememberSetup(setup);
           return setup.rows;
         })
       : fetchAllRows(api, tableId);
-    rowsPromise
-      .then((allRows) => {
+    Promise.all([rowsPromise, columnsPromise])
+      .then(([allRows, columns = customColumnsRef.current]) => {
         if (signal.aborted) return;
-        const view = allRowsView(allRows);
+        const view = allRowsView(allRows, columns);
         logger.info({ tableId, rows: allRows.length, zoomed: Boolean(zoomRowId), ms: elapsedMs() }, 'view: every row from the server');
         if (!view) {
-          toast.info('That node no longer exists; showing the whole table.');
+          // Not among what they are given by name: with its link it may be there.
+          if (zoomRowId && showLinks([zoomRowId])) {
+            quietRefreshRef.current = true;
+            setRetryKey((key) => key + 1);
+            return;
+          }
+          toast.info('That node is not here (any more), or it is not shared with you; showing the whole table.');
           zoomTo(null, { replace: true });
           return;
         }
@@ -974,13 +1143,13 @@ export default function TreeTable({
     const loadPage = columnsSetupForTableId
       ? fetchColumnsSetupData(api, columnsSetupForTableId).then((setup) => {
           rememberSetup(setup);
-          const params = pageQuery(customColumnsRef.current);
-          params.set('page', String(page));
-          params.set('per_page', String(perPage));
-          return queryColumnsSetupRows(setup.rows, params);
+          return queryColumnsSetupRows(setup.rows, localPageQuery(customColumnsRef.current, setup.rows.length));
         })
       : fetchTablePage(
-          (chunkParams) => api.fetchDataRows(tableId, chunkParams, aborter.signal),
+          (chunkParams) => {
+            aborter.signal.throwIfAborted(); // the view changed: no further pages of this one
+            return api.fetchDataRows(tableId, chunkParams, aborter.signal);
+          },
           (chunkParams) => api.peekDataRows(tableId, chunkParams),
           pageQuery(customColumnsRef.current), page, perPage,
         );
@@ -1017,16 +1186,15 @@ export default function TreeTable({
       aborter.abort();
       if (fetchRetryTimerRef.current !== null) { clearTimeout(fetchRetryTimerRef.current); fetchRetryTimerRef.current = null; }
     };
-  }, [page, perPage, sort, filters, api, tableId, retryKey, zoomRowId, wholeOutline]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [page, perPage, sort, thenByKey, filters, api, tableId, retryKey, zoomRowId, wholeOutline]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Fetch row classes ──────────────────────────────────────────────────────
-  const classRowsQuery = () => new URLSearchParams({ page: '1', per_page: '500' });
   useLayoutEffect(() => {
     if (!api || tableId === 'tables') return;
     const classes = api.peekRowClasses('classes');
     if (classes) setRowClasses(classes);
-    const classRows = api.peekDataRows('classes', classRowsQuery());
-    if (classRows) setClassDataRows(classRows.data);
+    const classRows = peekAllRows(api, CLASSES_TABLE_ID);
+    if (classRows) setClassDataRows(classRows);
   }, [api, tableId]);
 
   useEffect(() => {
@@ -1043,9 +1211,10 @@ export default function TreeTable({
         }, 1_000);
       });
     // Fetch full data rows for tree structure (parent-child) used by the class picker.
-    api.fetchDataRows('classes', classRowsQuery())
-      .then((resp) => { if (active) setClassDataRows(resp.data); })
-      .catch(() => { /* non-critical — picker falls back to flat list */ });
+    fetchAllRows(api, CLASSES_TABLE_ID)
+      .then((classRows) => { if (active) setClassDataRows(classRows); })
+      // Not shown: the copy on this device, or the flat list of classes, stays in use.
+      .catch((err: unknown) => logger.warn({ err }, 'could not load the classes tree'));
     return () => {
       active = false;
       if (rowClassesRetryTimerRef.current !== null) {
@@ -1103,12 +1272,18 @@ export default function TreeTable({
   );
 
   // ── Column geometry ────────────────────────────────────────────────────────
+  /** The columns shown: the server sends every column the view may have; subclasses' ones only when the setting says so. */
+  const showSubclassColumns = appSettings.subclassColumns;
+  const shownCustomColumns = useMemo(
+    () => (showSubclassColumns ? customColumns : customColumns.filter((column) => (column.class_distance ?? 0) >= 0)),
+    [customColumns, showSubclassColumns],
+  );
   /** Without column metadata the columns come from the first row; with it, rows do not matter (edits keep columns). */
   const columnsSampleRow = customColumns.length > 0 ? null : rows[0] ?? null;
   const columns = useMemo<Column[]>(() => {
     const dataColumns = expandMatrixColumns(
       customColumns.length > 0
-        ? columnsFromMetadata(customColumns)
+        ? columnsFromMetadata(shownCustomColumns)
         : (columnsSampleRow ? deriveColumns(columnsSampleRow) : []),
       (column) => instancesFor(column, referenceRows, classDataRows),
       rowTitle,
@@ -1132,7 +1307,7 @@ export default function TreeTable({
     if (treeIndex > 0) flat = flat.map((col, index) => (index < treeIndex ? { ...col, isFrozen: true, leftOfTree: true } : col));
     flat = [...flat.filter((col) => col.isFrozen), ...flat.filter((col) => !col.isFrozen)];
     return flat;
-  }, [columnsSampleRow, customColumns, columnOrder, tableId, referenceRows, classDataRows]);
+  }, [columnsSampleRow, customColumns, shownCustomColumns, columnOrder, tableId, referenceRows, classDataRows]);
 
   useEffect(() => {
     if (columns.length === 0) return;
@@ -1146,14 +1321,6 @@ export default function TreeTable({
     });
   }, [columns, setColumnWidths]);
 
-  // ── Sync filter draft when column menu opens ───────────────────────────────
-  useEffect(() => {
-    if (!openMenuColumn) return;
-    const col = allLeafColumns.find((c) => c.id === openMenuColumn) ?? { id: openMenuColumn };
-    const param = colFilterParam(col);
-    if (param) setFilterDraft((prev) => ({ ...prev, [openMenuColumn]: filters[param] ?? '' }));
-  }, [openMenuColumn]); // eslint-disable-line react-hooks/exhaustive-deps
-
   const hiddenSet = useMemo(() => new Set(hiddenColumns), [hiddenColumns]);
 
   const allLeafColumns = useMemo(() => getLeafColumns(columns), [columns]);
@@ -1164,6 +1331,14 @@ export default function TreeTable({
     if (allLeafColumns.some((col) => col.id === sort.col)) return;
     logger.info({ tableId, sortCol: sort.col }, 'sort column not in this table; manual order instead');
     setSort({ ...MANUAL_ORDER_SORT });
+  }, [allLeafColumns]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Likewise a "then by" level on a column this table does not have: dropped.
+  useEffect(() => {
+    if (!liveColumnsShownRef.current) return;
+    const kept = thenByUnder(sort, storedThenBy, (col) => allLeafColumns.some((column) => column.id === col));
+    if (kept.length === storedThenBy.length) return;
+    logger.info({ tableId, dropped: storedThenBy.length - kept.length }, 'then-by sort column not in this table; dropped');
+    setThenBy(kept);
   }, [allLeafColumns]); // eslint-disable-line react-hooks/exhaustive-deps
   /** Fields a formula can read: this table's columns (not matrix cells, which are per node), by name. */
   const formulaFields = useMemo<FormulaFieldChoice[]>(
@@ -1272,7 +1447,7 @@ export default function TreeTable({
   previousTreeRowsRef.current = treeRows;
   /** Flat tables skip the expand-toggle spacer, which only keeps toggles aligned in trees (and costs a phone 24px per row). */
   const anyRowHasChildren = useMemo(() => treeRows.some((treeRow) => treeRow.hasChildren), [treeRows]);
-  const { tbodyRef, prepareFold } = useRowAnimations(useMemo(() => treeRows.map((treeRow) => treeRow.pathKey), [treeRows]));
+  const { tbodyRef, tbodyKey, prepareFold } = useRowAnimations(useMemo(() => treeRows.map((treeRow) => treeRow.pathKey), [treeRows]));
   /** Latest tree rows for deferred callbacks (e.g. re-selecting a row after it moved). */
   /** Latest rows for event handlers (which outlive renders). */
   const rowsRef = useRef(rows);
@@ -1286,8 +1461,19 @@ export default function TreeTable({
   const topLevelRowIds = useMemo(() => treeRows.filter((treeRow) => treeRow.depth === 0).map((treeRow) => treeRow.rowId), [treeRows]);
   const ancestorPathOf = useAncestorPaths(
     isColumnsSetup ? null : api, tableId, rows, topLevelRowIds,
-    !zoomRowId && !wholeOutline && (Object.keys(filters).length > 0 || total > rows.length),
+    !zoomRowId && !wholeOutline && (isFiltered || total > rows.length),
   );
+  /** The row the address points to (#rowId--colId), while it is not among those shown. */
+  const [linkedRowId, setLinkedRowId] = useState<string | null>(null);
+  /** Every row this view would show without its filters, when this tab has them all. */
+  const unfilteredRowsHere = (): DataRow[] | undefined => {
+    const all = isColumnsSetup ? setupAllRowsRef.current : api ? peekAllRows(api, tableId) : undefined;
+    return all && zoomRowId ? subtreeRows(all, [zoomRowId]).nodes.slice(1) : all;
+  };
+  const leftOutRows = useLeftOutRows({
+    viewKey: `${tableId}/${zoomRowId ?? ''}`, filters, total, linkedRowId, loading, showingCopy,
+    ask: api && askRows(unfilteredRowsHere, customColumns, (params) => api.fetchDataRows(tableId, params)),
+  });
   const ancestorPathKey = (rowId: string) => (ancestorPathOf.get(rowId) ?? []).map((row) => `${String(row['id'] ?? '')}:${rowRichTitle(row)}`).join('/');
 
   // ── Class picker items: tree-ordered PickerItem[] from /t/classes ──────────
@@ -1496,10 +1682,10 @@ export default function TreeTable({
     cursorPos, setCursorPos,
     selectedSet, selectedRows, selectedCols,
     addRowIsSelected,
-    selectKey: selectKeyHook, moveCursor, selectBlock, collapseToCursor,
+    selectKey: selectKeyHook, moveCursor, selectBlock, selectLine: selectLineHook, collapseToCursor,
     beginDrag, extendDrag, endDrag,
     cursorToKey: cursorToKeyFn,
-  } = useTableSelection(allColumnsForSelection, leafHeaderKeyWithVirtual, treeRowIds);
+  } = useTableSelection(allColumnsForSelection, leafHeaderKeyWithVirtual, treeRowIds, mayAddHere);
 
   /** Top-down path (inside the view) to the node under the cursor, for the breadcrumb. */
   const cursorPathKey = cursorPos && cursorPos.row >= 0 ? treeRows[cursorPos.row]?.pathKey : undefined;
@@ -1524,37 +1710,49 @@ export default function TreeTable({
     selectKeyHook(key, multi, shift);
     wrapperRef.current?.focus({ preventScroll: true });
   }, [selectKeyHook]);
+  /** A column header or a '#' cell clicked: its whole column or row is selected (as in Google Sheets). */
+  const selectLine = useCallback((key: string, line: Line, multi: boolean, shift?: boolean) => {
+    selectLineHook(key, line, selectableColumns.length - 1, multi, shift);
+    wrapperRef.current?.focus({ preventScroll: true });
+  }, [selectLineHook, selectableColumns.length]);
 
-  const compiledExprs = useMemo(() => {
-    const map = new Map<string, (row: DataRow) => unknown>();
-    for (const cc of customColumns) {
-      const text = cc.expression?.trim();
-      if (!text) continue;
-      try {
-        const formula = compileFormula(text);
-        map.set(cc.id, (row: DataRow) => formula.evaluate(row));
-      } catch (err) {
-        // Its cells show #ERR (not the stored value, which would pass for a result).
-        logger.warn({ err, columnId: cc.id, expression: text }, 'invalid column formula');
-        map.set(cc.id, () => { throw err; });
-      }
-    }
-    return map;
-  }, [customColumns]);
+  const columnFormulas = useMemo(() => compileColumnFormulas(customColumns), [customColumns]);
+  /** The rows formulas reading other rows see (null when none does: then a change of one row re-renders only it). */
+  const formulaRows = useMemo(() => {
+    if (![...columnFormulas.values()].some(readsOtherRows)) return null;
+    // Nodes on other pages too, when this tab holds the whole table.
+    return (api && wholeTableRowsNow(api, tableId, rows)) || rows;
+  }, [columnFormulas, api, tableId, rows]);
+  const compiledExprs = useMemo(() => columnFormulaEvaluators(columnFormulas, formulaRows), [columnFormulas, formulaRows]);
 
+  const itemAttributes = useItemAttributes({
+    api: isColumnsSetup ? null : api, viewId: tableId, viewClassIds, classRows: classDataRows, customColumns, setCustomColumns, rowsRef, undoHistory,
+  });
+  const { hasAttribute, lacksAttribute } = itemAttributes;
   const ruleRowTitle = useCallback((rowId: string) => {
     const found = treeRows.find((treeRow) => treeRow.rowId === rowId);
     return found ? rowTitle(found.row) : rowId;
   }, [treeRows]);
-  const cellRules = useCellRules(viewRules, compiledExprs, treeRows, visibleLeafColumns, ruleRowTitle);
+  const cellRules = useCellRules(viewRules, compiledExprs, treeRows, visibleLeafColumns, ruleRowTitle, hasAttribute);
   const summaryResults = useSummaryResults(rows, hiddenRowIds, allLeafColumns, compiledExprs);
   /** Column or row whose validation rule is being edited. */
   const [ruleEditor, setRuleEditor] = useState<{ kind: 'column' | 'node'; targetId: string } | null>(null);
+  /** The lowest and highest loaded number of each column with a color scale (its shades go from one to the other). */
+  const colorScaleRanges = useMemo(() => {
+    const ranges = new Map<string, { min: number; max: number } | null>();
+    for (const [columnId, colors] of columnColors) {
+      const col = colors.scale && visibleLeafColumns.find((candidate) => candidate.id === columnId);
+      if (col) ranges.set(columnId, scaleRange(treeRows.map(({ row }) => cellRuleValue(row, col, compiledExprs))));
+    }
+    return ranges;
+  }, [columnColors, visibleLeafColumns, treeRows, compiledExprs]);
+  /** Column whose setting in the view (colors, number format) is being edited. */
+  const [columnOptionEditor, setColumnOptionEditor] = useState<ColumnOptionEditor | null>(null);
   /** Loaded cells breaking a rule, per column with a rule of its own (shown on its header). */
   const ruleFailureCounts = useMemo(() => {
     const counts = new Map<string, number>();
     for (const col of visibleLeafColumns) {
-      if (!viewRule(viewRules, 'column', col.id)) continue;
+      if (!viewRule(viewRules, 'column', col.id) && !col.required) continue;
       counts.set(col.id, treeRows.filter((treeRow) => cellRules.failuresOf(treeRow, col).length > 0).length);
     }
     return counts;
@@ -1581,11 +1779,19 @@ export default function TreeTable({
     [tableId],
   );
 
+  const itemClassIds = useMemo(() => classesWithSubclasses(viewClassIds, classDataRows), [viewClassIds, classDataRows]);
+  isItemHereRef.current = (madeInTableId, row) => !isColumnsSetup && nodeScope(madeInTableId) === nodeScope(tableId)
+    && rowClassIds(row).some((classId) => itemClassIds.has(classId));
+
   /** Why a cell can't be edited, in words for the user; null: it can. */
   const whyNotEditable = useCallback((colId: string, rowId?: string): string | null => {
+    const barred = isColumnsSetup && isOwnColumnSetting(colId) ? null : access.whyNot('edit', rowId === undefined ? undefined : [rowId]);
+    if (barred) return barred;
     if (isColumnsSetup) {
       const editable = rowId !== undefined && isColumnSetupCellEditable(rowId, colId, targetCustomColIdsRef.current);
-      return editable ? null : 'This property of the column can’t be changed here.';
+      if (editable) return null;
+      if (!targetCustomColIdsRef.current.has(rowId ?? '')) return 'This is a built-in column: only its visibility and width can be changed.';
+      return 'This property follows from the others, so it can’t be changed here.';
     }
     if (colId === CLASSES_COL_ID) return 'Classes are picked in the class menu.';
     if (tableId === CLASSES_TABLE_ID && rowId !== undefined && isSetInCode(rowId, colId)) {
@@ -1594,15 +1800,43 @@ export default function TreeTable({
     if (compiledExprs.has(colId)) return 'This column is computed by a formula. To change the formula: right-click the column’s header.';
     const cc = customColByColumnId.get(colId);
     // No metadata yet → fallback columns are editable.
-    return cc && isColumnReadOnly(cc) ? 'This column is read-only.' : null;
-  }, [compiledExprs, customColByColumnId, isColumnsSetup, tableId]);
+    if (cc && isColumnReadOnly(cc)) return 'This column is read-only.';
+    return cc && rowId !== undefined && lacksAttribute(rowId, colId) ? `“${cc.title || cc.id}” is not an attribute of this item’s classes.` : null;
+  }, [access, compiledExprs, customColByColumnId, isColumnsSetup, tableId, lacksAttribute]);
 
   const isCellEditable = useCallback((colId: string, rowId?: string): boolean => whyNotEditable(colId, rowId) === null, [whyNotEditable]);
 
-  /** An attempt to edit a locked cell gets a reason, not silence. Returns whether it is locked. */
+  /** Whether a column's values take notes (services/valueNote.ts): every column but the node's own (name, id…). */
+  const takesValueNotes = (col: Column | undefined): col is Column =>
+    Boolean(col) && !isColumnsSetup && tableId !== TABLES_TABLE_ID && !NOT_TOTALLED_COLUMNS.has(col!.id) && !col!.matrix;
+
+  /** The note on a cell's value, edited over the cell like the value (Alt+N, or the cell's menu). */
+  const openValueNoteEditor = (rowIndex: number, rowId: string, row: DataRow, col: Column) => {
+    if (!takesValueNotes(col)) {
+      toast.info('Notes are for the values of the other columns (the node itself takes comments and notes: Alt+Enter).');
+      return;
+    }
+    if (!access.allow('edit', [rowId])) return;
+    const field = valueNoteField(col.id);
+    setEditingCell({ rowIndex, rowId, colId: field, value: valueNoteOf(row, col.id) ?? '', stored: row[field] ?? null });
+  };
+
+  const openCellEditor = (rowIndex: number, rowId: string, row: DataRow, col: Column) =>
+    setEditingCell({ rowIndex, rowId, colId: col.id, value: formulaOfCell(row, col.id) ?? cellEditText(col, rowVal(row, col.id, col.sourcePath)), stored: row[col.id] ?? null });
+
+  /**
+   * An attempt to edit a locked cell gets a reason, not silence: or, where there is a way on, that way (which class
+   * gets the missing attribute; in the columns setup, the dialog that changes a type). Returns whether it is locked.
+   */
   const explainLocked = (colId: string, rowId: string): boolean => {
+    const setupColumn = isColumnsSetup && colId === TYPE_COL_ID ? targetCustomColsRef.current.find((column) => column.id === rowId) : undefined;
+    if (setupColumn) {
+      setPropertiesCol(setupColumn);
+      return true;
+    }
     const reason = whyNotEditable(colId, rowId);
-    if (reason) toast.info(reason, { id: 'cell-locked' });
+    if (reason && !isColumnsSetup && lacksAttribute(rowId, colId)) itemAttributes.ask(rowId, colId);
+    else if (reason) toast.info(reason, { id: 'cell-locked' });
     return reason !== null;
   };
 
@@ -1612,18 +1846,24 @@ export default function TreeTable({
   const isGlobalSearchSettling = globalSearchQuery.trim() !== globalSearchTerm;
 
   // ── Reference columns ──────────────────────────────────────────────────────
-  /** Display label for a reference cell: the referenced row's name, or its raw id until rows load. */
-  const referenceLabel = useCallback((row: DataRow, col: Column & { refTableId: string }): string | null => {
-    const ids = referenceIds(rowVal(row, col.id, col.sourcePath));
+  /** The nodes a reference cell points to, with their class icons; a node not loaded yet shows its id. */
+  const referenceNodes = useCallback((row: DataRow, col: Column & { refTableId: string }): ReferenceNode[] | null => {
+    // Effective classes as this device works them out (the same as in Properties; current before the server's copy).
+    const ids = col.id === EFFECTIVE_CLASSES_COL_ID ? effectiveClassIds(row, classDataRows) : referenceIds(rowVal(row, col.id, col.sourcePath));
     if (ids.length === 0) return null;
     const targets = referenceRows.get(col.refTableId) ?? [];
-    return ids
-      .map((id) => {
-        const target = targets.find((candidate) => String(candidate['id'] ?? '') === id);
-        return target ? rowTitle(target) : id;
-      })
-      .join(', ');
-  }, [referenceRows]);
+    return ids.map((id) => {
+      const target = targets.find((candidate) => String(candidate['id'] ?? '') === id);
+      if (!target) return { id, title: id, badges: [] };
+      // A class shows its own icon (Person: 👤), not that of the class of classes.
+      const badgeClassIds = col.refTableId === CLASSES_TABLE_ID ? [id] : rowClassIds(target);
+      return { id, title: rowTitle(target), richTitle: rowRichTitle(target), badges: badgesOfClasses(classBadgeById, badgeClassIds) };
+    });
+  }, [referenceRows, classBadgeById, classDataRows]);
+  /** A reference cell as text (sorting, grouping, copying): the referenced nodes' names. */
+  const referenceLabel = useCallback((row: DataRow, col: Column & { refTableId: string }): string | null => (
+    referenceNodes(row, col)?.map((node) => node.title).join(', ') ?? null
+  ), [referenceNodes]);
 
   /** A cell as a pivot groups it: linked nodes by their names. */
   const pivotCell = useCallback((row: DataRow, col: Column): unknown => (
@@ -1632,6 +1872,26 @@ export default function TreeTable({
 
   /** Rows a reference cell can point to: the target table's rows, limited to the column's classes (subclasses included). */
   const referenceChoices = (col: Column & { refTableId: string }): DataRow[] => instancesFor(col, referenceRows, classDataRows);
+  /** The nodes a reference column can refer to, as a searchable list: one for its cells' editor and its filter alike. */
+  const referencePickerItems = (col: Column & { refTableId: string }): PickerItem[] =>
+    referenceChoices(col).map((target) => ({ id: String(target['id'] ?? ''), label: rowTitle(target), node: nodePickerLook(target) }));
+  /** A reference column's picker: one for its cells and the Add dialog alike (new nodes can be made from the search). */
+  const referencePickerSetup = (col: Column & { refTableId: string }): ReferencePickerSetup => ({
+    single: !(isMultiReferenceColumn(col) || (tableId === CLASSES_TABLE_ID && CLASS_INHERITANCE_FIELDS.has(col.id))),
+    title: col.label,
+    items: referencePickerItems(col),
+    createFromSearch: {
+      classChoices: newReferenceClasses(col),
+      createItem: (name, classId) => ({ id: newId(), label: name, newClassId: classId, node: nodePickerLook({ [FULL_NAME_COL_ID]: name, [CLASSES_COL_ID]: [classId] }) }),
+    },
+  });
+  /** The values a filter keeps, as people read them: "yes or not set", "Anna or Bartek" (the names of the chosen nodes). */
+  const filterValueLabel = (colId: string, value: string): string => {
+    const col = allLeafColumns.find((candidate) => candidate.id === colId);
+    if (col && isBooleanColumn(col)) return yesNoWords(value);
+    const nodes = new Map(col && isReferenceColumn(col) ? referenceChoices(col).map((target) => [String(target['id'] ?? ''), target]) : []);
+    return valuesWords(value, (one) => { const node = nodes.get(one); return node ? rowTitle(node) : one; });
+  };
 
   /** Classes an item made in a reference cell's picker can have: the column's (then their subclasses), else the target table's. */
   const newReferenceClasses = (col: Column & { refTableId: string }): ClassChoice[] => {
@@ -1640,7 +1900,7 @@ export default function TreeTable({
     const ids = new Set([...wanted, ...(col.refClassIds?.length ? classesWithSubclasses(wanted, classDataRows) : [])]);
     return [...ids].map((id) => {
       const classRow = classDataRows.find((row) => String(row['id'] ?? '') === id);
-      return { id, label: rowClasses.find((cls) => cls.id === id)?.name ?? (classRow ? rowTitle(classRow) : id) };
+      return { id, label: rowClasses.find((cls) => cls.id === id)?.name ?? (classRow ? rowTitle(classRow) : 'Unnamed class'), badges: classIdsBadges([id]) };
     });
   };
 
@@ -1683,7 +1943,23 @@ export default function TreeTable({
     customColumns,
   });
 
-  const globalSearchResults = useMemo(() => buildGlobalSearchResults({
+  /** A node of this table as changes are told with (History, the sync panel), and the recently used are listed. */
+  const findNode: FindNode = useCallback((id) => {
+    const row = rows.find((candidate) => String(candidate['id'] ?? '') === id);
+    return row && { full_name: rowRichTitle(row) ?? rowTitle(row), classes: rowClassIds(row) };
+  }, [rows]);
+  const recent = useRecentSearch({
+    api,
+    enabled: isGlobalSearchOpen && globalSearchScope !== 'columns',
+    everyTable: globalSearchScope === 'all-tables',
+    tableId,
+    tableTitle: searchTableTitle,
+    tables: searchTables,
+    rows,
+    openNodeId: zoomRowId,
+    findNode,
+  });
+  const globalSearchMatches = useMemo(() => buildGlobalSearchResults({
     needle: globalSearchNeedle,
     scope: globalSearchScope,
     tableId: searchResultTableId,
@@ -1699,6 +1975,7 @@ export default function TreeTable({
       ? (row, column) => rowVal(row, column.id, column.sourcePath)
       : cellSearchValue,
   }), [allLeafColumns, allRowSearch, cellSearchValue, globalSearchNeedle, globalSearchScope, globalSearchTerm, hiddenSet, isColumnsSetup, rows, searchResultTableId, searchResultTableTitle, treeRows, visibleLeafColumns]);
+  const globalSearchResults = globalSearchNeedle ? globalSearchMatches : recent.results;
 
   /** Where a new node can go from this view: the view root first, then each ancestor up to the virtual root. */
   const viewRootParentChoices = useMemo<ParentChoice[]>(() => [
@@ -1734,12 +2011,18 @@ export default function TreeTable({
     zoomTo(parentId);
   };
 
-  /** The + Add row line: a new node; in the columns setup, a new column of the table being set up. */
-  const openAddNodeDialog = () => {
+  /**
+   * A new node, under the view's root or an ancestor (the + Add row line, the add button, the search's "+ New node"),
+   * named `name` to start with; in the columns setup, a new column of the table being set up.
+   */
+  const openAddNodeDialog = (name = '') => {
     if (isColumnsSetup) {
+      setAddColInitialName(name);
       openAddColumnDialog();
       return;
     }
+    if (!access.allowAdding([zoomRowId ?? null])) return;
+    setAddRowInitialName(name);
     setAddRowRelation(null);
     setAddRowChoosesParent(true);
     setShowAddRowDialog(true);
@@ -1756,7 +2039,7 @@ export default function TreeTable({
   // A zoomed view shows the node's whole subtree at once.
   /** One page when every row is shown (zoomed, or the whole outline). */
   const paged = !zoomRowId && !wholeOutline;
-  const totalPages = paged ? Math.max(1, Math.ceil(total / perPage)) : 1;
+  const totalPages = paged ? pageCount(total, perPage) : 1;
 
   // ── Handlers ──────────────────────────────────────────────────────────────
 
@@ -1958,7 +2241,7 @@ export default function TreeTable({
     setCellMenuMode(kind);
     setDraftText(existing?.body ?? '');
   };
-  const nodeRemarkButtons = (rowIds: string[], anchor: { top: number; left: number }) => (['comment', 'note'] as const).map((kind) => {
+  const nodeRemarkButtons = (rowIds: string[], anchor: { top: number; left: number }) => (['comment', 'note'] as const).filter((kind) => access.may(kind, rowIds)).map((kind) => {
     const remark = nodeRemark(rowIds, kind);
     return <button key={kind} type="button" onClick={() => remark.open(anchor)}><MenuIcon icon={kind === 'note' ? StickyNote : MessageSquare} />{remark.label}<MenuShortcut keys={commandHint(kind)} /></button>;
   });
@@ -1988,15 +2271,22 @@ export default function TreeTable({
     const column = allLeafColumns.find((candidate) => candidate.id === columnId);
     const row = { ...rows.find((candidate) => String(candidate['id'] ?? '') === rowId), [columnId]: value } as DataRow;
     if (!column) return String(value);
+    return renderCellValue(row, column);
+  };
+
+  /** A cell's value as the table shows it (outside the table: conflicts, the slideshow). */
+  const renderCellValue = (row: DataRow, column: Column): React.ReactNode => {
+    const columnId = column.id;
     return (
       <CellContent
         row={row}
         colId={columnId}
         types={column.types}
         formatNumericStrings={isNumericColumn(column)}
+        numberFormat={numberFormats.get(columnId)}
         hasNote={false}
         hasComment={false}
-        referenceLabel={isReferenceColumn(column) ? referenceLabel(row, column) : undefined}
+        referenceNodes={isReferenceColumn(column) ? referenceNodes(row, column) : undefined}
       />
     );
   };
@@ -2021,24 +2311,29 @@ export default function TreeTable({
     const rowIndex = cursorPos && treeRows[cursorPos.row]?.rowId === rowId
       ? cursorPos.row
       : treeRows.findIndex((treeRow) => treeRow.rowId === rowId);
+    const mayEdit = access.may('edit', [rowId]);
     const takeFocus = (action: () => void) => () => {
       menuActionTakesFocusRef.current = true;
       action();
     };
     return [
+      ...(!mayEdit ? [] : [
       { id: 'outliner-add-child', icon: CornerDownRight, label: 'Add child', run: takeFocus(() => outliner.runOnRow({ type: 'add', kind: 'child', viaDialog: false }, rowIndex)) },
       { id: 'outliner-add-sibling', icon: ListPlus, label: 'Add sibling below', run: takeFocus(() => outliner.runOnRow({ type: 'add', kind: 'sibling', viaDialog: false }, rowIndex)) },
+      ]),
       { id: 'outliner-zoom-in', icon: ZoomIn, label: 'Zoom in (show only this node)', run: takeFocus(() => zoomIntoRow(rowId)) },
-      { id: 'time-tracking-toggle', icon: Timer, label: timeTracking.menuLabel(rowId), run: () => timeTracking.toggle(rowId) },
-      { id: 'node-done-toggle', icon: CircleCheck, label: completion.doneLabel(rowWithSelection(rowId)), run: () => completion.toggleDone(rowWithSelection(rowId)) },
+      ...(!mayEdit ? [] : [
+      { id: 'time-tracking-toggle', icon: Timer, label: timeTracking.menuLabel(rowId), run: () => toggleTimer(rowId) },
+      { id: 'node-done-toggle', icon: CircleCheck, label: completion.doneLabel(rowWithSelection(rowId)), run: () => toggleDone(rowWithSelection(rowId)) },
       { id: 'node-move-into', icon: FolderInput, label: 'Move into…', run: takeFocus(() => openMoveRows(rowWithSelection(rowId), anchor)) },
       { id: 'node-add-existing-child', icon: ListPlus, label: 'Add existing node as child…', run: takeFocus(() => openMoveRows([rowId], anchor, 'add-child')) },
+      ]),
       { id: 'node-share', icon: Share2, label: 'Share…', run: takeFocus(() => setShareRowIds(rowWithSelection(rowId))) },
       { id: 'node-pin-toggle', icon: Pin, label: pinLabel(rowId), run: () => togglePinned(rowId) },
-      { id: 'node-duplicate', icon: CopyPlus, label: 'Duplicate', run: takeFocus(() => duplicateNodes(rowWithSelection(rowId))) },
+      ...(mayEdit ? [{ id: 'node-duplicate', icon: CopyPlus, label: 'Duplicate', run: takeFocus(() => duplicateNodes(rowWithSelection(rowId))) }] : []),
       { id: 'node-copy', icon: Copy, label: 'Copy', run: () => copyNodes(rowWithSelection(rowId), 'copy') },
-      { id: 'node-cut', icon: Scissors, label: 'Cut', run: () => copyNodes(rowWithSelection(rowId), 'cut') },
-      ...(pasteLabel ? [{ id: 'node-paste-inside', icon: ClipboardPaste, label: pasteLabel, run: takeFocus(() => pasteInsideChecked(rowId)) }] : []),
+      ...(mayEdit ? [{ id: 'node-cut', icon: Scissors, label: 'Cut', run: () => copyNodes(rowWithSelection(rowId), 'cut') }] : []),
+      ...(pasteLabel && mayEdit ? [{ id: 'node-paste-inside', icon: ClipboardPaste, label: pasteLabel, run: takeFocus(() => pasteInsideChecked(rowId)) }] : []),
     ];
   };
 
@@ -2160,6 +2455,10 @@ export default function TreeTable({
     return false;
   };
 
+  const openClassEditor = (rowId: string, anchor: ClassEditorState['anchor']) => {
+    if (access.allow('edit', [rowId])) setClassEditorState({ rowId, anchor });
+  };
+
   /** Where a popover of the cursor's cell goes: right below it. */
   const belowCursor = () => {
     const key = cursorPos ? cursorToKeyFn(cursorPos) : null;
@@ -2168,6 +2467,7 @@ export default function TreeTable({
   };
 
   const remarkFromKeyboard = (kind: 'note' | 'comment') => {
+    if (!access.allow(kind, selectedTreeRowIds())) return;
     if (!cursorOnRowNumber()) { openCellMenu(kind); return; }
     const { top, left } = belowCursor();
     nodeRemark(selectedTreeRowIds(), kind).open({ top: top + window.scrollY, left: left + window.scrollX });
@@ -2182,7 +2482,10 @@ export default function TreeTable({
   /** The commands with a shortcut of their own (tableCommands.ts), on the cursor's or the selected nodes / cells. */
   const runTableCommand = (command: TableCommand) => {
     if (command === 'export') { setExportOpen(true); return; }
-    if (command === 'recycleBin') { deletion.openBin(); return; }
+    if (command === 'import') { if (!isColumnsSetup && access.allow('edit')) setImportOpen(true); return; }
+    if (command === 'recycleBin') { if (access.allow('edit')) deletion.openBin(); return; }
+    if (command === 'slideshow') { openSlideshow(); return; }
+    if (command === 'aiFill') { if (!isColumnsSetup && access.allow('edit')) setShowAiFill(true); return; }
     const treeRow = cursorPos ? treeRows[cursorPos.row] : undefined;
     const columnId = cursorPos ? selectableColumns[cursorPos.col]?.id : undefined;
     if (command === 'columnMenu') {
@@ -2193,14 +2496,18 @@ export default function TreeTable({
     if (!treeRow) { toast.info('Put the cursor on a node first.'); return; }
     const { rowId } = treeRow;
     const ofNode = !columnId || columnId === ROW_NUM_COL_ID || columnId === ADD_COL_VIRTUAL_ID;
-    const run: Record<Exclude<TableCommand, 'export' | 'recycleBin' | 'columnMenu'>, () => void> = {
+    const run: Record<Exclude<TableCommand, 'export' | 'import' | 'recycleBin' | 'columnMenu' | 'slideshow' | 'aiFill'>, () => void> = {
       properties: () => setPropertiesRowId(rowId),
-      classes: () => { if (tableId !== TABLES_TABLE_ID && !isColumnsSetup) setClassEditorState({ rowId, anchor: belowCursor() }); },
+      classes: () => { if (tableId !== TABLES_TABLE_ID && !isColumnsSetup) openClassEditor(rowId, belowCursor()); },
       copyLink: () => void copyLink(ofNode || columnId === treeColumnId ? sharedLink(tableId, [rowId], window.location) : window.location.href),
       pin: () => togglePinned(rowId),
       comment: () => remarkFromKeyboard('comment'),
       note: () => remarkFromKeyboard('note'),
-      history: () => openHistory(rowId, ofNode ? undefined : columnId),
+      history: () => { if (access.allow('edit', [rowId])) openHistory(rowId, ofNode ? undefined : columnId); },
+      valueNote: () => {
+        const column = allLeafColumns.find((candidate) => candidate.id === columnId);
+        if (cursorPos && column) openValueNoteEditor(cursorPos.row, rowId, treeRow.row, column);
+      },
       hideNodes: () => hideRows(selectedTreeRowIds()),
       hideColumns: hideSelectedColumns,
       moveFirst: () => moveRowTo(treeRow.pathKey, 0),
@@ -2277,7 +2584,7 @@ export default function TreeTable({
     // Ctrl/Cmd+H: Find and replace, as in Google Sheets and Docs.
     if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.code === 'KeyH') {
       e.preventDefault();
-      setFindReplaceOpen(true);
+      if (access.allow('edit')) setFindReplaceOpen(true);
       return;
     }
     // Ctrl/Cmd+; today's date, with Shift the time, with Alt+Shift both, into the selected cells (as in Sheets).
@@ -2290,12 +2597,15 @@ export default function TreeTable({
         return;
       }
     }
-    // Ctrl/Cmd+R fills the left value right, as in Google Sheets (the browser's reload stays on F5).
-    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (e.code === 'KeyD' || e.code === 'KeyR')) {
+    // Ctrl/Cmd+D fills the top value down, as in Google Sheets; Alt+R the left value right (Ctrl+R stays the
+    // browser's reload).
+    const fillsDown = (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.code === 'KeyD';
+    const fillsRight = e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.code === 'KeyR';
+    if (fillsDown || fillsRight) {
       const block = selectedCellBlock();
       if (block && settings$.value.valueCells === 'sheet') {
         e.preventDefault();
-        if (e.code === 'KeyD') fillDown(block);
+        if (fillsDown) fillDown(block);
         else fillRight(block);
         return;
       }
@@ -2313,6 +2623,11 @@ export default function TreeTable({
     // Delete (Cmd+Backspace on a Mac keyboard) deletes the selected nodes, after a confirmation.
     if ((e.key === 'Delete' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) || (e.key === 'Backspace' && e.metaKey)) {
       e.preventDefault();
+      // A whole column selected (its header clicked) is not every node to delete.
+      if (selectedKeys.some((key) => key.startsWith('header:'))) {
+        toast.info('A whole column is selected, so no nodes are deleted. To delete the column, use its menu (☰).', { id: 'delete-column-selection' });
+        return;
+      }
       requestRowsDelete(selectedTreeRowIds());
       return;
     }
@@ -2327,7 +2642,7 @@ export default function TreeTable({
     // Alt+X marks the selected nodes complete (or not complete again).
     if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.code === 'KeyX') {
       e.preventDefault();
-      completion.toggleDone(selectedTreeRowIds());
+      toggleDone(selectedTreeRowIds());
       return;
     }
 
@@ -2366,7 +2681,7 @@ export default function TreeTable({
     if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.code === 'KeyT') {
       e.preventDefault();
       const rowId = cursorPos ? treeRows[cursorPos.row]?.rowId : undefined;
-      if (rowId) timeTracking.toggle(rowId);
+      if (rowId) toggleTimer(rowId);
       return;
     }
 
@@ -2390,11 +2705,7 @@ export default function TreeTable({
       // On the virtual add-column column: open the dialog regardless of row
       if (selectedColumnId === ADD_COL_VIRTUAL_ID) {
         e.preventDefault();
-        const lastCol = allLeafColumns[allLeafColumns.length - 1];
-        setAddColGroupId(null);
-        setAddColAfter(lastCol?.id ?? '');
-        setOpenMenuColumn(null);
-        setMenuAnchor(null);
+        openAddColumnDialog();
         return;
       }
       if (selectedColumnId === CLASSES_COL_ID && cursorPos && cursorPos.row >= 0 && cursorPos.row < treeRows.length) {
@@ -2402,10 +2713,7 @@ export default function TreeTable({
         const rowId = treeRows[cursorPos.row]?.rowId ?? '';
         const key = cellKey(cursorPos.row, CLASSES_COL_ID);
         const rect = wrapperRef.current?.querySelector(`[data-key="${CSS.escape(key)}"]`)?.getBoundingClientRect();
-        setClassEditorState({
-          rowId,
-          anchor: { top: rect?.bottom ?? 0, left: rect?.left ?? 0 },
-        });
+        openClassEditor(rowId, { top: rect?.bottom ?? 0, left: rect?.left ?? 0 });
         return;
       }
       if (cursorPos && cursorPos.row === treeRows.length) {
@@ -2427,9 +2735,9 @@ export default function TreeTable({
           saveCellValue(cursorPos.row, String(row['id'] ?? ''), col.id, nextBooleanValue(col, rowVal(row, col.id, col.sourcePath)));
         } else if (col && row && isCellEditable(col.id, String(row['id'] ?? '')) && !isRatingColumn(col) && !isFileColumn(col)) {
           e.preventDefault();
-          const rowId = String(row['id'] ?? '');
-          setEditingCell({ rowIndex: cursorPos.row, rowId, colId: col.id, value: formulaOfCell(row, col.id) ?? cellEditText(col, rowVal(row, col.id, col.sourcePath)), stored: row[col.id] ?? null });
+          openCellEditor(cursorPos.row, String(row['id'] ?? ''), row, col);
         } else if (col && row) {
+          e.preventDefault(); // else the same Enter presses the first button of the dialog it opens
           explainLocked(col.id, String(row['id'] ?? ''));
         }
       }
@@ -2570,7 +2878,9 @@ export default function TreeTable({
     e.stopPropagation();
   }, []);
 
-  const restoreEditCursor = useCallback((rowIndex: number, colId: string) => {
+  const restoreEditCursor = useCallback((rowIndex: number, editedId: string) => {
+    // A value's note is edited over its cell: the cursor goes back to that cell.
+    const colId = columnOfValueNoteField(editedId) ?? editedId;
     const key = cellKey(rowIndex, colId);
     setSelectedKeys([key]);
     const colIdx = selectableColumns.findIndex((c) => c.id === colId);
@@ -2604,9 +2914,10 @@ export default function TreeTable({
     const formulaBefore = formulaOfCell(row, colId);
     if (JSON.stringify(before ?? null) === JSON.stringify(after ?? null) && formulaBefore === formula) return;
     const title = row ? `"${rowTitle(row)}"` : 'a node';
-    const column = allLeafColumns.find((candidate) => candidate.id === colId)?.label ?? 'a cell';
+    const notedColumnId = columnOfValueNoteField(colId);
+    const column = allLeafColumns.find((candidate) => candidate.id === (notedColumnId ?? colId))?.label ?? 'a cell';
     undoHistory.push({
-      label: colId === FULL_NAME_COL_ID ? `Rename ${title}` : `Edit ${column} of ${title}`,
+      label: colId === FULL_NAME_COL_ID ? `Rename ${title}` : `Edit ${notedColumnId ? 'the note on ' : ''}${column} of ${title}`,
       undo: () => persistCellValueRef.current(rowId, colId, before ?? null, after, formulaBefore),
       redo: () => persistCellValueRef.current(rowId, colId, after, before ?? null, formula),
     });
@@ -2719,14 +3030,16 @@ export default function TreeTable({
   }, [restoreEditCursor, persistCellValue, warnIfRuleBroken]);
 
   /**
-   * The edit Escape cancelled: moving focus back to the table blurs the editor before it is gone, and that
-   * blur must not save what Escape threw away.
+   * The edit just saved or cancelled: moving focus back to the table blurs the editor before it is gone, and that
+   * blur must not save it a second time, nor save what Escape threw away.
    */
-  const cancelledEditRef = useRef<EditingCell | null>(null);
+  const closedEditRef = useRef<EditingCell | null>(null);
   /** What is typed in the open editor, so an editor re-created mid-edit (its row moved) gets it back. */
   const editDraftRef = useRef<{ edit: EditingCell; text: string } | null>(null);
 
   const parseEditorValue = useCallback((colId: string, text: string, base: string): ParsedEditorValue => {
+    // A value's note: rich text whatever the value's type (an emptied one: none), merged with edits made meanwhile.
+    if (columnOfValueNoteField(colId)) return { ok: true, value: storedValueNote(text), base };
     const col = allLeafColumns.find((candidate) => candidate.id === colId);
     const calculated = col ? parseCellFormula(col, text) : null;
     if (calculated) {
@@ -2753,7 +3066,7 @@ export default function TreeTable({
     if (col && isNumberColumn(col)) {
       const parsed = parseNumberInput(text);
       if (!parsed.ok) {
-        toast.warning(`"${text.trim()}" is not a number`, { id: 'number-cell-invalid' });
+        toast.warning(parsed.reason, { id: 'number-cell-invalid' });
         return { ok: false };
       }
       return { ok: true, value: parsed.value };
@@ -2764,27 +3077,28 @@ export default function TreeTable({
 
   /** Saves the open editor's text; false when a typed value is invalid. */
   const commitEdit = useCallback((): boolean => {
-    if (!editingCell || cancelledEditRef.current === editingCell) return true;
+    if (!editingCell || closedEditRef.current === editingCell) return true;
     const { rowIndex, rowId, colId, value, stored } = editingCell;
     const committed = cellEditorRef.current ? editorValue(cellEditorRef.current) : value;
     // Nothing typed: leave the cell as it was (no local change, nothing queued or sent).
-    if (committed === (hasFormatting(value) ? sanitizeFormatting(value) : value)) {
+    if (unchangedEdit(committed, value)) {
       setEditingCell(null);
       restoreEditCursor(rowIndex, colId);
       return true;
     }
     const parsed = parseEditorValue(colId, committed, value);
     if (!parsed.ok) return false;
+    closedEditRef.current = editingCell;
     setEditingCell(null);
     saveCellValue(rowIndex, rowId, colId, parsed.value, stored === undefined ? parsed.base : stored, parsed.formula);
     return true;
   }, [editingCell, parseEditorValue, saveCellValue, restoreEditCursor]);
 
   const saveEditInPlace = useCallback((): boolean => {
-    if (!editingCell || cancelledEditRef.current === editingCell) return true;
+    if (!editingCell || closedEditRef.current === editingCell) return true;
     const { rowIndex, rowId, colId, value, stored } = editingCell;
     const committed = cellEditorRef.current ? editorValue(cellEditorRef.current) : value;
-    if (committed === (hasFormatting(value) ? sanitizeFormatting(value) : value)) {
+    if (unchangedEdit(committed, value)) {
       setEditorTyped(false);
       return true;
     }
@@ -2799,9 +3113,57 @@ export default function TreeTable({
     return true;
   }, [editingCell, parseEditorValue, persistCellValue, warnIfRuleBroken]);
 
+  /** The slideshow from the cursor's node: of the selected nodes when several are, else of all the view's. */
+  const slideshowAddress = useSlideshowAddress({
+    tableId, ready: treeRows.length > 0 && !isColumnsSetup, isOpen: slideshow !== null,
+    open: (rowId) => setSlideshow({ startId: rowId, rowIds: null }),
+    close: () => setSlideshow(null),
+  });
+  const openSlideshow = () => {
+    const selected = selectedTreeRowIds();
+    const startId = cursorPos ? treeRows[cursorPos.row]?.rowId ?? null : null;
+    setSlideshow({ startId, rowIds: selected.length > 1 ? selected : null });
+    slideshowAddress.opened(startId);
+  };
+
+  /** What the open slideshow shows: its nodes (with where they are) and the name column (even when hidden). */
+  const slideshowView = useMemo(() => {
+    if (!slideshow) return null;
+    const nameColumn = allLeafColumns.find((column) => column.id === FULL_NAME_COL_ID);
+    if (!nameColumn) return null;
+    const rowById = new Map(rows.map((row) => [String(row['id'] ?? ''), row]));
+    const wanted = slideshow.rowIds && new Set(slideshow.rowIds);
+    // Above the view's top level: where a match sits, or (zoomed) the zoomed node and its ancestors.
+    return { nameColumn, slides: slidesOf(treeRows, rowById, (rowId) => ancestorPathOf.get(rowId) ?? zoomPath, wanted) };
+  }, [slideshow, allLeafColumns, rows, treeRows, ancestorPathOf, zoomPath]);
+
+  /** Back from the slideshow: the cursor on the node shown last, when the view shows it. */
+  const closeSlideshow = (rowId: string | null) => {
+    setSlideshow(null);
+    // Once the address is back where it was before the slideshow: the cursor's cell then adds its own entry after it.
+    void slideshowAddress.closed().then(() => {
+      if (rowId && treeRowsRef.current.some((treeRow) => treeRow.rowId === rowId)) putCursorOnRow(rowId);
+      else wrapperRef.current?.focus({ preventScroll: true });
+    });
+  };
+
+  /** Cells the slideshow edits as text: as the table's editor would (not files, links, yes/no or stars). */
+  const editsAsTextInSlide = (rowId: string, column: Column): boolean =>
+    isCellEditable(column.id, rowId) && column.id !== CLASSES_COL_ID
+    && !isRatingColumn(column) && !isFileColumn(column) && !isBooleanColumn(column) && !isReferenceColumn(column);
+
+  /** A slideshow's edit of a cell, saved as the table's editor saves it. */
+  const saveSlideText = (rowId: string, column: Column, text: string, startText: string, stored: unknown): SlideSave => {
+    if (unchangedEdit(text, startText)) return { ok: true, stored };
+    const parsed = parseEditorValue(column.id, text, startText);
+    if (!parsed.ok) return { ok: false };
+    persistCellValue(rowId, column.id, parsed.value, stored, parsed.formula);
+    return { ok: true, stored: parsed.value };
+  };
+
   const cancelEdit = useCallback(() => {
     if (!editingCell) return;
-    cancelledEditRef.current = editingCell;
+    closedEditRef.current = editingCell;
     const { rowIndex, colId } = editingCell;
     setEditingCell(null);
     restoreEditCursor(rowIndex, colId);
@@ -2896,7 +3258,7 @@ export default function TreeTable({
       }
     }
     // Update URL hash: #rowId--colId (skip for virtual columns)
-    if (key.startsWith('cell:')) {
+    if (key.startsWith('cell:') && !slideshowOpenRef.current && !slideOfSearch(window.location.search)) {
       const parts = key.split(':');
       const ri = rowIndexOfKey(key);
       const colId = parts.slice(2).join(':');
@@ -2906,11 +3268,14 @@ export default function TreeTable({
           const rowId = String(row['id'] ?? '');
           const hash = `#${encodeURIComponent(rowId)}--${encodeURIComponent(colId)}`;
           appliedHashRef.current = hash.slice(1);
-          const targetUrl = tableId === TABLES_TABLE_ID ? `${nodeAddress(TABLES_TABLE_PATH, zoomRowId)}${hash}` : hash;
+          const targetUrl = tableId === TABLES_TABLE_ID
+            ? `${keepFilterParams(nodeAddress(TABLES_TABLE_PATH, zoomRowId), window.location.search)}${hash}`
+            : hash;
           const target = new URL(targetUrl, window.location.href);
           // Cell selection is navigation: Back should return to the previously selected cell.
           if (target.hash !== window.location.hash) {
             window.history.pushState(null, '', targetUrl);
+            setLinkedRowId(null);
           } else if (target.href !== window.location.href) {
             window.history.replaceState(null, '', targetUrl);
           }
@@ -2949,13 +3314,13 @@ export default function TreeTable({
       selectKey(headerKey, false);
       return;
     }
-    if (treeRows.length === 0) return;
     const sepIdx = hash.indexOf('--');
     if (sepIdx < 0) return;
     const targetRowId = decodeURIComponent(hash.slice(0, sepIdx));
     const targetColId = decodeURIComponent(hash.slice(sepIdx + 2));
     const ri = treeRows.findIndex((r) => r.rowId === targetRowId);
-    if (ri < 0) return; // its row is not loaded (yet)
+    setLinkedRowId(ri < 0 ? targetRowId : null);
+    if (ri < 0) return; // its row is not loaded (yet), or left out by the filters (LeftOutRows says so)
     appliedHashRef.current = hash;
     const bodyKey = cellKey(ri, targetColId);
     const el = wrapperRef.current?.querySelector(`[data-key="${CSS.escape(bodyKey)}"]`);
@@ -2967,130 +3332,83 @@ export default function TreeTable({
     const column = allLeafColumns.find((c) => c.id === col);
     const colType = column?.filterType ?? column?.types?.[0];
     setSort({ col, dir, colType });
+    setThenBy((prev) => prev.filter((level) => level.col !== col));
     setPage(1);
-    setOpenMenuColumn(null);
-    setMenuAnchor(null);
+    closeColumnMenu();
+  };
+  /** The sort button's tooltip: how the column sorts the rows, and what a click does. */
+  const sortButtonTitle = (column: Column): string => {
+    const level = sortLevelOf(sort, thenBy, column.id);
+    const how = (level === 1 ? sort.dir : thenBy[level - 2]?.dir) === 'asc' ? 'ascending' : 'descending';
+    return level === 1
+      ? `Sorted ${how}${thenBy.length > 0 ? ' first' : ''}; click to reverse`
+      : `Then sorted ${how} (sort level ${level}); click to reverse`;
+  };
+  /** Sorts also by `col` where the levels before tie ("then by"), or changes its direction there. */
+  const handleThenBy = (col: string, dir: SortDirection) => {
+    const column = allLeafColumns.find((c) => c.id === col);
+    setThenBy((prev) => withThenBy(sort, prev, { col, dir, colType: column?.filterType ?? column?.types?.[0] }));
+    setPage(1);
+    closeColumnMenu();
+  };
+  /** Stops sorting by `col`: the next level becomes the first; with none left, manual order. */
+  const removeFromSort = (col: string) => {
+    const left = withoutSortColumn(sort, thenBy, col);
+    setSort(left ? left.primary : { ...MANUAL_ORDER_SORT });
+    setThenBy(left ? left.thenBy : []);
+    setPage(1);
+    closeColumnMenu();
   };
 
-  const applyFilter = (colId: string) => {
-    const col = allLeafColumns.find((c) => c.id === colId) ?? { id: colId };
-    const param = colFilterParam(col);
-    if (!param) return;
-    const value = (filterDraft[colId] ?? '').trim();
-    setFilters((prev) => {
-      if (!value) { const { [param]: _, ...rest } = prev; return rest; }
-      return { ...prev, [param]: value };
-    });
+  /** One filter set, or removed (null): in its column's menu, by its chip's ✕, by picking nodes. */
+  const setFilter = useCallback((param: string, value: string | null) => {
+    setFilters((prev) => withFilter(prev, param, value));
     setPage(1);
-    setOpenMenuColumn(null);
-    setMenuAnchor(null);
-  };
+  }, []);
 
-  /** One filter removed (its chip's ✕ in the bottom bar). */
-  const removeFilter = (key: string) => {
-    setFilters((prev) => { const { [key]: _, ...rest } = prev; return rest; });
-    setFilterDraft((prev) => {
-      const columnId = key === 'q' ? allLeafColumns.find((col) => colFilterParam(col) === 'q')?.id : key.replace(/_min$/, '');
-      if (!columnId) return prev;
-      const { [columnId]: _, ...rest } = prev;
-      return rest;
-    });
-    setPage(1);
-  };
-
-  /** Every filter removed (Clear all, next to the chips). */
+  /** Every filter removed ("Clear all" next to the chips, "Show all" under the rows). */
   const clearAllFilters = () => {
     setFilters({});
-    setFilterDraft({});
     setPage(1);
   };
 
   /** A #tag or @mention clicked: only the nodes that have it (Workflowy); its chip below says so and removes it. */
-  const filterByTag = useCallback((tag: string) => {
-    setFilters((prev) => ({ ...prev, q: tag }));
-    setPage(1);
-  }, []);
+  const filterByTag = useCallback((tag: string) => setFilter('q', tag), [setFilter]);
 
-  const clearColFilter = (colId: string) => {
-    const col = allLeafColumns.find((c) => c.id === colId) ?? { id: colId };
-    const param = colFilterParam(col);
-    if (!param) return;
-    setFilters((prev) => { const { [param]: _, ...rest } = prev; return rest; });
-    setFilterDraft((prev) => { const { [colId]: _, ...rest } = prev; return rest; });
-    setPage(1);
+  /** The filters of a column, for its menu; undefined where there is nothing to filter. */
+  const columnFilterSection = (column: Column, isLeaf: boolean) => {
+    const takesNotes = isLeaf && takesValueNotes(column);
+    // What can't be sorted by the server (calculated values, a matrix's cells) can't be filtered there by value either.
+    const filtered = isSortableColumn(column, isLeaf) ? column : { id: column.id };
+    if (!takesNotes && !colFilterParam(filtered)) return undefined;
+    return (
+      <ColumnFilterSection
+        key={column.id}
+        column={filtered}
+        filters={filters}
+        onFilter={setFilter}
+        onDone={closeColumnMenu}
+        takesNotes={takesNotes}
+        hasNotes={takesNotes && rows.some((row) => valueNoteOf(row, column.id) !== undefined)}
+        onChooseNodes={(anchor) => { closeColumnMenu(); setReferenceFilter({ colId: column.id, anchor }); }}
+        chosenNodes={filters[column.id] && filterValueLabel(column.id, filters[column.id])}
+      />
+    );
   };
 
-  const hiddenColumnsRef = useRef(hiddenColumns);
-  hiddenColumnsRef.current = hiddenColumns;
-  const columnNames = useCallback((ids: string[]) => (ids.length === 1
-    ? `column "${allLeafColumns.find((col) => col.id === ids[0])?.label ?? ids[0]}"`
-    : `${ids.length} columns`), [allLeafColumns]);
-
-  /** Hides columns (they fold away, then leave the layout); no undo step. */
-  const hideColumnsNow = useCallback((ids: string[]) => {
-    if (!api || ids.length === 0) return;
-    ids.forEach((id) => api.addHiddenColumn(id));
-    setDeletingCols((d) => new Set([...d, ...ids]));
-    setTimeout(() => {
-      setHiddenColumns((h) => [...h, ...ids.filter((id) => !h.includes(id))]);
-      setDeletingCols((d) => { const next = new Set(d); ids.forEach((id) => next.delete(id)); return next; });
-    }, 380);
-  }, [api]);
-  const showColumnsNow = useCallback((ids: string[]) => {
-    if (ids.length === 0) return;
-    setHiddenColumns((prev) => prev.filter((c) => !ids.includes(c)));
-    ids.forEach((id) => api?.removeHiddenColumn(id));
-  }, [api]);
-
-  /** Hide columns (an undo step); closes the column menu. */
-  const hideColumns = useCallback((ids: string[]) => {
-    const newly = ids.filter((id, index) => !hiddenColumnsRef.current.includes(id) && ids.indexOf(id) === index);
-    hideColumnsNow(newly);
-    if (newly.length > 0) {
-      undoHistory.push({ label: `Hide ${columnNames(newly)}`, undo: () => showColumnsNow(newly), redo: () => hideColumnsNow(newly) });
-    }
-    setOpenMenuColumn(null);
-    setMenuAnchor(null);
-  }, [hideColumnsNow, showColumnsNow, columnNames, undoHistory]);
-  const showColumns = useCallback((ids: string[]) => {
-    const hidden = ids.filter((id) => hiddenColumnsRef.current.includes(id));
-    showColumnsNow(hidden);
-    if (hidden.length > 0) {
-      undoHistory.push({ label: `Show ${columnNames(hidden)}`, undo: () => hideColumnsNow(hidden), redo: () => showColumnsNow(hidden) });
-    }
-  }, [hideColumnsNow, showColumnsNow, columnNames, undoHistory]);
-  const showColumn = useCallback((id: string) => showColumns([id]), [showColumns]);
-
-  /** '#' and the "+" column shown or hidden (an undo step each). */
-  const showRowNumbersRef = useRef(showRowNumbers);
-  showRowNumbersRef.current = showRowNumbers;
-  const showAddColumnRef = useRef(showAddColumn);
-  showAddColumnRef.current = showAddColumn;
-  const setRowNumbersShown = useCallback((show: boolean) => {
-    if (showRowNumbersRef.current === show) return;
-    showRowNumbersRef.current = show;
-    setShowRowNumbers(show);
-    undoHistory.push({ label: `${show ? 'Show' : 'Hide'} row numbers`, undo: () => setShowRowNumbers(!show), redo: () => setShowRowNumbers(show) });
-  }, [undoHistory]);
-  const setAddColumnShown = useCallback((show: boolean) => {
-    if (showAddColumnRef.current === show) return;
-    showAddColumnRef.current = show;
-    setShowAddColumn(show);
-    undoHistory.push({ label: `${show ? 'Show' : 'Hide'} the + column`, undo: () => setShowAddColumn(!show), redo: () => setShowAddColumn(show) });
-  }, [undoHistory]);
-
-  // Only this table's columns: hidden-column prefs are shared by every table, and other tables keep theirs.
-  const showAllColumns = useCallback(() => {
-    const own = new Set(allLeafColumns.map((col) => col.id));
-    undoHistory.group('Show all columns', () => {
-      showColumns(hiddenColumnsRef.current.filter((id) => own.has(id)));
-      setRowNumbersShown(true);
-      setAddColumnShown(true);
-    });
-    setOpenMenuColumn(null);
-  }, [allLeafColumns, undoHistory, showColumns, setRowNumbersShown, setAddColumnShown]);
-  /** A column reorder as an undo step: undo puts back the order before, redo runs the reorder again. */
-  /** The column is a group saved with the table (made as one, or holding columns): a drop puts columns into it. */
+  const {
+    columnNames, hideColumns, showColumn, setRowNumbersShown, setAddColumnShown, showAllColumns,
+    canHideAllExceptTree, hideAllExceptTree,
+  } = useColumnVisibility({
+    api, access: access.ofTable, allLeafColumns, visibleLeafColumns, treeColumnId, hiddenColumns, setHiddenColumns, setDeletingCols,
+    showRowNumbers, setShowRowNumbers, showAddColumn, setShowAddColumn, undoHistory,
+    closeMenus: () => { closeColumnMenu(); setRowNumberHeaderMenu(null); setAddColumnMenu(null); },
+  });
+  /** The columns a header stands for: itself, or all in the group. */
+  const leafIdsOf = (columnId: string): string[] => {
+    const inGroup = allLeafColumns.filter((column) => column.id !== columnId && columnLineage(customColumns, column.id).includes(columnId));
+    return inGroup.length > 0 ? inGroup.map((column) => column.id) : [columnId];
+  };
   /** A drop on a group header, or on the middle of a column header, puts the dragged column into a group; the edges reorder. */
   const dropsIntoGroup = (e: React.DragEvent, isLeaf: boolean) => {
     if (!isLeaf) return true;
@@ -3099,41 +3417,33 @@ export default function TreeTable({
     return relX > 0.3 && relX < 0.7;
   };
 
-  /** A column's name as shown (groups too), else its stored title. */
   /** A column's name as on screen (its id only when it has no other). */
   const columnTitleOf = (columnId: string): string => shownColumnLabel(columnId) ?? allLeafColumns.find((column) => column.id === columnId)?.label ?? columnId;
+  /** A column's name as shown (groups too), else its stored title. */
   const shownColumnLabel = (columnId: string): string | undefined => allColumnsForSelection.find((candidate) => candidate.id === columnId)?.label
     ?? customColumns.find((candidate) => candidate.id === columnId)?.title ?? undefined;
+  const filtersInWords = (some: Filters) => activeFilters(some, (columnId) => shownColumnLabel(columnId) ?? columnId, filterValueLabel);
+  const filterChips = filtersInWords(filters);
   const { isSavedGroup, placeColumnInTree, moveColumnsIntoNewGroup, moveColumnIntoGroup, saveColumnPlaceBefore, renameGroupColumn } = useColumnTreeEdits({
     api, tableId, customColumns, setCustomColumns, columnNames,
     columnLabel: (columnId) => shownColumnLabel(columnId) ?? columnId,
   });
 
+  /** A column reorder as an undo step: undo puts back the order before, redo runs the reorder again. */
   const reorderUndoably = (label: string, reorder: () => void) => {
     const before = allLeafColumns.map((col) => col.id);
     reorder();
     undoHistory.push({ label, undo: () => restoreColumnOrder(before), redo: reorder });
   };
-  /** Only the tree column stays: every other column, '#' and the "+" column step aside (Show all brings them back). */
-  const canHideAllExceptTree = visibleLeafColumns.length > 1 || showRowNumbers || showAddColumn;
-  const hideAllExceptTree = useCallback(() => {
-    undoHistory.group('Hide all columns except the tree', () => {
-      hideColumns(visibleLeafColumns.filter((col) => col.id !== treeColumnId).map((col) => col.id));
-      setRowNumbersShown(false);
-      setAddColumnShown(false);
-    });
-    setRowNumberHeaderMenu(null);
-    setAddColumnMenu(null);
-  }, [hideColumns, visibleLeafColumns, treeColumnId, undoHistory, setRowNumbersShown, setAddColumnShown]);
   const openAddColumnDialog = useCallback((groupId?: string) => {
+    if (!access.allow('edit')) return;
     const targetColumns = targetCustomColsRef.current;
     setAddColGroupId(groupId ?? null);
     setAddColAfter(isColumnsSetup
       ? targetColumns[targetColumns.length - 1]?.id ?? ''
       : allLeafColumns[allLeafColumns.length - 1]?.id ?? '');
-    setOpenMenuColumn(null);
-    setMenuAnchor(null);
-  }, [allLeafColumns, isColumnsSetup]);
+    closeColumnMenu();
+  }, [access, allLeafColumns, isColumnsSetup]);
   const openAddColumnMenuAt = (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
@@ -3153,9 +3463,15 @@ export default function TreeTable({
     selectKey(cellKey(rowIndex, selectedColumnId), false);
   }, [selectKey, visibleLeafColumns, cellKey]);
 
-  const activateGlobalSearchResult = useCallback((result: GlobalSearchResult | undefined) => {
-    if (!result) return;
+  /** A recently used node: the cursor on it where the table shows it, else opened (zoomed into, as links do). */
+  const goToRecentNode = (rowId: string) => {
+    const rowIndex = treeRows.findIndex((shown) => shown.rowId === rowId);
+    closeGlobalSearch();
+    if (rowIndex >= 0) selectSearchCell(rowIndex, FULL_NAME_COL_ID);
+    else zoomIntoRow(rowId);
+  };
 
+  const activateGlobalSearchResult = (result: GlobalSearchResult) => {
     if (result.tableId !== tableId || (isColumnsSetup && globalSearchScope === 'all-tables')) {
       closeGlobalSearch();
       onNavigateSearchTarget({
@@ -3163,7 +3479,13 @@ export default function TreeTable({
         rowId: result.kind === 'column' ? null : result.rowId,
         columnId: result.columnId,
         query: globalSearchTerm,
+        opensNode: result.kind === 'recent-row',
       });
+      return;
+    }
+
+    if (result.kind === 'recent-row') {
+      goToRecentNode(result.rowId);
       return;
     }
 
@@ -3184,7 +3506,7 @@ export default function TreeTable({
     setFilters((prev) => globalSearchScope === 'all-tables' ? { q: globalSearchTerm } : { ...prev, q: globalSearchTerm });
     setPage(1);
     closeGlobalSearch();
-  }, [closeGlobalSearch, globalSearchScope, globalSearchTerm, hiddenSet, isColumnsSetup, onNavigateSearchTarget, selectSearchCell, showColumn, tableId]);
+  };
 
   useEffect(() => {
     if (!pendingSearchColumnId) return;
@@ -3218,10 +3540,10 @@ export default function TreeTable({
       const id = String(row['id'] ?? '');
       if (rowIds.includes(id)) hiddenRowsRef.current.set(id, { row, index });
     });
-    rowIds.forEach((id) => api.addHiddenRow(id));
+    rowIds.forEach((id) => api.addHiddenRow(id, access.of(id)));
     setHiddenRowIds((prev) => new Set([...prev, ...rowIds]));
     setRows((prev) => prev.filter((r) => !rowIds.includes(String(r['id'] ?? ''))));
-  }, [api]);
+  }, [api, access]);
   /** Hidden rows come back where they were; those hidden before this page was opened are read from the store. */
   const showRowsNow = useCallback((rowIds: string[]) => {
     if (!api) return;
@@ -3260,17 +3582,33 @@ export default function TreeTable({
   }, [api, tableId]);
 
   /**
-   * After a move, the cursor and focus follow the node to where it now shows (under `parentId` when given;
-   * the column stays, the tree column when there was no cursor). Selecting scrolls it into view.
+   * After a move or a paste, the cursor and focus follow the node to where it now shows (under `parentId` when given;
+   * the column stays, the tree column when there was no cursor); `alsoSelectedIds` (more nodes moved or pasted with it)
+   * are selected too. Waits for the node to show (a parent unfolding, rows arriving), up to CURSOR_WAIT_MS.
+   * Selecting scrolls it into view.
    */
-  const putCursorOnRow = useCallback((rowId: string, parentId?: string) => setTimeout(() => {
-    const shown = treeRowsRef.current;
-    const index = shown.findIndex((candidate) => candidate.rowId === rowId && (parentId === undefined || candidate.parentId === parentId));
-    const colId = allColumnsForSelection[cursorPos?.col ?? 0]?.id ?? allColumnsForSelection[0]?.id;
-    if (index < 0 || !colId) return;
-    selectKey(`cell:${shown[index].pathKey}:${colId}`, false);
-    wrapperRef.current?.focus({ preventScroll: true });
-  }, 0), [allColumnsForSelection, cursorPos, selectKey]);
+  const putCursorOnRow = useCallback((rowId: string, parentId?: string, alsoSelectedIds: string[] = []) => {
+    const startedAt = performance.now();
+    const put = () => {
+      const shown = treeRowsRef.current;
+      const index = shown.findIndex((candidate) => candidate.rowId === rowId && (parentId === undefined || candidate.parentId === parentId));
+      const colId = allColumnsForSelection[cursorPos?.col ?? 0]?.id ?? allColumnsForSelection[0]?.id;
+      if (!colId) return;
+      if (index < 0) {
+        if (performance.now() - startedAt < CURSOR_WAIT_MS) requestAnimationFrame(put);
+        else logger.warn({ rowId, parentId }, 'cursor: the node did not show where it went');
+        return;
+      }
+      selectKey(`cell:${shown[index].pathKey}:${colId}`, false);
+      const others = new Set(alsoSelectedIds.filter((id) => id !== rowId));
+      if (others.size > 0) {
+        const otherKeys = shown.filter((candidate) => others.has(candidate.rowId)).map((candidate) => `cell:${candidate.pathKey}:${colId}`);
+        setSelectedKeys((keys) => [...keys, ...otherKeys.filter((key) => !keys.includes(key))]);
+      }
+      wrapperRef.current?.focus({ preventScroll: true });
+    };
+    setTimeout(put, 0);
+  }, [allColumnsForSelection, cursorPos, selectKey, setSelectedKeys]);
 
   const putCursorOnRowRef = useRef(putCursorOnRow);
   putCursorOnRowRef.current = putCursorOnRow;
@@ -3284,10 +3622,13 @@ export default function TreeTable({
     const rowsNow = rowsRef.current;
     const listOf = (parentId: string) => relationshipIds(rowsNow.find((row) => String(row['id'] ?? '') === parentId), PARENT_CHILD_FIELD_ID);
     const lists = placeAsIn(itemId, target, listOf);
-    setRows((prev) => prev.map((row) => {
+    const withLists = (rowList: DataRow[]) => rowList.map((row) => {
       const childIds = lists.get(String(row['id'] ?? ''));
       return childIds ? { ...row, [PARENT_CHILD_FIELD_ID]: childIds } : row;
-    }));
+    });
+    // At once too: the next node of the same undo (several moved together) is placed in these lists, not the old.
+    rowsRef.current = withLists(rowsRef.current);
+    setRows(withLists);
     const parentId = [...lists].find(([, childIds]) => childIds.includes(itemId))?.[0];
     if (parentId) setCollapsedRowIds((prev) => { const next = new Set(prev); next.delete(parentId); return next; });
     // Said in full: the item goes where `lists` has it and leaves the other parents involved, whatever this
@@ -3383,6 +3724,7 @@ export default function TreeTable({
     const treeRow = treeRows.find((candidate) => candidate.pathKey === pathKey);
     if (!treeRow) return;
     const { rowId } = treeRow;
+    if (!access.allow(treeRow.parentId ? 'edit' : access.toPlace, [treeRow.parentId ?? rowId])) return;
     const siblings = siblingTreeRows(treeRows, treeRow);
     const keepCursorOn = (id: string) => putCursorOnRow(id, treeRow.parentId ?? undefined);
 
@@ -3440,6 +3782,9 @@ export default function TreeTable({
   const completion = useNodeCompletion({
     api: isColumnsSetup ? null : api, tableId, rows, setRows, customColumns, setCustomColumns, onWriteError: handleCellWriteError, undoHistory,
   });
+
+  const toggleDone = (rowIds: string[]) => { if (access.allow('edit', rowIds)) completion.toggleDone(rowIds); };
+  const toggleTimer = (rowId: string) => { if (access.allow('edit', [rowId])) timeTracking.toggle(rowId); };
 
   /** The row and, when it is part of the selection, every selected row (menus act on the whole selection). */
   const rowWithSelection = (rowId: string): string[] => {
@@ -3505,7 +3850,7 @@ export default function TreeTable({
 
   /** "Move into…": pick a new parent (searchable, whole table) for one or several nodes. */
   const openMoveRows = useCallback((rowIds: string[], anchor: { top: number; left: number }, purpose: 'move' | 'add-child' = 'move') => {
-    if (!api || rowIds.length === 0) return;
+    if (!api || rowIds.length === 0 || !access.allow('edit', rowIds)) return;
     // Targets may be on other pages: the whole table (at once when this tab holds it).
     const now = wholeTableRowsNow(api, tableId, rowsRef.current);
     setMoveRowState({ purpose, rowIds, anchor, allRows: now ?? null });
@@ -3513,14 +3858,14 @@ export default function TreeTable({
     wholeTableRows('move into').then((allRows) => {
       setMoveRowState((prev) => (prev?.rowIds === rowIds ? { ...prev, allRows } : prev));
     });
-  }, [api, tableId, wholeTableRows]);
+  }, [api, access, tableId, wholeTableRows]);
 
   /**
    * Make each of `rowIds` (in order) a child of `newParentId` (null = top level) and of nothing else.
    * Returns whether they are there now (false when the move is refused).
    */
   const moveRowsInto = useCallback((rowIds: string[], newParentId: string | null, allRows: DataRow[]): boolean => {
-    if (!api || isColumnsSetup) return false;
+    if (!api || isColumnsSetup || !access.allow('edit', newParentId ? [...rowIds, newParentId] : rowIds)) return false;
     const idOf = (row: DataRow) => String(row['id'] ?? '');
     let working = allRows;
     const allChanges = new Map<string, string[]>();
@@ -3562,14 +3907,14 @@ export default function TreeTable({
       (previous, move) => previous.then(() => applyMove(api, tableId, move.rowId, move.changes, move.before)),
       Promise.resolve(),
     ).catch((err: unknown) => showProblem('Could not move', err));
-    putCursorOnRow(moves[0].rowId, newParentId ?? undefined);
+    putCursorOnRow(moves[0].rowId, newParentId ?? undefined, moves.map((move) => move.rowId));
     return true;
   }, [api, tableId, putCursorOnRow, undoHistory, pushMoveUndo]);
   moveRowsIntoRef.current = moveRowsInto;
 
   /** Put the existing node `childId` under `parentId` as its last child too (one queued item; it stays where it was). */
   const addExistingChild = useCallback((parentId: string, childId: string, allRows: DataRow[]) => {
-    if (!api || isColumnsSetup) return;
+    if (!api || isColumnsSetup || !access.allow('edit', [parentId, childId])) return;
     const idOf = (row: DataRow) => String(row['id'] ?? '');
     const parent = rowsRef.current.find((row) => idOf(row) === parentId) ?? allRows.find((row) => idOf(row) === parentId);
     const child = allRows.find((row) => idOf(row) === childId);
@@ -3585,188 +3930,15 @@ export default function TreeTable({
     setCollapsedRowIds((prev) => { const next = new Set(prev); next.delete(parentId); return next; });
     pushMoveUndo(`Add "${rowTitle(child)}" under "${rowTitle(parent)}"`, childId, new Map([[parentId, children]]), new Map([[parentId, [...children, childId]]]));
     putCursorOnRow(childId, parentId);
-  }, [api, tableId, putCursorOnRow, pushMoveUndo]);
-
-  // ── App clipboard: copy or cut nodes, paste them inside another node ──────
-  const appClipboard = useAppClipboard();
-  /** Nodes cut and not yet pasted (shown faded until then). */
-  const cutRowIds = useMemo(
-    () => new Set(appClipboard?.mode === 'cut' && appClipboard.tableId === tableId ? appClipboard.rootIds : []),
-    [appClipboard, tableId],
-  );
-  // A cut pasted elsewhere (another tab, browser or device) moved its nodes: they no longer wait (nor look muted).
-  useEffect(() => {
-    if (appClipboard?.mode === 'cut' && appClipboard.tableId === tableId && cutWasPasted(appClipboard, rows)) setAppClipboard(null);
-  }, [appClipboard, rows, tableId]);
-
-  /**
-   * Put `rowIds` (with everything under them) on the app clipboard and on the system clipboard (so they
-   * paste in any tab, window or browser); other apps get their names. Synchronous until the clipboard
-   * write has started: browsers allow it only during the key press / click.
-   */
-  const copyNodes = useCallback((rowIds: string[], mode: NodeClipboard['mode']) => {
-    if (!api || rowIds.length === 0) return;
-    const content = (async () => {
-      let source = rowsRef.current;
-      let { nodes, complete } = subtreeRows(source, rowIds);
-      // A child on another page: read the whole table (offline: this device's copy).
-      if (!complete) {
-        source = await fetchAllRows(api, tableId);
-        ({ nodes } = subtreeRows(source, rowIds));
-      }
-      const clipboard: NodeClipboard = {
-        mode, tableId, rootIds: rowIds, nodes, when: Date.now(),
-        ...(mode === 'cut' ? { parentIdsAtCut: parentIdsOf(source, rowIds) } : {}),
-      };
-      return { clipboard, titles: clipboardTitles(clipboard, rowTitle) };
-    })();
-    writeSystemClipboard(content);
-    content
-      .then(({ clipboard, titles }) => {
-        setAppClipboard(clipboard);
-        const what = rowIds.length === 1 ? `"${titles[0] ?? ''}"` : `${rowIds.length} nodes`;
-        toast.success(`${mode === 'cut' ? 'Cut' : 'Copied'} ${what}. Paste inside a node with Ctrl+V (or its menu), in any tab.`, { id: 'app-clipboard' });
-      })
-      .catch((error: unknown) => {
-        logger.error({ error: String(error), rowIds }, 'clipboard: could not read the nodes to copy');
-        showProblem(`Could not ${mode} the nodes`, error);
-      });
-  }, [api, tableId]);
-
-  /**
-   * Fresh copies of `rootIds` (with everything under them, from `nodes`) under `parentId` (null: the top level),
-   * right after `afterId` ('' = first): shown at once, then queued. `otherTable`: the copies take this table's class.
-   */
-  const addCopies = useCallback((nodes: DataRow[], rootIds: string[], parentId: string | null, afterId: string, otherTable: boolean) => {
-    // Matrix cells are their own records.
-    const skip = new Set([
-      ...allLeafColumns.filter((col) => col.matrix).map((col) => col.id),
-      ...(otherTable ? [CLASSES_COL_ID] : []),
-    ]);
-    const copy = copySubtrees(nodes, rootIds, newId, skip);
-    const now = new Date().toISOString();
-    const created: DataRow[] = copy.rows.map((row) => ({ ...row, when_created: now, when_last_modified: now }));
-    setRows((prev) => {
-      const withParent = parentId === null ? prev : prev.map((row) => {
-        if (String(row['id'] ?? '') !== parentId) return row;
-        const children = childIdsOf(row);
-        const at = afterId ? children.indexOf(afterId) + 1 : 0;
-        return { ...row, [PARENT_CHILD_FIELD_ID]: [...children.slice(0, at), ...copy.rootIds, ...children.slice(at)] };
-      });
-      // Top level: the copies show right after `afterId` until the server's order arrives.
-      const after = parentId === null && afterId ? withParent.findIndex((row) => String(row['id'] ?? '') === afterId) : -1;
-      return after < 0 ? [...withParent, ...created] : [...withParent.slice(0, after + 1), ...created, ...withParent.slice(after + 1)];
-    });
-    setTotal((count) => count + created.length);
-    for (const row of created) {
-      const { id, ...values } = row;
-      api?.createRow(tableId, String(id), values)
-        .catch((error: unknown) => logger.error({ error: String(error), rowId: id }, 'copy: could not queue a copied node'));
-    }
-    let previousId = afterId;
-    for (const rootId of copy.rootIds) {
-      if (parentId === null) placeTopLevelRow(rootId, previousId, '');
-      else {
-        api?.placeRelationItem(tableId, parentId, PARENT_CHILD_FIELD_ID, rootId, previousId, '')
-          .catch((error: unknown) => logger.error({ error: String(error), rootId }, 'copy: could not queue placing a copied node'));
-      }
-      previousId = rootId;
-    }
-    return { rootIds: copy.rootIds, ids: created.map((row) => String(row['id'] ?? '')), idOfCopy: copy.idOfCopy };
-  }, [api, tableId, allLeafColumns, placeTopLevelRow]);
+  }, [api, access, tableId, putCursorOnRow, pushMoveUndo]);
 
   /** Set below, where remarks are saved. */
   const putRemarkRef = useRef<(id: string, kind: 'note' | 'comment', body: string, targets: RemarkTarget[]) => void>(() => {});
-  /** Paste inside `targetId` (as its last children): cut nodes move, copied ones are copied. */
-  const pasteInside = useCallback((targetId: string, clipboard: NodeClipboard | null = appClipboard$.value) => {
-    if (!api || !clipboard) return;
-    if (clipboard.mode === 'cut') {
-      if (clipboard.tableId !== tableId) {
-        toast.info('A cut node can only be pasted in its own table for now; copy it to paste it here.');
-        return;
-      }
-      // The cut nodes' old parents may be outside this view (cut in another zoom, page or tab): without them the
-      // nodes would be added here and stay there too.
-      setAppClipboard(null);
-      const move = (allRows: DataRow[]) => { if (!moveRowsInto(clipboard.rootIds, targetId, allRows)) setAppClipboard(clipboard); };
-      // At once from this tab's copy of the table (the move is applied locally, then sent); else from the device's.
-      const now = wholeTableRowsNow(api, tableId, rowsRef.current);
-      if (now) move(now);
-      else void wholeTableRows('paste cut nodes').then(move);
-      return;
-    }
-    const target = rowsRef.current.find((row) => String(row['id'] ?? '') === targetId);
-    if (!target) return;
-    const existingChildren = childIdsOf(target);
-    // In another table the copies take that table's class.
-    const copy = addCopies(clipboard.nodes, clipboard.rootIds, targetId, existingChildren[existingChildren.length - 1] ?? '', clipboard.tableId !== tableId);
-    // Notes follow their nodes (queued after them); undoing the paste takes both away.
-    for (const [nodeId, body] of Object.entries(clipboard.notes ?? {})) {
-      const rowId = copy.idOfCopy.get(nodeId);
-      if (rowId) putRemarkRef.current(newId(), 'note', body, [{ row_id: rowId, column_id: NODE_REMARK_COLUMN_ID }]);
-    }
-    setCollapsedRowIds((prev) => { const next = new Set(prev); next.delete(targetId); return next; });
-    const pasted = `Paste ${copy.ids.length === 1 ? 'a node' : `${copy.ids.length} nodes`} inside "${rowTitle(target)}"`;
-    pushCreatedUndo(pasted, copy.ids);
-    putCursorOnRow(copy.rootIds[0], targetId);
-  }, [api, tableId, moveRowsInto, wholeTableRows, addCopies, putCursorOnRow, pushCreatedUndo]);
-
-  /**
-   * Duplicate nodes (with everything under them), Workflowy style: each copy lands right below its original,
-   * under the same parent (the one it shows under here). From this device's copy of the table, at once.
-   */
-  const duplicateNodes = useCallback((rowIds: string[]) => {
-    if (!api || rowIds.length === 0) return;
-    const duplicate = (allRows: DataRow[]) => {
-      const { nodes } = subtreeRows(allRows, rowIds);
-      const created: string[] = [];
-      let firstCopy: { rowId: string; parentId: string | undefined } | null = null;
-      for (const rowId of rowIds) {
-        const shown = treeRowsRef.current.find((treeRow) => treeRow.rowId === rowId);
-        const parentId = shown?.parentId ?? null;
-        const copy = addCopies(nodes, [rowId], parentId, rowId, false);
-        created.push(...copy.ids);
-        firstCopy ??= { rowId: copy.rootIds[0], parentId: parentId ?? undefined };
-      }
-      const what = rowIds.length === 1 ? `"${rowTitle(nodes[0] ?? {})}"` : `${rowIds.length} nodes`;
-      pushCreatedUndo(`Duplicate ${what}`, created);
-      if (firstCopy) putCursorOnRow(firstCopy.rowId, firstCopy.parentId);
-    };
-    const now = wholeTableRowsNow(api, tableId, rowsRef.current);
-    if (now) duplicate(now);
-    else void wholeTableRows('duplicate nodes').then(duplicate);
-  }, [api, tableId, addCopies, wholeTableRows, pushCreatedUndo, putCursorOnRow]);
-
-  /**
-   * Paste, but first warn when the target already has a pasted node (the same node, or a child of the same
-   * name): the warning links to what is there and offers "Paste anyway".
-   */
-  const pasteInsideChecked = (targetId: string, clipboard: NodeClipboard | null = appClipboard$.value) => {
-    if (!clipboard) return;
-    const rowById = new Map(rowsRef.current.map((row) => [String(row['id'] ?? ''), row]));
-    const target = rowById.get(targetId);
-    const children = (target ? childIdsOf(target) : []).map((id) => rowById.get(id)).filter((row): row is DataRow => Boolean(row));
-    const nameKey = (row: DataRow) => rowTitle(row).trim().toLowerCase();
-    const pastedIds = new Set(clipboard.rootIds);
-    const pastedNames = new Set(clipboard.nodes.filter((node) => pastedIds.has(String(node['id'] ?? ''))).map(nameKey));
-    const existing = children.filter((child) => pastedIds.has(String(child['id'] ?? '')) || pastedNames.has(nameKey(child)));
-    if (!target || existing.length === 0) {
-      pasteInside(targetId, clipboard);
-      return;
-    }
-    toast.warning(
-      <span className="toast-item-links">
-        “{truncateText(rowTitle(target), 40)}” already has{' '}
-        {existing.map((row, index) => (
-          <Fragment key={String(row['id'] ?? '')}>
-            {index > 0 && ', '}
-            <ItemLink tableId={tableId} rowId={String(row['id'] ?? '')} title={rowTitle(row)} badges={rowClassBadges(row)} />
-          </Fragment>
-        ))}
-      </span>,
-      { id: 'paste-duplicate', duration: 15_000, action: { label: 'Paste anyway', onClick: () => pasteInside(targetId, clipboard) } },
-    );
-  };
+  // ── App clipboard: copy or cut nodes, paste them inside another node ──────
+  const { cutRowIds, pasteLabel, copyNodes, duplicateNodes, pasteInsideChecked, importNodes } = useNodeClipboard({
+    api, access, tableId, rows, rowsRef, treeRowsRef, allLeafColumns, setRows, setTotal, setCollapsedRowIds, placeTopLevelRow,
+    moveRowsInto, wholeTableRows, putCursorOnRow, pushCreatedUndo, putRemarkRef, rowClassBadges,
+  });
 
   /**
    * Ctrl+V in the table: nodes on the system clipboard (copied in any tab, window or browser of the app) are
@@ -3794,11 +3966,60 @@ export default function TreeTable({
       saveCellValue(rowIndex, treeRow.rowId, column.id, [...fileRefsOf(current), ...refs]);
       return;
     }
+    saveCellValue(rowIndex, treeRow.rowId, column.id, withEmbedded(current, refs.map((ref) => imageLink(ref.name, ref.id))));
+  };
+  /** A text cell's value with pictures or drawings after its text, each on its own line. */
+  const withEmbedded = (current: unknown, links: string[]): string => {
     const text = current == null ? '' : String(current);
-    // Each image on its own line: a line break in formatted (HTML) text is <br>, a newline would vanish.
+    // A line break in formatted (HTML) text is <br>, a newline would vanish.
     const lineBreak = hasFormatting(text) ? '<br>' : '\n';
-    const embedded = refs.map((ref) => imageLink(ref.name, ref.id)).join(lineBreak);
-    saveCellValue(rowIndex, treeRow.rowId, column.id, text.trim() ? `${text}${lineBreak}${embedded}` : embedded);
+    const embedded = links.join(lineBreak);
+    return text.trim() ? `${text}${lineBreak}${embedded}` : embedded;
+  };
+  /**
+   * The cell menu's drawings (DrawingCell): a new one after a text cell's text, opened at once to draw on; and each
+   * drawing already in the cell, opened (with the keyboard or a finger, not only by clicking its picture).
+   */
+  /** The cell menu's "Note on the value" (Alt+N). */
+  const valueNoteActions = (rowId: string, columnId: string) => {
+    const rowIndex = treeRows.findIndex((treeRow) => treeRow.rowId === rowId);
+    const column = allLeafColumns.find((candidate) => candidate.id === columnId);
+    if (rowIndex < 0 || !takesValueNotes(column)) return [];
+    const { row } = treeRows[rowIndex];
+    return [{
+      id: 'value-note',
+      icon: NotebookPen,
+      label: `${valueNoteOf(row, column.id) ? 'Edit the' : 'Add a'} note on the value (${commandHint('valueNote')})`,
+      run: () => openValueNoteEditor(rowIndex, rowId, row, column),
+    }];
+  };
+
+  const drawingActions = (rowId: string, columnId: string) => {
+    const rowIndex = treeRows.findIndex((treeRow) => treeRow.rowId === rowId);
+    const treeRow = treeRows[rowIndex];
+    const column = allLeafColumns.find((candidate) => candidate.id === columnId);
+    if (!treeRow || !column || imagePasteKind(column) !== 'text') return [];
+    const current = rowVal(treeRow.row, column.id, column.sourcePath);
+    const opens = [...String(current ?? '').matchAll(boardLinkPattern())].map(([, name, boardId]) => ({
+      id: `open-drawing-${boardId}`,
+      icon: PenLine,
+      label: `Draw on “${name || NEW_DRAWING_NAME}”`,
+      run: () => openBoardInDialog(boardId),
+    }));
+    if (!isCellEditable(column.id, rowId)) return opens;
+    return [...opens, {
+      id: 'insert-drawing',
+      icon: PenLine,
+      label: 'Insert a drawing',
+      run: () => {
+        void newDrawing()
+          .then((boardId) => {
+            saveCellValue(rowIndex, rowId, column.id, withEmbedded(current, [boardLink(NEW_DRAWING_NAME, boardId)]));
+            openBoardInDialog(boardId);
+          })
+          .catch((error: unknown) => showProblem('Could not make a drawing', error));
+      },
+    }];
   };
   const pasteFromClipboard = (event: React.ClipboardEvent) => {
     event.preventDefault();
@@ -3865,115 +4086,12 @@ export default function TreeTable({
   };
 
   // ── Value cells like a spreadsheet's (Settings: "Cells outside the name column") ──
-  type CellBlock = { rowIndexes: number[]; columns: Column[] };
-  /** The selected cells (else the cursor's) as a block: displayed rows × columns, in display order. */
-  const selectedCellBlock = (): CellBlock | null => {
-    const cursorKey = cursorPos ? cellKey(cursorPos.row, selectableColumns[cursorPos.col]?.id ?? '') : null;
-    const keys = selectedKeys.filter((key) => key.startsWith('cell:'));
-    const cells = (keys.length > 0 ? keys : cursorKey ? [cursorKey] : [])
-      .map((key) => ({ rowIndex: rowIndexOfKey(key), columnIndex: selectableColumns.findIndex((col) => col.id === key.split(':').slice(2).join(':')) }))
-      .filter(({ rowIndex, columnIndex }) => rowIndex >= 0 && rowIndex < treeRows.length && columnIndex >= 0);
-    if (cells.length === 0) return null;
-    const rowIndexes = [...new Set(cells.map((cell) => cell.rowIndex))].sort((a, b) => a - b);
-    const columnIndexes = [...new Set(cells.map((cell) => cell.columnIndex))].sort((a, b) => a - b);
-    const columns = columnIndexes.map((index) => selectableColumns[index]).filter((col) => col.id !== ROW_NUM_COL_ID && col.id !== ADD_COL_VIRTUAL_ID);
-    return columns.length > 0 ? { rowIndexes, columns } : null;
-  };
-
-  /** Copy / paste / clear act on the values here (a block reaching beyond the name column), not on the nodes. */
-  const actsOnValues = (block: { columns: Column[] }) =>
-    settings$.value.valueCells === 'sheet' && block.columns.some((col) => col.id !== FULL_NAME_COL_ID);
-
-  const nameOfNode = (id: string) => {
-    const row = rowsRef.current.find((candidate) => String(candidate['id'] ?? '') === id);
-    return row ? rowTitle(row) : undefined;
-  };
-
-  /** Each cell of the block that can be written: its node, column and value now. */
-  const writableCells = (block: { rowIndexes: number[]; columns: Column[] }) => block.rowIndexes.flatMap((rowIndex) => {
-    const treeRow = treeRows[rowIndex];
-    return block.columns
-      .filter((col) => isCellEditable(col.id, treeRow.rowId) && parseCellText(col, '').ok)
-      .map((col) => ({ rowId: treeRow.rowId, col, value: rowVal(treeRow.row, col.id, col.sourcePath) }));
+  const {
+    selectedCellBlock, actsOnValues, nameOfNode, copyValues, clearValues, insertNow, fillDown, fillRight, fillHandleStart, fillHandleOver, fillCornerKey, fillHandleEnd, pasteValues,
+  } = useValueCells({
+    tableId, treeRows, rowsRef, selectableColumns, selectedKeys, cursorPos, cellKey, rowIndexOfKey, selectBlock,
+    isCellEditable, persistCellValue, undoHistory, isEditing: editingCell !== null, valueCells: appSettings.valueCells,
   });
-
-  const cellsLabel = (count: number) => (count === 1 ? '1 cell' : `${count} cells`);
-
-  /**
-   * The block's values on the clipboard (for this app as they are, for others as text); cut also clears them, but
-   * only once they are there: a refused clipboard must not cost the values.
-   */
-  const copyValues = (block: { rowIndexes: number[]; columns: Column[] }, cut: boolean) => {
-    const values = block.rowIndexes.map((rowIndex) =>
-      block.columns.map((col) => rowVal(treeRows[rowIndex].row, col.id, col.sourcePath) ?? null));
-    const texts = values.map((row) => row.map((value) => cellCopyText(value, nameOfNode)));
-    const count = block.rowIndexes.length * block.columns.length;
-    copyCells({ tableId, columnIds: block.columns.map((col) => col.id), values }, texts)
-      .then(() => {
-        if (cut) clearValues(block);
-        toast.success(`${cut ? 'Cut' : 'Copied'} ${cellsLabel(count)}.`, { id: 'app-clipboard', duration: 1500 });
-      })
-      .catch((error: unknown) => {
-        logger.warn({ error: String(error) }, 'clipboard: could not copy the cell values');
-        showProblem(`Could not ${cut ? 'cut (nothing was cleared)' : 'copy the values'}`, error);
-      });
-  };
-
-  /** Empty the block's cells (those that can be written). */
-  const clearValues = (block: { rowIndexes: number[]; columns: Column[] }) => {
-    const cells = writableCells(block).filter(({ value }) => value !== null && value !== undefined && value !== '');
-    if (cells.length === 0) return;
-    undoHistory.group(`Clear ${cellsLabel(cells.length)}`, () => {
-      for (const { rowId, col } of cells) persistCellValue(rowId, col.id, col.id === FULL_NAME_COL_ID ? '' : null);
-    });
-  };
-
-  /** One cell's value into another cell; `value` (e.g. the next number of a series) instead of the source's. */
-  type CellCopy = { from: { rowIndex: number; col: Column }; to: { rowIndex: number; col: Column }; value?: number };
-
-  /**
-   * Each copy's value into its target cell, as one undo step (`copiedCellValue`: as it is where it fits). A cell
-   * that cannot take it is left as it is, and said so.
-   */
-  const fillCells = (label: string, copies: CellCopy[]) => {
-    const refused = new Set<string>();
-    let written = 0;
-    undoHistory.group(`${label} ${cellsLabel(copies.length)}`, () => {
-      for (const { from, to, value } of copies) {
-        const target = treeRows[to.rowIndex];
-        if (!target || !isCellEditable(to.col.id, target.rowId) || !parseCellText(to.col, '').ok) continue;
-        const sourceValue = value ?? rowVal(treeRows[from.rowIndex].row, from.col.id, from.col.sourcePath);
-        const parsed = copiedCellValue(to.col, {
-          value: sourceValue, sameColumn: from.col.id === to.col.id, text: cellCopyText(sourceValue, nameOfNode),
-        });
-        if (!parsed.ok) { refused.add(parsed.reason); continue; }
-        persistCellValue(target.rowId, to.col.id, parsed.value ?? (to.col.id === FULL_NAME_COL_ID ? '' : null));
-        written += 1;
-      }
-    });
-    if (refused.size > 0) toast.warning(`Filled ${cellsLabel(written)}; left out: ${[...refused].slice(0, 3).join('; ')}.`, { id: 'fill-cells' });
-    else if (written === 0 && copies.length > 0) toast.info('Nothing filled: those cells cannot be edited.', { id: 'fill-cells' });
-  };
-
-  /** Today's date / the time into every editable cell of the block, as one undo step. */
-  const insertNow = (block: CellBlock, kind: NowKind) => {
-    const refused = new Set<string>();
-    let written = 0;
-    undoHistory.group(`Insert ${NOW_LABELS[kind]}`, () => {
-      for (const rowIndex of block.rowIndexes) {
-        const target = treeRows[rowIndex];
-        for (const col of block.columns) {
-          if (!target || !isCellEditable(col.id, target.rowId)) continue;
-          const parsed = parseCellText(col, nowText(kind, isTimestampColumn(col)));
-          if (!parsed.ok) { refused.add(parsed.reason); continue; }
-          persistCellValue(target.rowId, col.id, parsed.value);
-          written += 1;
-        }
-      }
-    });
-    if (refused.size > 0) toast.warning(`Inserted ${NOW_LABELS[kind]} into ${cellsLabel(written)}; left out: ${[...refused].slice(0, 3).join('; ')}.`, { id: 'insert-now' });
-    else if (written === 0) toast.info('Nothing inserted: those cells cannot be edited.', { id: 'insert-now' });
-  };
 
   const findReplace = useFindReplace({
     treeRows,
@@ -4002,178 +4120,20 @@ export default function TreeTable({
       const columnLines = visibleLeafColumns
         .filter((col) => !NOT_TOTALLED_COLUMNS.has(col.id))
         .map((col) => {
-          const texts = numberStatsTexts(selectionStats(nodes.map(({ row }) => cellRuleValue(row, col, compiledExprs))), shown);
+          const texts = numberStatsTexts(selectionStats(nodes.map(({ row }) => cellRuleValue(row, col, compiledExprs)), numberFormatter(numberFormats.get(col.id))), shown);
           return texts.length > 0 ? `${col.label}: ${texts.join(' · ')}` : null;
         })
         .filter((line): line is string => line !== null);
-      const lines = [...(shown.includes('count') ? [`${nodes.length} nodes`] : []), ...columnLines];
+      const lines = [...(shown.includes('count') ? [`${nodes.length.toLocaleString()} / ${treeRows.length.toLocaleString()} nodes selected`] : []), ...columnLines];
       return lines.length > 0 || shown.length < STAT_KINDS.length ? { text: lines.join(' · '), lines } : null;
     }
     const values = block.rowIndexes.flatMap((rowIndex) => block.columns.map((col) => cellRuleValue(treeRows[rowIndex].row, col, compiledExprs)));
-    const text = selectionStatsText(selectionStats(values), shown, values.length === 1);
+    // Cells of columns sharing one number format: their totals in it too.
+    const formats = new Set(block.columns.map((col) => numberFormatText(numberFormats.get(col.id) ?? null)));
+    const sharedFormat = formats.size === 1 ? numberFormats.get(block.columns[0].id) : undefined;
+    const text = selectionStatsText(selectionStats(values, numberFormatter(sharedFormat)), shown, values.length === 1);
     return text ? { text, lines: text.split(' · ') } : null;
-  }, [selectedKeys, cursorPos, treeRows, selectableColumns, visibleLeafColumns, compiledExprs, appSettings.selectionStats]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  /** Each column's top value into the cells below it in the block. */
-  const fillDown = (block: CellBlock) => {
-    if (block.rowIndexes.length < 2) {
-      toast.info('Select the cells to fill: the top one is copied into those below it.', { id: 'fill-down' });
-      return;
-    }
-    const [top, ...below] = block.rowIndexes;
-    fillCells('Fill down', below.flatMap((rowIndex) => block.columns.map((col) => ({ from: { rowIndex: top, col }, to: { rowIndex, col } }))));
-  };
-
-  /** Each row's leftmost value into the cells right of it in the block. */
-  const fillRight = (block: CellBlock) => {
-    if (block.columns.length < 2) {
-      toast.info('Select the cells to fill: the leftmost one is copied into those right of it.', { id: 'fill-right' });
-      return;
-    }
-    const [left, ...right] = block.columns;
-    fillCells('Fill right', block.rowIndexes.flatMap((rowIndex) => right.map((col) => ({ from: { rowIndex, col: left }, to: { rowIndex, col } }))));
-  };
-
-  /**
-   * The fill handle's drop: the block repeated down to `to.rowIndex` (a column of numbers in steps continues the
-   * series, as in Google Sheets: 1, 2 → 3, 4, …) or right to `to.columnIndex`.
-   */
-  const fillOut = (source: CellBlock, to: FillTarget) => {
-    const { rowIndexes, columns } = source;
-    if ('rowIndex' in to) {
-      const bottom = rowIndexes[rowIndexes.length - 1];
-      const steps = new Map(columns.map((col) => [col.id, numberSeries(rowIndexes.map((rowIndex) => rowVal(treeRows[rowIndex].row, col.id, col.sourcePath)))]));
-      const copies: CellCopy[] = [];
-      for (let rowIndex = bottom + 1; rowIndex <= to.rowIndex; rowIndex++) {
-        const offset = rowIndex - bottom - 1;
-        for (const col of columns) {
-          const series = steps.get(col.id);
-          copies.push({ from: { rowIndex: rowIndexes[offset % rowIndexes.length], col }, to: { rowIndex, col }, value: series ? series.last + series.step * (offset + 1) : undefined });
-        }
-      }
-      fillCells('Fill down', copies);
-      return;
-    }
-    const rightmost = selectableColumns.findIndex((col) => col.id === columns[columns.length - 1].id);
-    const targets = selectableColumns.slice(rightmost + 1, to.columnIndex + 1).filter((col) => col.id !== ROW_NUM_COL_ID && col.id !== ADD_COL_VIRTUAL_ID);
-    fillCells('Fill right', rowIndexes.flatMap((rowIndex) => targets.map((col, offset) => ({ from: { rowIndex, col: columns[offset % columns.length] }, to: { rowIndex, col } }))));
-  };
-
-  // ── Fill handle (Google Sheets): drag the selection's corner down or right to copy it there ──
-  const fillDragRef = useRef<{ source: CellBlock; to: FillTarget | null } | null>(null);
-  /** Corners of a block, as positions in selectableColumns. */
-  const blockCorners = (block: CellBlock) => ({
-    top: block.rowIndexes[0],
-    bottom: block.rowIndexes[block.rowIndexes.length - 1],
-    left: selectableColumns.findIndex((col) => col.id === block.columns[0].id),
-    right: selectableColumns.findIndex((col) => col.id === block.columns[block.columns.length - 1].id),
-  });
-  const fillHandleStart = () => {
-    const block = selectedCellBlock();
-    fillDragRef.current = block ? { source: block, to: null } : null;
-  };
-  /** Dragged over a cell: below the block fills down, right of it fills right (shown as the selection). */
-  const fillHandleOver = (key: string) => {
-    const drag = fillDragRef.current;
-    if (!drag) return;
-    const { top, bottom, left, right } = blockCorners(drag.source);
-    const rowIndex = rowIndexOfKey(key);
-    const columnIndex = selectableColumns.findIndex((col) => col.id === key.split(':').slice(2).join(':'));
-    drag.to = rowIndex > bottom ? { rowIndex } : columnIndex > right ? { columnIndex } : null;
-    const end = drag.to && 'rowIndex' in drag.to ? { row: drag.to.rowIndex, col: right } : { row: bottom, col: drag.to?.columnIndex ?? right };
-    selectBlock({ row: top, col: left }, end);
-  };
-  /** The selection's bottom-right cell, where the fill handle sits (value cells only, not while editing). */
-  const fillCornerKey = (() => {
-    if (editingCell || appSettings.valueCells !== 'sheet') return null;
-    const block = selectedCellBlock();
-    if (!block || !actsOnValues(block)) return null;
-    return cellKey(block.rowIndexes[block.rowIndexes.length - 1], block.columns[block.columns.length - 1].id);
-  })();
-  const fillHandleEnd = (cancelled: boolean) => {
-    const drag = fillDragRef.current;
-    fillDragRef.current = null;
-    if (!drag) return;
-    if (!cancelled && drag.to) {
-      fillOut(drag.source, drag.to);
-      return;
-    }
-    const { top, bottom, left, right } = blockCorners(drag.source);
-    selectBlock({ row: top, col: left }, { row: bottom, col: right });
-  };
-
-  /**
-   * A web address pasted into a text cell: the page's preview (UrlPreviewCell), at once named after the address,
-   * then after the page's title when it arrives (unless the cell changed meanwhile).
-   */
-  const pasteUrlPreview = (rowId: string, colId: string, url: string) => {
-    const first = urlLink(urlShortName(url), url);
-    persistCellValue(rowId, colId, first);
-    void urlPreview(url).then((preview) => {
-      if (!preview?.title) return;
-      const row = rowsRef.current.find((candidate) => String(candidate['id'] ?? '') === rowId);
-      if (row && rowVal(row, colId) === first) persistCellValue(rowId, colId, urlLink(preview.title, url));
-    });
-  };
-
-  /**
-   * Paste cells as a spreadsheet does: one value fills every selected cell; a block goes right and down from the
-   * selection's top-left cell. Cells copied in this app (`copied`) keep their formatting, pictures and links; from
-   * elsewhere, tab-separated text. Cells that cannot take a value are left as they are, and said so.
-   */
-  const pasteValues = (text: string, block: { rowIndexes: number[]; columns: Column[] }, copied: CopiedCells | null) => {
-    const texts = parseTsv(text);
-    type PastedCell = { text: string; copied?: { value: unknown; columnId: string } };
-    const pasted: PastedCell[][] = copied
-      ? copied.values.map((row, rowIndex) => row.map((value, columnIndex) => (
-        { text: texts[rowIndex]?.[columnIndex] ?? '', copied: { value, columnId: copied.columnIds[columnIndex] } })))
-      : texts.map((row) => row.map((cellText) => ({ text: cellText })));
-    if (pasted.length === 0) {
-      toast.info('Nothing to paste.');
-      return;
-    }
-    const startColumn = selectableColumns.indexOf(block.columns[0]);
-    const fillSelection = pasted.length === 1 && pasted[0].length === 1 && block.rowIndexes.length * block.columns.length > 1;
-    const targets = fillSelection
-      ? block.rowIndexes.flatMap((rowIndex) => block.columns.map((col) => ({ rowIndex, col, cell: pasted[0][0] })))
-      : pasted.flatMap((cells, rowOffset) => cells.map((cell, columnOffset) => ({
-        rowIndex: block.rowIndexes[0] + rowOffset, col: selectableColumns[startColumn + columnOffset], cell,
-      })));
-    const isOutside = (rowIndex: number, col: Column | undefined) => !col || col.id === ADD_COL_VIRTUAL_ID || rowIndex >= treeRows.length;
-    const outside = targets.filter(({ rowIndex, col }) => isOutside(rowIndex, col)).length;
-    const refused: string[] = [];
-    let written = 0;
-    undoHistory.group(`Paste ${cellsLabel(targets.length - outside)}`, () => {
-      for (const { rowIndex, col, cell } of targets) {
-        if (isOutside(rowIndex, col) || col.id === ROW_NUM_COL_ID) continue;
-        const rowId = treeRows[rowIndex].rowId;
-        if (!isCellEditable(col.id, rowId)) {
-          refused.push(`${col.label} cannot be edited`);
-          continue;
-        }
-        const parsed = cell.copied
-          ? copiedCellValue(col, { value: cell.copied.value, sameColumn: copied?.tableId === tableId && cell.copied.columnId === col.id, text: cell.text })
-          : parseCellText(col, cell.text);
-        if (!parsed.ok) {
-          refused.push(parsed.reason);
-          continue;
-        }
-        const mayPreview = !cell.copied && targets.length === 1 && typeof parsed.value === 'string' && settings$.value.urlPreviewOnPaste;
-        const url = mayPreview ? singleUrl(cell.text) : null;
-        if (url) pasteUrlPreview(rowId, col.id, url);
-        else persistCellValue(rowId, col.id, parsed.value ?? (col.id === FULL_NAME_COL_ID ? '' : null));
-        written += 1;
-      }
-    });
-    logger.info({ written, refused: refused.length, outside }, 'pasted values');
-    if (refused.length > 0 || outside > 0) {
-      const notes = [
-        refused.length > 0 ? `${cellsLabel(refused.length)} left as they were (${refused[0]})` : '',
-        outside > 0 ? `${cellsLabel(outside)} fell outside the table` : '',
-      ].filter(Boolean).join('; ');
-      toast.info(`Pasted ${cellsLabel(written)}; ${notes}.`, { duration: 6000 });
-    }
-  };
+  }, [selectedKeys, cursorPos, treeRows, selectableColumns, visibleLeafColumns, compiledExprs, appSettings.selectionStats, numberFormats]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Top bar pins: nodes one click away from any table ─────────────────────
   const toolbarPins = useBehaviorSubject(toolbarPins$, []);
@@ -4188,13 +4148,6 @@ export default function TreeTable({
     const byId = new Map(rows.map((row) => [String(row['id'] ?? ''), row]));
     refreshPins(tableId, (rowId) => { const row = byId.get(rowId); return row ? pinLook(row) : undefined; });
   }, [rows, tableId, toolbarPins, classBadgeById]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  /** "Paste … inside" for menus (null when the clipboard is empty). */
-  const pasteLabel = appClipboard
-    ? `Paste ${appClipboard.rootIds.length === 1
-      ? `"${truncateText(rowTitle(appClipboard.nodes.find((node) => String(node['id'] ?? '') === appClipboard.rootIds[0]) ?? {}), 30)}"`
-      : `${appClipboard.rootIds.length} nodes`} inside`
-    : null;
 
   // This table's class (table id = class id) decides which object actions its rows offer.
   const objectActions = useMemo(
@@ -4215,6 +4168,11 @@ export default function TreeTable({
       },
     );
   }, [persistCellValue, rows]);
+
+  /** A board node opens as the whiteboard it is (its items are its children here). */
+  const boardActions = (rowId: string) => (rowClassIds(rows.find((row) => String(row['id'] ?? '') === rowId)).includes(BOARD_CLASS_ID)
+    ? [{ id: 'open-board', label: 'Open as whiteboard', run: () => goTo(boardHref(rowId)) }]
+    : []);
 
   const openRowAsTable = useCallback((rowId: string) => {
     if (!onOpenRowAsTable) return;
@@ -4246,8 +4204,7 @@ export default function TreeTable({
     const onDown = (e: PointerEvent) => {
       const t = e.target as HTMLElement;
       if (!t.closest('.context-menu') && !t.closest('.column-action-button')) {
-        setOpenMenuColumn(null);
-        setMenuAnchor(null);
+        closeColumnMenu();
       }
     };
     window.addEventListener('pointerdown', onDown);
@@ -4297,11 +4254,15 @@ export default function TreeTable({
       .catch((err: unknown) => logger.error({ err }, 'add column: failed to load tables for reference picker'));
   }, [addColAfter, api]);
 
+  /** A new column made required: its setting queued right after the column itself. */
+  const queueRequired = useCallback((columnId: string, required: boolean | undefined) => (
+    required ? api?.setColumnSetting(columnId, 'required', true) : undefined
+  ), [api]);
+
   const handleDialogConfirm = useCallback((afterColId: string, payload: AddColumnPayload) => {
     if (!api) return;
     setAddColAfter(null);
-    setOpenMenuColumn(null);
-    setMenuAnchor(null);
+    closeColumnMenu();
     const id = payload.customId ?? newId();
     const positionAfter = afterColId || null;
     const col = newColumnFromPayload(id, positionAfter, payload);
@@ -4316,6 +4277,7 @@ export default function TreeTable({
     pendingFocusColRef.current = id;
     const columnsBefore = customColumns;
     api.createCustomColumn(payload.ownerId, { ...columnCreateBody(col), view_id: tableId }, id)
+      .then(() => queueRequired(id, payload.required))
       .then(() => moveColumnsIntoNewGroup(tableId, columnsBefore, id, payload.groupColumnIds))
       .catch((err: unknown) => {
         logger.error({ err, columnId: id }, 'create column failed');
@@ -4326,7 +4288,7 @@ export default function TreeTable({
             ? columnsBefore.find((old) => old.id === candidate.id) ?? candidate
             : candidate)));
       });
-  }, [api, customColumns, tableId, insertColumnAfter]);
+  }, [api, customColumns, tableId, insertColumnAfter, queueRequired]);
 
   /** Columns setup: the new column goes into the table being set up (after its last column); the list reloads. */
   /**
@@ -4352,6 +4314,7 @@ export default function TreeTable({
       showViewRows(setupView(setupDataWithColumns(columnsSetupForTableId, setup, shown)));
     }
     api.createCustomColumn(payload.ownerId, { ...columnCreateBody(col), view_id: columnsSetupForTableId }, id)
+      .then(() => queueRequired(id, payload.required))
       .then(() => moveColumnsIntoNewGroup(columnsSetupForTableId, targetColumns, id, payload.groupColumnIds))
       .catch((err: unknown) => {
         logger.error({ err, columnId: id, tableId: columnsSetupForTableId }, 'columns setup: create column failed');
@@ -4364,13 +4327,15 @@ export default function TreeTable({
     const viewId = columnsSetupForTableId ?? tableId;
     const seedIds = [...new Set([...columnOwnerClasses.map((owner) => owner.id), ...viewClassIds, ...childClassIds])];
     const hierarchyIds = classesInHierarchies(seedIds, classDataRows);
-    const labelById = new Map(columnOwnerClasses.map((owner) => [owner.id, owner.label]));
-    treePickerItems.forEach((item) => {
-      if (!labelById.has(item.id)) labelById.set(item.id, item.label);
-    });
+    const labelById = new Map([
+      ...columnOwnerClasses.map((owner) => [owner.id, owner.label] as const),
+      ...rowClasses.map((cls) => [cls.id, cls.name] as const),
+      ...classDataRows.map((row) => [String(row['id'] ?? ''), String(row[FULL_NAME_COL_ID] || row['id'] || '')] as const),
+    ]);
+    // Named as classes ("Product"), not as their views ("Product Items").
     const classChoices = treePickerItems
       .filter((item) => hierarchyIds.has(item.id))
-      .map((item) => ({ id: item.id, label: labelById.get(item.id) ?? item.label, isClass: true }));
+      .map((item) => ({ id: item.id, label: item.label, isClass: true }));
     const included = new Set(classChoices.map((choice) => choice.id));
     for (const id of seedIds) {
       if (included.has(id)) continue;
@@ -4379,21 +4344,39 @@ export default function TreeTable({
     }
     const viewOnly = classChoices.some((owner) => owner.id === viewId) ? [] : [{ id: viewId, label: 'Only this view', isClass: false }];
     return [...classChoices, ...viewOnly];
-  }, [childClassIds, classDataRows, columnOwnerClasses, columnsSetupForTableId, tableId, treePickerItems, viewClassIds]);
+  }, [childClassIds, classDataRows, columnOwnerClasses, columnsSetupForTableId, rowClasses, tableId, treePickerItems, viewClassIds]);
+
+  /** Where columns made without the Add column dialog belong (an import's, the AI fill's): its first choice (the class, else the view). */
+  const newColumnOwnerId = (columnOwnerChoices.find((choice) => choice.isClass) ?? columnOwnerChoices[0])?.id ?? tableId;
+  const runImport = useImportFile({
+    api, tableId, allLeafColumns, zoomRowId, setCustomColumns, insertColumnAfter, importNodes, ownerId: newColumnOwnerId,
+  });
+  const makeColumn = useMakeColumn({ api, tableId, setCustomColumns, insertColumnAfter, ownerId: newColumnOwnerId });
+  const aiFill = useAiFill({
+    tableId, tableName: viewTitle || 'the table', treeRows, selectedKeys, columns: visibleLeafColumns,
+    descriptionOf: (columnId) => customColByColumnId.get(columnId)?.description ?? undefined,
+    rowsRef, ancestorsOf: (rowId) => ancestorPathOf.get(rowId) ?? [], zoomedNode, makeColumn, importNodes, persistCellValue,
+    groupUndo: undoHistory.group,
+  });
+  /** Columns a file column can go into, the name first. */
+  const importColumnChoices = useMemo(() => {
+    const choices = importableColumns(allLeafColumns).map((column) => ({ id: column.id, label: column.label }));
+    return [...choices.filter((choice) => choice.id === FULL_NAME_COL_ID), ...choices.filter((choice) => choice.id !== FULL_NAME_COL_ID)];
+  }, [allLeafColumns]);
 
   /** A column header dropped on the middle of another: both go into a new group column (saved for everyone), as Add column → Group would. */
   const groupTwoColumns = (fromId: string, toId: string) => {
     const stored = (id: string) => customColumns.find((candidate) => candidate.id === id);
-    const notGroupable = [fromId, toId].find((id) => !stored(id) || isGroupColumn(stored(id)!, customColumns));
-    if (notGroupable) {
-      toast.info(stored(notGroupable)
-        ? 'A group cannot go into another group.'
-        : `${columnNames([notGroupable])} is built in, so it cannot go into a group.`, { id: 'column-into-group' });
+    const builtIn = [fromId, toId].find((id) => !stored(id));
+    const refusal = builtIn
+      ? `${columnNames([builtIn])} is built in, so it cannot go into a group.`
+      : intoGroupRefusal(customColumns, fromId, toId);
+    if (refusal) {
+      toast.info(refusal, { id: 'column-into-group' });
       return;
     }
-    const labelOf = (id: string) => allLeafColumns.find((candidate) => candidate.id === id)?.label ?? id;
     handleDialogConfirm(toId, {
-      title: `${labelOf(fromId)} / ${labelOf(toId)}`,
+      title: `${columnTitleOf(fromId)} / ${columnTitleOf(toId)}`,
       columnType: 'group',
       customId: null,
       description: null,
@@ -4402,7 +4385,8 @@ export default function TreeTable({
       refClassIds: [],
       matrixValueType: 'text',
       groupColumnIds: [toId, fromId],
-      parentGroupId: null,
+      // The new group takes the place of the column dropped on, inside the same group.
+      parentGroupId: stored(toId)?.parent_ids?.at(-1) ?? null,
       ratingMax: DEFAULT_RATING_MAX,
       ownerId: columnOwnerChoices[0]?.id ?? tableId,
     });
@@ -4426,9 +4410,8 @@ export default function TreeTable({
       undo: () => toggleColumnFrozenRef.current(colId, !isFrozen),
       redo: () => toggleColumnFrozenRef.current(colId, isFrozen),
     });
-    setCustomColumns((prev) => prev.map((cc) => cc.id === customId ? { ...cc, is_frozen: isFrozen } : cc));
+    setCustomColumns((prev) => withFrozenColumn(prev, customId, isFrozen));
     api.setColumnFrozen(tableId, customId, isFrozen)
-      .then((saved) => setCustomColumns((prev) => prev.map((cc) => cc.id === saved.id ? saved : cc)))
       .catch((err: unknown) => showProblem('Could not update column', err));
   }, [allLeafColumns, customColByColumnId, tableId, api, undoHistory]);
   toggleColumnFrozenRef.current = toggleColumnFrozen;
@@ -4453,31 +4436,49 @@ export default function TreeTable({
   }, [api, customColumns, undoHistory]);
   setColumnFormulaRef.current = setColumnFormula;
 
+  /** The column becomes an attribute of exactly these classes (its places in other tables' trees stay). */
+  const setAttributeClasses = (column: ApiCustomColumn, classIds: string[]) => {
+    const before = (column.owner_ids ?? []).filter((id) => classBadgeById.has(id));
+    const names = (classId: string) => ({ column: column.title?.trim() || 'this column', className: classBadgeById.get(classId)?.name ?? 'a class' });
+    for (const classId of classIds.filter((id) => !before.includes(id))) itemAttributes.setAttributeOf(column.id, classId, true, names(classId));
+    for (const classId of before.filter((id) => !classIds.includes(id))) itemAttributes.setAttributeOf(column.id, classId, false, names(classId));
+  };
+
   const saveColumnProperties = useCallback((columnId: string, payload: ColumnPropertiesPayload) => {
     if (!api) return;
-    if (payload.expression !== undefined) setColumnFormula(columnId, payload.expression);
-    const current = customColumns.find((cc) => cc.id === columnId);
-    const pathChanged = (payload.source_path ?? []).join('.') !== (current?.source_path ?? []).join('.');
-    const typeMetadata = payload.columnType === 'freeform' && payload.freeformType?.trim()
-      ? { types: [payload.freeformType.trim()], data_types: ['text'] }
-      : payload.columnType ? columnTypesForDataType(payload.columnType, payload.matrixValueType) : null;
-    const typeChanged = Boolean(typeMetadata && (JSON.stringify(typeMetadata.types) !== JSON.stringify(current?.types ?? ['text']) || JSON.stringify(typeMetadata.data_types) !== JSON.stringify(current?.data_types ?? ['text'])));
-    const renamed = payload.title !== undefined && columnSettingValue('full_name', payload.title) !== (current?.title ?? null);
+    const setup = columnsSetupForTableId ? setupDataRef.current : null;
+    const current = (setup?.customColumns ?? customColumns).find((cc) => cc.id === columnId);
+    if (payload.ownerClassIds && current) setAttributeClasses(current, payload.ownerClassIds);
     // Each changed setting is one cell of the column node, queued (works offline; the column stays in its group).
-    const changes: [ColumnSetting, unknown][] = [];
-    if (renamed) changes.push(['full_name', payload.title]);
-    if (payload.description !== undefined) changes.push(['description', payload.description]);
-    if (pathChanged) changes.push(['source_path', payload.source_path]);
-    if (typeChanged && typeMetadata) changes.push(['types', typeMetadata.types], ['data_types', typeMetadata.data_types]);
+    const changes = columnPropertyChanges(current, payload);
+    if (payload.expression !== undefined) {
+      if (setup) changes.push(['expression', payload.expression]);
+      else setColumnFormula(columnId, payload.expression);
+    }
     if (changes.length === 0) return;
-    setCustomColumns((prev) => prev.map((cc) => (cc.id === columnId ? changes.reduce((column, [setting, value]) => withColumnSetting(column, setting, value), cc) : cc)));
+    const withChanges = (columns: ApiCustomColumn[]) => columns.map((cc) => (cc.id === columnId ? changes.reduce((column, [setting, value]) => withColumnSetting(column, setting, value), cc) : cc));
+    if (setup && columnsSetupForTableId) showViewRows(setupView(setupDataWithColumns(columnsSetupForTableId, setup, withChanges(setup.customColumns))));
+    else setCustomColumns(withChanges);
     for (const [setting, value] of changes) {
       api.setColumnSetting(columnId, setting, value).catch((err: unknown) => {
         logger.error({ err, columnId, setting }, 'queueing a column setting failed');
         showProblem('Could not update the column', err);
       });
     }
-  }, [api, customColumns, setColumnFormula]);
+  }, [api, customColumns, columnsSetupForTableId, setColumnFormula, classBadgeById, itemAttributes]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /** The class chosen for the missing attribute gets it, and the cell the user wanted to edit opens. */
+  const addAskedAttribute = (badge: ClassBadge) => {
+    const { question } = itemAttributes;
+    itemAttributes.closeQuestion();
+    if (!question) return;
+    itemAttributes.giveToClass(question.columnId, badge.id, { column: columnTitleOf(question.columnId), className: badge.name });
+    const rowIndex = treeRows.findIndex((treeRow) => treeRow.rowId === question.rowId);
+    const column = allLeafColumns.find((candidate) => candidate.id === question.columnId);
+    const opensEditor = column && !isReferenceColumn(column) && !isBooleanColumn(column) && !isRatingColumn(column) && !isFileColumn(column);
+    if (rowIndex >= 0 && opensEditor) openCellEditor(rowIndex, question.rowId, treeRows[rowIndex].row, column);
+    else wrapperRef.current?.focus({ preventScroll: true });
+  };
 
   const deleteCustomColumn = useCallback((colId: string) => {
     const colMeta = customColByColumnId.get(colId);
@@ -4500,8 +4501,7 @@ export default function TreeTable({
     }
     const column = allLeafColumns.find((c) => c.id === colId);
     const label = column?.label ?? colId;
-    setOpenMenuColumn(null);
-    setMenuAnchor(null);
+    closeColumnMenu();
     setPendingDeleteCol({ colId, label, notes: noteIds.size, comments: commentIds.size, flags: flagCount, values: null });
     // Values on every page, not only the loaded one (this device's copy when offline).
     const countValues = (tableRows: DataRow[]) => tableRows.filter((row) => hasValue(rowVal(row, colId, column?.sourcePath))).length;
@@ -4566,9 +4566,7 @@ export default function TreeTable({
         ? `"${labelOf(edit.rowId)}" is built in, so it cannot go into a group.`
         : newParentId && !(parent && isGroupColumn(parent, setup.customColumns))
           ? `Columns go only under a group column, and "${labelOf(newParentId)}" is not one (Add column → Group makes one).`
-          : newParentId && isGroupColumn(column, setup.customColumns)
-            ? 'A group cannot go into another group.'
-            : null;
+          : newParentId && column ? intoGroupRefusal(setup.customColumns, column.id, newParentId) : null;
       if (refusal) {
         toast.info(refusal, { id: 'setup-tree-edit' });
         return;
@@ -4605,6 +4603,7 @@ export default function TreeTable({
 
   /** Delete key / row menu: the nodes; in the columns setup, the columns of the table being set up. */
   const requestRowsDelete = (rowIds: string[]) => {
+    if (!access.allow(access.toDelete, rowIds)) return;
     if (!columnsSetupForTableId) {
       deletion.requestDelete(rowIds);
       return;
@@ -4640,16 +4639,33 @@ export default function TreeTable({
       setRowMenu(null);
       return;
     }
+    setRowMenu(null);
+    if (!access.allowAdding([parentId])) return;
     setAddRowRelation({ parentIds: [parentId] });
     setShowAddRowDialog(true);
-    setRowMenu(null);
-  }, [isColumnsSetup, openAddColumnDialog]);
+  }, [access, isColumnsSetup, openAddColumnDialog]);
 
   /** Classes a new node gets unless chosen otherwise: the view's, or its first child class for a child (none in the tables registry). */
   const newNodeClassIds = useCallback((isChild: boolean): string[] => {
     if (tableId === TABLES_TABLE_ID) return [];
     return isChild ? childClassIds.slice(0, 1) : viewClassIds;
   }, [tableId, childClassIds, viewClassIds]);
+
+  /** One node about to be deleted: what it holds, shown in the confirmation (read only) so nothing goes unseen. */
+  const deletedNode = deletion.pending?.rootIds.length === 1
+    ? rows.find((row) => String(row['id'] ?? '') === deletion.pending?.rootIds[0])
+    : undefined;
+  const deletedNodeValues = deletedNode && !isColumnsSetup ? nodeAttributeValues(allLeafColumns, deletedNode, {
+    hasAttribute,
+    valueOf: (row, col) => (isReferenceColumn(col) ? referenceLabel(row, col) : cellRuleValue(row, col, compiledExprs)),
+    nameOfNode,
+  }) : undefined;
+
+  /** The attributes a new node of these classes has, offered in the Add dialog (all, hidden ones too). */
+  const newNodeAttributesFor = useCallback(
+    (classIds: string[]) => newNodeAttributes(allLeafColumns, classIds, { isEditable: (columnId) => isCellEditable(columnId), hasAttribute }),
+    [allLeafColumns, isCellEditable, hasAttribute],
+  );
 
   /** Create a row locally + on the server, attached under `relation` (null = root, appended). */
   const insertRow = useCallback((payload: AddRowPayload, relation: RowRelation | null) => {
@@ -4659,15 +4675,17 @@ export default function TreeTable({
       openAddColumnDialog(relation?.parentIds[0]);
       return;
     }
+    if (!access.allowAdding(relation?.parentIds ?? [])) return;
     // Created now (the server keeps this time even if the request is sent later).
     const now = new Date().toISOString();
     const classIds = payload.classIds ?? newNodeClassIds(Boolean(relation?.parentIds.length));
     const newRowValues = {
-      [FULL_NAME_COL_ID]: payload.title, when_created: now, when_last_modified: now,
+      ...payload.values,
+      [FULL_NAME_COL_ID]: payload.title, when_created: now,
       ...(tableId === TABLES_TABLE_ID ? {} : { [CLASSES_COL_ID]: classIds }),
     };
     setRows((prev) => {
-      const childRow = { id: payload.id, ...newRowValues, [PARENT_CHILD_FIELD_ID]: [] };
+      const childRow = { id: payload.id, ...newRowValues, ...madeAt(now), [PARENT_CHILD_FIELD_ID]: [] };
       const insertAfterRow = (nextRows: DataRow[]) => {
         if (!relation?.afterSiblingId) return [...nextRows, childRow];
         const idx = nextRows.findIndex((row) => String(row['id'] ?? '') === relation.afterSiblingId);
@@ -4690,7 +4708,13 @@ export default function TreeTable({
     });
     setTotal((t) => t + 1);
     pushCreatedUndo(payload.title ? `Add "${payload.title}"` : 'Add a node', [payload.id]);
-    api.createRow(tableId, payload.id, newRowValues);
+    const childrenWithIt = (parentId: string) => {
+      const childIds = relationshipIds(rows.find((row) => String(row['id'] ?? '') === parentId), PARENT_CHILD_FIELD_ID);
+      return childListWith(childIds, relation!, payload.id);
+    };
+    const [parentId, ...otherParentIds] = relation?.parentIds ?? [];
+    api.createRow(tableId, payload.id, newRowValues, parentId ? placeAmong(parentId, childrenWithIt(parentId), payload.id) : undefined)
+      .catch((error: unknown) => showProblem('Could not add the node', error));
     // A top-level sibling lands right below its neighbour in the manual order (queued after the create).
     if (!relation?.parentIds.length && relation?.afterSiblingId) {
       placeTopLevelRow(payload.id, relation.afterSiblingId, relation.beforeSiblingId ?? '');
@@ -4701,22 +4725,19 @@ export default function TreeTable({
         relation.parentIds.forEach((parentId) => next.delete(parentId));
         return next;
       });
-      relation.parentIds.forEach((parentId) => {
-        const parent = rows.find((row) => String(row['id'] ?? '') === parentId);
-        const existingIds = relationshipIds(parent, PARENT_CHILD_FIELD_ID);
-        const nextChildren = childListWith(existingIds, relation, payload.id);
-        applyChildEdits(api, tableId, childEditsForItem(payload.id, new Map([[parentId, nextChildren]]), () => existingIds))
-          .catch((err: unknown) => showProblem('Could not attach child row', err));
-      });
+      // In every further one it is placed; in the first it was made.
+      applyChildEdits(api, tableId, otherParentIds.map((id) => placeAmong(id, childrenWithIt(id), payload.id))
+        .map((place) => ({ kind: 'place', parentId: place.parentId, itemId: payload.id, afterId: place.afterId ?? '', beforeId: place.beforeId ?? '' })))
+        .catch((err: unknown) => showProblem('Could not attach child row', err));
     }
-  }, [api, rows, tableId, isColumnsSetup, openAddColumnDialog, placeTopLevelRow, newNodeClassIds, pushCreatedUndo]);
+  }, [api, access, rows, tableId, isColumnsSetup, openAddColumnDialog, placeTopLevelRow, newNodeClassIds, pushCreatedUndo]);
 
   /** Makes an item picked in a reference cell before it existed: shown here at once if this table lists its class. */
   const createReferencedRow = (refTableId: string, { id, label, newClassId }: PickerItem) => {
     if (!newClassId) return;
     const now = new Date().toISOString();
-    const values = { [FULL_NAME_COL_ID]: label, when_created: now, when_last_modified: now, [CLASSES_COL_ID]: [newClassId] };
-    addReferenceRow(refTableId, { id, ...values, [PARENT_CHILD_FIELD_ID]: [] });
+    const values = { [FULL_NAME_COL_ID]: label, when_created: now, [CLASSES_COL_ID]: [newClassId] };
+    addReferenceRow(refTableId, { id, ...values, ...madeAt(now), [PARENT_CHILD_FIELD_ID]: [] });
     if (refTableId === tableId) insertRow({ id, title: label, classIds: [newClassId] }, ROOT_RELATION);
     else api?.createRow(refTableId, id, values);
   };
@@ -4731,12 +4752,10 @@ export default function TreeTable({
       const parent = chosenParent ? rows.find((row) => String(row['id'] ?? '') === chosenParent) : undefined;
       toast.success(`Added "${payload.title}" under ${parent ? `"${rowTitle(parent)}"` : 'the top level'}`);
     }
-    setAddRowRelation(null);
-    setAddRowChoosesParent(false);
-    setShowAddRowDialog(false);
+    closeAddRowDialog();
     wrapperRef.current?.focus({ preventScroll: true });
     return relation;
-  }, [addRowRelation, insertRow, rows, zoomRowId]);
+  }, [addRowRelation, closeAddRowDialog, insertRow, rows, zoomRowId]);
 
   const outliner = useOutliner({
     api: isColumnsSetup ? null : api,
@@ -4746,6 +4765,7 @@ export default function TreeTable({
     rows,
     setRows,
     pushMoveUndo,
+    groupUndo: undoHistory.group,
     undoOrRedo,
     expandRows: (rowIds) => setCollapsedRowIds((prev) => {
       const next = new Set(prev);
@@ -4764,7 +4784,8 @@ export default function TreeTable({
     focusGrid: () => wrapperRef.current?.focus({ preventScroll: true }),
     isCellEditable,
     selectedTreeRowIds,
-    toggleDone: completion.toggleDone,
+    toggleDone,
+    access,
     insertRow,
     openAddRowDialog: (relation) => {
       setAddRowRelation(relation);
@@ -4878,22 +4899,8 @@ export default function TreeTable({
     : treeRows[editingCell.rowIndex]?.rowId === editingCell.rowId ? editingCell.rowIndex
       : treeRows.findIndex((treeRow) => treeRow.rowId === editingCell.rowId);
 
-  /** A node of this table as changes are told with (History, the sync panel). */
-  const findNode: FindNode = (id) => {
-    const row = rows.find((candidate) => String(candidate['id'] ?? '') === id);
-    return row && { full_name: rowRichTitle(row) ?? rowTitle(row), classes: rowClassIds(row) };
-  };
-  const changeNames: ChangeNames = { node: findNode, columnLabel: shownColumnLabel };
+  const changeNames: ChangeNames = { node: findNode, columnLabel: shownColumnLabel, tableTitle: (id) => api?.tableTitle(id) };
   changeNamesRef.current = changeNames;
-  const waitingChanges = [
-    ...syncChanges.queued.map((change) => shownQueuedChange(change, changeNames)),
-    ...syncChanges.uploads.map(shownUpload),
-  ];
-  const handleRefused = (action: 'retry' | 'discard') => (id: string) => {
-    if (!api) return;
-    (action === 'retry' ? api.retryRejected(id) : api.discardRejected(id))
-      .catch((err: unknown) => showProblem(`Could not ${action} the refused change`, err));
-  };
 
   /** Everything the Properties dialog shows about the open node (null when closed or the row is gone). */
   const nodeProperties = ((): NodeProperties | null => {
@@ -4903,12 +4910,11 @@ export default function TreeTable({
     const tracked = timeTracking.trackedSeconds(propertiesRowId);
     const url = typeof window === 'undefined' ? ''
       : `${window.location.origin}${window.location.pathname}#${encodeURIComponent(propertiesRowId)}--${encodeURIComponent(FULL_NAME_COL_ID)}`;
-    const ownClassIds = rowClassIds(row);
     return {
       row,
       tableId,
       badges: rowClassBadges(row),
-      inheritedBadges: classIdsBadges([...classesWithSuperclasses(ownClassIds, classDataRows)].filter((id) => !ownClassIds.includes(id))),
+      effectiveBadges: classIdsBadges(effectiveClassIds(row, classDataRows)),
       parents: rows.filter((candidate) => relationshipIds(candidate, PARENT_CHILD_FIELD_ID).includes(propertiesRowId)),
       childCount: relationshipIds(row, PARENT_CHILD_FIELD_ID).length,
       descendantCount: descendantIds(rows, propertiesRowId).size,
@@ -4931,6 +4937,21 @@ export default function TreeTable({
     return byRow;
   }, [selectedSet]);
   const columnHighlightCss = useMemo(() => bodyColumnHighlightCss(selectedCols), [selectedCols]);
+
+  // ── Others' cursors (and they see this page's), live ──────────────────────
+  const presenceCursor = useMemo((): CellAt | null => {
+    const rowId = cursorPos ? treeRows[cursorPos.row]?.rowId : undefined;
+    const colId = cursorPos ? selectableColumns[cursorPos.col]?.id : undefined;
+    if (!rowId || !colId) return null;
+    // On '#': the node's name stands for the whole row.
+    return { rowId, colId: colId === ROW_NUM_COL_ID ? FULL_NAME_COL_ID : colId };
+  }, [cursorPos, treeRows, selectableColumns]);
+  const presenceSelection = useMemo(
+    () => selectedKeys.map(cellOfKey).filter((cell): cell is CellAt => cell !== null && cell.colId !== ROW_NUM_COL_ID),
+    [selectedKeys],
+  );
+  const othersCursors = useTablePresence(isColumnsSetup ? null : api, tableId, presenceCursor, presenceSelection);
+  const othersCursorsStyle = useMemo(() => othersCursorsCss(othersCursors), [othersCursors]);
   /** New on every render: the row with the open editor renders every time (its handlers must be current). */
   const everyRender = {};
   // Not cellKey: a row asks it only for its own key, which follows its treeRow. Rule tooltips depend on every row
@@ -4939,7 +4960,7 @@ export default function TreeTable({
     visibleLeafColumns, treeColumnId, cellFlags, cellRemarks, rowClasses, classBadgeById,
     cellRules.hasRules ? cellRules.failureTitle : null,
     frozenLeftByColumn, flashedCells, deletingCols, anyRowHasChildren, showRowNumbers, showAddColumn,
-    isCellEditable, compiledExprs, referenceLabel, Boolean(onOpenClass), Boolean(onRowClick),
+    isCellEditable, access, hasAttribute, compiledExprs, referenceLabel, Boolean(onOpenClass), Boolean(onRowClick), columnColors, colorScaleRanges, numberFormats,
   ];
   const bodyRowDeps = (treeRow: TreeRow, rowIndex: number): unknown[] => [
     ...sharedRowDeps,
@@ -4949,6 +4970,7 @@ export default function TreeTable({
     selectedRows.has(treeRow.pathKey),
     cursorPos?.row === rowIndex,
     deletingRows.has(treeRow.rowId),
+    leadingRowIds.has(treeRow.rowId),
     cutRowIds.has(treeRow.rowId),
     rowDrag.activeRow?.pathKey === treeRow.pathKey,
     rowDrag.dropIndicator?.pathKey === treeRow.pathKey ? rowDrag.dropIndicator.edge : null,
@@ -4960,13 +4982,15 @@ export default function TreeTable({
 
   /** Event handlers of body rows, as of this render: a row that skipped renders still acts on the current state. */
   const rowEventsNow = {
+    explainLocked,
     openHistory,
     selectKey,
+    selectLine,
     rowNumberMenu: (e: React.MouseEvent, treeRow: TreeRow, rowIndex: number) => {
       e.preventDefault();
       const { rowId } = treeRow;
       // Right-click inside the selection keeps it (the menu acts on all selected rows).
-      if (!selectedRows.has(treeRow.pathKey)) selectKey(cellKey(rowIndex, ROW_NUM_COL_ID), false);
+      if (!selectedRows.has(treeRow.pathKey)) selectLine(cellKey(rowIndex, ROW_NUM_COL_ID), 'row', false);
       const rowIds = selectedRows.has(treeRow.pathKey) ? rowWithSelection(rowId) : [rowId];
       openRowMenuAt(rowId, { bottom: e.clientY, left: e.clientX, top: e.clientY }, rowIds);
     },
@@ -4977,17 +5001,23 @@ export default function TreeTable({
     cellDoubleClick: (e: React.MouseEvent, rowIndex: number, rowId: string, row: DataRow, col: Column) => {
       if (col.id === CLASSES_COL_ID) {
         e.stopPropagation();
-        setClassEditorState({ rowId, anchor: { top: e.clientY, left: e.clientX } });
+        openClassEditor(rowId, { top: e.clientY, left: e.clientX });
         return;
       }
       if (explainLocked(col.id, rowId)) return;
-      if (isRatingColumn(col) || isFileColumn(col) || isBooleanColumn(col)) return;
+      // A yes/no cell toggles on a double-click (a double tap), as on Enter; never on a single press.
+      if (isBooleanColumn(col)) {
+        e.stopPropagation();
+        saveCellValue(rowIndex, rowId, col.id, nextBooleanValue(col, rowVal(row, col.id, col.sourcePath)));
+        return;
+      }
+      if (isRatingColumn(col) || isFileColumn(col)) return;
       e.stopPropagation();
       if (isReferenceColumn(col)) {
         openReferenceEditor(rowIndex, rowId, col.id, { top: e.clientY, left: e.clientX });
         return;
       }
-      setEditingCell({ rowIndex, rowId, colId: col.id, value: formulaOfCell(row, col.id) ?? cellEditText(col, rowVal(row, col.id, col.sourcePath)), stored: row[col.id] ?? null });
+      openCellEditor(rowIndex, rowId, row, col);
     },
     cellMenu: (e: React.MouseEvent, rowIndex: number, rowId: string, col: Column, bodyKey: string) => {
       if (rowIndex === editingRowIndex && editingCell?.colId === col.id) return;
@@ -5021,6 +5051,7 @@ export default function TreeTable({
           deletingRows.has(rowId) ? 'row-deleting' : '',
           rowDrag.activeRow?.pathKey === treeRow.pathKey ? 'row-dragging' : '',
           isDone(row) ? 'row-done' : '',
+          leadingRowIds.has(rowId) ? 'row-leading' : '',
           rowDrag.dropIndicator?.pathKey === treeRow.pathKey ? `row-drop-${rowDrag.dropIndicator.edge}` : '',
           cutRowIds.has(rowId) ? 'row-cut' : '',
         ].filter(Boolean).join(' ') || undefined}
@@ -5044,7 +5075,7 @@ export default function TreeTable({
             ].filter(Boolean).join(' ')}
             style={{ left: 0 }}
             title="Select the whole row (right-click: node menu)"
-            onClick={(e) => rowEvents.current.selectKey(cellKey(rowIndex, ROW_NUM_COL_ID), e.metaKey || e.ctrlKey, e.shiftKey)}
+            onClick={(e) => rowEvents.current.selectLine(cellKey(rowIndex, ROW_NUM_COL_ID), 'row', e.metaKey || e.ctrlKey, e.shiftKey)}
             onContextMenu={(e) => rowEvents.current.rowNumberMenu(e, treeRow, rowIndex)}
           >
             {rowIndex + 1}
@@ -5063,6 +5094,11 @@ export default function TreeTable({
             : undefined;
           const ruleTitle = cellRules.failureTitle(treeRow, col);
           const conflict = conflictOfCell(row, col.id);
+          const colors = columnColors.get(col.id);
+          const colorValue = colors && cellRuleValue(row, col, compiledExprs);
+          const color = colors && cellColor(colors.rules, colorValue, row);
+          // Numbers no rule colors: their shade on the column's color scale.
+          const shade = colors?.scale && !color ? scaleShade(colors.scale, colorValue, colorScaleRanges.get(col.id) ?? null) : undefined;
           return (
             <td
               key={bodyKey}
@@ -5070,11 +5106,14 @@ export default function TreeTable({
               data-row={rowId}
               data-col={col.id}
               tabIndex={-1}
-              title={ruleTitle}
+              title={ruleTitle ?? (hasAttribute(row, col.id) ? undefined : `“${col.label}” is not an attribute of this item’s classes (edit it to add it to a class)`)}
               aria-invalid={ruleTitle ? true : undefined}
               className={[
                 ruleTitle ? 'cell-invalid' : '',
+                hasAttribute(row, col.id) ? '' : 'cell-no-attribute',
                 conflict ? 'cell-conflict' : '',
+                color ? `cell-color-${color}` : '',
+                shade ? 'cell-scaled' : '',
                 selectedSet.has(bodyKey)
                   ? 'cell-selected'
                   // The selected columns' tint comes from bodyColumnHighlightCss (rows need not re-render for it).
@@ -5086,7 +5125,7 @@ export default function TreeTable({
                 flashedCells.has(`${rowId}:${col.id}`) ? 'cell-flash' : '',
                 isNumericCell(col, rowVal(row, col.id, col.sourcePath)) ? 'cell-numeric' : '',
               ].filter(Boolean).join(' ') || undefined}
-              style={{ ...(col.isFrozen ? { left: frozenLeftByColumn.get(col.id) ?? 0 } : undefined), ...flagStyle }}
+              style={{ ...(col.isFrozen ? { left: frozenLeftByColumn.get(col.id) ?? 0 } : undefined), ...flagStyle, ...(shade ? { '--cell-shade': shade } as React.CSSProperties : undefined) }}
               onClick={(e) => rowEvents.current.cellClick(e, bodyKey, rowId)}
               onDoubleClick={(e) => rowEvents.current.cellDoubleClick(e, rowIndex, rowId, row, col)}
               onContextMenu={(e) => rowEvents.current.cellMenu(e, rowIndex, rowId, col, bodyKey)}
@@ -5125,7 +5164,7 @@ export default function TreeTable({
                     badges={rowClassBadges(row)}
                     timing={timeTracking.isRunning(rowId)}
                     trackedLabel={trackedLabel(rowId)}
-                    dragDisabled={tableId === CLASSES_TABLE_ID && inheritanceTreeView}
+                    dragDisabled={(tableId === CLASSES_TABLE_ID && inheritanceTreeView) || !access.may('edit', [rowId])}
                     onClick={(e) => {
                       e.stopPropagation();
                       openRowMenuAt(rowId, e.currentTarget.getBoundingClientRect());
@@ -5166,20 +5205,26 @@ export default function TreeTable({
                       );
                     })}
                   </div>
-                ) : editingCell && rowIndex === editingRowIndex && editingCell.colId === col.id ? (
+                ) : editingCell && rowIndex === editingRowIndex && (editingCell.colId === col.id || editingCell.colId === valueNoteField(col.id)) ? (
                   <>
                   <CellEditor
                     key={`editor:${editingCell.rowId}:${editingCell.colId}`}
                     // An editor re-created mid-edit gets back what was typed, not the original.
                     value={(editDraftRef.current?.edit === editingCell ? editDraftRef.current.text : null) ?? editingCell.value}
                     elementRef={(el) => { cellEditorRef.current = el; }}
-                    // Over the cell, its text exactly where the cell's was (tree column: after the indent).
+                    // Over the cell, its text exactly where the cell's was (tree column: after the indent). On a phone
+                    // it floats over everything (toolbars, the + button), kept over its cell and in sight.
+                    floating={touchLayout}
                     onPrepared={(el) => {
-                      const td = el.closest('td') as HTMLTableCellElement | null;
+                      const cellOf = () => wrapperRef.current?.querySelector<HTMLElement>(`td[data-key="${CSS.escape(bodyKey)}"]`) ?? null;
+                      const td = cellOf();
                       if (td) placeCellEditor(el, td);
+                      if (touchLayout) floatOverCell(el, cellOf);
                     }}
-                    imagesRefused={imagePasteKind(col) === 'text' ? undefined : `${col.label} can't hold images.`}
-                    timestamp={isTimestampColumn(col)}
+                    imagesRefused={editingCell.colId !== col.id || imagePasteKind(col) === 'text' ? undefined : `${col.label} can't hold images.`}
+                    timestamp={editingCell.colId === col.id && isTimestampColumn(col)}
+                    placeholder={editingCell.colId === col.id ? undefined : `Note on the ${col.label} value`}
+                    aria-label={editingCell.colId === col.id ? undefined : `Note on the ${col.label} value`}
                     onInput={(text) => { editDraftRef.current = { edit: editingCell, text }; }}
                     onBlur={commitEdit}
                     onSave={saveEditInPlace}
@@ -5197,6 +5242,7 @@ export default function TreeTable({
                     }}
                     onCommit={() => { if (commitEdit()) wrapperRef.current?.focus({ preventScroll: true }); }}
                     onCancel={() => { cancelEdit(); wrapperRef.current?.focus({ preventScroll: true }); }}
+                    savedText={editingCell.value}
                   />
                   {editingRuleOptions && <RuleOptions options={editingRuleOptions} onPick={pickRuleOption} />}
                   </>
@@ -5212,8 +5258,7 @@ export default function TreeTable({
                       value={rowVal(row, col.id, col.sourcePath)}
                       triState={isTriStateColumn(col)}
                       label={col.label}
-                      lockedReason={whyNotEditable(col.id, rowId)}
-                      onChange={() => rowEvents.current.saveCellValue(rowIndex, rowId, col.id, nextBooleanValue(col, rowVal(row, col.id, col.sourcePath)))}
+                      lockedReason={hasAttribute(row, col.id) ? whyNotEditable(col.id, rowId) : null}
                     />
                   </span>
                 ) : isTriangularTypes(col.types) ? (
@@ -5232,18 +5277,25 @@ export default function TreeTable({
                       sourcePath={col.sourcePath}
                       types={col.types}
                       formatNumericStrings={isNumericColumn(col)}
+                      numberFormat={numberFormats.get(col.id)}
                       compiledExpr={compiledExprs.get(col.id)}
                       hasNote={cellRemarks[noteKey]?.some((r) => r.kind === 'note') ?? false}
                       hasComment={cellRemarks[noteKey]?.some((r) => r.kind === 'comment') ?? false}
-                      referenceLabel={isReferenceColumn(col) ? referenceLabel(row, col) : undefined}
+                      referenceNodes={isReferenceColumn(col) ? referenceNodes(row, col) : undefined}
                     />
                   </span>
                 )}
+                {!(editingCell && rowIndex === editingRowIndex) && takesValueNotes(col) && <ValueNote note={valueNoteOf(row, col.id)} />}
               </span>
               </div>
               <div
                 className="resizer"
-                onPointerDown={(e) => { e.stopPropagation(); rowEvents.current.resizerDown(e, col.id); }}
+                onPointerDown={(e) => {
+                  // A touch resizes a column only by its header: on a cell it scrolls or selects.
+                  if (e.pointerType === 'touch') return;
+                  e.stopPropagation();
+                  rowEvents.current.resizerDown(e, col.id);
+                }}
               />
             </td>
           );
@@ -5262,16 +5314,7 @@ export default function TreeTable({
 
   return (
     <>
-      <SyncIndicator
-        isDownloading={isDownloading}
-        tableId={tableId}
-        badgesFor={classIdsBadges}
-        pendingChanges={waitingChanges}
-        syncedChanges={syncChanges.synced.slice(0, SHOWN_SYNCED_CHANGES).map((change) => shownSyncedChange(change, changeNames))}
-        refusedChanges={syncChanges.refused.map((change) => shownRefusedChange(change, changeNames))}
-        onRetryRefused={handleRefused('retry')}
-        onDiscardRefused={handleRefused('discard')}
-      />
+      <SyncStatus api={api} hasUnsavedInput={hasUnsavedInput} isDownloading={isDownloading} tableId={tableId} badgesFor={classIdsBadges} names={changeNames} />
       {isGlobalSearchOpen && (
         <GlobalSearchDialog
           query={globalSearchQuery}
@@ -5279,14 +5322,13 @@ export default function TreeTable({
           scope={globalSearchScope}
           onScopeChange={setGlobalSearchScope}
           results={globalSearchResults}
+          recent={recent}
           allRowSearch={allRowSearch}
           isSettling={isGlobalSearchSettling}
           onActivate={activateGlobalSearchResult}
           onCreateNode={isColumnsSetup ? undefined : (name) => {
             closeGlobalSearch();
-            const id = newId();
-            insertRow({ id, title: name }, zoomRowId ? childRelation([zoomRowId]) : ROOT_RELATION);
-            putCursorOnRow(id, zoomRowId ?? undefined);
+            openAddNodeDialog(name);
           }}
           onCreateColumn={(name) => {
             closeGlobalSearch();
@@ -5295,10 +5337,12 @@ export default function TreeTable({
           }}
           badgesFor={classIdsBadges}
           onClose={closeGlobalSearch}
-          restoreFocus={() => wrapperRef.current?.focus({ preventScroll: true })}
+          // Back to the table, unless a dialog opened from the search ("+ New node") has the focus.
+          restoreFocus={() => { if (!document.activeElement || document.activeElement === document.body) wrapperRef.current?.focus({ preventScroll: true }); }}
           continueTyping={searchOpenedByTyping}
         />
       )}
+      <InSlot slot={tableBarSlot}>
       <div className="table-bar">
         <NodeBreadcrumb
           zoomPath={zoomRowId ? zoomPath : null}
@@ -5307,6 +5351,11 @@ export default function TreeTable({
           onNavigate={(rowId) => rowId !== zoomRowId && zoomTo(rowId)}
           onNodeMenu={(rowId, at) => openRowMenuAt(rowId, at)}
         />
+        {!isColumnsSetup && (
+          <button type="button" className="summary-add" title={`Slideshow: the nodes one at a time (${commandHint('slideshow')})`} aria-label="Slideshow" onClick={openSlideshow}>
+            <Presentation size={16} aria-hidden />
+          </button>
+        )}
         {onSummaryChange && !isColumnsSetup && (
           <div className="table-bar-totals">
             {conflicts.length > 0 && (
@@ -5326,6 +5375,7 @@ export default function TreeTable({
           </div>
         )}
       </div>
+      </InSlot>
       {rows.length === 0 && columns.length === 0 ? (
         loading
           ? <div className="table-loading-state">{loadingLabel}</div>
@@ -5358,6 +5408,7 @@ export default function TreeTable({
           {/* Receives Ctrl+V (see pasteFromClipboard): only an editable element gets the clipboard's HTML. */}
           <div ref={pasteCatcherRef} className="paste-catcher" contentEditable suppressContentEditableWarning tabIndex={-1} aria-hidden onPaste={pasteFromClipboard} />
           {columnHighlightCss && <style>{columnHighlightCss}</style>}
+          {othersCursorsStyle && <style>{othersCursorsStyle}</style>}
           <FillHandle
             scrollerRef={wrapperRef}
             cornerKey={fillCornerKey}
@@ -5393,8 +5444,8 @@ export default function TreeTable({
                       rowSpan={headerRows.length > 1 ? headerRows.length : undefined}
                       className={['sticky-col row-num-th', selectedSet.has(ROW_NUM_HEADER_KEY) ? 'header-selected' : ''].filter(Boolean).join(' ')}
                       style={{ top: headerRowTops[0] ?? 0, left: 0, width: rowNumColWidth, minWidth: rowNumColWidth }}
-                      title="Row numbers (right-click to hide)"
-                      onClick={(e) => selectKey(ROW_NUM_HEADER_KEY, e.metaKey || e.ctrlKey, e.shiftKey)}
+                      title="Select all cells (right-click: hide the row numbers)"
+                      onClick={() => selectLine(ROW_NUM_HEADER_KEY, 'all', false)}
                       onContextMenu={(e) => {
                         e.preventDefault();
                         setRowNumberHeaderMenu({ top: e.clientY + window.scrollY, left: e.clientX + window.scrollX });
@@ -5420,11 +5471,6 @@ export default function TreeTable({
                     const showMenu = leafIdsToHide.length > 0 || isLeaf;
                     const frozenLeft = isLeaf ? frozenLeftByColumn.get(column.id) : undefined;
                     const isSticky = frozenLeft !== undefined;
-                    const colHasFilter = () => {
-                      const p = colFilterParam(column);
-                      return !!p && !!filters[p];
-                    };
-
                     const headerFlagClassId = cellFlags[`header:${column.id}`];
                     const headerFlagClass = headerFlagClassId ? rowClasses.find((c) => c.id === headerFlagClassId) : undefined;
                     const headerFlagStyle: React.CSSProperties | undefined = headerFlagClass?.color
@@ -5438,7 +5484,7 @@ export default function TreeTable({
                         rowSpan={rowSpan}
                         data-key={headerKey}
                         aria-sort={canSort && sort.col === column.id ? (sort.dir === 'asc' ? 'ascending' : 'descending') : undefined}
-                        draggable={isLeaf && (!column.isFrozen || column.leftOfTree)}
+                        draggable={isLeaf ? !column.isFrozen || column.leftOfTree : isSavedGroup(column.id)}
                         onDragStart={(e) => {
                           dragColRef.current = column.id;
                           e.dataTransfer.effectAllowed = 'move';
@@ -5468,7 +5514,8 @@ export default function TreeTable({
                           setDragGroupTarget(null);
                           if (!from || from === column.id || (column.isFrozen && !column.leftOfTree && column.id !== FULL_NAME_COL_ID)) return;
                           if (!dropsIntoGroup(e, isLeaf)) {
-                            reorderUndoably(`Move ${columnNames([from])}`, () => reorderColumns(from, column.id, allLeafColumns.map((c) => c.id)));
+                            if (leafIdsOf(from).includes(column.id)) return; // a group before a column inside it
+                            reorderUndoably(`Move ${columnNames([from])}`, () => reorderColumns(leafIdsOf(from), column.id, allLeafColumns.map((c) => c.id)));
                             saveColumnPlaceBefore(from, column.id);
                           } else if (isSavedGroup(column.id)) {
                             moveColumnIntoGroup(from, column.id);
@@ -5491,7 +5538,7 @@ export default function TreeTable({
                           ...(isSticky ? { left: frozenLeft } : undefined),
                           ...headerFlagStyle,
                         }}
-                        onClick={(e) => selectKey(headerKey, e.metaKey || e.ctrlKey, e.shiftKey)}
+                        onClick={(e) => (isLeaf ? selectLine(headerKey, 'column', e.metaKey || e.ctrlKey, e.shiftKey) : selectKey(headerKey, e.metaKey || e.ctrlKey, e.shiftKey))}
                         onContextMenu={(e) => {
                           if (!showMenu) return;
                           e.preventDefault();
@@ -5527,8 +5574,10 @@ export default function TreeTable({
                               } : undefined}
                             >
                               {column.label}
-                              {isLeaf && colHasFilter() && (
-                                <span className="filter-indicator" title="Filtered">●</span>
+                              {isLeaf && hasColumnFilter(column, filters) && (
+                                <span className="filter-indicator" title="This column filters the rows (see its menu, or below the table)">
+                                  <Funnel size={12} role="img" aria-label="Filtered" />
+                                </span>
                               )}
                               {isLeaf && ruleFailureCounts.has(column.id) && (
                                 <ColumnRuleBadge
@@ -5539,24 +5588,22 @@ export default function TreeTable({
                               )}
                             </span>
                           )}
-                          {canSort && (
+                          {canSort && sortLevelOf(sort, thenBy, column.id) > 0 && (
                             <button
                               type="button"
                               className="column-sort-button"
                               aria-label={column.label}
                               aria-describedby={`sort-description-${column.id}`}
-                              title={sort.col === column.id
-                                ? `Sorted ${sort.dir === 'asc' ? 'ascending' : 'descending'}; click to reverse`
-                                : `Sort ${column.label} ascending`}
+                              title={sortButtonTitle(column)}
                               onClick={(event) => {
                                 event.stopPropagation();
-                                handleSort(column.id, sort.col === column.id && sort.dir === 'asc' ? 'desc' : 'asc');
+                                const level = thenBy.find((candidate) => candidate.col === column.id);
+                                if (level) handleThenBy(column.id, level.dir === 'asc' ? 'desc' : 'asc');
+                                else handleSort(column.id, sort.col === column.id && sort.dir === 'asc' ? 'desc' : 'asc');
                               }}
                             >
                               <span id={`sort-description-${column.id}`} className="sr-only">Sortable</span>
-                              <span className="sort-indicator" aria-hidden="true">
-                                {sort.col === column.id ? (sort.dir === 'asc' ? '↑' : '↓') : '↕'}
-                              </span>
+                              <SortIndicator level={sortLevelOf(sort, thenBy, column.id)} dir={sort.col === column.id ? sort.dir : thenBy.find((level) => level.col === column.id)?.dir} levels={thenBy.length + 1} />
                             </button>
                           )}
                           {showMenu && (
@@ -5567,8 +5614,7 @@ export default function TreeTable({
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   if (openMenuColumn === column.id) {
-                                    setOpenMenuColumn(null);
-                                    setMenuAnchor(null);
+                                    closeColumnMenu();
                                   } else {
                                     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
                                     setMenuAnchor({ top: rect.bottom + window.scrollY + 6, left: rect.right + window.scrollX });
@@ -5580,36 +5626,44 @@ export default function TreeTable({
                                 ☰
                               </button>
                               {openMenuColumn === column.id && menuAnchor && (
+                                <AccessScope access={access.ofTable}>
                                 <ContextMenu
                                   kind="header"
                                   column={column}
                                   anchor={menuAnchor}
                                   mode={headerMenuMode}
                                   isLeaf={isLeaf}
+                                  isGroup={isSavedGroup(column.id)}
                                   allColsToHide={allColsToHide}
                                   sort={sort}
-                                  filters={filters}
-                                  filterDraft={filterDraft}
                                   cellFlags={cellFlags}
                                   cellRemarks={cellRemarks}
                                   onFlagsChange={handleFlagsChange}
                                   onSaveRemark={saveRemark}
-                                  setFilterDraft={setFilterDraft}
                                   draftText={draftText}
                                   setDraftText={setDraftText}
                                   onSetMode={setHeaderMenuMode}
                                   onSort={handleSort}
-                                  onApplyFilter={applyFilter}
-                                  onClearFilter={clearColFilter}
+                                  thenBy={thenBy}
+                                  onThenBy={isManualOrder ? undefined : handleThenBy}
+                                  onRemoveSort={isManualOrder ? undefined : removeFromSort}
+                                  filterSection={columnFilterSection(column, isLeaf)}
                                   onHide={hideColumns}
-                                  onMoveToLeftEdge={(colIds) => { reorderUndoably(`Move ${columnNames(colIds)} to the left edge`, () => moveColumnsToLeftEdge(colIds, allLeafColumns.map((c) => c.id))); setOpenMenuColumn(null); setMenuAnchor(null); }}
-                                  onAddColClick={(colId) => { setAddColGroupId(isSavedGroup(colId) ? colId : customColumns.find((cc) => cc.id === colId)?.parent_ids?.at(-1) ?? null); setAddColAfter(colId || null); setOpenMenuColumn(null); setMenuAnchor(null); }}
+                                  onMoveToLeftEdge={(colIds) => { reorderUndoably(`Move ${columnNames(colIds)} to the left edge`, () => moveColumnsToLeftEdge(colIds, allLeafColumns.map((c) => c.id))); closeColumnMenu(); }}
+                                  onAddColClick={(colId) => { setAddColGroupId(isSavedGroup(colId) ? colId : customColumns.find((cc) => cc.id === colId)?.parent_ids?.at(-1) ?? null); setAddColAfter(colId || null); closeColumnMenu(); }}
                                   onToggleFrozen={column.id === CLASSES_COL_ID || column.leftOfTree ? undefined : toggleColumnFrozen}
                                   onDeleteCol={deleteCustomColumn}
                                   onValidationRule={isLeaf && onViewRuleChange ? (colId) => {
                                     menuActionTakesFocusRef.current = true;
                                     setRuleEditor({ kind: 'column', targetId: colId });
-                                    setOpenMenuColumn(null); setMenuAnchor(null);
+                                    closeColumnMenu();
+                                  } : undefined}
+                                  hasColorRules={columnColors.has(column.id)}
+                                  hasNumberFormat={numberFormats.has(column.id)}
+                                  onColumnOption={isLeaf && onColumnOptionChange ? (key, colId) => {
+                                    menuActionTakesFocusRef.current = true;
+                                    setColumnOptionEditor({ key, columnId: colId });
+                                    closeColumnMenu();
                                   } : undefined}
                                   onOpenColumnsSetup={isColumnsSetup ? undefined : onOpenColumnsSetup}
                                   onProperties={column.id === CLASSES_COL_ID ? undefined : (colId) => {
@@ -5619,16 +5673,17 @@ export default function TreeTable({
                                       logger.info({ tableId, colId }, 'column properties: no stored column');
                                       toast.info(`“${column.label || colId}” is not a stored column, so it has no properties to edit.`);
                                     }
-                                    setOpenMenuColumn(null); setMenuAnchor(null);
+                                    closeColumnMenu();
                                   }}
                                   availableClasses={rowClasses}
                                   onClose={() => {
-                                    setOpenMenuColumn(null); setMenuAnchor(null);
+                                    closeColumnMenu();
                                     // An action that opened a dialog keeps its focus (the dialog's first field).
                                     if (menuActionTakesFocusRef.current) menuActionTakesFocusRef.current = false;
                                     else focusTableCell();
                                   }}
                                 />
+                                </AccessScope>
                               )}
                             </span>
                           )}
@@ -5669,14 +5724,21 @@ export default function TreeTable({
                 </tr>
               ))}
             </thead>
-            <tbody ref={tbodyRef}>
+            <tbody ref={tbodyRef} key={tbodyKey}>
               {treeRows.map((treeRow: TreeRow, rowIndex: number) => (
                 <MemoRow key={treeRow.pathKey} deps={bodyRowDeps(treeRow, rowIndex)} render={() => renderBodyRow(treeRow, rowIndex)} />
               ))}
-              {(
+              <LeftOutRows
+                answer={leftOutRows}
+                filters={leftOutRows ? filtersInWords(leftOutRows.filters) : []}
+                rowName={rowTitle}
+                onShowAll={clearAllFilters}
+                colSpan={visibleLeafColumns.length + (showRowNumbers ? 1 : 0) + (showAddColumn ? 1 : 0)}
+              />
+              {mayAddHere && (
                 <tr
                   className="add-row-tr"
-                  onDoubleClick={openAddNodeDialog}
+                  onDoubleClick={() => openAddNodeDialog()}
                 >
                   {showRowNumbers && (
                     <td
@@ -5740,15 +5802,16 @@ export default function TreeTable({
       <TableFooter
         classes={rowClasses}
         childClassIds={childClassIds}
-        onChildClassIdsChange={changeChildClassIds}
+        onChildClassIdsChange={access.may('admin') ? changeChildClassIds : undefined}
         inheritanceTreeView={inheritanceTreeView}
         onInheritanceTreeViewChange={tableId === CLASSES_TABLE_ID ? changeInheritanceTreeView : undefined}
         onOpenRecycleBin={deletion.openBin}
         onOpenHistory={() => openHistory()}
         onOpenExport={() => setExportOpen(true)}
+        onOpenImport={isColumnsSetup || !access.may('edit') ? undefined : () => setImportOpen(true)}
         onOpenFindReplace={() => setFindReplaceOpen(true)}
         selectionSummary={selectionSummary}
-        filterChips={<FilterChips filters={activeFilters(filters, (columnId) => shownColumnLabel(columnId) ?? columnId)} onClear={removeFilter} onClearAll={clearAllFilters} />}
+        filterChips={<FilterChips filters={filterChips} onClear={(key) => setFilter(key, null)} onClearAll={clearAllFilters} />}
         doneFilter={doneFilter}
         onDoneFilterChange={setDoneFilter}
         total={total}
@@ -5762,15 +5825,18 @@ export default function TreeTable({
         onMaxCellLinesChange={setMaxCellLines}
         hiddenRowCount={hiddenRowIds.size}
         hiddenColumnIds={hiddenColumns}
+        leftOutSubclassColumns={customColumns.length - shownCustomColumns.length}
+        onShowSubclassColumns={() => updateSetting('subclassColumns', true)}
         allLeafColumns={allLeafColumns}
         showRowNumbers={showRowNumbers}
         onShowRowNumbers={() => setRowNumbersShown(true)}
-        showAddColumn={showAddColumn}
+        showAddColumn={showAddColumn || !access.may('edit')}
         onShowAddColumn={() => setAddColumnShown(true)}
         onShowColumn={showColumn}
         onShowAll={showAllColumns}
         onHideAllExceptTree={canHideAllExceptTree ? hideAllExceptTree : undefined}
         onOpenColumnsSetup={isColumnsSetup ? undefined : onOpenColumnsSetup}
+        mayEdit={access.may('edit')}
         onAiFill={() => setShowAiFill(true)}
         onAiFillClasses={() => setShowAiFillClasses(true)}
         jobs={jobs}
@@ -5779,6 +5845,7 @@ export default function TreeTable({
       </>
       )}
       {cellMenu && (
+        <AccessScope access={access.ofAll(cellMenu.targets.map((target) => target.rowId))}>
         <ContextMenu
           kind="cell"
           anchor={cellMenu.anchor}
@@ -5808,13 +5875,16 @@ export default function TreeTable({
             : undefined}
           rowActions={[
             ...outlinerMenuActions(cellMenu.targets[0].rowId, cellMenu.anchor),
-            ...objectActions.map((action) => ({
+            ...(access.may('edit', [cellMenu.targets[0].rowId]) ? objectActions : []).map((action) => ({
               id: action.id,
               label: action.label,
               run: () => runObjectAction(action, cellMenu.targets[0].rowId),
             })),
+            ...boardActions(cellMenu.targets[0].rowId),
+            ...(cellMenu.targets.length === 1 && access.may('edit', [cellMenu.targets[0].rowId]) ? drawingActions(cellMenu.targets[0].rowId, cellMenu.targets[0].colId) : []),
+            ...(cellMenu.targets.length === 1 && access.may('edit', [cellMenu.targets[0].rowId]) ? valueNoteActions(cellMenu.targets[0].rowId, cellMenu.targets[0].colId) : []),
           ]}
-          endActions={[
+          endActions={!access.may('edit', [cellMenu.targets[0].rowId]) ? [] : [
             ...(conflictsIn(rows, { rowId: cellMenu.targets[0].rowId, columnId: cellMenu.targets[0].colId }).length > 0 ? [{
               id: 'cell-conflict',
               icon: Split,
@@ -5838,6 +5908,7 @@ export default function TreeTable({
           onShowProperties={() => { menuActionTakesFocusRef.current = true; setPropertiesRowId(cellMenu.targets[0].rowId); }}
           onClose={closeCellMenu}
         />
+        </AccessScope>
       )}
       {rowNumberHeaderMenu && (
         <AnchoredMenu anchor={rowNumberHeaderMenu} className="row-object-menu" onClose={() => { setRowNumberHeaderMenu(null); focusTableCell(); }}>
@@ -5869,14 +5940,16 @@ export default function TreeTable({
         </AnchoredMenu>
       )}
       {rowMenu && (
+        <AccessScope access={access.ofAll(rowMenu.rowIds ?? [rowMenu.rowId])}>
         <AnchoredMenu anchor={rowMenu.anchor} className="row-object-menu" searchable onClose={() => { setRowMenu(null); focusTableCell(); }}>
           {(rowMenu.rowIds?.length ?? 1) > 1 ? (
             <>
               <div className="row-object-menu-heading">{rowMenu.rowIds?.length} nodes</div>
+              <IfMay level="edit">
               <button
                 type="button"
                 title={SHORTCUT_HINTS.toggleDone}
-                onClick={() => { setRowMenu(null); completion.toggleDone(rowMenu.rowIds ?? [rowMenu.rowId]); }}
+                onClick={() => { setRowMenu(null); toggleDone(rowMenu.rowIds ?? [rowMenu.rowId]); }}
               >
                 <MenuIcon icon={CircleCheck} />{completion.doneLabel(rowMenu.rowIds ?? [rowMenu.rowId])}<MenuShortcut keys={SHORTCUT_HINTS.toggleDone} />
               </button>
@@ -5894,6 +5967,7 @@ export default function TreeTable({
               >
                 <MenuIcon icon={FolderInput} />Move {rowMenu.rowIds?.length} nodes into…<MenuShortcut keys={SHORTCUT_HINTS.moveInto} />
               </button>
+              </IfMay>
               {nodeRemarkButtons(rowMenu.rowIds ?? [rowMenu.rowId], rowMenu.anchor)}
               <button
                 type="button"
@@ -5926,7 +6000,7 @@ export default function TreeTable({
               <MenuIcon icon={Shapes} />Open class {badge.icon ? `${badge.icon} ` : ''}“{badge.name}”
             </button>
           ))}
-          {objectActions.map((action) => (
+          {(access.may('edit', [rowMenu.rowId]) ? objectActions : []).map((action) => (
             <button key={action.id} type="button" onClick={() => { setRowMenu(null); runObjectAction(action, rowMenu.rowId); }}>
               <MenuIcon icon={Zap} />{action.label}
             </button>
@@ -5938,18 +6012,19 @@ export default function TreeTable({
           >
             <MenuIcon icon={ZoomIn} />Zoom in (show only this node)<MenuShortcut keys={SHORTCUT_HINTS.zoomIn} />
           </button>
+          <IfMay level="edit">
           <button
             type="button"
             data-rare="true"
             title={SHORTCUT_HINTS.toggleTimer}
-            onClick={() => { setRowMenu(null); timeTracking.toggle(rowMenu.rowId); }}
+            onClick={() => { setRowMenu(null); toggleTimer(rowMenu.rowId); }}
           >
             <MenuIcon icon={Timer} />{timeTracking.menuLabel(rowMenu.rowId)}<MenuShortcut keys={SHORTCUT_HINTS.toggleTimer} />
           </button>
           <button
             type="button"
             title={SHORTCUT_HINTS.toggleDone}
-            onClick={() => { setRowMenu(null); completion.toggleDone(rowWithSelection(rowMenu.rowId)); }}
+            onClick={() => { setRowMenu(null); toggleDone(rowWithSelection(rowMenu.rowId)); }}
           >
             <MenuIcon icon={CircleCheck} />{completion.doneLabel(rowWithSelection(rowMenu.rowId))}<MenuShortcut keys={SHORTCUT_HINTS.toggleDone} />
           </button>
@@ -5986,6 +6061,7 @@ export default function TreeTable({
           >
             <MenuIcon icon={ListPlus} />Add existing node as child…<MenuShortcut keys={SHORTCUT_HINTS.addExistingChild} />
           </button>
+          </IfMay>
           <button
             type="button"
             title={SHORTCUT_HINTS.share}
@@ -5993,9 +6069,11 @@ export default function TreeTable({
           >
             <MenuIcon icon={Share2} />Share…<MenuShortcut keys={SHORTCUT_HINTS.share} />
           </button>
+          <IfMay level="edit">
           <button type="button" data-rare="true" onClick={() => { setRowMenu(null); openHistory(rowMenu.rowId); }}>
             <MenuIcon icon={History} />History…<MenuShortcut keys={commandHint('history')} />
           </button>
+          </IfMay>
           <button type="button" onClick={() => { setRowMenu(null); void copyLink(sharedLink(tableId, [rowMenu.rowId], window.location)); focusTableCell(); }}>
             <MenuIcon icon={Link2} />Copy link<MenuShortcut keys={commandHint('copyLink')} />
           </button>
@@ -6006,6 +6084,7 @@ export default function TreeTable({
           >
             <MenuIcon icon={Pin} />{pinLabel(rowMenu.rowId)}<MenuShortcut keys={commandHint('pin')} />
           </button>
+          <IfMay level="edit">
           <button
             type="button"
             title={`Duplicate, right below (${SHORTCUT_HINTS.duplicate})`}
@@ -6013,6 +6092,7 @@ export default function TreeTable({
           >
             <MenuIcon icon={CopyPlus} />Duplicate<MenuShortcut keys={SHORTCUT_HINTS.duplicate} />
           </button>
+          </IfMay>
           <button
             type="button"
             title={SHORTCUT_HINTS.copy}
@@ -6020,6 +6100,7 @@ export default function TreeTable({
           >
             <MenuIcon icon={Copy} />Copy<MenuShortcut keys={SHORTCUT_HINTS.copy} />
           </button>
+          <IfMay level="edit">
           <button
             type="button"
             title={SHORTCUT_HINTS.cut}
@@ -6036,19 +6117,22 @@ export default function TreeTable({
               <MenuIcon icon={ClipboardPaste} />{pasteLabel}<MenuShortcut keys={SHORTCUT_HINTS.pasteInside} />
             </button>
           )}
+          </IfMay>
+          <IfMay level={access.toDelete}>
           <button
             type="button"
             title="Delete (with everything under it; can be undone)"
             onClick={() => {
               setRowMenu(null);
-              if (isTableItem(rowMenu.rowId) && onDeleteTable) onDeleteTable(rowMenu.rowId);
-              else requestRowsDelete(rowWithSelection(rowMenu.rowId));
+              if (!isTableItem(rowMenu.rowId) || !onDeleteTable) requestRowsDelete(rowWithSelection(rowMenu.rowId));
+              else if (onDeleteTable(rowMenu.rowId)) removeLocalRow(rowMenu.rowId);
             }}
           >
             <MenuIcon icon={X} />{isTableItem(rowMenu.rowId) ? 'Delete table' : 'Delete node'}
           </button>
+          </IfMay>
           <div className="menu-divider" />
-          {onViewRuleChange && (
+          {onViewRuleChange && access.may('edit') && (
             <button type="button" data-rare={nodeHasRule(viewRules, rowMenu.rowId) ? undefined : 'true'} onClick={() => { setRowMenu(null); setRuleEditor({ kind: 'node', targetId: rowMenu.rowId }); }}>
               <MenuIcon icon={ShieldCheck} />{nodeRuleLabel(viewRules, rowMenu.rowId)}
             </button>
@@ -6060,6 +6144,7 @@ export default function TreeTable({
             </>
           )}
         </AnchoredMenu>
+        </AccessScope>
       )}
       {addColAfter !== null && (
         <AddColumnDialog
@@ -6135,6 +6220,7 @@ export default function TreeTable({
           onCancel={() => { deletion.cancel(); focusTableCell(); }}
         >
           <DeletionSummary pending={deletion.pending} label={deletion.nodesLabel(deletion.pending.titles)}>
+            {deletedNodeValues && <DeletedNodeAttributes {...deletedNodeValues} />}
             {tableId === CLASSES_TABLE_ID && (
               <ClassInstancesSummary
                 api={api}
@@ -6151,6 +6237,8 @@ export default function TreeTable({
           api={api}
           tableId={tableId}
           onConfirm={(payload) => {
+            // Nodes made in an attribute's picker exist before the new node refers to them.
+            payload.newReferencedItems?.forEach(({ refTableId, item }) => createReferencedRow(refTableId, item));
             const relation = handleAddRowConfirm(payload);
             if (payload.goToLocationAfterCreating !== false) {
               outliner.focusAfterRender(payload.id, relation?.parentIds[0] ?? zoomRowId ?? null, FULL_NAME_COL_ID);
@@ -6159,8 +6247,11 @@ export default function TreeTable({
           parentChoices={addRowChoosesParent ? viewRootParentChoices : undefined}
           classChoices={tableId === TABLES_TABLE_ID ? undefined : treePickerItems}
           defaultClassIds={newNodeClassIds}
+          attributesFor={isColumnsSetup ? undefined : newNodeAttributesFor}
+          referencePicker={referencePickerSetup}
           badgesOf={rowClassBadges}
-          onClose={() => { setShowAddRowDialog(false); setAddRowRelation(null); setAddRowChoosesParent(false); focusTableCell(); }}
+          initialName={addRowInitialName}
+          onClose={() => { closeAddRowDialog(); focusTableCell(); }}
         />
       )}
       {nodeProperties && (
@@ -6169,14 +6260,14 @@ export default function TreeTable({
           onClose={() => { setPropertiesRowId(null); focusTableCell(); }}
           onOpenNode={(rowId) => setPropertiesRowId(rowId)}
           onOpenClass={onOpenClass && ((badge) => { setPropertiesRowId(null); onOpenClass(badge.id, badge.name); })}
-          onEditClasses={tableId === TABLES_TABLE_ID || isColumnsSetup ? undefined : (anchor) => setClassEditorState({ rowId: String(nodeProperties.row['id'] ?? ''), anchor })}
+          onEditClasses={tableId === TABLES_TABLE_ID || isColumnsSetup || !access.may('edit', [String(nodeProperties.row['id'] ?? '')]) ? undefined : (anchor) => setClassEditorState({ rowId: String(nodeProperties.row['id'] ?? ''), anchor })}
           childPopoverOpen={Boolean(classEditorState)}
         />
       )}
       {timeTracking.running && <TimerChip timer={timeTracking.running} onStop={timeTracking.stop} />}
       {!showAddRowDialog && addColAfter === null && (
         <AddNodeButton
-          onClick={openAddNodeDialog}
+          onClick={() => openAddNodeDialog()}
           label={isColumnsSetup ? 'Add column' : `Add node under ${viewRootParentChoices[0]?.label ?? 'top level'}`}
         />
       )}
@@ -6211,27 +6302,45 @@ export default function TreeTable({
           onClose={() => { setRuleEditor(null); focusTableCell(); }}
         />
       )}
+      {columnOptionEditor && onColumnOptionChange && (
+        <ColumnOptionDialog
+          editor={columnOptionEditor}
+          columnTitle={columnTitleOf(columnOptionEditor.columnId)}
+          columnColors={columnColors}
+          numberFormats={numberFormats}
+          samples={cellRules.samplesFor('column', columnOptionEditor.columnId)}
+          onChange={(key, columnId, text) => onColumnOptionChangeRef.current?.(key, columnId, text)}
+          undoHistory={undoHistory}
+          onClose={() => { setColumnOptionEditor(null); focusTableCell(); }}
+        />
+      )}
+      {itemAttributes.question && (
+        <AddAttributeToClassDialog
+          itemName={rowTitle(rows.find((row) => String(row['id'] ?? '') === itemAttributes.question?.rowId) ?? {})}
+          columnName={columnTitleOf(itemAttributes.question.columnId)}
+          classes={classIdsBadges(itemAttributes.question.classIds)}
+          onChoose={addAskedAttribute}
+          onClose={itemAttributes.closeQuestion}
+        />
+      )}
       {propertiesCol && (
         <ColumnPropertiesDialog
           column={propertiesCol}
-          formulaFields={formulaFields}
-          onSave={saveColumnProperties}
+          formulaFields={isColumnsSetup ? targetColumnChoices : formulaFields}
+          classes={treePickerItems}
+          onSave={access.may('edit') ? saveColumnProperties : undefined}
           onClose={() => setPropertiesCol(null)}
         />
       )}
       {showAiFill && (
-        <AiFillDialog
-          tableId={tableId}
-          columns={customColumns}
-          onClose={() => setShowAiFill(false)}
-        />
+        <AiFillDialog scope={aiFill.scopeText} place={aiFill.place} start={aiFill.start} onClose={() => setShowAiFill(false)} />
       )}
       {showAiFillClasses && (
         <AiFillClassesDialog
           tableId={tableId}
           jobActions={jobActions}
           onClose={() => setShowAiFillClasses(false)}
-          sort={sortParam(sort, customColumns)}
+          sort={sortParam(sort, customColumns, thenBy)}
         />
       )}
       {classEditorState && (
@@ -6244,6 +6353,32 @@ export default function TreeTable({
             handleClassEditorConfirm(classEditorState.rowId, selectedIds, newClasses)
           }
           onClose={() => setClassEditorState(null)}
+        />
+      )}
+      {slideshow && slideshowView && (
+        <Slideshow
+          tableId={tableId}
+          slides={slideshowView.slides}
+          startId={slideshow.startId}
+          nameColumn={slideshowView.nameColumn}
+          fields={visibleLeafColumns.filter((column) => !NOT_TOTALLED_COLUMNS.has(column.id) && !column.matrix)}
+          renderValue={renderCellValue}
+          badgesOf={rowClassBadges}
+          hasValue={(row, column) => !isEmptyValue(rowVal(row, column.id, column.sourcePath))}
+          editsAsText={editsAsTextInSlide}
+          editTextOf={(row, column) => formulaOfCell(row, column.id) ?? cellEditText(column, rowVal(row, column.id, column.sourcePath))}
+          saveText={saveSlideText}
+          onShow={slideshowAddress.shown}
+          onClose={closeSlideshow}
+        />
+      )}
+      {importOpen && (
+        <ImportDialog
+          tableId={tableId}
+          placeLabel={zoomedNode ? `inside “${rowTitle(zoomedNode)}”` : 'after the last node at the top level'}
+          columns={importColumnChoices}
+          onImport={runImport}
+          onClose={() => { setImportOpen(false); wrapperRef.current?.focus({ preventScroll: true }); }}
         />
       )}
       {exportOpen && (
@@ -6291,7 +6426,7 @@ export default function TreeTable({
           const parentId = rowIds[0];
           const parent = allRows?.find((row) => String(row['id'] ?? '') === parentId);
           const disabled = new Map<string, string>(allRows ? [
-            ...[parentId, ...ancestorIds(allRows, parentId)].map((id): [string, string] => [id, 'It would be inside itself']),
+            ...[parentId, ...ancestorIds(allRows, [parentId])].map((id): [string, string] => [id, 'It would be inside itself']),
             ...(parent ? childIdsOf(parent) : []).map((id): [string, string] => [id, 'Already a child here']),
           ] : []);
           return (
@@ -6359,24 +6494,36 @@ export default function TreeTable({
           />
         );
       })()}
+      {referenceFilter && (() => {
+        const col = allLeafColumns.find((candidate) => candidate.id === referenceFilter.colId);
+        if (!col || !isReferenceColumn(col)) return null;
+        const close = () => { setReferenceFilter(null); wrapperRef.current?.focus({ preventScroll: true }); };
+        return (
+          <ItemPicker
+            title={`Rows whose ${col.label} is…`}
+            items={referencePickerItems(col)}
+            selectedIds={(filters[col.id] ?? '').split(',').filter(Boolean)}
+            anchor={referenceFilter.anchor}
+            onConfirm={(pickedIds) => {
+              setFilter(col.id, pickedIds.join(',') || null);
+              close();
+            }}
+            onClose={close}
+          />
+        );
+      })()}
       {referenceEditor && (() => {
         const col = allLeafColumns.find((candidate) => candidate.id === referenceEditor.colId);
         if (!col || !isReferenceColumn(col)) return null;
         const row = rows.find((candidate) => String(candidate['id'] ?? '') === referenceEditor.rowId);
-        const multiple = isMultiReferenceColumn(col)
-          || (tableId === CLASSES_TABLE_ID && CLASS_INHERITANCE_FIELDS.has(col.id));
+        const setup = referencePickerSetup(col);
+        const multiple = !setup.single;
         const close = () => { setReferenceEditor(null); wrapperRef.current?.focus({ preventScroll: true }); };
         return (
           <ItemPicker
-            single={!multiple}
-            title={col.label}
-            items={referenceChoices(col).map((target) => ({ id: String(target['id'] ?? ''), label: rowTitle(target), node: nodePickerLook(target) }))}
+            {...setup}
             selectedIds={row ? referenceIds(rowVal(row, col.id, col.sourcePath)) : []}
             anchor={referenceEditor.anchor}
-            createFromSearch={{
-              classChoices: newReferenceClasses(col),
-              createItem: (name, classId) => ({ id: newId(), label: name, newClassId: classId, node: nodePickerLook({ [FULL_NAME_COL_ID]: name, [CLASSES_COL_ID]: [classId] }) }),
-            }}
             onConfirm={(pickedIds, newItems) => {
               // Made before the cell refers to them; those made and then unticked are not.
               newItems.filter((item) => pickedIds.includes(item.id)).forEach((item) => createReferencedRow(col.refTableId, item));

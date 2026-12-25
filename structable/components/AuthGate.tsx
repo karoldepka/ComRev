@@ -1,21 +1,36 @@
 'use client';
 
-import { useEffect, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
-import { enabledProviders, sendSignInLink, setSignInSkipped, signInWithGoogle, useSession, useSignInSkipped } from '../services/auth';
+import { useBehaviorSubject } from '../hooks/useBehaviorSubject';
+import { useOpenByLink } from '../hooks/useOpenByLink';
+import { continueSignedOut, enabledProviders, sendSignInLink, signInAsked$, signInWithGoogle, useSession, useSignInSkipped } from '../services/auth';
+import { keepSetupCode } from '../services/ownership';
 import logger from '../utils/logger';
 import { showProblem } from './problemToast';
+import { LoadingLabel } from './Spinner';
 
-/** Shows the app to signed-in users and a sign-in screen to everyone else. */
+/**
+ * Shows the app to signed-in users, to those who chose to go on signed out, and to anyone who opens what is open to
+ * everyone with its link. Others get the sign-in screen.
+ */
 export default function AuthGate({ children }: { children: ReactNode }) {
   const session = useSession();
   const skipped = useSignInSkipped();
+  const isAsked = useBehaviorSubject(signInAsked$, false);
+  const needsLink = session === null && !skipped;
+  const isOpen = useOpenByLink(needsLink);
+  useEffect(keepSetupCode, []); // before anyone can sign in
   if (session === undefined) return null; // reading the stored session (instant, also offline)
-  if (!session && !skipped) return <SignInScreen />;
-  return <>{children}</>;
+  if (!session && isAsked) return <SignInScreen />;
+  if (needsLink && isOpen === undefined) return <main className="table-loading-state"><LoadingLabel /></main>;
+  if (needsLink && isOpen !== 'open') return <SignInScreen isLinkClosed={isOpen === 'closed'} />;
+  // Someone else, or nobody any more: everything is read again, as them.
+  return <Fragment key={session?.user.id ?? 'visitor'}>{children}</Fragment>;
 }
 
-function SignInScreen() {
+/** `isLinkClosed`: they came by a link to something that is not open to everyone. */
+function SignInScreen({ isLinkClosed = false }: { isLinkClosed?: boolean }) {
   const [email, setEmail] = useState('');
   const [sentTo, setSentTo] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
@@ -45,6 +60,9 @@ function SignInScreen() {
     <main className="sign-in-screen">
       <div className="sign-in-card">
         <h1 className="sign-in-title">Sign in to Structable</h1>
+        {isLinkClosed && !sentTo && (
+          <p className="sign-in-text">What this link opens is private, or the link is wrong. If it was shared with you, sign in to open it.</p>
+        )}
         {sentTo ? (
           <>
             <p className="sign-in-text">
@@ -80,7 +98,7 @@ function SignInScreen() {
             )}
           </form>
         )}
-        <button type="button" className="sign-in-skip" onClick={() => setSignInSkipped(true)}>
+        <button type="button" className="sign-in-skip" onClick={continueSignedOut}>
           Continue without signing in
         </button>
       </div>

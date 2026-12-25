@@ -6,6 +6,7 @@ import { createPortal } from 'react-dom';
 import type { DataRow } from '../../types/table';
 import { childIdsOf } from '../../services/rowTree';
 import { nodesToRestore } from '../../services/nodeDeletion';
+import { timeAgo } from '../../utils/timeAgo';
 import { rowRichTitle, rowTitle } from './search';
 import NodeLabel from '../NodeLabel';
 import type { ClassBadge } from './classBadges';
@@ -23,16 +24,7 @@ type Props = {
 
 const idOf = (row: DataRow) => String(row['id'] ?? '');
 
-function deletedAgo(row: DataRow): string {
-  const at = Date.parse(String(row['when_deleted'] ?? ''));
-  if (Number.isNaN(at)) return '';
-  const minutes = Math.round((Date.now() - at) / 60_000);
-  if (minutes < 1) return 'just now';
-  if (minutes < 60) return `${minutes} min ago`;
-  const hours = Math.round(minutes / 60);
-  if (hours < 48) return `${hours} h ago`;
-  return new Date(at).toLocaleDateString();
-}
+const deletedAgo = (row: DataRow): string => timeAgo(Date.parse(String(row['when_deleted'] ?? '')));
 
 /**
  * The table's recycle bin: deleted nodes (top of each deleted subtree), newest first. Restoring a node brings

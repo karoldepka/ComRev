@@ -14,7 +14,7 @@ secrets_file="$repo_root/backend_rs/databases.secrets.toml"
 [[ -f "$secrets_file" ]] || { echo "missing $secrets_file" >&2; exit 1; }
 account_id="$(aws sts get-caller-identity --query Account --output text)"
 registry="$account_id.dkr.ecr.$region.amazonaws.com"
-image_tag="$(git -C "$repo_root" rev-parse --short HEAD)$(git -C "$repo_root" diff --quiet -- backend_rs sync_core proto structable_logger || echo -dirty)"
+image_tag="$(git -C "$repo_root" rev-parse --short HEAD)$(git -C "$repo_root" diff --quiet -- backend_rs sync_model proto structable_logger || echo -dirty)"
 image_uri="$registry/$stack_name:$image_tag"
 
 # Free-tier instance types differ per account (legacy 12-month tier vs. the credits-based free plan).

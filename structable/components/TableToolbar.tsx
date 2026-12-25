@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import Link from 'next/link';
+import AppLink from './AppLink';
 import { usePathname } from 'next/navigation';
 import { Search } from 'lucide-react';
 import type { ApiTable } from '../types/table';
@@ -9,19 +9,29 @@ import NukeDbDialog from './NukeDbDialog';
 import SettingsDialog from './SettingsDialog';
 import ThemeDialog from './ThemeDialog';
 import AboutDialog from './AboutDialog';
+import { TABLE_BAR_SLOT_ID } from './tableBarSlot';
+import AccessMark from './AccessMark';
+import ShareButton from './ShareButton';
 import ToolbarPins from './ToolbarPins';
 import { useMenuFilter } from './MenuFilter';
 import { useAppCommands } from '../hooks/useAppCommands';
 import { commandHint } from './tree-table/tableCommands';
 import { installTapSound } from '../services/tapSound';
-import { setSignInSkipped, signOut, useSession } from '../services/auth';
+import { askToSignIn, signOut, useSession } from '../services/auth';
+import { allows } from '../services/access';
+import { useAccessOfTable } from '../services/knownAccess';
 import { toast } from 'sonner';
 import { showProblem } from './problemToast';
+import { BOARD_CLASS_ID } from '../services/boards';
+import { tablePath } from '../services/nodeAddress';
+import { TABLES_REGISTRY } from '../services/sharing';
 
 type Props = {
   tableId?: string;
   title?: string;
   tables?: ApiTable[];
+  /** Whether it is a table that people are given access to (not a list that everyone has). */
+  isShareable?: boolean;
   onAddTable?: () => void;
   onAddColumn?: () => void;
   onOpenSearch?: () => void;
@@ -41,13 +51,16 @@ const TABLE_IMPLS = [
 ];
 
 export default function TableToolbar({
-  tableId, title, tables = [], onAddTable, onAddColumn, onOpenSearch, onShowAllTables, onRenameTable,
+  tableId, title, tables = [], isShareable = false, onAddTable, onAddColumn, onOpenSearch, onShowAllTables, onRenameTable,
   onNukeUserData, onNukeDb, onToggleChat, chatOpen, backHref, backLabel,
 }: Props) {
   const path = usePathname();
   const current = tableId ? tables.find((t) => t.id === tableId) : undefined;
   const displayTitle = title ?? current?.title ?? (tableId === 'tables' ? 'Tables' : tableId) ?? 'Table';
-  const canRename = !!tableId && !!onRenameTable;
+  const myAccess = useAccessOfTable(tableId ?? '');
+  const canRename = !!tableId && !!onRenameTable && allows(myAccess, 'edit');
+  // Everything of everyone: only for the owner of the list of tables (who is known to be: where that list is read).
+  const ownsEverything = useAccessOfTable('tables') === 'owner';
   const hasTableActions = !!(onAddTable || onAddColumn || onShowAllTables || tables.length > 0);
 
   const [menuOpen, setMenuOpen]         = useState(false);
@@ -141,7 +154,7 @@ export default function TableToolbar({
           {session === null && (
             <>
               <div className="menu-section-label">Not signed in</div>
-              <button type="button" onClick={() => { setMenuOpen(false); setSignInSkipped(false); }}>
+              <button type="button" onClick={() => { setMenuOpen(false); askToSignIn(); }}>
                 Sign in
               </button>
               <div className="menu-divider" />
@@ -178,14 +191,14 @@ export default function TableToolbar({
           <div className="menu-divider" />
           <div className="table-dropdown-section-label">Table renderer</div>
           {TABLE_IMPLS.map(({ href, label }) => (
-            <Link
+            <AppLink
               key={href}
               href={href}
               className={['table-dropdown-link', path === href ? 'menu-active' : ''].filter(Boolean).join(' ')}
               onClick={() => setMenuOpen(false)}
             >
               {label}
-            </Link>
+            </AppLink>
           ))}
 
           {hasTableActions && (
@@ -196,40 +209,46 @@ export default function TableToolbar({
                   + Add table
                 </button>
               )}
+              <AppLink href="/b" className="table-dropdown-link" data-keywords="board whiteboard draw miro canvas new" onClick={() => setMenuOpen(false)}>
+                + New whiteboard
+              </AppLink>
+              <AppLink href={tablePath(BOARD_CLASS_ID)} className="table-dropdown-link" data-keywords="boards whiteboards draw miro canvas" onClick={() => setMenuOpen(false)}>
+                Whiteboards
+              </AppLink>
               {onAddColumn && (
                 <button type="button" onClick={() => { setMenuOpen(false); onAddColumn(); }}>
                   + Add column
                 </button>
               )}
               {tableId && !backHref && (
-                <Link
+                <AppLink
                   href={`/t/${tableId}/columns`}
                   className="table-dropdown-link"
                   data-keywords="columns setup visibility hide show frozen width"
                   onClick={() => setMenuOpen(false)}
                 >
                   Columns setup
-                </Link>
+                </AppLink>
               )}
               {backHref && (
-                <Link
+                <AppLink
                   href={backHref}
                   className="table-dropdown-link"
                   onClick={() => setMenuOpen(false)}
                 >
                   ← {backLabel ?? 'Back to table'}
-                </Link>
+                </AppLink>
               )}
               {tables.length > 0 && <div className="menu-divider" />}
               {tables.map((t) => (
-                <Link
+                <AppLink
                   key={t.id}
                   href={`/t/${t.id}`}
                   className={['table-dropdown-link', t.id === tableId ? 'menu-active' : ''].filter(Boolean).join(' ')}
                   onClick={() => setMenuOpen(false)}
                 >
                   {t.title || t.id}
-                </Link>
+                </AppLink>
               ))}
               {onShowAllTables && (
                 <>
@@ -239,7 +258,7 @@ export default function TableToolbar({
                   </button>
                 </>
               )}
-              {onNukeUserData && (
+              {ownsEverything && onNukeUserData && (
                 <>
                   <div className="menu-divider" />
                   <button
@@ -251,7 +270,7 @@ export default function TableToolbar({
                   </button>
                 </>
               )}
-              {onNukeDb && (
+              {ownsEverything && onNukeDb && (
                 <>
                   <div className="menu-divider" />
                   <button
@@ -270,9 +289,9 @@ export default function TableToolbar({
       )}
 
       {backHref && (
-        <Link href={backHref} className="table-back-link" title={backLabel ?? 'Back to table'}>
+        <AppLink href={backHref} className="table-back-link" title={backLabel ?? 'Back to table'}>
           ← {backLabel ?? 'Back'}
-        </Link>
+        </AppLink>
       )}
       {editing && canRename ? (
         <input
@@ -299,6 +318,8 @@ export default function TableToolbar({
           {displayTitle}
         </span>
       )}
+      <AccessMark mine={myAccess} everyones={current?.public_level} />
+      {isShareable && tableId && <ShareButton tableId={TABLES_REGISTRY} rowId={tableId} what="table" name={displayTitle} />}
       {onOpenSearch && (
         <button
           type="button"
@@ -321,6 +342,7 @@ export default function TableToolbar({
           💬
         </button>
       )}
+      <div id={TABLE_BAR_SLOT_ID} className="table-bar-slot" />
       <ToolbarPins />
     </div>
     {nukeUserDataOpen && onNukeUserData && (

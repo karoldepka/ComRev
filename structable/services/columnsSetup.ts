@@ -19,16 +19,18 @@ import { expandMatrixColumns, isMatrixTypes } from '../components/tree-table/mat
 import { instancesFor } from '../components/tree-table/classInstances';
 import { rowTitle } from '../components/tree-table/search';
 import { CLASSES_TABLE_ID } from './hardcodedClasses';
-import { formulaError } from './formula';
+import { columnFormulaError } from './columnFormulas';
 import { localStore } from './localStore';
 import { POSITION_FIELD, sortByPosition } from './rowOrder';
+import { fetchAllRows } from './rowTree';
 import type { SyncClient } from './syncClient';
 import type { ApiCustomColumn, ApiHiddenColumn, ColumnSetting, DataRow, PagedResponse } from '../types/table';
-import { withColumnSetting } from '../types/table';
+import { withColumnSetting, withFrozenColumn } from '../types/table';
 import logger from '../utils/logger';
 
 export { COLUMNS_SETUP_PREFIX } from './virtualTables';
 import { COLUMNS_SETUP_PREFIX } from './virtualTables';
+import { filterRowsLocally, pageRowsLocally } from './localRowQuery';
 export const VISIBLE_COL_ID = 'visible';
 export const FROZEN_COL_ID = 'is_frozen';
 export const WIDTH_COL_ID = 'width';
@@ -283,15 +285,14 @@ export async function fetchColumnsSetupData(api: SyncClient, targetTableId: stri
   const referenceRows = new Map<string, DataRow[]>();
   let classDataRows: DataRow[] = [];
   if (refTableIds.length > 0) {
-    const refParams = new URLSearchParams({ page: '1', per_page: '500' });
     const [classesResult, ...refResults] = await Promise.allSettled([
-      api.fetchDataRows(CLASSES_TABLE_ID, new URLSearchParams({ page: '1', per_page: '500' })),
-      ...refTableIds.map((refId) => api.fetchDataRows(refId, refParams)),
+      fetchAllRows(api, CLASSES_TABLE_ID),
+      ...refTableIds.map((refId) => fetchAllRows(api, refId)),
     ]);
-    if (classesResult.status === 'fulfilled') classDataRows = classesResult.value.data;
+    if (classesResult.status === 'fulfilled') classDataRows = classesResult.value;
     refTableIds.forEach((refId, idx) => {
       const res = refResults[idx];
-      if (res?.status === 'fulfilled') referenceRows.set(refId, res.value.data);
+      if (res?.status === 'fulfilled') referenceRows.set(refId, res.value);
     });
   }
 
@@ -354,82 +355,12 @@ export function peekColumnsSetupData(api: SyncClient, targetTableId: string, las
   return { customColumns, customColIds: new Set(customColumns.map((cc) => cc.id)), rows, hiddenColumns, referenceRows, classDataRows };
 }
 
-function parseBooleanFilter(value: string): boolean | null {
-  const norm = value.trim().toLowerCase();
-  if (['true', '1', 'yes', 'visible', 'checked'].includes(norm)) return true;
-  if (['false', '0', 'no', 'hidden', 'unchecked'].includes(norm)) return false;
-  return null;
-}
-
-function matchesParams(row: DataRow, params: URLSearchParams): boolean {
-  const q = params.get('q')?.trim().toLowerCase();
-  if (q) {
-    const haystack = [
-      row[FULL_NAME_COL_ID],
-      row[SETUP_ID_COL_ID],
-      row[TYPE_COL_ID],
-      row[EXPRESSION_COL_ID],
-      row[DESCRIPTION_COL_ID],
-    ]
-      .filter((v) => v != null)
-      .map(String)
-      .join(' ')
-      .toLowerCase();
-    if (!haystack.includes(q)) return false;
-  }
-
-  const nameLike = params.get(`${FULL_NAME_COL_ID}_like`)?.trim().toLowerCase();
-  if (nameLike && !String(row[FULL_NAME_COL_ID] ?? '').toLowerCase().includes(nameLike)) {
-    return false;
-  }
-
-  const widthMin = params.get(`${WIDTH_COL_ID}_min`);
-  if (widthMin != null && widthMin.trim() !== '') {
-    const minVal = Number(widthMin);
-    const cellVal = parseCssLength(row[WIDTH_COL_ID]) ?? Number.NaN;
-    if (Number.isFinite(minVal) && (!Number.isFinite(cellVal) || cellVal < minVal)) return false;
-  }
-
-  for (const boolCol of [VISIBLE_COL_ID, FROZEN_COL_ID, READ_ONLY_COL_ID]) {
-    const raw = params.get(boolCol);
-    if (raw != null && raw.trim() !== '') {
-      const expected = parseBooleanFilter(raw);
-      if (expected !== null && Boolean(row[boolCol]) !== expected) return false;
-    }
-  }
-
-  return true;
-}
-
 export function queryColumnsSetupRows(allRows: DataRow[], params: URLSearchParams): PagedResponse {
-  const filtered = allRows.filter((row) => matchesParams(row, params));
-  const sortParam = params.get('sort') ?? `${POSITION_FIELD}:asc`;
-  const [sortCol = POSITION_FIELD, sortDir = 'asc'] = sortParam.split(':');
-  const dir = sortDir === 'desc' ? -1 : 1;
-
-  const sorted = sortCol === POSITION_FIELD && dir === 1
-    ? sortByPosition(filtered)
-    : [...filtered].sort((a, b) => {
-        const av = a[sortCol];
-        const bv = b[sortCol];
-        if (av == null && bv == null) return 0;
-        if (av == null) return 1;
-        if (bv == null) return -1;
-        if (typeof av === 'number' && typeof bv === 'number') return (av - bv) * dir;
-        if (typeof av === 'boolean' && typeof bv === 'boolean') return (Number(av) - Number(bv)) * dir;
-        return String(av).localeCompare(String(bv), undefined, { numeric: true }) * dir;
-      });
-
-  const page = Math.max(1, Number(params.get('page') ?? 1) || 1);
-  const perPage = Math.max(1, Number(params.get('per_page') ?? 50) || 50);
-  const start = (page - 1) * perPage;
-  return {
-    data: sorted.slice(start, start + perPage),
-    total: sorted.length,
-    page,
-    per_page: perPage,
-  };
+  return pageRowsLocally(filterRowsLocally(allRows, params, COLUMNS_SETUP_COLUMNS) ?? allRows, params);
 }
+
+/** What everyone sets for themselves, whatever they may do with the table: whether a column shows, and how wide. */
+export const isOwnColumnSetting = (colId: string): boolean => colId === VISIBLE_COL_ID || colId === WIDTH_COL_ID;
 
 export function isColumnSetupCellEditable(
   rowId: string,
@@ -486,8 +417,8 @@ export async function applyColumnSetupCellEdit(
   }
 
   if (colId === FROZEN_COL_ID) {
-    const saved = await api.setColumnFrozen(targetTableId, rowId, value === true);
-    return customColumns.map((cc) => (cc.id === saved.id ? saved : cc));
+    await api.setColumnFrozen(targetTableId, rowId, value === true);
+    return withFrozenColumn(customColumns, rowId, value === true);
   }
 
   const existing = customColumns.find((cc) => cc.id === rowId);
@@ -496,7 +427,7 @@ export async function applyColumnSetupCellEdit(
   const setting = SETUP_COLUMN_SETTINGS[colId];
   if (!setting) throw new Error(`Column property "${colId}" is read-only`);
   const typed = value == null ? '' : String(value);
-  const formulaProblem = setting === 'expression' && typed.trim() ? formulaError(typed.trim()) : null;
+  const formulaProblem = setting === 'expression' && typed.trim() ? columnFormulaError(typed.trim()) : null;
   if (formulaProblem) throw new Error(formulaProblem);
   // One cell of the column node, queued (works offline; the column stays where it is in the column tree).
   await api.setColumnSetting(rowId, setting, typed);

@@ -7,12 +7,16 @@ import { toast } from 'sonner';
 import { copiedCellsFromHtml } from '../services/cellClipboard';
 import { clipboardImageSources, clipboardImages } from '../services/fileStore';
 import { settings$ } from '../services/settings';
-import { insertEditorImages, insertUrlPreview, singleUrl } from '../utils/embeddedCells';
+import { insertEditorDrawing, insertEditorImages, insertUrlPreview, singleUrl } from '../utils/embeddedCells';
+import { openClickedBoard } from '../utils/boardCellElements';
+import { boardOfAddress, newDrawing, openBoardInDialog } from '../services/boardCells';
+import { showProblem } from './problemToast';
 import { handleEmbeddedCellClick, handleEmbeddedCellKey, isOnRemoveButton } from '../utils/embeddedCellEditing';
 import { editorValue, fillEditor, insertCellText, insertHtmlWithImages, toggleFormat, type ExtraFormat } from '../utils/richText';
 import { TEXT_STYLES, selectedTextStyle, textStyleShortcut, toggleTextStyle, type TextStyle } from '../utils/textStyles';
 import { handleAutoClosePair } from './tree-table/autoClosePairs';
 import { nowShortcut, nowText } from './tree-table/insertNow';
+import DiscardChangesPrompt from './DiscardChangesPrompt';
 
 type Props = {
   /** The text to edit (formatting tags and image links included); read once, when the editor appears. */
@@ -33,6 +37,13 @@ type Props = {
   onCommit: () => void;
   /** Escape. */
   onCancel: () => void;
+  /** The text as stored: Escape with changes from it asks before throwing them away (unset: Escape just cancels). */
+  savedText?: string;
+  /**
+   * Rendered on <body>, above every toolbar (phones: a cell's editor must never be hidden under a bar or cut off by the
+   * table's scrolling); where it goes is up to `onPrepared` (see floatOverCell).
+   */
+  floating?: boolean;
   /** Ctrl+S: save, staying in the editor. */
   onSave?: () => void;
   onBlur?: () => void;
@@ -43,6 +54,16 @@ type Props = {
   /** A comment or note on the selected text (Ctrl+Alt+M, or the buttons over the selection); unset: none offered. */
   onRemarkOnSelection?: (kind: 'comment' | 'note', quote: string, at: { top: number; left: number }) => void;
 };
+
+/** A stored text as the editor gives it back (formatting written its way), to tell whether anything was changed. */
+function asEdited(text: string): string {
+  const scratch = document.createElement('div');
+  fillEditor(scratch, text);
+  return editorValue(scratch);
+}
+
+/** Keys that only modify others: pressed while asked, they neither answer nor dismiss the question. */
+const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'AltGraph', 'CapsLock']);
 
 /** Longest chunk of text a remark quotes. */
 const MAX_QUOTE_CHARS = 500;
@@ -182,9 +203,14 @@ function keepInViewWhileSettling(element: HTMLElement): void {
  * Enter commits, Escape cancels, Ctrl+S saves and stays.
  */
 export default function CellEditor({
-  value, className, imagesRefused, timestamp = false, onInput, onKeyDown, onCommit, onCancel, onSave, onBlur, elementRef, onPrepared,
+  value, className, imagesRefused, timestamp = false, onInput, onKeyDown, onCommit, onCancel, savedText, floating = false, onSave, onBlur, elementRef, onPrepared,
   onRemarkOnSelection, 'aria-label': ariaLabel, placeholder,
 }: Props) {
+  /** Escape was pressed with changes: asking whether to throw them away. */
+  const [askingDiscard, setAskingDiscard] = useState(false);
+  const hasChanges = (editor: HTMLElement) => savedText !== undefined && editorValue(editor) !== asEdited(savedText);
+  const discard = () => { setAskingDiscard(false); onCancel(); };
+  const saveAndClose = () => { setAskingDiscard(false); onCommit(); };
   const editorRef = useRef<HTMLDivElement | null>(null);
   /** Set up once per element: the ref runs again on every re-render, and refilling then would lose the typing. */
   const preparedRef = useRef<HTMLDivElement | null>(null);
@@ -199,7 +225,8 @@ export default function CellEditor({
     fillEditor(element, value);
     onPrepared?.(element);
     element.focus();
-    keepInViewWhileSettling(element);
+    // A floating editor keeps itself in sight (it follows its cell).
+    if (!floating) keepInViewWhileSettling(element);
     // The caret at the end.
     const selection = window.getSelection();
     if (selection) {
@@ -211,7 +238,22 @@ export default function CellEditor({
     }
   };
 
+  /** The keys while asked about unsaved changes: Esc discards, Enter saves; true when the key answered. */
+  const answerDiscardQuestion = (event: KeyboardEvent<HTMLDivElement>): boolean => {
+    if (!askingDiscard || MODIFIER_KEYS.has(event.key)) return false;
+    if (event.key === 'Escape' || (event.key === 'Enter' && !event.shiftKey)) {
+      event.preventDefault();
+      if (event.key === 'Escape') discard();
+      else saveAndClose();
+      return true;
+    }
+    // Anything else: back to editing, the key doing what it does.
+    setAskingDiscard(false);
+    return false;
+  };
+
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (answerDiscardQuestion(event)) return;
     plainPasteRef.current = (event.ctrlKey || event.metaKey) && event.shiftKey && event.code === 'KeyV';
     if (onSave && (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.code === 'KeyS') {
       event.preventDefault();
@@ -242,6 +284,18 @@ export default function CellEditor({
       toggleTextStyle(style);
       return;
     }
+    if ((event.ctrlKey || event.metaKey) && event.altKey && !event.shiftKey && event.code === 'KeyD') {
+      event.preventDefault();
+      if (imagesRefused) { toast.info(imagesRefused.replace('images', 'drawings')); return; }
+      const editor = event.currentTarget;
+      void newDrawing()
+        .then((boardId) => {
+          insertEditorDrawing(editor, boardId);
+          openBoardInDialog(boardId);
+        })
+        .catch((error: unknown) => showProblem('Could not make a drawing', error));
+      return;
+    }
     const now = nowShortcut(event);
     if (now) {
       // At the caret, as typed (one more edit of the text, undone with it).
@@ -258,13 +312,13 @@ export default function CellEditor({
     }
     if (event.key === 'Escape') {
       event.preventDefault();
-      onCancel();
+      if (hasChanges(event.currentTarget)) setAskingDiscard(true);
+      else onCancel();
     }
   };
 
-  return (
-    <>
-    <SelectionToolbar editorRef={editorRef} styles={!imagesRefused} onRemark={onRemarkOnSelection} />
+  const classes = ['cell-editor', floating && 'cell-editor-floating', className].filter(Boolean).join(' ');
+  const editor = (
     <div
       ref={prepare}
       contentEditable
@@ -273,10 +327,11 @@ export default function CellEditor({
       aria-multiline="true"
       aria-label={ariaLabel}
       data-placeholder={placeholder}
-      className={className ? `cell-editor ${className}` : 'cell-editor'}
+      className={classes}
       // A click in the editor places the caret; it is not a click on what is behind it (a cell would end the edit).
       onClick={(event) => {
         event.stopPropagation();
+        if (openClickedBoard(event.target, event.currentTarget)) return;
         handleEmbeddedCellClick(event.currentTarget, event.target);
       }}
       onMouseDown={(event) => { if (isOnRemoveButton(event.target)) event.preventDefault(); }}
@@ -309,7 +364,15 @@ export default function CellEditor({
         }
         // A web address becomes the page's preview (its title and picture); Ctrl+Shift+V pastes it as typed.
         const url = singleUrl(event.clipboardData.getData('text/plain'));
-        if (!url || plainPasteRef.current || imagesRefused || !settings$.value.urlPreviewOnPaste) return;
+        if (!url || plainPasteRef.current || imagesRefused) return;
+        // A board's address (copied from its page) becomes the drawing itself, as a picture's file does.
+        const boardId = boardOfAddress(url);
+        if (boardId) {
+          event.preventDefault();
+          insertEditorDrawing(event.currentTarget, boardId);
+          return;
+        }
+        if (!settings$.value.urlPreviewOnPaste) return;
         event.preventDefault();
         insertUrlPreview(event.currentTarget, url);
       }}
@@ -317,6 +380,15 @@ export default function CellEditor({
       onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) onBlur?.(); }}
       onKeyDown={handleKeyDown}
     />
+  );
+
+  return (
+    <>
+    <SelectionToolbar editorRef={editorRef} styles={!imagesRefused} onRemark={onRemarkOnSelection} />
+    {askingDiscard && editorRef.current && (
+      <DiscardChangesPrompt editor={editorRef.current} onDiscard={discard} onSave={saveAndClose} onKeepEditing={() => setAskingDiscard(false)} />
+    )}
+    {floating ? createPortal(editor, document.body) : editor}
     </>
   );
 }

@@ -1,36 +1,80 @@
-# Backend + Caddy (automatic HTTPS) on any Linux VPS (Oracle Always Free ARM, Hetzner, …).
-# Only Caddy publishes ports; the backend's REST/gRPC-Web ports stay on the internal network.
+# Backend + Caddy (automatic HTTPS) on any Linux VPS (Oracle Always Free ARM, Hetzner, …), and the tests' own
+# backend and database (backend_test, postgres_test: the browser checks never touch the real data).
+# Only Caddy publishes ports; the backends' REST/gRPC-Web ports and the tests' Postgres stay on the internal network.
 name: structable
+
+x-backend-build: &backend-build
+  context: ../..
+  dockerfile: deploy/backend.Dockerfile
+  args:
+    # prebuilt: the binary deploy.sh built on the deploying machine (no compiling on the VM).
+    BINARY_SOURCE: ${BINARY_SOURCE:-build}
 
 services:
   backend:
-    build:
-      context: ../..
-      dockerfile: deploy/backend.Dockerfile
-      args:
-        # prebuilt: the binary deploy.sh built on the deploying machine (no compiling on the VM).
-        BINARY_SOURCE: ${BINARY_SOURCE:-build}
+    build: *backend-build
     image: structable-backend:latest
     restart: unless-stopped
     environment:
       # Full text of databases.secrets.toml, passed through from the deploying shell.
       - DATABASES_SECRETS_TOML_CONTENT
-      # Sharing: this person owns every table that has no owner (so someone can restrict access).
-      - OWNER_EMAIL
     logging:
       driver: json-file
       options: { max-size: 10m, max-file: "5" }
 
+  # The tests' backend (https://$TEST_DOMAIN): the same build, on the tests' databases (databases.test.toml).
+  backend_test:
+    build: *backend-build
+    image: structable-backend:latest
+    restart: unless-stopped
+    depends_on:
+      postgres_test: { condition: service_healthy }
+    environment:
+      DATABASES_TOML: /app/databases.test.toml
+      DATABASES_SECRETS_TOML_CONTENT: |
+        [postgres_test_a]
+        password = "${TEST_DB_PASSWORD:?run deploy.sh (it makes the password)}"
+        [postgres_test_b]
+        password = "${TEST_DB_PASSWORD}"
+    volumes:
+      - ./databases.test.toml:/app/databases.test.toml:ro
+    mem_limit: 256m
+    logging:
+      driver: json-file
+      options: { max-size: 10m, max-file: "3" }
+
+  # The tests' Postgres: small (the VM has 1 GB), its data kept across deploys.
+  postgres_test:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${TEST_DB_PASSWORD}
+      POSTGRES_DB: structable_test_a
+    command: postgres -c shared_buffers=32MB -c work_mem=2MB -c maintenance_work_mem=16MB -c max_connections=30
+    volumes:
+      - postgres_test_data:/var/lib/postgresql/data
+      - ./postgres-test-init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d structable_test_a"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    mem_limit: 256m
+    logging:
+      driver: json-file
+      options: { max-size: 10m, max-file: "3" }
+
   caddy:
     image: caddy:2.10
     restart: unless-stopped
-    depends_on: [backend]
+    depends_on: [backend, backend_test]
     ports:
       - "80:80"
       - "443:443"
       - "443:443/udp"
     environment:
       - DOMAIN
+      - TEST_DOMAIN
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data # certificates: keep across deploys (Let's Encrypt rate limits)
@@ -42,3 +86,4 @@ services:
 volumes:
   caddy_data:
   caddy_config:
+  postgres_test_data:

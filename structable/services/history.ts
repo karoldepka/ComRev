@@ -1,8 +1,9 @@
 import { backendFetch, REST_BASE } from './apiBase';
 import { columnOfConflictField, companionFieldName } from './cellConflict';
 import { nodeMention, type FindNode, type NamedNode } from './nodeMentions';
-import { readThrough } from './offlineReads';
-import { principalLabel } from './sharing';
+import { principalLabel, TABLES_REGISTRY } from './sharing';
+import { COLUMN_OPTION_WORDS, parseColumnOptionField, parseFrozenField } from './viewColumnOptions';
+import { parseViewRuleField } from './viewRules';
 import { plainText } from '../utils/richText';
 
 /**
@@ -40,7 +41,16 @@ export type HistoryPage = {
   next_before: string | null;
 };
 
-/** REST path of a history page (also the key of its offline copy). */
+/** Who reads a history: the signed-in user, or no one signed in. */
+export type HistoryReader = { id: string; email?: string } | null;
+
+/** An edit made here before the server told who made it: by the reader, if it was them. */
+export function withOwnEmail(entry: HistoryEntry, reader: HistoryReader): HistoryEntry {
+  if (entry.who_email || !reader || entry.who !== reader.id) return entry;
+  return { ...entry, who_email: reader.email ?? null };
+}
+
+/** REST path of a history page. */
 export function historyPath(scope: HistoryScope, before?: string): string {
   const params = new URLSearchParams();
   if (scope.tableId && scope.rowId) params.set('row_id', scope.rowId);
@@ -50,19 +60,14 @@ export function historyPath(scope: HistoryScope, before?: string): string {
   return scope.tableId ? `/tables/${encodeURIComponent(scope.tableId)}/history?${params}` : `/history?${params}`;
 }
 
-/** A page as read; `copyFrom`: when this device saved it (ms), if the server could not be reached. */
-export type HistoryRead = { page: HistoryPage; copyFrom: number | null };
+/** The server answered, but not with the history (no access, a fault in it). */
+export class HistoryRefused extends Error {}
 
-/** A page of edits, newest first (offline: the copy last read). */
-export async function fetchHistory(scope: HistoryScope, before?: string): Promise<HistoryRead> {
-  const path = historyPath(scope, before);
-  const asked = Date.now();
-  const copy = await readThrough(path, async () => {
-    const response = await backendFetch(`${REST_BASE}${path}`);
-    if (!response.ok) throw new Error(`Could not read the history (${response.status}): ${await response.text()}`);
-    return response.json() as Promise<HistoryPage>;
-  });
-  return { page: copy.value, copyFrom: copy.readAt < asked ? copy.readAt : null };
+/** A page of edits from the server, newest first. Throws HistoryRefused, or the network's error when unreachable. */
+export async function fetchHistory(scope: HistoryScope, before?: string): Promise<HistoryPage> {
+  const response = await backendFetch(`${REST_BASE}${historyPath(scope, before)}`);
+  if (!response.ok) throw new HistoryRefused(`Could not read the history (${response.status}): ${await response.text()}`);
+  return response.json() as Promise<HistoryPage>;
 }
 
 /** The pages of a history read so far, as one. */
@@ -70,30 +75,37 @@ export type LoadedHistory = {
   entries: HistoryEntry[];
   nodes: Record<string, NamedNode>;
   nextBefore: string | null;
-  copyFrom: number | null;
+  /** Some of it is what this device has kept, not the server's answer: edits made elsewhere may be missing. */
+  fromDevice: boolean;
 };
+
+export const firstPage = (page: HistoryPage, fromDevice: boolean): LoadedHistory => (
+  { entries: page.entries, nodes: page.nodes, nextBefore: page.next_before, fromDevice }
+);
 
 const idsOf = (entries: HistoryEntry[]) => new Set(entries.map((entry) => entry.id));
 
 /**
- * The newest page read again, over what was loaded: older pages stay, unless so much happened meanwhile that the
- * new page does not reach them (then only the new page: no gap may look like a complete history).
+ * The server's newest page read again, over what was loaded: older pages stay, unless so much happened meanwhile that
+ * the new page does not reach them, or they are only what this device had (then only the new page: no gap may look
+ * like a complete history).
  */
-export function withNewestPage(previous: LoadedHistory | null, { page, copyFrom }: HistoryRead): LoadedHistory {
-  const fresh: LoadedHistory = { entries: page.entries, nodes: page.nodes, nextBefore: page.next_before, copyFrom };
+export function withNewestPage(previous: LoadedHistory | null, page: HistoryPage): LoadedHistory {
+  const fresh = firstPage(page, false);
   const ids = idsOf(page.entries);
-  if (!previous?.entries.some((entry) => ids.has(entry.id))) return fresh;
+  if (!previous || previous.fromDevice || !previous.entries.some((entry) => ids.has(entry.id))) return fresh;
   const older = previous.entries.filter((entry) => !ids.has(entry.id));
   if (older.length === 0) return fresh;
-  return { entries: [...page.entries, ...older], nodes: { ...previous.nodes, ...page.nodes }, nextBefore: previous.nextBefore, copyFrom };
+  return { entries: [...page.entries, ...older], nodes: { ...previous.nodes, ...page.nodes }, nextBefore: previous.nextBefore, fromDevice: false };
 }
 
-export function withOlderPage(previous: LoadedHistory, page: HistoryPage): LoadedHistory {
+export function withOlderPage(previous: LoadedHistory, page: HistoryPage, fromDevice: boolean): LoadedHistory {
+  const ids = idsOf(previous.entries);
   return {
-    ...previous,
-    entries: [...previous.entries, ...page.entries],
+    entries: [...previous.entries, ...page.entries.filter((entry) => !ids.has(entry.id))],
     nodes: { ...previous.nodes, ...page.nodes },
     nextBefore: page.next_before,
+    fromDevice: previous.fromDevice || fromDevice,
   };
 }
 
@@ -105,14 +117,14 @@ export function withWaiting(entries: HistoryEntry[], waiting: HistoryEntry[]): H
   return [...missing, ...entries].sort((a, b) => Date.parse(b.when) - Date.parse(a.when));
 }
 
-/** The nodes the edits touch, by id: as the server named them, else as this device does (made here, not sent yet). */
+/** The nodes the edits touch, by id: as the server named them, else as this page knows them (made here lately). */
 export function nodesOf(
   entries: HistoryEntry[],
   known: Record<string, NamedNode>,
   localNode: FindNode,
 ): Record<string, NamedNode> {
   const nodes = { ...known };
-  for (const id of entries.flatMap((entry) => (entry.waiting ? entry.node_ids : []))) {
+  for (const id of entries.flatMap((entry) => entry.node_ids)) {
     const local = nodes[id] ? undefined : localNode(id);
     if (local) nodes[id] = local;
   }
@@ -162,6 +174,18 @@ function describeRelation(op: string, p: Record<string, unknown>, words: Words):
   }
 }
 
+/** A setting a table keeps for one of its columns or rows, in words; undefined: another cell of the table. */
+function describeViewSetting(field: string, p: Record<string, unknown>, words: Words): string | undefined {
+  const frozen = parseFrozenField(field);
+  if (frozen) return `${p.value ? 'Froze' : 'Unfroze'} the column ${words.column(frozen)} of ${words.node(p.row_id)}`;
+  const option = parseColumnOptionField(field);
+  if (option) return `${p.value ? 'Set' : 'Removed'} ${COLUMN_OPTION_WORDS[option.key]} of the column ${words.column(option.columnId)} of ${words.node(p.row_id)}`;
+  const rule = parseViewRuleField(field);
+  if (!rule) return undefined;
+  const target = rule.scope === 'row' ? words.node(rule.targetId) : `the column ${words.column(rule.targetId)}`;
+  return `${p.value ? 'Set' : 'Removed'} the validation rule of ${target} of ${words.node(p.row_id)}`;
+}
+
 /**
  * One edit in plain words; nodes are mentions (see nodeMentions.ts), shown as links with their names.
  * `columnTitle` names a column by id.
@@ -175,13 +199,17 @@ export function describeEdit(entry: HistoryEntry, nodes: Record<string, NamedNod
   };
   switch (entry.op) {
     case 'row.patch':
+      if (p.table_id === TABLES_REGISTRY) {
+        const setting = describeViewSetting(String(p.col_id), p, words);
+        if (setting) return setting;
+      }
       if (columnOfConflictField(String(p.col_id))) return `${p.value ? 'Reopened' : 'Settled'} ${words.column(p.col_id)} of ${words.node(p.row_id)}`;
       return p.col_id === 'full_name' ? `Renamed ${words.node(p.row_id)} to ${words.value(p.value)}`
         : `Set ${words.column(p.col_id)} of ${words.node(p.row_id)} to ${words.value(p.value)}`;
     case 'matrix_cell.set':
       return `Set ${words.column(p.col_id)} of ${words.node(p.row_id)} to ${words.value(p.value)}`;
     case 'row.create':
-      return `Created ${p.title ? words.value(p.title) : 'a node'}`;
+      return `Created ${p.title ? words.value(p.title) : 'a node'}${p.parent_id ? ` under ${words.node(p.parent_id)}` : ''}`;
     case 'row.delete':
       return `Deleted ${words.node(p.row_id)}`;
     case 'row.restore':

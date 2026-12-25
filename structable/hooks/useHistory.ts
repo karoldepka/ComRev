@@ -2,7 +2,10 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSession } from '../services/auth';
-import { fetchHistory, withNewestPage, withOlderPage, withWaiting, type HistoryEntry, type HistoryScope, type LoadedHistory } from '../services/history';
+import {
+  fetchHistory, firstPage, HistoryRefused, withNewestPage, withOlderPage, withWaiting,
+  type HistoryEntry, type HistoryPage, type HistoryReader, type HistoryScope, type LoadedHistory,
+} from '../services/history';
 import { getSyncClient, type SyncClient } from '../services/syncClient';
 import logger from '../utils/logger';
 import { useOnline } from './useOnline';
@@ -16,17 +19,14 @@ const messageOf = (error: unknown) => String(error instanceof Error ? error.mess
  * The edits made here that the server does not have yet, always current. Those that have just been sent stay listed
  * until `readBack` has brought them from the server's history, so none vanishes in between.
  */
-function useWaitingEdits(scope: HistoryScope, readBack: () => Promise<void>): HistoryEntry[] {
-  const session = useSession();
-  const userId = session?.user.id;
-  const email = session?.user.email;
+function useWaitingEdits(scope: HistoryScope, reader: HistoryReader, readBack: () => Promise<void>): HistoryEntry[] {
   const [waiting, setWaiting] = useState<HistoryEntry[]>([]);
 
   useEffect(() => {
     let current = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let stop = () => {};
-    const read = (client: SyncClient) => client.waitingHistory(scope, userId ? { id: userId, email } : null);
+    const read = (client: SyncClient) => client.waitingHistory(scope, reader);
     const follow = (client: SyncClient) => {
       let shown = read(client);
       setWaiting(shown);
@@ -57,72 +57,122 @@ function useWaitingEdits(scope: HistoryScope, readBack: () => Promise<void>): Hi
       clearTimeout(timer);
       stop();
     };
-  }, [scope, userId, email, readBack]);
+  }, [scope, reader, readBack]);
 
   return waiting;
 }
 
+/** The signed-in user, the same object until it is someone else. */
+export function useHistoryReader(): HistoryReader {
+  const user = useSession()?.user;
+  const id = user?.id;
+  const email = user?.email;
+  return useMemo(() => (id ? { id, email } : null), [id, email]);
+}
+
+async function keepOnDevice(page: HistoryPage): Promise<void> {
+  const started = performance.now();
+  try {
+    await (await getSyncClient()).keepHistory(page);
+    logger.debug({ entries: page.entries.length, ms: Math.round(performance.now() - started) }, 'history kept on this device');
+  } catch (error) {
+    logger.error({ error: messageOf(error) }, 'history: could not keep it on this device');
+  }
+}
+
+/** Why what is shown is not the server's latest: it can't be reached (offline is normal), or it answered otherwise. */
+export type HistoryProblem = { unreachable: boolean; message: string };
+
+const problemOf = (error: unknown): HistoryProblem => ({ unreachable: !(error instanceof HistoryRefused), message: messageOf(error) });
+
 export type HistoryView = {
-  /** Newest first, with the edits still waiting on this device; null while the first page loads and none waits. */
+  /** Newest first, with the edits still waiting on this device; null while nothing is known yet. */
   entries: HistoryEntry[] | null;
   loaded: LoadedHistory | null;
-  error: string | null;
+  problem: HistoryProblem | null;
   loadingOlder: boolean;
   loadOlder: () => void;
 };
 
-/** The history of `scope` (keep the object stable): the server's, page by page, and this device's waiting edits. */
+/**
+ * The history of `scope` (keep the object stable), with this device's waiting edits: at once what the device has kept,
+ * then the server's, page by page. Every page the server tells is kept for the next time.
+ */
 export function useHistory(scope: HistoryScope): HistoryView {
+  const reader = useHistoryReader();
   const [loaded, setLoaded] = useState<LoadedHistory | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [problem, setProblem] = useState<HistoryProblem | null>(null);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const online = useOnline();
-  /** Which scope is shown: an answer for an earlier one is dropped. */
-  const scopeRef = useRef(scope);
-  scopeRef.current = scope;
+
+  /** Which history is shown: an answer for an earlier one is dropped. */
+  const shown = useMemo(() => ({ scope, reader }), [scope, reader]);
+  const shownRef = useRef(shown);
+  shownRef.current = shown;
+
+  const readKept = useCallback(async (before?: string): Promise<HistoryPage> => {
+    const started = performance.now();
+    const page = await (await getSyncClient()).keptHistory(shown.scope, shown.reader, before);
+    logger.info({ entries: page.entries.length, ms: Math.round(performance.now() - started) }, 'history read from this device');
+    return page;
+  }, [shown]);
 
   const readNewest = useCallback(async () => {
     const started = performance.now();
     try {
-      const read = await fetchHistory(scope);
-      if (scopeRef.current !== scope) return;
-      logger.info({ entries: read.page.entries.length, ms: Math.round(performance.now() - started) }, 'history loaded');
-      setLoaded((previous) => withNewestPage(previous, read));
-      setError(null);
-    } catch (err) {
-      if (scopeRef.current !== scope) return;
-      logger.warn({ err, scope }, 'history: could not load');
-      setError(messageOf(err));
+      const page = await fetchHistory(shown.scope);
+      void keepOnDevice(page);
+      if (shownRef.current !== shown) return;
+      logger.info({ entries: page.entries.length, ms: Math.round(performance.now() - started) }, 'history loaded');
+      setLoaded((previous) => withNewestPage(previous, page));
+      setProblem(null);
+    } catch (error) {
+      if (shownRef.current !== shown) return;
+      logger.warn({ error: messageOf(error), scope: shown.scope }, 'history: the server did not tell it');
+      setProblem(problemOf(error));
     }
-  }, [scope]);
+  }, [shown]);
 
   useEffect(() => {
     setLoaded(null);
-    setError(null);
-  }, [scope]);
+    setProblem(null);
+    readKept()
+      .then((page) => {
+        // The server may have been faster.
+        if (shownRef.current === shown) setLoaded((server) => server ?? firstPage(page, true));
+      })
+      .catch((error: unknown) => logger.error({ error: messageOf(error) }, 'history: could not read what this device kept'));
+  }, [shown, readKept]);
 
-  // Read again when the connection is back: what was shown meanwhile may be this device's older copy.
+  // Read again when the connection is back: changes made elsewhere meanwhile are missing.
   useEffect(() => { void readNewest(); }, [readNewest, online]);
 
   const loadOlder = useCallback(() => {
     const before = loaded?.nextBefore;
     if (!before) return;
+    const add = (page: HistoryPage, fromDevice: boolean) => {
+      if (shownRef.current === shown) setLoaded((previous) => previous && withOlderPage(previous, page, fromDevice));
+    };
+    const fromServer = async () => {
+      const page = await fetchHistory(shown.scope, before);
+      void keepOnDevice(page);
+      add(page, false);
+    };
     setLoadingOlder(true);
-    fetchHistory(scope, before)
-      .then(({ page }) => {
-        if (scopeRef.current === scope) setLoaded((previous) => previous && withOlderPage(previous, page));
+    fromServer()
+      .catch(async (error: unknown) => {
+        logger.warn({ error: messageOf(error), scope: shown.scope }, 'history: older edits not from the server; reading what this device kept');
+        if (shownRef.current === shown) setProblem(problemOf(error));
+        add(await readKept(before), true);
       })
-      .catch((err: unknown) => {
-        logger.warn({ err, scope }, 'history: could not load older edits');
-        if (scopeRef.current === scope) setError(messageOf(err));
-      })
+      .catch((error: unknown) => logger.error({ error: messageOf(error) }, 'history: could not load older edits'))
       .finally(() => setLoadingOlder(false));
-  }, [scope, loaded?.nextBefore]);
+  }, [shown, loaded?.nextBefore, readKept]);
 
-  const waiting = useWaitingEdits(scope, readNewest);
+  const waiting = useWaitingEdits(scope, reader, readNewest);
   const entries = useMemo(
     () => (loaded || waiting.length > 0 ? withWaiting(loaded?.entries ?? [], waiting) : null),
     [loaded, waiting],
   );
-  return { entries, loaded, error, loadingOlder, loadOlder };
+  return { entries, loaded, problem, loadingOlder, loadOlder };
 }

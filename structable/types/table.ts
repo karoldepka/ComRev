@@ -1,3 +1,5 @@
+import type { Access } from '../services/access';
+
 /** A cell; `quote`: the chunk of its text meant (a remark on it), unset = the whole cell. */
 export type CellTarget = { rowId: string; colId: string; quote?: string };
 
@@ -46,6 +48,15 @@ export type ApiTable = {
   class_ids?: string[] | null;
   /** View options: `child_class_ids` = classes allowed as children of its nodes (unset: its own classes). */
   view_options?: ViewOptions | null;
+} & Partial<TableLevels>;
+
+/** What may be done with a table, as the server tells its reader. */
+export type TableLevels = {
+  my_level: Access;
+  /** The most they may give others. */
+  my_share_up_to: Access;
+  /** What anyone with the link may do. */
+  public_level: Access;
 };
 
 /** Validation rules of a view (services/validation.ts syntax, e.g. ">0"), by column id and by row id. */
@@ -64,6 +75,10 @@ export type ViewOptions = {
   summary_titles?: Record<string, string>;
   /** Pivot tables over the view's rows, by pivot id: their setups (see services/pivot.ts). */
   pivots?: Record<string, string>;
+  /** Colors of a column's cells by their values, by column id: its rules as JSON (see services/viewColors.ts). */
+  column_colors?: Record<string, string>;
+  /** How a column's numbers are shown, by column id: its format as JSON (see services/viewFormats.ts). */
+  column_formats?: Record<string, string>;
 } & ViewRules;
 
 export type ApiCustomColumn = {
@@ -83,10 +98,16 @@ export type ApiCustomColumn = {
   parent_ids?: string[];
   /** What it sits under in the column tree: its group column, or the class / view it belongs to. */
   tree_parent_id?: string | null;
+  /** Every class / view it belongs to: an item has the attribute when its class is, or inherits from, one of them. */
+  owner_ids?: string[];
+  /** How far the view's class is from the column's: 0 its own, N > 0 a superclass N levels up, -N a subclass N levels down. */
+  class_distance?: number;
   /** Reference columns (`types: ['reference']`): table whose row ids the cells hold. */
   ref_table_id?: string | null;
   /** Reference columns: only rows of these classes (or their subclasses) can be picked; empty = any row. */
   ref_class_ids?: string[] | null;
+  /** Every node with this attribute should have a value in it: an empty cell is marked, the Add dialog asks for it. */
+  required?: boolean;
   /** Backward compatibility for older API responses. Prefer read_only. */
   is_editable?: boolean;
 };
@@ -103,6 +124,8 @@ export const COLUMN_SETTING_FIELDS = {
   data_types: 'data_types',
   source_path: 'source_path',
   is_group: 'is_group',
+  required: 'required',
+  ref_class_ids: 'ref_class_ids',
 } as const satisfies Record<string, keyof ApiCustomColumn>;
 export type ColumnSetting = keyof typeof COLUMN_SETTING_FIELDS;
 
@@ -112,6 +135,7 @@ export function columnSettingValue(setting: ColumnSetting, value: unknown): unkn
     return typeof value === 'string' ? value.trim() || null : null;
   }
   if (setting === 'source_path') return Array.isArray(value) && value.length > 0 ? value : null;
+  if (setting === 'required') return value === true;
   return value;
 }
 
@@ -119,6 +143,10 @@ export function columnSettingValue(setting: ColumnSetting, value: unknown): unkn
 export function withColumnSetting(column: ApiCustomColumn, setting: ColumnSetting, value: unknown): ApiCustomColumn {
   return { ...column, [COLUMN_SETTING_FIELDS[setting]]: columnSettingValue(setting, value) };
 }
+
+/** Columns of a view, one of them kept in sight at the left (or no longer). */
+export const withFrozenColumn = (columns: ApiCustomColumn[], columnId: string, isFrozen: boolean): ApiCustomColumn[] => (
+  columns.map((column) => (column.id === columnId ? { ...column, is_frozen: isFrozen } : column)));
 
 export type ApiHiddenRow = {
   id: string;
@@ -137,6 +165,15 @@ export type ApiHiddenColumn = {
   column_id: string;
 };
 
+/** Relation field holding a row's ordered child ids (same for data rows and the tables registry). */
+export const PARENT_CHILD_FIELD = 'parent_child';
+
+/**
+ * Where a new node is made: among the children of `parentId`, right after `afterId` there, else right before
+ * `beforeId`; neither: first. `parentTableId`: the table the parent is shown in, when it is another one.
+ */
+export type ChildPlace = { parentId: string; afterId?: string; beforeId?: string; parentTableId?: string };
+
 export type DataRow = Record<string, unknown>;
 
 export type PagedResponse = {
@@ -146,4 +183,16 @@ export type PagedResponse = {
   per_page: number;
   /** Non-empty when stores have conflicting data or a fan-out write partially failed. */
   errors?: string[];
+  /** What the reader may do with the table (a row says so itself where it differs: services/access.ts). */
+  my_level?: Access;
+  my_share_up_to?: Access;
 };
+
+/** The columns with `columnId` given to class `classId` (or, with `given` false, taken from it again). */
+export function withColumnOwner(columns: ApiCustomColumn[], columnId: string, classId: string, given = true): ApiCustomColumn[] {
+  return columns.map((column) => {
+    if (column.id !== columnId) return column;
+    const others = (column.owner_ids ?? []).filter((id) => id !== classId);
+    return { ...column, owner_ids: given ? [...others, classId] : others };
+  });
+}

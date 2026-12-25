@@ -15,8 +15,8 @@ export type NodeProperties = {
   row: DataRow;
   tableId: string;
   badges: ClassBadge[];
-  /** Classes the node has through its classes' inheritance (not its own). */
-  inheritedBadges: ClassBadge[];
+  /** Its classes with every class they inherit from (its effective classes). */
+  effectiveBadges: ClassBadge[];
   parents: DataRow[];
   childCount: number;
   descendantCount: number;
@@ -94,7 +94,7 @@ function CopyButton({ value, what }: { value: string; what: string }) {
 /** A node's properties (like Windows' "Properties"): what it is, where it sits, who/when, time tracked. */
 export default function NodePropertiesDialog(props: Props) {
   const {
-    row, tableId, badges, inheritedBadges, parents, childCount, descendantCount, tracked, timerRunning, url,
+    row, tableId, badges, effectiveBadges, parents, childCount, descendantCount, tracked, timerRunning, url,
     onClose, onOpenNode, onOpenClass, onEditClasses, childPopoverOpen = false,
   } = props;
   const [showAdvanced, setShowAdvanced] = useState(false);
@@ -135,11 +135,11 @@ export default function NodePropertiesDialog(props: Props) {
               </button>
             )}
           </Field>
-          {inheritedBadges.length > 0 && (
-            <Field label="Also, by inheritance">
-              <ClassChips badges={inheritedBadges} onOpenClass={onOpenClass} />
-            </Field>
-          )}
+          <Field label="Effective Classes">
+            <span title="Its classes and every class they inherit from">
+              {effectiveBadges.length === 0 ? '—' : <ClassChips badges={effectiveBadges} onOpenClass={onOpenClass} />}
+            </span>
+          </Field>
 
           <dt className="properties-section">Hierarchy</dt><dd className="properties-section" />
           <Field label={parents.length > 1 ? 'Parents' : 'Parent'}>
@@ -157,6 +157,7 @@ export default function NodePropertiesDialog(props: Props) {
           <dt className="properties-section">History</dt><dd className="properties-section" />
           <Field label="Created">{formatWhen(row['when_created'])}{text(row['who_created']) ? ` by ${text(row['who_created'])}` : ''}</Field>
           <Field label="Last modified">{formatWhen(row['when_last_modified'])}{text(row['who_last_modified']) ? ` by ${text(row['who_last_modified'])}` : ''}</Field>
+          <Field label="Last touched">{formatWhen(row['when_last_touched'])} (opened or edited)</Field>
 
           <dt className="properties-section">Time tracking</dt><dd className="properties-section" />
           <Field label="Tracked">{tracked ?? '—'}{timerRunning ? ' (timer running)' : ''}</Field>

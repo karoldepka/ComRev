@@ -12,6 +12,11 @@ export function toTsv(rows: string[][]): string {
 
 /** The rows of cells in tab-separated text (a trailing line break adds no empty row). */
 export function parseTsv(text: string): string[][] {
+  return parseDelimited(text, '\t');
+}
+
+/** The rows of cells in text with `delimiter` between cells (CSV: ','; quoting as in TSV). */
+export function parseDelimited(text: string, delimiter: string): string[][] {
   const rows: string[][] = [];
   let cells: string[] = [];
   let cell = '';
@@ -29,7 +34,7 @@ export function parseTsv(text: string): string[][] {
       continue;
     }
     if (char === '"' && cell === '') { quoted = true; at += 1; continue; }
-    if (char === '\t') { endCell(); at += 1; continue; }
+    if (char === delimiter) { endCell(); at += 1; continue; }
     if (char === '\r' && text[at + 1] === '\n') { endRow(); at += 2; continue; }
     if (char === '\n' || char === '\r') { endRow(); at += 1; continue; }
     cell += char;

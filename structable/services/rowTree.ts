@@ -1,11 +1,9 @@
+import { ALL_ROWS, cachedTablePage, fetchTablePage, peekTablePage } from './pagedRows';
 import type { SyncClient } from './syncClient';
-import type { DataRow, PagedResponse } from '../types/table';
+import { PARENT_CHILD_FIELD, type ChildPlace, type DataRow } from '../types/table';
 import logger from '../utils/logger';
 
-/** Relation field holding a row's ordered child ids (same for data rows and the tables registry). */
-export const PARENT_CHILD_FIELD = 'parent_child';
-
-const PAGE_SIZE = 200; // server maximum per page
+export { PARENT_CHILD_FIELD };
 
 const rowId = (row: DataRow): string => String(row['id'] ?? '');
 
@@ -14,15 +12,14 @@ export const childIdsOf = (row: DataRow | undefined): string[] => {
   return Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string') : [];
 };
 
-const allRowsPage = (page: number) =>
-  new URLSearchParams({ page: String(page), per_page: String(PAGE_SIZE), sort: 'when_created:asc' });
+/** In the order they were made: one added while the pages are read comes last, moving none to another page. */
+const OLDEST_FIRST = new URLSearchParams({ page: '1', per_page: '200', sort: 'when_created:asc' });
 
-/** Every row of the table (all pages): moves must see parents that aren't on the loaded page. */
+/** Every row of the table: moves must see parents that aren't on the loaded page. */
 export async function fetchAllRows(api: SyncClient, tableId: string): Promise<DataRow[]> {
-  const rows = (await collectAllRows((params) => api.fetchDataRows(tableId, params)))!;
-  // What was changed here while the later pages were on their way applies to the earlier pages too (a node deleted
-  // meanwhile must not come back): the same pages again, from this tab's copies, with every change made by now.
-  return peekAllRows(api, tableId) ?? rows;
+  const fetchPage = (params: URLSearchParams) => api.fetchDataRows(tableId, params);
+  const peekPage = (params: URLSearchParams) => api.peekDataRows(tableId, params);
+  return (await fetchTablePage(fetchPage, peekPage, OLDEST_FIRST, 1, ALL_ROWS)).data;
 }
 
 /**
@@ -37,19 +34,13 @@ export async function classInstanceRows(api: SyncClient, classId: string): Promi
 }
 
 /** Every row from this device's copies (RAM, else IndexedDB); undefined when a page has no copy. */
-export function cachedAllRows(api: SyncClient, tableId: string): Promise<DataRow[] | undefined> {
-  return collectAllRows((params) => api.cachedDataRows(tableId, params));
+export async function cachedAllRows(api: SyncClient, tableId: string): Promise<DataRow[] | undefined> {
+  return (await cachedTablePage((params) => api.cachedDataRows(tableId, params), OLDEST_FIRST, 1, ALL_ROWS))?.data;
 }
 
 /** Every row from this tab's RAM copies, synchronously; undefined when a page has no copy. */
 export function peekAllRows(api: SyncClient, tableId: string): DataRow[] | undefined {
-  const rows: DataRow[] = [];
-  for (let page = 1; ; page++) {
-    const payload = api.peekDataRows(tableId, allRowsPage(page));
-    if (!payload) return undefined;
-    rows.push(...payload.data);
-    if (payload.data.length === 0 || rows.length >= payload.total) return rows;
-  }
+  return peekTablePage((params) => api.peekDataRows(tableId, params), OLDEST_FIRST, 1, ALL_ROWS)?.data;
 }
 
 /** `rows` with each of `shown` (rows on screen: at least as new, local edits included) in place of its copy. */
@@ -88,16 +79,6 @@ export async function wholeTableRows(api: SyncClient, tableId: string, shown: ()
   return withShownRows(fetched, shown());
 }
 
-async function collectAllRows(readPage: (params: URLSearchParams) => Promise<PagedResponse | undefined>): Promise<DataRow[] | undefined> {
-  const rows: DataRow[] = [];
-  for (let page = 1; ; page++) {
-    const payload = await readPage(allRowsPage(page));
-    if (!payload) return undefined;
-    rows.push(...payload.data);
-    if (payload.data.length === 0 || rows.length >= payload.total) return rows;
-  }
-}
-
 /**
  * `rootIds` and every node under them, from `rows` (cycle-safe); `complete` is false when a child is not among
  * `rows` (e.g. on another page), so the caller can read the whole table instead.
@@ -120,10 +101,10 @@ export function subtreeRows(rows: DataRow[], rootIds: string[]): { nodes: DataRo
   return { nodes, complete };
 }
 
-/** A node's own identity, history and place: not copied with its content. */
-const NOT_COPIED_FIELDS = new Set([
-  'id', 'table_id', 'when_created', 'who_created', 'when_last_modified', 'who_last_modified', 'modify_count',
-  'position', 'user_ids_can_read', 'when_deleted',
+/** A node's own identity, history and place: not copied with its content, nor typed in for a new node. */
+export const NOT_COPIED_FIELDS = new Set([
+  'id', 'table_id', 'when_created', 'who_created', 'when_last_modified', 'when_last_touched', 'who_last_modified',
+  'modify_count', 'position', 'user_ids_can_read', 'when_deleted', 'effective_classes',
 ]);
 
 /**
@@ -147,6 +128,41 @@ export function copySubtrees(
     return copy;
   });
   return { rows, rootIds: rootIds.map((id) => ids.get(id)).filter((id): id is string => Boolean(id)), idOfCopy: ids };
+}
+
+/** A node to make, and where (nowhere: at the top level). */
+export type Creation = { row: DataRow; under?: ChildPlace };
+
+/**
+ * How to make copied subtrees under `parentId` (null: at the top level) after `afterId` ('': first): each node in the
+ * one it stands in, parents first, so that none is ever without its place, or open to others than its parent is.
+ * `places`: of the nodes that stand in several, their further places.
+ */
+export function creationsOf(rows: DataRow[], rootIds: string[], parentId: string | null, afterId: string): { creations: Creation[]; places: ChildEdit[] } {
+  const rowById = new Map(rows.map((row) => [rowId(row), row]));
+  const inParent = (parent: string, ids: string[], before: string) => ids.map((id, at) => ({ id, under: { parentId: parent, afterId: ids[at - 1] ?? before } }));
+  const waiting: { id: string; under?: ChildPlace }[] = parentId === null ? rootIds.map((id) => ({ id })) : inParent(parentId, rootIds, afterId);
+  const made = new Set<string>();
+  const creations: Creation[] = [];
+  const places: ChildEdit[] = [];
+  for (const { id, under } of waiting) {
+    const row = rowById.get(id);
+    if (!row) continue;
+    if (made.has(id)) {
+      if (under) places.push({ kind: 'place', parentId: under.parentId, itemId: id, afterId: under.afterId ?? '', beforeId: '' });
+      continue;
+    }
+    made.add(id);
+    creations.push({ row, under });
+    waiting.push(...inParent(id, childIdsOf(row), ''));
+  }
+  return { creations, places };
+}
+
+/** Where a new node goes that stands among `childIds` (its parent's children, with it). */
+export function placeAmong(parentId: string, childIds: readonly string[], id: string): ChildPlace {
+  const at = childIds.indexOf(id);
+  return { parentId, afterId: childIds[at - 1], beforeId: childIds[at + 1] };
 }
 
 /** Ids of all rows below `id` in the tree (cycle-safe). */
@@ -199,12 +215,12 @@ export function treePickerItems(
     }));
 }
 
-/** Every node above `id` (through any of its parents), cycle-safe. */
-export function ancestorIds(rows: DataRow[], id: string): Set<string> {
+/** Every node above any of `ids` (through any of its parents), cycle-safe. */
+export function ancestorIds(rows: DataRow[], ids: readonly string[] | ReadonlySet<string>): Set<string> {
   const parentsOf = new Map<string, string[]>();
   for (const row of rows) for (const childId of childIdsOf(row)) parentsOf.set(childId, [...(parentsOf.get(childId) ?? []), rowId(row)]);
   const found = new Set<string>();
-  const stack = [...(parentsOf.get(id) ?? [])];
+  const stack = [...ids].flatMap((id) => parentsOf.get(id) ?? []);
   while (stack.length > 0) {
     const next = stack.pop()!;
     if (found.has(next)) continue;
@@ -212,6 +228,17 @@ export function ancestorIds(rows: DataRow[], id: string): Set<string> {
     stack.push(...(parentsOf.get(next) ?? []));
   }
   return found;
+}
+
+/**
+ * The `matching` ones of `rows` in their places in the tree: with the nodes above them, whose ids are `leading` when
+ * they are here for that only.
+ */
+export function matchesInTree(rows: DataRow[], matching: DataRow[]): { rows: DataRow[]; leading: Set<string> } {
+  const matchingIds = new Set(matching.map(rowId));
+  const leading = ancestorIds(rows, matchingIds);
+  matchingIds.forEach((id) => leading.delete(id));
+  return { rows: rows.filter((row) => matchingIds.has(rowId(row)) || leading.has(rowId(row))), leading };
 }
 
 /**
@@ -340,7 +367,7 @@ export function applyMove(api: SyncClient, tableId: string, itemId: string, chan
 
 /**
  * What a view zoomed into one node needs: `path` from the top down to the node, and `rows` = that path + the node's
- * descendants. Ancestors are kept (not displayed) so adding a row under one of them extends its real child list.
+ * descendants, in outline order. Ancestors are kept (not displayed) so adding a row under one of them extends its real child list.
  */
 export type SubtreeView = { rows: DataRow[]; path: DataRow[] };
 
@@ -349,10 +376,7 @@ export function subtreeView(rows: DataRow[], focusId: string): SubtreeView | nul
   const rowById = new Map(rows.map((row) => [rowId(row), row]));
   const focus = rowById.get(focusId);
   if (!focus) return null;
-  const descendants = [...descendantIds(rows, focusId)]
-    .map((id) => rowById.get(id))
-    .filter((row): row is DataRow => !!row && rowId(row) !== focusId);
-
+  const descendants = subtreeRows(rows, [focusId]).nodes.slice(1);
   const path = [...ancestorPath(rowById, firstParents(rows), focusId), focus];
   return { rows: [...path, ...descendants], path };
 }

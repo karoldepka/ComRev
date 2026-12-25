@@ -1,0 +1,16 @@
+[
+  { "about": "plain text stays as it is", "text": "The docs say so", "words": "The docs say so" },
+  { "about": "nothing", "text": "", "words": "" },
+  { "about": "formatting tags are not words", "text": "yes, the <b>do</b>cs <span class=\"text-positive\">say</span> so", "words": "yes, the docs say so" },
+  { "about": "tags in capitals, with attributes", "text": "<STRONG class=\"x\">one</STRONG> <Mark>two</Mark>", "words": "one two" },
+  { "about": "a line break parts two words", "text": "one<br>two<br/>three<BR />four", "words": "one two three four" },
+  { "about": "so does a new line or a tab in plain text", "text": "one\ntwo\tthree", "words": "one two three" },
+  { "about": "formatted text is HTML: its entities are characters", "text": "<i>a</i> &amp; b &lt; c &gt; d&nbsp;e", "words": "a & b < c > d e" },
+  { "about": "an entity's own name, escaped, is decoded once", "text": "<u>&amp;lt;</u>", "words": "&lt;" },
+  { "about": "plain text is not HTML: what was typed stays", "text": "a < b &amp; c > d", "words": "a < b &amp; c > d" },
+  { "about": "other tags typed in plain text are its words", "text": "use <div> and <blink> here", "words": "use <div> and <blink> here" },
+  { "about": "a span that is no text style is not formatting", "text": "<span class=\"x\">typed</span>", "words": "<span class=\"x\">typed</span>" },
+  { "about": "a link: found by its address, and its title as part of the sentence", "text": "see [the docs](https://example.com/a) first", "words": "see [the docs](https://example.com/a) first\nsee the docs first" },
+  { "about": "a picture: found by its name", "text": "<b>map</b> ![floor plan](files/abc_1) here", "words": "map ![floor plan](files/abc_1) here\nmap floor plan here" },
+  { "about": "letters of other languages", "text": "<b>Zażółć</b> gęślą jaźń 日本", "words": "Zażółć gęślą jaźń 日本" }
+]

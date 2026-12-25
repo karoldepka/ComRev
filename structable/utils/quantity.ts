@@ -1,3 +1,5 @@
+import { dividedBy, sum, times } from './decimal';
+
 /**
  * Numbers typed with a unit, so they can be added up: durations ("1h", "30m", "1h 30m", "1.5 hours") add up across
  * units (1h + 30m = 90m); any other unit only with the same unit ("3 kg" + "5 kg" = "8 kg", "$5" + "$7" = "$12").
@@ -56,7 +58,7 @@ export function parseQuantity(text: string): Quantity | null {
   const parts = [...trimmed.matchAll(TIME_PART)];
   if (parts.length > 0 && trimmed.replace(TIME_PART, '').trim() === '' && parts.every((part) => TIME_UNITS[part[2].toLowerCase()])) {
     const units = parts.map((part) => TIME_UNITS[part[2].toLowerCase()]);
-    const seconds = parts.reduce((total, part, index) => total + numberOf(part[1]) * units[index], 0);
+    const seconds = sum(parts.map((part, index) => times(numberOf(part[1]), units[index])));
     return { kind: 'time', seconds, unitSeconds: Math.min(...units) };
   }
   const after = UNIT_AFTER.exec(trimmed);
@@ -91,7 +93,7 @@ function compoundDuration(seconds: number): string {
 /** In the smallest unit typed ("90m"), and as "1h 30m" too when that says it differently. */
 export function formatDuration(seconds: number, unitSeconds: number): string {
   const name = TIME_NAMES.find(([size]) => size === unitSeconds)?.[1] ?? 's';
-  const simple = `${formatNumber(seconds / unitSeconds)}${name}`;
+  const simple = `${formatNumber(dividedBy(seconds, unitSeconds))}${name}`;
   const compound = compoundDuration(seconds);
   return compound === simple ? simple : `${simple} (${compound})`;
 }

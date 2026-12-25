@@ -1,3 +1,5 @@
+import { average } from '../../utils/decimal';
+
 /**
  * Triangular distribution (three-point estimate): min, mode (most likely), max. A cell stores
  * `{min, max}` plus `mode` only when given; without it the mode is half-way between min and max,
@@ -18,8 +20,8 @@ export function asTriangular(value: unknown): Triangular | null {
   return typeof mode === 'number' ? { min, mode, max } : { min, max };
 }
 
-export const modeOf = (t: Triangular): number => t.mode ?? (t.min + t.max) / 2;
-export const meanOf = (t: Triangular): number => (t.min + modeOf(t) + t.max) / 3;
+export const modeOf = (t: Triangular): number => t.mode ?? average([t.min, t.max]);
+export const meanOf = (t: Triangular): number => average([t.min, modeOf(t), t.max]);
 
 /**
  * Typed text → value. "5" (certain: min = max), "2 10" (mode half-way), "2 5 10", also with "-", "–", "..", ";" or "/" between;

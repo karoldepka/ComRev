@@ -5,7 +5,7 @@ import { toast } from 'sonner';
 import type { SyncClient } from '../../services/syncClient';
 import type { ApiCustomColumn } from '../../types/table';
 import logger from '../../utils/logger';
-import { columnTreeMove, isGroupColumn, withColumnMoved } from './columns';
+import { columnTreeMove, intoGroupRefusal, isGroupColumn, withColumnMoved } from './columns';
 import { showProblem } from '../problemToast';
 
 type Deps = {
@@ -33,15 +33,12 @@ export function useColumnTreeEdits({ api, tableId, customColumns, setCustomColum
 
   /**
    * Puts stored column `columnId` into group `groupId` (null: out of any group), right after `afterId` (if gone:
-   * before `beforeId`), for everyone: one move of the column tree, queued like every change. A column whose
-   * place in the tree is not known yet is placed through the server.
+   * before `beforeId`), for everyone: one move of the column tree, queued like every change.
    */
   const placeColumnInTree = (viewId: string, columns: readonly ApiCustomColumn[], columnId: string, groupId: string | null, afterId: string, beforeId: string): Promise<unknown> => {
     if (!api) return Promise.resolve();
-    const move = columnTreeMove(columns, columnId, groupId);
-    if (move) return api.moveColumn(columnId, move.from, move.to, afterId, beforeId);
-    logger.warn({ columnId, viewId }, 'column tree: the column has no known place yet; placing it through the server');
-    return api.patchColumn(viewId, columnId, { parent_ids: groupId ? [groupId] : [], position_after: afterId, position_before: beforeId });
+    const move = columnTreeMove(columns, columnId, groupId) ?? { from: '', to: groupId ?? viewId };
+    return api.moveColumn(columnId, move.from, move.to, afterId, beforeId);
   };
 
   /** Columns `childIds` into the new group `groupId`, in that order (queued after the group's creation). */
@@ -51,12 +48,12 @@ export function useColumnTreeEdits({ api, tableId, customColumns, setCustomColum
       Promise.resolve(),
     );
 
-  /** Header dropped on a saved group: the column joins that group (last in it), shown at once. */
+  /** Header dropped on a saved group: the column (or group) joins that group (last in it), shown at once. */
   const moveColumnIntoGroup = (columnId: string, groupId: string) => {
     const column = customColumns.find((candidate) => candidate.id === columnId);
     const refusal = !column
       ? `${columnNames([columnId])} is built in, so it cannot go into a group.`
-      : isGroupColumn(column, customColumns) ? 'A group cannot go into another group.' : null;
+      : intoGroupRefusal(customColumns, columnId, groupId);
     if (!column || refusal) {
       toast.info(refusal ?? '', { id: 'column-into-group' });
       return;

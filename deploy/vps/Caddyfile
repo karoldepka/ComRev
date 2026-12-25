@@ -1,4 +1,5 @@
-{$DOMAIN} {
+# The real backend on {$DOMAIN}; the tests' own backend (its own databases) on {$TEST_DOMAIN}.
+(backend) {
 	encode zstd gzip
 
 	# The destructive maintenance endpoints have no auth; never expose them publicly.
@@ -8,7 +9,7 @@
 
 	# gRPC-Web (incl. the long-lived Subscribe stream): flush every chunk immediately.
 	handle /structable.Sync/* {
-		reverse_proxy backend:3002 {
+		reverse_proxy {args[0]}:3002 {
 			flush_interval -1
 			transport http {
 				read_timeout 0
@@ -17,6 +18,14 @@
 	}
 
 	handle {
-		reverse_proxy backend:3001
+		reverse_proxy {args[0]}:3001
 	}
+}
+
+{$DOMAIN} {
+	import backend backend
+}
+
+{$TEST_DOMAIN} {
+	import backend backend_test
 }

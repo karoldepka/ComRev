@@ -29,6 +29,14 @@ const isSearchPart = (element: HTMLElement) =>
 
 const isDivider = (element: HTMLElement) => element.classList.contains('menu-divider');
 const isLabel = (element: HTMLElement) => element.classList.contains('menu-section-label');
+const isAction = (element: HTMLElement) => element.tagName === 'BUTTON' || element.tagName === 'A';
+/**
+ * A field or note the search finds like an action (the filter box, "Calculated: no sort or filter by value yet"): it names
+ * itself with `data-search-name` (and may add `data-keywords`).
+ */
+const SEARCHABLE_PART = '[data-search-name]';
+const isSearchable = (element: HTMLElement) => isAction(element) || element.matches(SEARCHABLE_PART);
+const searchNameOf = (element: HTMLElement) => element.dataset.searchName ?? actionName(element);
 
 /**
  * A divider or section label whose part of the menu has nothing shown (its actions all behind "More…") steps
@@ -36,12 +44,13 @@ const isLabel = (element: HTMLElement) => element.classList.contains('menu-secti
  */
 function hideEmptySections(elements: HTMLElement[]): void {
   elements.forEach((element, index) => {
-    if (!isDivider(element) && !isLabel(element)) return;
+    // A label that says something itself ("Calculated: no sort or filter by value yet") stays.
+    if ((!isDivider(element) && !isLabel(element)) || isSearchable(element)) return;
     const next = elements.slice(index + 1);
     const ends = isDivider(element) ? isDivider : (candidate: HTMLElement) => isDivider(candidate) || isLabel(candidate);
     const end = next.findIndex(ends);
     const part = end < 0 ? next : next.slice(0, end);
-    element.hidden = !part.some((candidate) => !isDivider(candidate) && !isLabel(candidate) && !candidate.hidden);
+    element.hidden = !part.some((candidate) => !isDivider(candidate) && (!isLabel(candidate) || isSearchable(candidate)) && !candidate.hidden);
   });
 }
 
@@ -61,9 +70,9 @@ function useMatchingActions(menuRef: RefObject<HTMLElement | null>, query: strin
     let rare = 0;
     const elements = (Array.from(menu.children) as HTMLElement[]).filter((element) => !isSearchPart(element));
     for (const element of elements) {
-      if (element.tagName === 'BUTTON' || element.tagName === 'A') {
+      if (isSearchable(element)) {
         const tucked = element.dataset.rare === 'true' && !filtering && !expanded;
-        const match = !tucked && (!filtering || actionMatches(actionName(element), query, element.dataset.keywords));
+        const match = !tucked && (!filtering || actionMatches(searchNameOf(element), query, element.dataset.keywords));
         element.hidden = !match;
         if (match) matches++;
         if (tucked) rare++;
@@ -95,7 +104,15 @@ export function useMenuFilter(menuRef: RefObject<HTMLElement | null>, { enabled 
   useEffect(() => { setQuery(''); setExpanded(false); }, [resetKey]);
   const { matches, rare } = useMatchingActions(menuRef, enabled ? query : '', expanded || !enabled);
   if (!enabled) return { search: null, footer: null };
-  const firstMatch = () => menuRef.current?.querySelector<HTMLElement>(ITEM_SELECTOR.split(', ').map((item) => `:scope > ${item}`).join(', '));
+  const firstMatch = () => menuRef.current?.querySelector<HTMLElement>(
+    [...ITEM_SELECTOR.split(', '), `${SEARCHABLE_PART}:not([hidden])`].map((item) => `:scope > ${item}`).join(', '),
+  );
+  // A found field takes the focus (its box, or its button); an action runs.
+  const enterMatch = (match: HTMLElement | null | undefined, run: boolean) => {
+    if (!match) return;
+    if (isAction(match)) { if (run) match.click(); else match.focus({ preventScroll: true }); return; }
+    match.querySelector<HTMLElement>('input, textarea, select, button:not(:disabled)')?.focus({ preventScroll: true });
+  };
   return {
     search: (
       <div className="menu-search" onClick={(e) => e.stopPropagation()}>
@@ -105,8 +122,8 @@ export function useMenuFilter(menuRef: RefObject<HTMLElement | null>, { enabled 
           label="Search actions"
           value={query}
           onChange={setQuery}
-          onSubmit={() => firstMatch()?.click()}
-          onArrowDown={() => firstMatch()?.focus({ preventScroll: true })}
+          onSubmit={() => enterMatch(firstMatch(), true)}
+          onArrowDown={() => enterMatch(firstMatch(), false)}
           onEscape={onClose}
           escapeClearsFirst={false}
         />
@@ -123,8 +140,8 @@ export function useMenuFilter(menuRef: RefObject<HTMLElement | null>, { enabled 
             onClick={(e) => {
               e.stopPropagation();
               setExpanded(true);
-              // The button goes away: focus stays in the menu, on the first action it brought.
-              window.setTimeout(() => menuRef.current?.querySelector<HTMLElement>('[data-rare="true"]:not([hidden])')?.focus({ preventScroll: true }), 0);
+              // The button goes away: focus stays in the menu, on the first action (or field) it brought.
+              window.setTimeout(() => enterMatch(menuRef.current?.querySelector<HTMLElement>('[data-rare="true"]:not([hidden])'), false), 0);
             }}
           >
             More… ({rare})
