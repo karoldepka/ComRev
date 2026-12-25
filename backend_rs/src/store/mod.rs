@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::Result;
 use async_trait::async_trait;
@@ -212,8 +213,8 @@ pub trait DatabaseStore: DataStore {
     async fn mark_applied(&self, id: &str);
     /// It can never be applied: kept with the reason, and not tried again.
     async fn mark_skipped(&self, id: &str, reason: &str);
-    /// Those not known to be applied, in the order they were logged.
-    async fn pending_operations(&self) -> Result<Vec<PendingOperation>>;
+    /// Those not known to be applied, in the order they were logged, but for those logged less than `settled` ago.
+    async fn pending_operations(&self, settled: Duration) -> Result<Vec<PendingOperation>>;
     /// The latest change of an item that is logged, done or still to be done.
     async fn latest_change(&self, item: &LoggedItem) -> Result<Option<LoggedChange>>;
 

@@ -74,7 +74,7 @@ impl FillRequest {
 /// (server-sent events, see `worker::FillEvent`). It stops when nobody listens any more.
 pub async fn fill(State(state): State<AppState>, Path(table_id): Path<String>, Json(request): Json<FillRequest>) -> ApiResult<impl IntoResponse> {
     let model = Model::asked_for(&request).await?;
-    let reading = state.reading().await?;
+    let reading = state.reading_of(&[&table_id]).await?;
     let rows = rows_to_fill(&reading, &table_id, &request).await?;
     let classes = reading.row_classes(CLASS_OF_CLASSES).await?;
     let (events, told) = mpsc::channel(64);

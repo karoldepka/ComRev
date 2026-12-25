@@ -191,7 +191,7 @@ pub fn edit_targets(op: &str, payload: &Value) -> EditTargets {
         column_id: field("col_id").or_else(|| field("column_id")).or_else(|| field("field_id")),
         node_ids: Vec::new(),
     };
-    let mut nodes: Vec<String> = ["row_id", "item_id", "from_row_id", "to_row_id"].iter().filter_map(|key| field(key)).collect();
+    let mut nodes: Vec<String> = ["row_id", "item_id", "from_row_id", "to_row_id", "parent_id"].iter().filter_map(|key| field(key)).collect();
     // A column is an object too: its edits (upsert and delete name it `id`) are its history, as a node's are.
     if op.starts_with("custom_column.") {
         if targets.column_id.is_none() {
@@ -247,7 +247,12 @@ fn logged_as(kind: &str, data: &Value) -> Option<(&'static str, Value)> {
     let op = match kind {
         "create_row" => {
             let title = &data["values"]["full_name"];
-            return Some(("row.create", serde_json::json!({ "table_id": data["table_id"], "row_id": data["id"], "title": title })));
+            let mut payload = serde_json::json!({ "table_id": data["table_id"], "row_id": data["id"], "title": title });
+            // (The server logs its place under a node as a write of its own.)
+            if let Some(parent_id) = text_field(data, "parent_id") {
+                payload["parent_id"] = parent_id.into();
+            }
+            return Some(("row.create", payload));
         }
         "move_relation_item" => return Some(("many_to_many.move", with_renamed(data, "row_id", "to_row_id"))),
         "delete_row" => "row.delete",
@@ -452,6 +457,8 @@ mod tests {
         let created = waiting("create_row", json!({"id": "n1", "table_id": "t1", "values": {"full_name": "Milk", "note": "x"}}));
         assert_eq!((created.op.as_str(), created.row_id.as_deref()), ("row.create", Some("n1")));
         assert_eq!(created.payload, json!({"table_id": "t1", "row_id": "n1", "title": "Milk"}));
+        let made = waiting("create_row", json!({"table_id": "t1", "id": "a", "values": {"full_name": "Milk"}, "parent_id": "b"}));
+        assert_eq!((made.payload["parent_id"].as_str(), made.node_ids), (Some("b"), vec!["a".to_string(), "b".into()]));
         let moved = waiting("move_relation_item", json!({"table_id": "t1", "field_id": "parent_child", "item_id": "a", "from_row_id": "c", "row_id": "b"}));
         assert_eq!((moved.op.as_str(), moved.payload["to_row_id"].as_str()), ("many_to_many.move", Some("b")));
         assert_eq!(moved.node_ids, vec!["a", "c", "b"]);

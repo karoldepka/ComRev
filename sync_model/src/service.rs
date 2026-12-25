@@ -22,7 +22,7 @@ use async_trait::async_trait;
 use futures_core::Stream;
 use tonic::{Request, Response, Status};
 
-use crate::access::{AccessLevel, Accesses, Granted, Places};
+use crate::access::{AccessLevel, Accesses, Granted, Links, Places, LINKS_HEADER};
 use crate::permissions::{asked, Asked, StoredGrant, Subject};
 use crate::proto::{
     client_op::Payload as OpPayload,
@@ -31,7 +31,9 @@ use crate::proto::{
 };
 
 pub use announce::{Announced, Announcer, Audience, Hearer};
-pub use request::{actor_principals, current_actor, current_edit_clock, next_edit_log_id, refused, with_actor, with_edit, Actor, Refused};
+pub use request::{
+    actor_principals, current_actor, current_edit_clock, next_edit_log_id, refused, shown_links, with_actor, with_edit, with_links, Actor, Refused,
+};
 
 // ── The store behind it ───────────────────────────────────────────────────────
 
@@ -101,9 +103,9 @@ pub trait SyncBackend: Send + std::marker::Sync + 'static {
     async fn remove_relation_item(&self, op: RemoveRelationItemOp) -> anyhow::Result<ManyToManyValue>;
 
     // ── Sharing ───────────────────────────────────────────────────────────────
-    /// Everything `principals` were given. Asked for with every operation and every event: kept in memory by the
-    /// backend until something about sharing changes.
-    async fn granted(&self, principals: &[String]) -> anyhow::Result<Arc<Granted>>;
+    /// Everything `principals` were given, and whoever has these links. Asked for with every operation and every event:
+    /// kept in memory by the backend until something about sharing changes.
+    async fn granted(&self, principals: &[String], links: &Links) -> anyhow::Result<Arc<Granted>>;
     /// Where these nodes and columns belong, deleted ones too. Kept in memory likewise.
     async fn places(&self, asked: &Asked) -> anyhow::Result<Arc<Places>>;
     /// The remark as it is stored, whoever may read it.
@@ -172,6 +174,24 @@ impl<B: SyncBackend> SyncService<B> {
         applied.map_err(|error| self.as_told(error))
     }
 
+    /// Applies an operation and says how it went; an error: it could not be done just now, and is to be sent again.
+    async fn answer(&self, actor: Option<Actor>, op: ClientOp) -> Result<OpResult, Status> {
+        let result = OpResult { op_id: op.op_id.clone(), ok: true, server_time_ms: now_ms(), ..Default::default() };
+        match self.apply(actor, op).await {
+            Ok(response) => Ok(OpResult { response, ..result }),
+            // Not allowed, invalid: the client keeps it as refused (Retry / Discard).
+            Err(error) if error.downcast_ref::<Refused>().is_some() => {
+                tracing::warn!("operation {} refused: {error}", result.op_id);
+                Ok(OpResult { ok: false, error: error.to_string(), ..result })
+            }
+            // A database timing out, a lost connection…: the client sends it again.
+            Err(error) => {
+                tracing::error!("operation {} failed (the client will retry): {error:#}", result.op_id);
+                Err(Status::aborted(format!("could not apply it now: {error}")))
+            }
+        }
+    }
+
     /// What the store refuses for good is told as refused: sent again, it would be refused again.
     fn as_told(&self, error: anyhow::Error) -> anyhow::Error {
         let is_refused = error.downcast_ref::<Refused>().is_some();
@@ -219,7 +239,7 @@ impl<B: SyncBackend> SyncService<B> {
 
     /// Runs a read as whoever sent the request: it answers with what they may see.
     async fn read<Asks, Answer>(&self, name: &str, request: &Request<Asks>, work: impl std::future::Future<Output = anyhow::Result<Answer>>) -> Result<Response<Answer>, Status> {
-        let answer = with_actor(actor_of(request), work).await;
+        let answer = with_links(links_of(request), with_actor(actor_of(request), work)).await;
         answer.map(Response::new).map_err(|error| match error.downcast_ref::<Refused>() {
             Some(reason) => Status::permission_denied(reason.to_string()),
             None => Status::internal(format!("{name}: {error}")),
@@ -239,7 +259,7 @@ impl<B: SyncBackend> SyncService<B> {
     /// Where the presence is, when whoever sent it may show themselves there.
     async fn presence_audience(&self, principals: &[String], presence: &Presence) -> anyhow::Result<Option<Audience>> {
         let subject = Subject::of_row(&presence.table_id, &presence.row_id);
-        let granted = self.backend.granted(principals).await?;
+        let granted = self.backend.granted(principals, &Links::Any).await?;
         let places = self.backend.places(&asked(&[], std::slice::from_ref(&subject))).await?;
         let level = subject.access(&Accesses::new(&granted, &places)).level();
         // Who only looks at something neither shows themselves there nor sees who else does.
@@ -259,6 +279,12 @@ fn actor_of<T>(request: &Request<T>) -> Option<Actor> {
     request.extensions().get::<Actor>().cloned()
 }
 
+/// The links a request shows.
+fn links_of<T>(request: &Request<T>) -> Links {
+    let header = request.metadata().get(LINKS_HEADER).and_then(|header| header.to_str().ok());
+    header.map(Links::shown_in).unwrap_or_default()
+}
+
 fn now_ms() -> u64 {
     let since_epoch = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
     since_epoch.map(|elapsed| elapsed.as_millis() as u64).unwrap_or_default()
@@ -270,6 +296,7 @@ fn now_ms() -> u64 {
 const PAGE_BUFFER: usize = 512;
 
 type SubscribeStream = Pin<Box<dyn Stream<Item = Result<ServerEvent, Status>> + Send + 'static>>;
+type AnswerStream = Pin<Box<dyn Stream<Item = Result<OpResult, Status>> + Send + 'static>>;
 
 #[tonic::async_trait]
 impl<B: SyncBackend> SyncGrpc for SyncService<B> {
@@ -302,21 +329,29 @@ impl<B: SyncBackend> SyncGrpc for SyncService<B> {
 
     async fn apply_op(&self, request: Request<ClientOp>) -> Result<Response<OpResult>, Status> {
         let actor = actor_of(&request);
-        let op = request.into_inner();
-        let result = OpResult { op_id: op.op_id.clone(), ok: true, server_time_ms: now_ms(), ..Default::default() };
-        match self.apply(actor, op).await {
-            Ok(response) => Ok(Response::new(OpResult { response, ..result })),
-            // Not allowed, invalid: the client keeps it as refused (Retry / Discard).
-            Err(error) if error.downcast_ref::<Refused>().is_some() => {
-                tracing::warn!("apply_op({}) refused: {error}", result.op_id);
-                Ok(Response::new(OpResult { ok: false, error: error.to_string(), ..result }))
+        self.answer(actor, request.into_inner()).await.map(Response::new)
+    }
+
+    type ApplyOpsStream = AnswerStream;
+
+    async fn apply_ops(&self, request: Request<ClientOps>) -> Result<Response<AnswerStream>, Status> {
+        let actor = actor_of(&request);
+        let ops = request.into_inner().ops;
+        tracing::debug!("apply_ops: {} operations", ops.len());
+        let (sender, receiver) = tokio::sync::mpsc::unbounded_channel();
+        let service = self.clone();
+        // To its end also when nobody waits for the answers any more: the device sends them again, and gets them then.
+        tokio::spawn(async move {
+            for op in ops {
+                let answer = service.answer(actor.clone(), op).await;
+                let is_end = answer.is_err();
+                let _ = sender.send(answer);
+                if is_end {
+                    return;
+                }
             }
-            // A database timing out, a lost connection…: the client sends it again.
-            Err(error) => {
-                tracing::error!("apply_op({}) failed (the client will retry): {error:#}", result.op_id);
-                Err(Status::aborted(format!("could not apply it now: {error}")))
-            }
-        }
+        });
+        Ok(Response::new(Box::pin(tokio_stream::wrappers::UnboundedReceiverStream::new(receiver))))
     }
 
     async fn send_presence(&self, request: Request<Presence>) -> Result<Response<PresenceAck>, Status> {
@@ -335,12 +370,12 @@ impl<B: SyncBackend> SyncGrpc for SyncService<B> {
     type SubscribeStream = SubscribeStream;
 
     async fn subscribe(&self, request: Request<SubscribeRequest>) -> Result<Response<SubscribeStream>, Status> {
-        let actor = actor_of(&request);
+        let (actor, links) = (actor_of(&request), links_of(&request));
         let client_id = request.into_inner().client_id;
         tracing::info!("subscribe: client {client_id} ({})", actor.as_ref().map_or("signed out", |actor| actor.user_id.as_str()));
         let happened = self.backend.announcer().listen();
         let (sender, receiver) = tokio::sync::mpsc::channel(PAGE_BUFFER);
-        let listener = listen::Listener::new(Arc::clone(&self.backend), actor.as_ref(), client_id);
+        let listener = listen::Listener::new(Arc::clone(&self.backend), actor.as_ref(), links, client_id);
         tokio::spawn(listener.run(happened, sender));
         Ok(Response::new(Box::pin(tokio_stream::wrappers::ReceiverStream::new(receiver))))
     }

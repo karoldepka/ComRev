@@ -6,7 +6,7 @@ use std::sync::Arc;
 use anyhow::Result;
 use async_trait::async_trait;
 use serde_json::Value;
-use sync_model::access::{AccessLevel, Granted, Places};
+use sync_model::access::{AccessLevel, Granted, Links, Places};
 use sync_model::permissions::{asked, wanted_access, Asked, StoredGrant, Subject};
 use sync_model::proto::*;
 use sync_model::service::{current_actor, refused, Announcer, CellWriteResult, SyncBackend};
@@ -32,6 +32,10 @@ impl Backend {
 
     async fn reading(&self) -> Result<Reading> {
         Reading::new(Arc::clone(&self.store)).await
+    }
+
+    async fn reading_of(&self, table_id: &str) -> Result<Reading> {
+        Reading::of(Arc::clone(&self.store), &[table_id]).await
     }
 
     async fn hide(&self, kind: HiddenKind, id: &str, item_id: &str) -> Result<Hidden> {
@@ -80,7 +84,7 @@ impl SyncBackend for Backend {
     }
 
     async fn list_custom_columns(&self, table_id: &str) -> Result<Vec<CustomCol>> {
-        Ok(self.reading().await?.columns(table_id).await?.into_iter().map(CustomCol::from).collect())
+        Ok(self.reading_of(table_id).await?.columns(table_id).await?.into_iter().map(CustomCol::from).collect())
     }
 
     async fn list_repos(&self, request: ListReposRequest) -> Result<PagedRepos> {
@@ -90,7 +94,7 @@ impl SyncBackend for Backend {
         }
         asked_for.insert("page".to_string(), request.page.max(1).to_string());
         asked_for.insert("per_page".to_string(), request.per_page.clamp(1, MOST_ROWS_PER_PAGE).to_string());
-        let page = self.reading().await?.rows(&request.table_id, RowQuery::from_map(&asked_for)).await?;
+        let page = self.reading_of(&request.table_id).await?.rows(&request.table_id, RowQuery::from_map(&asked_for)).await?;
         Ok(PagedRepos {
             rows_json: page.data.iter().map(serde_json::to_vec).collect::<Result<_, _>>()?,
             total: page.total,
@@ -262,8 +266,8 @@ impl SyncBackend for Backend {
 
     // ── Sharing ───────────────────────────────────────────────────────────────
 
-    async fn granted(&self, principals: &[String]) -> Result<Arc<Granted>> {
-        self.store.granted(principals).await
+    async fn granted(&self, principals: &[String], links: &Links) -> Result<Arc<Granted>> {
+        self.store.granted(principals, links).await
     }
 
     async fn places(&self, asked: &Asked) -> Result<Arc<Places>> {
@@ -276,7 +280,7 @@ impl SyncBackend for Backend {
 
     async fn stored_grants(&self, table_id: &str, row_id: &str) -> Result<Vec<StoredGrant>> {
         let asked = asked(&[], &[Subject::of_grant(table_id, row_id)]);
-        let (granted, places) = tokio::try_join!(self.store.granted(&[]), self.store.places(&asked))?;
+        let (granted, places) = tokio::try_join!(self.store.granted(&[], &Links::Any), self.store.places(&asked))?;
         let grants = self.store.grants_on(&grants_up_from(table_id, row_id, &granted.sharing, &places)).await?;
         Ok(grants.iter().filter(|grant| grant.level > AccessLevel::None).map(StoredGrant::from).collect())
     }

@@ -1,6 +1,7 @@
 //! This database beside others: its log of operations, and taking over what another one knows.
 
 use std::collections::HashMap;
+use std::time::Duration;
 
 use anyhow::Result;
 use async_trait::async_trait;
@@ -25,8 +26,8 @@ impl DatabaseStore for PgStore {
         ops_log::mark_skipped(&self.pool, id, reason).await;
     }
 
-    async fn pending_operations(&self) -> Result<Vec<PendingOperation>> {
-        ops_log::pending(&self.pool).await
+    async fn pending_operations(&self, settled: Duration) -> Result<Vec<PendingOperation>> {
+        ops_log::pending(&self.pool, settled).await
     }
 
     async fn latest_change(&self, item: &LoggedItem) -> Result<Option<LoggedChange>> {

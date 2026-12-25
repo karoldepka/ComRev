@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use super::request::{actor_principals, refused, Actor};
 use super::SyncBackend;
-use crate::access::{AccessLevel, Accesses, Places};
+use crate::access::{AccessLevel, Accesses, Links, Places};
 use crate::permissions::{as_it_is_made, asked, grant_refusal, grants_of_maker, keeping_hidden_targets, needs_of, refusal_of, subjects_of_remark, Subject};
 use crate::proto::{client_op::Payload, Remark, SetNodeGrantOp};
 
@@ -30,7 +30,7 @@ pub(super) async fn authorize<B: SyncBackend + ?Sized>(backend: &B, payload: Pay
         Some(id) => backend.stored_remark(id).await?,
         None => None,
     };
-    let granted = backend.granted(&principals).await?;
+    let granted = backend.granted(&principals, &Links::Any).await?;
     let needs = needs_of(&payload, &granted.sharing, person, stored_remark.as_ref()).map_err(refused)?;
     let places = backend.places(&asked(&needs, &also_about(&payload, stored_remark.as_ref()))).await?;
     let accesses = Accesses::new(&granted, &places);

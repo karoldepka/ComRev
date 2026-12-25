@@ -1,6 +1,6 @@
 //! The request being served: who sent it, which edit it is, and how it is refused.
 
-use crate::access::principals_of;
+use crate::access::{principals_of, Links};
 use crate::proto::ClientOp;
 
 // ── Refusals ──────────────────────────────────────────────────────────────────
@@ -55,6 +55,20 @@ pub fn current_actor() -> Option<Actor> {
 /// Runs `work` as `actor` (see current_actor).
 pub async fn with_actor<F: std::future::Future>(actor: Option<Actor>, work: F) -> F::Output {
     CURRENT_ACTOR.scope(actor, work).await
+}
+
+tokio::task_local! {
+    static SHOWN_LINKS: Links;
+}
+
+/// The links the current request shows (see `Links`).
+pub fn shown_links() -> Links {
+    SHOWN_LINKS.try_with(Clone::clone).unwrap_or_default()
+}
+
+/// Runs `work` as a request that shows these links.
+pub async fn with_links<F: std::future::Future>(links: Links, work: F) -> F::Output {
+    SHOWN_LINKS.scope(links, work).await
 }
 
 /// One edit as its device made it: its writes are logged under ids made from its clock.

@@ -1,12 +1,12 @@
 //! Who has access to a table or a node, for the Share dialog.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::BTreeSet;
 use std::slice;
 use std::sync::Arc;
 
 use anyhow::Result;
 use serde::Serialize;
-use sync_model::access::{user_id_of, Access, AccessLevel, Accesses, Granted, Places, Sharing, TABLES_REGISTRY};
+use sync_model::access::{user_id_of, Access, AccessLevel, Accesses, GivenNodes, Granted, Links, Places, Sharing, TABLES_REGISTRY};
 use sync_model::permissions::{is_told_of_grant, manages, Subject};
 
 use super::Reading;
@@ -75,7 +75,7 @@ impl Reading {
 
     /// A grant on a table, with what it gives of the node: no more than the table may pass on. None: nothing.
     fn as_given_by_table(&self, grant: Grant, node_id: &str, places: &Places) -> Option<Grant> {
-        let holder = Granted::new(Arc::clone(&self.granted.sharing), slice::from_ref(&grant.principal), HashMap::new(), HashSet::new());
+        let holder = Granted::new(Arc::clone(&self.granted.sharing), slice::from_ref(&grant.principal), &Links::Any, GivenNodes::default());
         let given: Access = holder.node_accesses(&places.nodes).get(node_id).copied().unwrap_or_default();
         let level = grant.level.min(given.level());
         (level > AccessLevel::None).then(|| Grant { level, share_up_to: grant.share_up_to.min(given.share_up_to()), ..grant })

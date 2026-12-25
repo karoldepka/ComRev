@@ -41,7 +41,7 @@ fn of_known_write(operation: &str, payload: &Value) -> Option<AccessChange> {
         "node_grant.set" => Grant { row_id: text(payload, "row_id").to_string(), principal: text(payload, "principal").to_string() },
         // Someone who put classes into tables may have been given access by an email that is known only now.
         "user.upsert" => Tables,
-        "rows.batch_upsert" => Everything,
+        "rows.batch_upsert" | "ownership.take_over" => Everything,
         _ => match scope {
             "flag" | "remark" | "hidden_row" | "hidden_column" => Nothing,
             "row_class" => Everything,

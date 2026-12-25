@@ -1,6 +1,6 @@
 //! Several databases as one, tried on databases in memory. (On real ones: `store::tests_integration`.)
 
-use sync_model::access::{AccessLevel, NodePlace, Places};
+use sync_model::access::{AccessLevel, Links, NodePlace, Places};
 use sync_model::permissions::Asked;
 use sync_model::proto::server_event::Payload;
 use sync_model::service::{with_actor, with_edit, Actor};
@@ -226,7 +226,7 @@ fn with_grant(level: AccessLevel, hlc: &str) -> Kept {
 }
 
 async fn level_of_bob(store: &MultiStore) -> AccessLevel {
-    store.granted(&[BOB.to_string()]).await.unwrap().table_access("tasks").level()
+    store.granted(&[BOB.to_string()], &Links::Any).await.unwrap().table_access("tasks").level()
 }
 
 #[tokio::test]
@@ -293,4 +293,31 @@ async fn each_database_does_only_its_own_missed_operations_again() {
     assert_eq!(keys_in(&missed_it), ["a"]);
     assert_eq!(missed_it.logged(), [("flag.upsert".to_string(), Outcome::Applied)]);
     assert!(done_already.take_calls().is_empty());
+}
+
+#[tokio::test]
+async fn what_a_database_failed_to_take_is_done_again_while_the_server_runs() {
+    let (failing, other) = (FakeDatabase::new(Health::OnlyLogs), FakeDatabase::new(Health::Works));
+    let store = as_one(&[&failing, &other]);
+    store.upsert_flag("f", "a", "blue").await.unwrap();
+    failing.becomes(Health::Works);
+    store.catch_up().await;
+    assert!(keys_in(&failing).is_empty(), "it may still be under way");
+
+    // It fails once more, then it works.
+    failing.becomes(Health::OnlyLogs);
+    store.catch_up_after(Duration::ZERO).await;
+    failing.becomes(Health::Works);
+    store.catch_up_after(Duration::ZERO).await;
+    assert_eq!(keys_in(&failing), ["a"]);
+    assert_eq!(failing.logged(), [("flag.upsert".to_string(), Outcome::Applied)]);
+}
+
+#[tokio::test]
+async fn a_database_that_failed_at_nothing_is_not_asked_what_it_missed() {
+    let database = FakeDatabase::new(Health::Works);
+    let store = as_one(&[&database]);
+    database.kept().log.push(entry("op_1", "flag.upsert", json!({ "id": "f", "key": "a", "color": "blue" }), 1));
+    store.catch_up_after(Duration::ZERO).await;
+    assert_eq!(database.logged(), [("flag.upsert".to_string(), Outcome::Pending)], "it was not even looked for");
 }

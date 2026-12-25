@@ -9,7 +9,7 @@ use sync_model::access::{AccessLevel, TABLES_REGISTRY};
 use sync_model::proto::{
     client_op::Payload, ClientOp, CreateCustomColOp, CreateRowOp, DeleteRowOp, RemarkTarget, SetNodeGrantOp, TouchRowOp, UpsertFlagOp, UpsertRemarkOp,
 };
-use sync_model::service::{Announcer, Refused};
+use sync_model::service::{with_links, Announcer, Refused};
 
 use super::sharing::ToldGrant;
 use super::*;
@@ -103,7 +103,12 @@ impl App {
     }
 
     async fn reading(&self, reader: Reader) -> Reading {
-        with_actor(reader.actor(), self.state.reading()).await.unwrap()
+        self.reading_with(reader, &[]).await
+    }
+
+    /// For someone who has links to these tables and nodes.
+    async fn reading_with(&self, reader: Reader, links: &[&str]) -> Reading {
+        with_links(Links::to(links.iter().copied()), with_actor(reader.actor(), self.state.reading())).await.unwrap()
     }
 }
 
@@ -201,7 +206,11 @@ async fn integration_a_public_table_opens_for_everyone_who_has_its_link() {
     let app = App::new().await;
     app.share(TABLES_REGISTRY, "tasks", "public", "view").await;
     for reader in [Bob, Eve, SignedOut] {
-        let reading = app.reading(reader).await;
+        assert_eq!(everything(&app.reading(reader).await).await, nothing(), "{reader:?} has no link");
+        let named = with_actor(reader.actor(), app.state.reading_of(&["tasks"])).await.unwrap();
+        assert_eq!(named.rows("tasks", page()).await.unwrap().total, 3, "who names the table has its link");
+
+        let reading = app.reading_with(reader, &["tasks"]).await;
         assert_eq!(everything(&reading).await, tasks_to_look_at(), "{reader:?}");
         let opened = reading.table("tasks").await.unwrap().expect("it opens");
         assert_eq!((opened.listed.levels.my_level, opened.listed.levels.public_level), (AccessLevel::View, AccessLevel::View));
@@ -221,7 +230,7 @@ async fn integration_a_viewer_is_not_told_who_made_what() {
         let fields = ["who_created", "who_last_modified", "user_ids_can_read"];
         fields.into_iter().filter(|field| rows.iter().any(|row| row.get(field).is_some_and(|value| !value.is_null()))).collect::<Vec<_>>()
     };
-    let (ana, visitor) = (app.reading(Ana).await, app.reading(SignedOut).await);
+    let (ana, visitor) = (app.reading(Ana).await, app.reading_with(SignedOut, &["tasks"]).await);
     let of_owner = ana.rows("tasks", page()).await.unwrap();
     assert!(told(&of_owner.data).contains(&"who_created"));
     let of_visitor = visitor.rows("tasks", page()).await.unwrap();
@@ -245,6 +254,23 @@ async fn integration_a_single_shared_node_opens_with_what_is_under_it_only() {
     shared["tasks"] = json!(["milk", "shop"]);
     assert_eq!(everything(&app.reading(Eve).await).await, shared);
     assert_eq!(everything(&app.reading(Bob).await).await, nothing());
+}
+
+/// A node opened to anyone with its link shows nowhere without it, and puts no table into anyone's list.
+#[tokio::test]
+async fn integration_a_public_node_opens_only_for_who_has_its_link() {
+    let app = App::new().await;
+    app.share("tasks", "milk", "public", "view").await;
+    app.share("diary", "monday", "public", "view").await;
+    let mut opened = tasks_to_look_at();
+    opened["tasks"] = json!(["milk", "shop"]);
+    for reader in [Eve, SignedOut] {
+        assert_eq!(everything(&app.reading(reader).await).await, nothing(), "{reader:?} has no link");
+        assert_eq!(everything(&app.reading_with(reader, &["milk", "nowhere"]).await).await, opened, "{reader:?}");
+        assert_eq!(everything(&app.reading_with(reader, &["bread", "tasks"]).await).await, nothing(), "links to what is not public open nothing");
+    }
+    app.share("tasks", "milk", "user:eve", "view").await;
+    assert_eq!(ids_of(&app.reading(Eve).await.rows("tasks", page()).await.unwrap().data), ["milk", "shop"], "given to her, she needs no link");
 }
 
 /// Deleted items are for those who may restore them.
@@ -302,7 +328,7 @@ async fn integration_only_who_manages_a_table_is_told_who_gave_access() {
     let addresses = |reader: Reader| {
         let app = &app;
         async move {
-            let told = app.reading(reader).await.who_has_access("tasks", None).await.unwrap();
+            let told = app.reading_with(reader, &["tasks"]).await.who_has_access("tasks", None).await.unwrap();
             let of_grant = |told: &ToldGrant| (told.grant.principal.clone(), told.email.clone(), told.given_by_email.clone());
             told.grants.iter().map(of_grant).collect::<BTreeSet<_>>().into_iter().collect::<Vec<_>>()
         }
@@ -331,5 +357,5 @@ async fn integration_who_may_only_look_changes_nothing() {
             assert!(is_refused(app.apply_as(reader, payload.clone()).await), "{reader:?}: {payload:?}");
         }
     }
-    assert_eq!(everything(&app.reading(Eve).await).await, tasks_to_look_at());
+    assert_eq!(everything(&app.reading_with(Eve, &["tasks"]).await).await, tasks_to_look_at());
 }

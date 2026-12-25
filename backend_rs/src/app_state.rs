@@ -5,13 +5,16 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use serde_json::Value;
-use sync_model::access::{AccessLevel, Accesses, TABLES_REGISTRY};
+use sync_model::access::{AccessLevel, Accesses, Links, TABLES_REGISTRY};
 use sync_model::permissions::{asked, needs_of_import, refusal_of};
 use sync_model::proto::{client_op::Payload, ClientOp};
 use sync_model::service::{actor_principals, current_actor, refused, Announcer, SyncService};
 
 use crate::file::StoredFile;
+use crate::own_tables::ensure_own_tables;
+use crate::ownership::{SetupCode, TakeOver};
 use crate::reading::Reading;
+use crate::store::pg::write_hlc;
 use crate::store::DataStore;
 use crate::sync_backend::Backend;
 use crate::write_errors;
@@ -20,13 +23,19 @@ use crate::write_errors;
 pub struct AppState {
     store: Arc<dyn DataStore>,
     sync: SyncService<Backend>,
+    setup_code: Option<SetupCode>,
 }
 
 impl AppState {
     /// `announcer`: tells every page what happened (the store too, of its problems).
     pub fn new(store: Arc<dyn DataStore>, announcer: Announcer) -> Self {
         let sync = SyncService::new(Backend::new(Arc::clone(&store), announcer));
-        Self { store, sync }
+        Self { store, sync, setup_code: None }
+    }
+
+    /// Whoever has this code may own the app, as long as nobody does.
+    pub fn with_setup_code(self, code: SetupCode) -> Self {
+        Self { setup_code: Some(code), ..self }
     }
 
     /// The same operations over gRPC.
@@ -37,6 +46,11 @@ impl AppState {
     /// What the current actor may read.
     pub async fn reading(&self) -> Result<Reading> {
         Reading::new(Arc::clone(&self.store)).await
+    }
+
+    /// The same, asked about these tables and nodes: naming them shows the link to them.
+    pub async fn reading_of(&self, ids: &[&str]) -> Result<Reading> {
+        Reading::of(Arc::clone(&self.store), ids).await
     }
 
     /// Refuses whoever has less than this level on anything at all.
@@ -65,7 +79,7 @@ impl AppState {
     /// many were written.
     pub async fn import_rows(&self, table_id: &str, rows: Vec<Value>) -> Result<usize> {
         let actor = current_actor();
-        let granted = self.store.granted(&actor_principals(actor.as_ref())).await?;
+        let granted = self.store.granted(&actor_principals(actor.as_ref()), &Links::Any).await?;
         let needs = needs_of_import(table_id, &ids_of_import(&rows), &granted.sharing).map_err(refused)?;
         let places = self.store.places(&asked(&needs, &[])).await?;
         if let Some(reason) = refusal_of(&needs, &Accesses::new(&granted, &places), actor.is_some()) {
@@ -88,21 +102,42 @@ impl AppState {
         self.store.get_file(id).await
     }
 
+    // ── Owning everything ─────────────────────────────────────────────────────
+
+    /// The current actor becomes the owner of all that nobody owns; it is closed to others, but for `open_ids`. Returns
+    /// how many tables, classes and nodes that are.
+    pub async fn take_over(&self, code: &str, open_ids: Vec<String>) -> Result<u64> {
+        let Some(actor) = current_actor() else { return Err(refused("sign in first: what is taken over belongs to an account")) };
+        if !self.setup_code.as_ref().is_some_and(|setup| setup.is(code)) {
+            return Err(refused("this link is not the one this server made"));
+        }
+        let granted = self.store.granted(&actor.principals(), &Links::Any).await?;
+        let has_owner = granted.sharing.table(TABLES_REGISTRY).is_some_and(|registry| registry.grants.values().any(|given| given.level() == AccessLevel::Owner));
+        if has_owner {
+            return Err(refused("the app has an owner already: this link was used"));
+        }
+        let owned = self.store.take_over_unowned(&TakeOver { user_id: actor.user_id, open_ids, hlc: write_hlc() }).await?;
+        tracing::warn!("the app has an owner now, who owns {owned} tables, classes and nodes that nobody owned");
+        Ok(owned)
+    }
+
     // ── Deleting everything ───────────────────────────────────────────────────
 
     /// For good: only for whoever owns the app.
     pub async fn nuke_user_data(&self) -> Result<()> {
         self.needs_to_own_the_app().await?;
-        self.store.nuke_user_data().await
+        self.store.nuke_user_data().await?;
+        ensure_own_tables(&*self.store).await
     }
 
     pub async fn nuke_db(&self) -> Result<()> {
         self.needs_to_own_the_app().await?;
-        self.store.nuke_db().await
+        self.store.nuke_db().await?;
+        ensure_own_tables(&*self.store).await
     }
 
     async fn needs_to_own_the_app(&self) -> Result<()> {
-        let granted = self.store.granted(&actor_principals(current_actor().as_ref())).await?;
+        let granted = self.store.granted(&actor_principals(current_actor().as_ref()), &Links::Any).await?;
         if granted.table_access(TABLES_REGISTRY).level() == AccessLevel::Owner {
             return Ok(());
         }

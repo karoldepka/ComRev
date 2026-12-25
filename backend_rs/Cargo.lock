@@ -183,6 +183,7 @@ dependencies = [
  "protoc-bin-vendored",
  "rand_core",
  "reqwest",
+ "ring",
  "rustls",
  "scraper",
  "serde",

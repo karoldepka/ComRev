@@ -47,8 +47,9 @@ fn world() -> World {
 
 impl World {
     fn granted(&self, person: Option<&str>) -> Granted {
-        let nodes = if person == Some("dan") { [("m1".to_string(), Access::from(Edit))].into() } else { HashMap::new() };
-        Granted::new(Arc::clone(&self.sharing), &principals_of(person, None), nodes, Default::default())
+        let access = if person == Some("dan") { [("m1".to_string(), Access::from(Edit))].into() } else { HashMap::new() };
+        let nodes = GivenNodes { access, ..Default::default() };
+        Granted::new(Arc::clone(&self.sharing), &principals_of(person, None), &Links::Any, nodes)
     }
 
     /// None: allowed.
@@ -322,7 +323,7 @@ fn what_is_asked_is_what_the_needs_are_about() {
 #[test]
 fn comment_access_changes_no_cells() {
     let sharing = Arc::new(sharing(&[("task", shared_table(&["task"], &[("public", Comment), ("user:ana", Owner)]))]));
-    let granted = Granted::new(Arc::clone(&sharing), &principals_of(None, None), HashMap::new(), Default::default());
+    let granted = Granted::new(Arc::clone(&sharing), &principals_of(None, None), &Links::Any, Default::default());
     let places = Places { nodes: places(&[("t1", &["task"], &[])]), ..Default::default() };
     let needs = needs_of(&patch("task", "t1", "due", json("x")), &sharing, None, None).unwrap();
     assert!(refusal_of(&needs, &Accesses::new(&granted, &places), false).unwrap().contains("you have comment access"));

@@ -22,6 +22,7 @@ mod listing;
 mod merge;
 mod nodes;
 mod ordering;
+mod ownership;
 mod registry;
 mod remarks;
 mod sharing;
@@ -2372,20 +2373,34 @@ fn build_index_expr(id: &str, input: &crate::custom_column::CustomColumnInput) -
 /// the class with its id.
 fn push_view_filter(qb: &mut QueryBuilder<'_, Postgres>, view_id: &str) {
     // Instances of subclasses carry the view's classes among their effective classes: no walk of the class tree.
-    qb.push(" AND id IN (WITH RECURSIVE view_classes AS (SELECT COALESCE((SELECT class_ids FROM tables WHERE id = ")
+    qb.push(" AND (effective_classes ?| ");
+    push_view_classes(qb, view_id);
+    // Below them only nodes of other classes or of none are looked for (the others are in already), from those up to
+    // their parents: they are few, a table's own nodes may be most of all there are.
+    qb.push(" OR id = ANY(ARRAY(WITH RECURSIVE view AS MATERIALIZED (SELECT ");
+    push_view_classes(qb, view_id);
+    qb.push(" AS own, (SELECT ARRAY(SELECT jsonb_array_elements_text(view_options->'child_class_ids')) FROM tables WHERE id = ")
+        .push_bind(view_id.to_string())
+        .push(
+            " AND jsonb_typeof(view_options->'child_class_ids') = 'array') AS children), \
+             links AS MATERIALIZED (SELECT link.row_id AS parent_id, child.id FROM nodes child \
+             JOIN many_to_many_assignments link ON link.table_id = 'nodes' AND link.field_id = 'parent_child' AND link.item_id = child.id \
+             WHERE (child.classes = '[]'::jsonb OR child.effective_classes ?| (SELECT children FROM view)) \
+             AND NOT child.effective_classes ?| (SELECT own FROM view)), \
+             below(id) AS (SELECT links.id FROM links JOIN nodes parent ON parent.id = links.parent_id \
+             WHERE parent.effective_classes ?| (SELECT own FROM view) \
+             UNION SELECT links.id FROM below JOIN links ON links.parent_id = below.id) \
+             SELECT id FROM below)))",
+        );
+}
+
+/// SQL: the classes whose instances a view shows, as an array.
+fn push_view_classes(qb: &mut QueryBuilder<'_, Postgres>, view_id: &str) {
+    qb.push("COALESCE((SELECT class_ids FROM tables WHERE id = ")
         .push_bind(view_id.to_string())
         .push(" AND cardinality(class_ids) > 0), ARRAY[")
         .push_bind(view_id.to_string())
-        .push("::text]) AS class_ids), view_children AS (SELECT COALESCE((SELECT ARRAY(SELECT jsonb_array_elements_text(view_options->'child_class_ids')) FROM tables WHERE id = ")
-        .push_bind(view_id.to_string())
-        .push(
-            " AND jsonb_typeof(view_options->'child_class_ids') = 'array'), (SELECT class_ids FROM view_classes)) AS class_ids), \
-             members(id) AS (SELECT n.id FROM nodes n WHERE n.effective_classes ?| (SELECT class_ids FROM view_classes) \
-             UNION SELECT child.id FROM members JOIN nodes p ON p.id = members.id \
-             CROSS JOIN LATERAL jsonb_array_elements_text(p.parent_child) AS c(id) JOIN nodes child ON child.id = c.id \
-             WHERE child.effective_classes ?| (SELECT class_ids FROM view_children) OR child.classes = '[]'::jsonb) \
-             SELECT id FROM members)",
-        );
+        .push("::text])");
 }
 
 /// Validate and split a dot-path into segments.

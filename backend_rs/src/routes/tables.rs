@@ -37,14 +37,14 @@ pub async fn list(State(state): State<AppState>) -> ApiResult<Json<Vec<ListedTab
 
 /// One table, as its link opens it: also one that is not in the list, or a class that has no table.
 pub async fn open(State(state): State<AppState>, Path(table_id): Path<String>) -> ApiResult<Json<OpenedTable>> {
-    let reading = state.reading().await?;
+    let reading = state.reading_of(&[&table_id]).await?;
     let table = reading.table(&table_id).await?;
     table.map(Json).ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, reading.unknown_or_hidden("table").to_string()))
 }
 
 /// Programs make their table before each run: one that is there stays as it is.
 pub async fn create(State(state): State<AppState>, Json(table): Json<NewTable>) -> ApiResult<(StatusCode, Json<OpenedTable>)> {
-    let known = state.reading().await?.table(&table.id).await?;
+    let known = state.reading_of(&[&table.id]).await?.table(&table.id).await?;
     if let Some(known) = known.filter(|known| known.registered && known.when_deleted.is_none()) {
         return Ok((StatusCode::OK, Json(known)));
     }

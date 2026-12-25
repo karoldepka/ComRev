@@ -782,8 +782,8 @@ pub const POSTGRES_SCHEMA: &[&str] = &[
      SELECT 'tables', id, 'public', 'edit' FROM (SELECT id FROM tables UNION SELECT 'tables') known
      WHERE NOT EXISTS (SELECT 1 FROM node_grants given WHERE given.table_id = 'tables' AND given.row_id = known.id AND given.level <> 'none')
      ON CONFLICT DO NOTHING;",
-    // Likewise the classes without a table, the boards (of the classes everyone uses no table opens the items), and the
-    // nodes no table shows: those whose classes are all gone, and those of no class that are under nothing.
+    // Likewise the classes without a table, the boards and tracked times (of the classes everyone uses no table opens the
+    // items), and the nodes no table shows: those whose classes are all gone, and those of no class that are under nothing.
     r#"
     DO $$ BEGIN
       IF to_regclass('nodes') IS NOT NULL
@@ -792,7 +792,7 @@ pub const POSTGRES_SCHEMA: &[&str] = &[
         SELECT 'nodes', node.id, 'public', 'edit' FROM nodes node
         WHERE NOT EXISTS (SELECT 1 FROM tables WHERE tables.id = node.id)
           AND NOT EXISTS (SELECT 1 FROM node_grants given WHERE given.row_id = node.id AND given.level <> 'none')
-          AND (node.classes ?| ARRAY['classes', 'board']
+          AND (node.classes ?| ARRAY['classes', 'board', 'time_periods']
                OR ((node.effective_classes = '[]'::jsonb OR node.classes ? 'board_item') AND NOT EXISTS (
                      SELECT 1 FROM many_to_many_assignments link
                      WHERE link.table_id = 'nodes' AND link.field_id = 'parent_child' AND link.item_id = node.id))

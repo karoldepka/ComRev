@@ -11,6 +11,8 @@ mod flag;
 mod hidden;
 mod new_rows;
 mod ops_log;
+mod own_tables;
+mod ownership;
 mod reading;
 mod remark;
 mod routes;
@@ -32,19 +34,25 @@ use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use app_state::AppState;
+use own_tables::ensure_own_tables;
+use ownership::SetupCode;
 use store::{DataStore, MultiStore};
 use sync_model::service::Announcer;
 use tonic_web::GrpcWebLayer;
-use tower_http::cors::CorsLayer;
 
 const LOG_FILTER: &str = "info,backend_rs=debug";
 const REST_ADDRESS: &str = "0.0.0.0:3001";
 const GRPC_ADDRESS: &str = "0.0.0.0:3002";
 
+/// How often a database is given what it failed to take.
+const CATCH_UP_EVERY: Duration = Duration::from_secs(300);
+
 /// Things to do instead of serving, by the option that asks for them.
 const DELETE_USER_DATA: &str = "--NUKE-USER-DATA";
 const DELETE_EVERYTHING: &str = "--NUKE__ALL_DB";
 const ENSURE_SCHEMA: &str = "--ensure-schema";
+/// Prints the link that makes whoever opens it the owner of everything nobody owns (`--ownership-link <address of the app>`).
+const OWNERSHIP_LINK: &str = "--ownership-link";
 
 #[tokio::main]
 async fn main() -> anyhow::Result<ExitCode> {
@@ -54,11 +62,18 @@ async fn main() -> anyhow::Result<ExitCode> {
     structable_logger::init(LOG_FILTER);
 
     let databases = databases()?;
+    let setup_code = SetupCode::of(&databases);
+    let mut arguments = std::env::args().skip_while(|argument| argument != OWNERSHIP_LINK);
+    if arguments.next().is_some() {
+        let app = arguments.next().context("which app? --ownership-link https://app.example.org")?;
+        println!("{}", setup_code.link(&app));
+        return Ok(ExitCode::SUCCESS);
+    }
     let options = [DELETE_USER_DATA, DELETE_EVERYTHING, ENSURE_SCHEMA];
     if let Some(option) = options.into_iter().find(|option| std::env::args().any(|argument| argument == *option)) {
         return Ok(do_once(option, &databases).await);
     }
-    serve(&databases).await?;
+    serve(&databases, setup_code).await?;
     Ok(ExitCode::SUCCESS)
 }
 
@@ -85,7 +100,10 @@ async fn do_once(option: &str, databases: &[(String, String)]) -> ExitCode {
         match option {
             DELETE_USER_DATA => store.nuke_user_data().await,
             DELETE_EVERYTHING => store.nuke_db().await,
-            _ => store.ensure_schema().await,
+            _ => {
+                store.ensure_schema().await?;
+                ensure_own_tables(&*store).await
+            }
         }
     };
     match done.await {
@@ -100,21 +118,21 @@ async fn do_once(option: &str, databases: &[(String, String)]) -> ExitCode {
     }
 }
 
-async fn serve(databases: &[(String, String)]) -> anyhow::Result<()> {
+async fn serve(databases: &[(String, String)], setup_code: SetupCode) -> anyhow::Result<()> {
     let started = Instant::now();
     let announcer = Announcer::default();
     let store = ready_store(databases, announcer.clone()).await;
     // Tokens are checked with the public keys of the sign-in service.
     let auth = auth::Auth::from_env(Arc::clone(&store));
     auth.spawn_refresh();
-    let state = AppState::new(store, announcer);
+    let state = AppState::new(store, announcer).with_setup_code(setup_code);
 
     let rest_address = std::env::var("LISTEN_ADDR").unwrap_or_else(|_| REST_ADDRESS.to_string());
     let rest = tokio::net::TcpListener::bind(&rest_address).await?;
     let grpc_address: SocketAddr = std::env::var("GRPC_ADDR").unwrap_or_else(|_| GRPC_ADDRESS.to_string()).parse()?;
     let grpc = tonic::transport::Server::builder()
         .accept_http1(true)
-        .layer(CorsLayer::permissive())
+        .layer(routes::from_any_site())
         .layer(GrpcWebLayer::new())
         .layer(tonic::service::interceptor(auth::grpc_interceptor(auth.clone())))
         .add_service(state.sync_service().into_server())
@@ -132,7 +150,16 @@ async fn ready_store(databases: &[(String, String)], announcer: Announcer) -> Ar
     let store = retry_forever("connect to the databases", || open(databases, announcer.clone())).await;
     retry_forever("bring the schema up to date", || store.ensure_schema()).await;
     store.recover_pending().await;
+    retry_forever("make the app's own tables", || ensure_own_tables(&*store)).await;
+    tokio::spawn(catch_up_from_time_to_time(Arc::clone(&store)));
     store
+}
+
+async fn catch_up_from_time_to_time(store: Arc<MultiStore>) {
+    loop {
+        tokio::time::sleep(CATCH_UP_EVERY).await;
+        store.catch_up().await;
+    }
 }
 
 /// Databases that sleep take a while to wake up, and may be out of reach for a moment: the server comes up by itself

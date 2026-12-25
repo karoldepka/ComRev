@@ -30,6 +30,7 @@ toml       = "0.8"
 percent-encoding = "2"
 fractional_index = "2.0.2"
 jsonwebtoken = "9"
+ring          = "0.17"
 scraper       = "0.29"   # HTML of search results and pages read for the AI fill (web_tools.rs)
 
 [build-dependencies]

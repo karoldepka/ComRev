@@ -17,7 +17,7 @@ use crate::hidden::HiddenKind;
 use crate::store::{COLUMN_FROZEN, PARENT_CHILD};
 
 pub async fn list(State(state): State<AppState>, Path(table_id): Path<String>) -> ApiResult<Json<Vec<CustomColumn>>> {
-    Ok(Json(state.reading().await?.columns(&table_id).await?))
+    Ok(Json(state.reading_of(&[&table_id]).await?.columns(&table_id).await?))
 }
 
 /// The columns whoever asks has hidden for themselves.
@@ -106,7 +106,7 @@ pub async fn patch(
 }
 
 async fn column_of(state: &AppState, table_id: &str, column_id: &str) -> ApiResult<CustomColumn> {
-    let columns = state.reading().await?.columns(table_id).await?;
+    let columns = state.reading_of(&[table_id]).await?.columns(table_id).await?;
     let column = columns.into_iter().find(|column| column.id == column_id);
     column.ok_or_else(|| ApiError::not_found(&format!("column '{column_id}' in this table")))
 }

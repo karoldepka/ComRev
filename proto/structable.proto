@@ -14,6 +14,9 @@ service Sync {
 
   // Mutation — unary; client sends one op, gets back ack/error
   rpc ApplyOp (ClientOp) returns (OpResult);
+  // Several at once, done in their order; each answered as soon as it is done. One that cannot be done just now ends
+  // the answers with an error: it and those after it are to be sent again.
+  rpc ApplyOps (ClientOps) returns (stream OpResult);
 
   // Server-streaming push — server sends events as they happen
   // gRPC-Web supports server-streaming from browsers
@@ -59,6 +62,10 @@ message OpResult {
 }
 
 // ── Client operations ──────────────────────────────────────────────────────────
+
+message ClientOps {
+  repeated ClientOp ops = 1;
+}
 
 message ClientOp {
   string op_id = 1; // what it changes (e.g. one cell): a later change of the same thing replaces a waiting one; echoed back in OpResult/OpAck

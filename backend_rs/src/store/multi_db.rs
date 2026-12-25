@@ -5,8 +5,8 @@
 //! - A **read** asks every database and gives the first answer. The others are compared with it in the background and
 //!   repaired where they differ (`reads`, `copies`, `row_pages`).
 //! - **Who may do what** is put together from all databases (`sharing`) and remembered (`access_memory`).
-//! - What a database may have missed because the server stopped, or it did not answer, is done again from its own log at
-//!   the next start (`recover_pending`).
+//! - What a database may have missed because the server stopped is done again from its own log at the next start
+//!   (`recover_pending`); what it failed to take while the server runs, some minutes later (`catch_up`).
 //!
 //! Every read and write of a database is logged with how long it took.
 
@@ -20,8 +20,8 @@ mod write_clock;
 
 use std::collections::HashMap;
 use std::sync::atomic::AtomicBool;
-use std::sync::Arc;
-use std::time::Instant;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
@@ -37,13 +37,16 @@ use crate::custom_column::{CustomColumn, CustomColumnInput};
 use crate::file::StoredFile;
 use crate::flag::CellFlag;
 use crate::hidden::{Hidden, HiddenKind};
-use crate::ops_log;
+use crate::ops_log::{self, Replayed};
 use crate::remark::Remark;
 use crate::row_class::RowClass;
 use crate::table::Table;
 use crate::types::{PagedResponse, RowQuery};
 use crate::write_errors;
 use write_clock::WriteClock;
+
+/// What was logged longer ago than this is no longer under way: it was cut short, or failed.
+const SETTLED: Duration = Duration::from_secs(120);
 
 pub struct MultiStore {
     /// In the order they are configured.
@@ -63,6 +66,8 @@ struct Database {
     /// In logs and messages.
     name: String,
     store: Arc<dyn DatabaseStore>,
+    /// When it last failed to take something for now: it may be in its log only.
+    failed_at: Arc<Mutex<Option<Instant>>>,
 }
 
 impl MultiStore {
@@ -76,14 +81,31 @@ impl MultiStore {
     pub fn new_named(stores: Vec<Arc<dyn DatabaseStore>>, names: Vec<String>, announcer: Announcer) -> Self {
         assert!(!stores.is_empty(), "MultiStore requires at least one store");
         assert_eq!(stores.len(), names.len(), "stores and names must have the same length");
-        let databases = stores.into_iter().zip(names).enumerate().map(|(place, (store, name))| Database { place, name, store });
+        let databases = stores.into_iter().zip(names).enumerate().map(|(place, (store, name))| Database { place, name, store, failed_at: Arc::default() });
         Self { databases: databases.collect(), announcer, write_clock: Arc::default(), memory: Arc::default(), agreed: Arc::default() }
     }
 
     /// Does again what is logged but may not have been done, in each database by itself. To be waited for before anything
     /// is read or written.
     pub async fn recover_pending(&self) {
-        join_all(self.databases.iter().map(|database| ops_log::replay_pending(&database.name, &database.store))).await;
+        self.replay(self.databases.iter(), Duration::ZERO).await;
+    }
+
+    /// The same while the server runs, for the databases that failed to take something meanwhile. The others are not
+    /// asked: one that sleeps while nobody works is not to be woken up for this.
+    pub async fn catch_up(&self) {
+        self.catch_up_after(SETTLED).await;
+    }
+
+    async fn catch_up_after(&self, settled: Duration) {
+        self.replay(self.databases.iter().filter(|database| database.failed_before(settled)), settled).await;
+    }
+
+    async fn replay(&self, databases: impl Iterator<Item = &Database>, settled: Duration) {
+        let replayed = join_all(databases.map(|database| database.replay(settled))).await;
+        if replayed.iter().any(|replayed| *replayed != Replayed::Nothing) {
+            self.memory.forget(AccessChange::Everything);
+        }
     }
 }
 
@@ -128,7 +150,7 @@ impl Database {
             Ok(_) => None,
             Err(error) => match definite_reason(error) {
                 Some(reason) => Some(reason),
-                None => return,
+                None => return self.note_failure(),
             },
         };
         let (store, id) = (Arc::clone(&self.store), id.to_string());
@@ -138,6 +160,24 @@ impl Database {
                 Some(reason) => store.mark_skipped(&id, &reason).await,
             }
         });
+    }
+
+    fn note_failure(&self) {
+        *self.failed_at.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
+    }
+
+    fn failed_before(&self, settled: Duration) -> bool {
+        self.failed_at.lock().unwrap_or_else(PoisonError::into_inner).is_some_and(|failed_at| failed_at.elapsed() >= settled)
+    }
+
+    async fn replay(&self, settled: Duration) -> Replayed {
+        // First: what fails from here on is for the next time.
+        *self.failed_at.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        let replayed = ops_log::replay_pending(&self.name, &self.store, settled).await;
+        if replayed == Replayed::NotEverything {
+            self.note_failure();
+        }
+        replayed
     }
 
     fn log_result<T>(&self, operation: &str, started: Instant, result: &Result<T>) {

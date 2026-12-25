@@ -1,9 +1,10 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use async_trait::async_trait;
-use sync_model::access::{principals_of, AccessLevel};
+use sync_model::access::{principals_of, Access, AccessLevel};
 
 use super::*;
+use crate::ownership::TakeOver;
 use crate::store::access::tests::{grant, table};
 use crate::store::access::{ClassState, Grant, SharingState};
 
@@ -120,6 +121,10 @@ impl SharingStore for FakeStore {
     async fn set_node_grant(&self, _: &str, _: &str, _: &str, _: Access, _: &str) -> Result<Grant> {
         unreachable!("the memory writes nothing")
     }
+
+    async fn take_over_unowned(&self, _: &TakeOver) -> Result<u64> {
+        unreachable!("the memory writes nothing")
+    }
 }
 
 const NO_QUESTIONS: [&str; 0] = [];
@@ -143,7 +148,11 @@ impl Fixture {
     }
 
     async fn granted(&self, user_id: &str) -> Arc<Granted> {
-        self.memory.granted(&self.store, &principals_of(Some(user_id), None)).await.unwrap()
+        self.granted_with(user_id, &[]).await
+    }
+
+    async fn granted_with(&self, user_id: &str, links: &[&str]) -> Arc<Granted> {
+        self.memory.granted(&self.store, &principals_of(Some(user_id), None), &Links::to(links.iter().copied())).await.unwrap()
     }
 
     async fn places(&self, asked: &Asked) -> Places {
@@ -277,6 +286,40 @@ async fn a_grant_on_a_table_or_class_concerns_everyone() {
     on.store.state.lock().unwrap().grants.clear();
     on.memory.forget(AccessChange::Tables);
     assert!(!on.granted("bob").await.sees_table("people"));
+}
+
+#[tokio::test]
+async fn what_is_open_by_its_link_counts_only_for_who_shows_the_link() {
+    let on = Fixture::new();
+    on.store.node_grants.lock().unwrap().extend([
+        grant("nodes", "p1", "public", AccessLevel::View, "1"),
+        Grant { who_created: None, ..grant("nodes", "n2", "public", AccessLevel::Edit, "1") },
+    ]);
+    let ana = on.granted("ana").await;
+    assert_eq!(ana.nodes.keys().collect::<Vec<_>>(), ["n2"], "made signed out, it is everyone's");
+    assert!(!ana.sees_table("people"));
+
+    let with_link = on.granted_with("ana", &["p1"]).await;
+    assert_eq!((with_link.nodes["p1"].level(), with_link.is_by_link("p1"), with_link.is_by_link("n2")), (AccessLevel::View, true, false));
+    assert!(with_link.sees_table("people") && !with_link.lists_table("people"));
+
+    on.store.questions();
+    assert!(Arc::ptr_eq(&on.granted_with("ana", &["n1", "nowhere"]).await, &ana), "links that open nothing make no difference");
+    assert!(Arc::ptr_eq(&on.granted_with("ana", &["p1", "nowhere"]).await, &with_link));
+    assert_eq!(on.store.questions(), NO_QUESTIONS);
+
+    on.store.node_grants.lock().unwrap().retain(|grant| grant.row_id != "p1");
+    on.memory.forget(AccessChange::Grant { row_id: "p1".into(), principal: "public".into() });
+    assert!(!on.granted_with("ana", &["p1"]).await.sees_table("people"), "closed again");
+}
+
+#[tokio::test]
+async fn who_was_given_a_node_themselves_needs_no_link_to_it() {
+    let on = Fixture::new();
+    on.store.node_grants.lock().unwrap().push(grant("nodes", "n1", "public", AccessLevel::Edit, "1"));
+    let bob = on.granted("bob").await;
+    assert_eq!((bob.nodes["n1"].level(), bob.is_by_link("n1")), (AccessLevel::Edit, false), "and has the best of both");
+    assert!(on.granted("ana").await.nodes.is_empty());
 }
 
 #[tokio::test]

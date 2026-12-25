@@ -9,10 +9,11 @@ use anyhow::Result;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use sync_model::access::{Access, AccessLevel, ClassTree, Granted, Places, Reach, SharedTable, Sharing, TABLES_REGISTRY};
+use sync_model::access::{Access, AccessLevel, ClassTree, Granted, Links, Places, Reach, SharedTable, Sharing, PUBLIC_PRINCIPAL, TABLES_REGISTRY};
 use sync_model::permissions::{Asked, StoredGrant};
 
 use super::access_memory::AccessMemory;
+use crate::ownership::TakeOver;
 
 /// What a store knows of sharing.
 #[async_trait]
@@ -32,9 +33,12 @@ pub trait SharingStore: Send + Sync {
     /// already stands (see `clock_of_changed_grant`). Returns the grant as it is stored now.
     async fn set_node_grant(&self, table_id: &str, row_id: &str, principal: &str, wanted: Access, hlc: &str) -> Result<Grant>;
 
-    /// Everything `principals` were given. (The server's store remembers it.)
-    async fn granted(&self, principals: &[String]) -> Result<Arc<Granted>> {
-        AccessMemory::default().granted(self, principals).await
+    /// Makes someone the owner of everything that has none (see crate::ownership). Returns how much that is.
+    async fn take_over_unowned(&self, taking: &TakeOver) -> Result<u64>;
+
+    /// Everything `principals` were given, and whoever has these links. (The server's store remembers it.)
+    async fn granted(&self, principals: &[String], links: &Links) -> Result<Arc<Granted>> {
+        AccessMemory::default().granted(self, principals, links).await
     }
 
     /// `stored_places`. (The server's store remembers them.)
@@ -77,6 +81,12 @@ impl Grant {
     /// Who gave it as it is now ('' or None: someone signed out, or not known).
     pub fn given_by(&self) -> Option<&str> {
         self.who_last_modified.as_deref().or(self.who_created.as_deref())
+    }
+
+    /// Whether it opens something only to who has its link: to anyone, by someone who is known. (What was made signed out
+    /// is everyone's.)
+    pub fn is_by_link(&self) -> bool {
+        self.principal == PUBLIC_PRINCIPAL && self.given_by().is_some_and(|giver| !giver.is_empty())
     }
 
     fn key(&self) -> (String, String, String) {
@@ -286,7 +296,7 @@ pub(crate) mod tests {
     }
 
     fn granted_to(state: SharingState, user_id: &str) -> Granted {
-        Granted::new(state.into_sharing().into(), &principals_of(Some(user_id), Option::None), HashMap::new(), Default::default())
+        Granted::new(state.into_sharing().into(), &principals_of(Some(user_id), Option::None), &Links::Any, Default::default())
     }
 
     #[test]

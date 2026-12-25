@@ -13,9 +13,9 @@ pub const COLUMNS_SCOPE: &str = "columns";
 /// The class of the classes themselves: its items are the classes.
 pub const CLASS_OF_CLASSES: &str = "classes";
 
-/// Classes the app itself is made of: everyone makes items of them (a class with every new table, boards), and each
-/// item belongs to who made it.
-pub const COMMON_CLASSES: [&str; 3] = [CLASS_OF_CLASSES, "board", "board_item"];
+/// Classes the app itself is made of: everyone makes items of them (a class with every new table, boards, the time
+/// tracked on nodes), and each item belongs to who made it.
+pub const COMMON_CLASSES: [&str; 4] = [CLASS_OF_CLASSES, "board", "board_item", "time_periods"];
 
 /// Where a node is: what the tables that show it, and the nodes above it, are told from.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -180,7 +180,7 @@ mod tests {
         assert!(!may_use(&granted(&[("tasks", table(View, &["task"]))], &[]), "task"));
         assert!(!may_use(&Granted::default(), "task"));
         assert!(may_use(&granted(&[("task", table(Owner, &["other"]))], &[]), "task"), "their own class, though its table shows others");
-        assert!(may_use(&Granted::default(), "board"), "everyone's");
+        assert!(may_use(&Granted::default(), "board") && may_use(&Granted::default(), "time_periods"), "everyone's");
     }
 
     #[test]
@@ -217,7 +217,7 @@ mod tests {
     fn owning_a_class_opens_its_items_unless_everyone_makes_them() {
         let places = Places { nodes: places(&[("a_task", &["task"], &[]), ("a_board", &["board"], &[])]), ..Default::default() };
         let homes = [("task", shared_table(&["task"], &[("user:ana", Owner)])), ("board", shared_table(&["board"], &[("user:ana", Owner)]))];
-        let ana = Granted::new(Arc::new(sharing(&homes)), &principals_of(Some("ana"), None), HashMap::new(), HashSet::new());
+        let ana = Granted::new(Arc::new(sharing(&homes)), &principals_of(Some("ana"), None), &Links::Any, Default::default());
         let accesses = Accesses::new(&ana, &places);
         assert_eq!((accesses.class("task"), accesses.node("a_task")), (Access::OWNER, Access::OWNER));
         assert_eq!((accesses.class("board"), accesses.node("a_board")), (Access::OWNER, Access::NONE));

@@ -17,6 +17,7 @@ use sync_model::service::current_actor;
 
 use super::access::{Grant, SharingState, SharingStore};
 use super::*;
+use crate::ownership::TakeOver;
 
 /// How a fake database is.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -362,6 +363,10 @@ impl SharingStore for FakeDatabase {
         let kept = self.kept();
         Ok(kept.sharing.grants.iter().chain(&kept.node_grants).filter(|grant| ids.contains(&grant.row_id)).cloned().collect())
     }
+    async fn take_over_unowned(&self, taking: &TakeOver) -> Result<u64> {
+        self.asked("take_over_unowned", taking).await?;
+        Ok(1)
+    }
     async fn set_node_grant(&self, table_id: &str, row_id: &str, principal: &str, wanted: Access, hlc: &str) -> Result<Grant> {
         self.asked("set_node_grant", (table_id, row_id, principal, wanted, hlc)).await?;
         let grant = Grant { share_up_to: wanted.share_up_to(), ..access::tests::grant(table_id, row_id, principal, wanted.level(), hlc) };
@@ -387,9 +392,10 @@ impl DatabaseStore for FakeDatabase {
     async fn mark_skipped(&self, id: &str, reason: &str) {
         self.note_outcome(id, Outcome::Skipped(reason.to_string()));
     }
-    async fn pending_operations(&self) -> Result<Vec<PendingOperation>> {
+    async fn pending_operations(&self, settled: Duration) -> Result<Vec<PendingOperation>> {
         anyhow::ensure!(self.health() != Health::Unreachable, "connection refused");
-        Ok(self.kept().log.iter().filter(|entry| entry.outcome == Outcome::Pending).map(|entry| entry.operation.clone()).collect())
+        let is_due = |entry: &&Entry| entry.outcome == Outcome::Pending && entry.operation.when_created + settled <= Utc::now();
+        Ok(self.kept().log.iter().filter(is_due).map(|entry| entry.operation.clone()).collect())
     }
     async fn latest_change(&self, item: &LoggedItem) -> Result<Option<LoggedChange>> {
         let kept = self.kept();

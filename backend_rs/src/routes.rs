@@ -6,9 +6,12 @@ mod classes;
 mod columns;
 mod files;
 mod history;
+mod ownership;
 mod rows;
 mod sharing;
 mod tables;
+
+use std::time::Duration;
 
 use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::middleware::{from_fn, from_fn_with_state};
@@ -17,7 +20,7 @@ use axum::{Json, Router};
 use serde_json::{json, Value};
 use sync_model::proto::client_op::Payload;
 use sync_model::proto::PatchCellOp;
-use tower_http::cors::CorsLayer;
+use tower_http::cors::{AllowHeaders, CorsLayer};
 use tower_http::trace::TraceLayer;
 
 use crate::app_state::AppState;
@@ -38,13 +41,20 @@ pub fn router(state: AppState, auth: Auth) -> Router {
         .route("/history", get(history::everywhere))
         .route("/recently-used", get(history::recently_used))
         .route("/sharing", get(sharing::who_has_access))
+        .route("/ownership", post(ownership::take_over))
         .route("/NUKE__USER_DATA", delete(nuke_user_data))
         .route("/NUKE__DB", delete(nuke_db))
         .with_state(state)
         .layer(from_fn(write_errors::middleware))
         .layer(from_fn_with_state(auth, auth::rest_middleware))
         .layer(TraceLayer::new_for_http().make_span_with(span_of))
-        .layer(CorsLayer::permissive())
+        .layer(from_any_site())
+}
+
+/// Pages of any site may ask (who they are is in the request, not in a cookie). Browsers remember for a while that they
+/// may, instead of asking before each request.
+pub fn from_any_site() -> CorsLayer {
+    CorsLayer::permissive().allow_headers(AllowHeaders::mirror_request()).max_age(Duration::from_secs(2 * 3600))
 }
 
 fn tables_and_rows() -> Router<AppState> {

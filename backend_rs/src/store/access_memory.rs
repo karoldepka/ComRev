@@ -13,10 +13,10 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use sync_model::access::{Access, Granted, NodePlace, Places, Sharing, TABLES_REGISTRY};
+use sync_model::access::{principals_of, AccessLevel, GivenNodes, Granted, Links, NodePlace, Places, Sharing, TABLES_REGISTRY};
 use sync_model::permissions::Asked;
 
-use super::access::{best_by_id, SharingStore};
+use super::access::{best_by_id, Grant, SharingStore};
 use super::access_changes::AccessChange;
 
 /// Read again after this long. Asked for only when something happens: an open page must not wake the databases.
@@ -28,6 +28,9 @@ const MOST_NODES: usize = 200_000;
 /// So many people's grants are read at the same moment.
 const READERS: usize = 16;
 
+/// Whose access is asked for: everyone they count as, sorted, and the links they have.
+type Asker = (Vec<String>, Links);
+
 #[derive(Default)]
 pub struct AccessMemory {
     known: Mutex<Known>,
@@ -37,25 +40,41 @@ pub struct AccessMemory {
 }
 
 impl AccessMemory {
-    /// Everything `principals` were given.
-    pub async fn granted<S: SharingStore + ?Sized>(&self, store: &S, principals: &[String]) -> Result<Arc<Granted>> {
+    /// Everything `principals` were given, and whoever has these links.
+    pub async fn granted<S: SharingStore + ?Sized>(&self, store: &S, principals: &[String], links: &Links) -> Result<Arc<Granted>> {
         let principals: Vec<String> = principals.iter().collect::<BTreeSet<_>>().into_iter().cloned().collect();
-        if let Some(granted) = self.known().granted_to(&principals) {
+        let links = self.links_that_open(store, links).await?;
+        self.granted_to(store, (principals, links)).await
+    }
+
+    /// Only those of the links that open something: whatever else a request shows, it is remembered as the same one.
+    async fn links_that_open<S: SharingStore + ?Sized>(&self, store: &S, links: &Links) -> Result<Links> {
+        match links {
+            Links::To(ids) if !ids.is_empty() => {
+                let public = self.granted_to(store, (principals_of(None, None), Links::Any)).await?;
+                Ok(Links::to(ids.iter().filter(|id| public.is_by_link(id)).cloned()))
+            }
+            links => Ok(links.clone()),
+        }
+    }
+
+    async fn granted_to<S: SharingStore + ?Sized>(&self, store: &S, asker: Asker) -> Result<Arc<Granted>> {
+        if let Some(granted) = self.known().granted_to(&asker) {
             return Ok(granted);
         }
-        let _reading = self.reading_people[reader_of(&principals)].lock().await;
+        let _reading = self.reading_people[reader_of(&asker)].lock().await;
         for _ in 1..TRIES {
-            if let Some(granted) = self.known().granted_to(&principals) {
+            if let Some(granted) = self.known().granted_to(&asker) {
                 return Ok(granted);
             }
-            let (before, mark) = self.known().person(&principals);
-            let person = self.read_person(store, &principals, before).await?;
+            let (before, mark) = self.known().person(&asker);
+            let person = self.read_person(store, &asker, before).await?;
             let granted = Arc::clone(&person.granted);
-            if self.known().keep_person(principals.clone(), person, mark) {
+            if self.known().keep_person(asker.clone(), person, mark) {
                 return Ok(granted);
             }
         }
-        Ok(self.read_person(store, &principals, None).await?.granted)
+        Ok(self.read_person(store, &asker, None).await?.granted)
     }
 
     /// Where nodes and columns belong, with everything above them.
@@ -82,25 +101,23 @@ impl AccessMemory {
         self.known().forget_if_older_than(GOOD_FOR);
     }
 
-    async fn read_person<S: SharingStore + ?Sized>(&self, store: &S, principals: &[String], before: Option<Person>) -> Result<Person> {
+    async fn read_person<S: SharingStore + ?Sized>(&self, store: &S, asker: &Asker, before: Option<Person>) -> Result<Person> {
         if let Some(before) = before {
-            return self.read_what_changed(store, principals, before).await;
+            return self.read_what_changed(store, asker, before).await;
         }
-        let (sharing, grants) = tokio::try_join!(self.sharing(store), store.node_grants_of(principals))?;
-        let nodes = best_by_id(&grants);
-        let classes_of_nodes = classes_under(store, &nodes).await?;
-        Ok(Person::new(sharing, principals, nodes, classes_of_nodes))
+        let (sharing, grants) = tokio::try_join!(self.sharing(store), store.node_grants_of(&asker.0))?;
+        let nodes = with_classes(store, nodes_given(&grants, &asker.1)).await?;
+        Ok(Person::new(sharing, asker, nodes))
     }
 
     /// The same person after some nodes changed: that matters to them only when it was under a node of theirs.
-    async fn read_what_changed<S: SharingStore + ?Sized>(&self, store: &S, principals: &[String], person: Person) -> Result<Person> {
+    async fn read_what_changed<S: SharingStore + ?Sized>(&self, store: &S, asker: &Asker, person: Person) -> Result<Person> {
         let node_ids: BTreeSet<String> = person.changed.iter().cloned().collect();
         let places = self.places(store, &Asked { node_ids: node_ids.into_iter().collect(), ..Default::default() }).await?;
-        let nodes = &person.granted.nodes;
-        if person.may_have_lost || everything_in(&places).any(|id| nodes.contains_key(id)) {
-            let classes_of_nodes = classes_under(store, nodes).await?;
-            if classes_of_nodes != person.classes_of_nodes {
-                return Ok(Person::new(Arc::clone(&person.granted.sharing), principals, nodes.clone(), classes_of_nodes));
+        if person.may_have_lost || everything_in(&places).any(|id| person.nodes.access.contains_key(id)) {
+            let nodes = with_classes(store, person.nodes.clone()).await?;
+            if nodes != person.nodes {
+                return Ok(Person::new(Arc::clone(&person.granted.sharing), asker, nodes));
             }
         }
         Ok(Person { changed: HashSet::new(), may_have_lost: false, ..person })
@@ -126,18 +143,31 @@ impl AccessMemory {
     }
 }
 
-fn reader_of(principals: &[String]) -> usize {
+fn reader_of(asker: &Asker) -> usize {
     let mut hasher = DefaultHasher::new();
-    principals.hash(&mut hasher);
+    asker.hash(&mut hasher);
     hasher.finish() as usize % READERS
 }
 
-async fn classes_under<S: SharingStore + ?Sized>(store: &S, nodes: &HashMap<String, Access>) -> Result<HashSet<String>> {
-    if nodes.is_empty() {
-        return Ok(HashSet::new());
-    }
-    let node_ids: Vec<String> = nodes.keys().cloned().collect();
-    store.classes_under(&node_ids).await
+/// What the grants give of nodes to who has these links. (Without the classes.)
+fn nodes_given(grants: &[Grant], links: &Links) -> GivenNodes {
+    let given = grants.iter().filter(|grant| grant.level > AccessLevel::None);
+    let without_link: HashSet<&str> = given.filter(|grant| !grant.is_by_link()).map(|grant| grant.row_id.as_str()).collect();
+    let access = best_by_id(grants.iter().filter(|grant| without_link.contains(grant.row_id.as_str()) || links.open(&grant.row_id)));
+    let by_link = access.keys().filter(|id| !without_link.contains(id.as_str())).cloned().collect();
+    GivenNodes { access, by_link, ..Default::default() }
+}
+
+/// The nodes with the classes of what is under them, as those are now.
+async fn with_classes<S: SharingStore + ?Sized>(store: &S, nodes: GivenNodes) -> Result<GivenNodes> {
+    let (by_link, others): (Vec<String>, Vec<String>) = nodes.access.keys().cloned().partition(|id| nodes.by_link.contains(id));
+    let (class_ids_by_link, class_ids) = tokio::try_join!(classes_under(store, &by_link), classes_under(store, &others))?;
+    let only_by_link = &class_ids_by_link - &class_ids;
+    Ok(GivenNodes { class_ids: &class_ids | &class_ids_by_link, class_ids_by_link: only_by_link, ..nodes })
+}
+
+async fn classes_under<S: SharingStore + ?Sized>(store: &S, node_ids: &[String]) -> Result<HashSet<String>> {
+    if node_ids.is_empty() { Ok(HashSet::new()) } else { store.classes_under(node_ids).await }
 }
 
 /// The ids of the nodes in `places`: those that were looked up and everything above them.
@@ -151,8 +181,7 @@ fn everything_in(places: &Places) -> impl Iterator<Item = &String> {
 #[derive(Clone)]
 struct Person {
     granted: Arc<Granted>,
-    /// The classes of the nodes they were given, and of everything under those.
-    classes_of_nodes: HashSet<String>,
+    nodes: GivenNodes,
     /// Nodes that changed since.
     changed: HashSet<String>,
     /// One of those was under a node of theirs before it changed, or it is not known whether it was.
@@ -160,9 +189,9 @@ struct Person {
 }
 
 impl Person {
-    fn new(sharing: Arc<Sharing>, principals: &[String], nodes: HashMap<String, Access>, classes_of_nodes: HashSet<String>) -> Self {
-        let granted = Arc::new(Granted::new(sharing, principals, nodes, classes_of_nodes.clone()));
-        Self { granted, classes_of_nodes, changed: HashSet::new(), may_have_lost: false }
+    fn new(sharing: Arc<Sharing>, (principals, links): &Asker, nodes: GivenNodes) -> Self {
+        let granted = Arc::new(Granted::new(sharing, principals, links, nodes.clone()));
+        Self { granted, nodes, changed: HashSet::new(), may_have_lost: false }
     }
 }
 
@@ -175,8 +204,7 @@ enum KnownNode {
 #[derive(Default)]
 struct Known {
     sharing: Option<Arc<Sharing>>,
-    /// By everyone they count as, sorted.
-    people: HashMap<Vec<String>, Person>,
+    people: HashMap<Asker, Person>,
     nodes: HashMap<String, KnownNode>,
     /// The classes and tables of each column (None: there is no such column).
     column_owners: HashMap<String, Option<Vec<String>>>,
@@ -185,12 +213,12 @@ struct Known {
 }
 
 impl Known {
-    fn granted_to(&self, principals: &[String]) -> Option<Arc<Granted>> {
-        self.people.get(principals).filter(|person| person.changed.is_empty()).map(|person| Arc::clone(&person.granted))
+    fn granted_to(&self, asker: &Asker) -> Option<Arc<Granted>> {
+        self.people.get(asker).filter(|person| person.changed.is_empty()).map(|person| Arc::clone(&person.granted))
     }
 
-    fn person(&self, principals: &[String]) -> (Option<Person>, Mark) {
-        (self.people.get(principals).cloned(), self.forgotten.mark())
+    fn person(&self, asker: &Asker) -> (Option<Person>, Mark) {
+        (self.people.get(asker).cloned(), self.forgotten.mark())
     }
 
     fn sharing(&self) -> (Option<Arc<Sharing>>, Mark) {
@@ -247,14 +275,14 @@ impl Known {
     }
 
     /// Whether it could be kept: not when what it is told from changed while it was read.
-    fn keep_person(&mut self, principals: Vec<String>, person: Person, mark: Mark) -> bool {
+    fn keep_person(&mut self, asker: Asker, person: Person, mark: Mark) -> bool {
         let Some(changed) = self.forgotten.since(mark) else { return false };
         if self.people.len() >= MOST_PEOPLE {
             self.people.clear();
         }
         let changed = if person.granted.nodes.is_empty() { HashSet::new() } else { changed };
         let may_have_lost = !changed.is_empty();
-        self.people.insert(principals, Person { changed, may_have_lost, ..person });
+        self.people.insert(asker, Person { changed, may_have_lost, ..person });
         self.since.get_or_insert_with(Instant::now);
         true
     }
@@ -322,7 +350,7 @@ impl Known {
     }
 
     fn forget_person(&mut self, principal: &String) {
-        self.people.retain(|principals, _| !principals.contains(principal));
+        self.people.retain(|(principals, _), _| !principals.contains(principal));
         self.forgotten.much();
     }
 

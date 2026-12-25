@@ -7,6 +7,7 @@ use serde_json::json;
 use sync_model::service::Announcer;
 
 use super::*;
+use crate::ownership::TakeOver;
 use crate::remark::RemarkTarget;
 use crate::store::fake_database::{at, entry, Call, Entry, FakeDatabase, Health, Outcome};
 use crate::store::{names_of_writes, DataStore, MultiStore, RowSyncState, SharingStore};
@@ -14,7 +15,7 @@ use crate::store::{names_of_writes, DataStore, MultiStore, RowSyncState, Sharing
 async fn replayed(entries: Vec<Entry>, health: Health) -> Arc<FakeDatabase> {
     let database = FakeDatabase::new(health);
     database.kept().log = entries;
-    replay_pending("fake", &(Arc::clone(&database) as Arc<dyn DatabaseStore>)).await;
+    replay_pending("fake", &(Arc::clone(&database) as Arc<dyn DatabaseStore>), Duration::ZERO).await;
     database
 }
 
@@ -63,6 +64,8 @@ async fn write_everything(store: &MultiStore) {
     let _ = store.set_matrix_cell("tasks", "t1", "scores", "u1", json!(5)).await;
     let _ = store.upsert_rows_batch("tasks", &[json!({ "id": "t10", "stars": 5 })]).await;
     let _ = store.upsert_user("ana", Some("ana@example.com")).await;
+    let taking = TakeOver { user_id: "ana".into(), open_ids: texts(&["tasks"]), hlc: "1796640074140-00003-I3S5qbFf".into() };
+    let _ = store.take_over_unowned(&taking).await;
     let _ = store.set_node_grant("tables", "tasks", "public", Access::new(AccessLevel::Edit, AccessLevel::View), "1796640074140-00002-I3S5qbFf").await;
 }
 
@@ -109,11 +112,24 @@ async fn what_the_database_refuses_is_given_up_with_the_reason() {
 }
 
 #[tokio::test]
-async fn what_fails_for_now_is_left_for_the_next_start() {
+async fn what_fails_for_now_is_left_for_the_next_time() {
     let entries = (1..=5).map(|n| entry(&format!("op_{n}"), "flag.delete", json!({ "key": n.to_string() }), n)).collect();
     let database = replayed(entries, Health::OnlyLogs).await;
     assert_eq!(calls(&database).len(), FAILURES_IN_A_ROW, "a database that does not answer is not asked for ever");
+    let store = Arc::clone(&database) as Arc<dyn DatabaseStore>;
+    assert_eq!(replay_pending("fake", &store, Duration::ZERO).await, Replayed::NotEverything);
     assert!(database.logged().iter().all(|(_, outcome)| *outcome == Outcome::Pending));
+}
+
+#[tokio::test]
+async fn what_was_logged_just_now_may_still_be_under_way() {
+    let database = FakeDatabase::new(Health::Works);
+    let deleted = |id: &str, second| entry(id, "flag.delete", json!({ "key": id }), second);
+    database.kept().log = vec![deleted("before", 1), deleted("now", Utc::now().timestamp())];
+    let store = Arc::clone(&database) as Arc<dyn DatabaseStore>;
+    assert_eq!(replay_pending("fake", &store, Duration::from_secs(60)).await, Replayed::Everything);
+    assert_eq!(calls(&database), [r#"delete_flag "before""#]);
+    assert_eq!(replay_pending("fake", &store, Duration::from_secs(60)).await, Replayed::Nothing);
 }
 
 #[tokio::test]
@@ -123,7 +139,7 @@ async fn an_import_leaves_out_the_rows_that_were_changed_since() {
     database.kept().row_states = [("before".to_string(), changed_at(4)), ("7".to_string(), changed_at(9))].into();
     let rows = json!([{ "id": "before", "stars": 1 }, { "github_id": 7, "stars": 2 }, { "id": "new", "stars": 3 }]);
     database.kept().log.push(entry("op_1", "rows.batch_upsert", json!({ "table_id": "repos", "rows": rows }), 5));
-    replay_pending("fake", &(Arc::clone(&database) as Arc<dyn DatabaseStore>)).await;
+    replay_pending("fake", &(Arc::clone(&database) as Arc<dyn DatabaseStore>), Duration::ZERO).await;
     let imported = calls(&database).join("\n");
     assert!(imported.contains("before") && imported.contains("new") && !imported.contains("github_id"), "{imported}");
 }

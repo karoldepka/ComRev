@@ -11,7 +11,7 @@ use super::announce::{Announced, Hearer};
 use super::events::{heartbeat_event, resync_event};
 use super::request::{actor_principals, Actor};
 use super::SyncBackend;
-use crate::access::Granted;
+use crate::access::{Granted, Links};
 use crate::proto::ServerEvent;
 
 /// How often a page is told that it is still connected: one that hears nothing for longer than this connects anew.
@@ -22,6 +22,7 @@ pub(super) struct Listener<B: SyncBackend> {
     client_id: String,
     person: Option<String>,
     principals: Vec<String>,
+    links: Links,
     /// What the person had when the page heard something last.
     granted: Option<Arc<Granted>>,
     /// Something happened while it could not be read what they have: whether they may hear of it was not known.
@@ -29,9 +30,9 @@ pub(super) struct Listener<B: SyncBackend> {
 }
 
 impl<B: SyncBackend> Listener<B> {
-    pub(super) fn new(backend: Arc<B>, actor: Option<&Actor>, client_id: String) -> Self {
+    pub(super) fn new(backend: Arc<B>, actor: Option<&Actor>, links: Links, client_id: String) -> Self {
         let person = actor.map(|actor| actor.user_id.clone());
-        Self { backend, client_id, person, principals: actor_principals(actor), granted: None, missed: false }
+        Self { backend, client_id, person, principals: actor_principals(actor), links, granted: None, missed: false }
     }
 
     /// Until the page goes away.
@@ -78,7 +79,7 @@ impl<B: SyncBackend> Listener<B> {
     /// What the person has now, and whether the page has to read everything again: they had something else when it heard
     /// something last, or it missed something. (None: it can't be read just now.)
     async fn granted_now(&mut self) -> Option<(Arc<Granted>, bool)> {
-        let now = match self.backend.granted(&self.principals).await {
+        let now = match self.backend.granted(&self.principals, &self.links).await {
             Ok(now) => now,
             Err(error) => {
                 tracing::warn!("subscribe({}): could not read what they have access to: {error:#}", self.client_id);

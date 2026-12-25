@@ -18,7 +18,7 @@ use crate::types::{PagedResponse, RowQuery};
 
 /// `GET /tables/:table_id/data-rows?…`: a page of them (what can be asked for: see `RowQuery`).
 pub async fn list(State(state): State<AppState>, Path(table_id): Path<String>, Query(asked): Query<HashMap<String, String>>) -> ApiResult<Json<PagedResponse>> {
-    Ok(Json(state.reading().await?.rows(&table_id, RowQuery::from_map(&asked)).await?))
+    Ok(Json(state.reading_of(&[&table_id]).await?.rows(&table_id, RowQuery::from_map(&asked)).await?))
 }
 
 #[derive(Debug, Deserialize)]

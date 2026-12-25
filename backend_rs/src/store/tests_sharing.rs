@@ -6,14 +6,16 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use serde_json::{json, Value};
-use sync_model::access::{user_principal, Access, AccessLevel, Accesses, Granted, TABLES_REGISTRY};
+use sync_model::access::{user_principal, Access, AccessLevel, Accesses, Granted, Links, TABLES_REGISTRY};
 use sync_model::permissions::Asked;
 use AccessLevel::{Comment, Edit, Owner, View};
 
 use super::access::Readable;
 use super::test_databases::{make_test_store, TestStore};
 use super::PARENT_CHILD;
+use crate::app_state::AppState;
 use crate::auth::{with_actor, Actor};
+use crate::ownership::SetupCode;
 use crate::types::RowQuery;
 
 /// A change made at this second.
@@ -46,13 +48,13 @@ async fn ids_shown(database: &TestStore, table_id: &str, granted: Option<&Grante
 
 /// What `principals` may do with a node.
 async fn level_on(database: &TestStore, principals: &[&str], node_id: &str) -> AccessLevel {
-    let granted = database.granted(&texts(principals)).await.unwrap();
+    let granted = database.granted(&texts(principals), &Links::Any).await.unwrap();
     let places = database.places(&Asked { node_ids: vec![node_id.to_string()], ..Default::default() }).await.unwrap();
     Accesses::new(&granted, &places).node(node_id).level()
 }
 
 async fn readable(database: &TestStore, table_id: &str, principals: &[&str]) -> Vec<String> {
-    let granted = database.granted(&texts(principals)).await.unwrap();
+    let granted = database.granted(&texts(principals), &Links::Any).await.unwrap();
     ids_shown(database, table_id, Some(&granted)).await.into_iter().collect()
 }
 
@@ -70,7 +72,7 @@ async fn integration_sharing_a_node_shares_everything_under_it() {
     let bob = ["public", "user:bob"];
     let lists_plan = |principals: &[&str]| {
         let (store, principals) = (&store, texts(principals));
-        async move { store.granted(&principals).await.unwrap().lists_table(plan) }
+        async move { store.granted(&principals, &Links::Any).await.unwrap().lists_table(plan) }
     };
     assert!(readable(&store, plan, &ana).await.is_empty(), "nobody was given it: closed to everyone");
     assert!(!lists_plan(&ana).await);
@@ -214,7 +216,7 @@ async fn integration_a_page_shows_exactly_the_nodes_the_rules_allow() {
         let (list, id) = if dice.below(3) == 0 { (TABLES_REGISTRY, dice.one_of(&TABLES)) } else { ("nodes", node_id.as_str()) };
         store.set_node_grant(list, id, dice.one_of(&PEOPLE), level.into(), &clock(100 + round)).await.unwrap();
         for person in PEOPLE {
-            let granted = store.granted(&texts(&["public", person])).await.unwrap();
+            let granted = store.granted(&texts(&["public", person]), &Links::Any).await.unwrap();
             let accesses = granted.node_accesses(&places.nodes);
             let allowed = |id: &&String| accesses.get(*id).is_some_and(|access| access.level() >= View);
             for (table_id, all) in &shown {
@@ -226,4 +228,64 @@ async fn integration_a_page_shows_exactly_the_nodes_the_rules_allow() {
         }
     }
     assert!(some_hidden > 50 && some_shown > 50, "the test tries both: {some_hidden} pages with something hidden, {some_shown} with something shown");
+}
+
+// ── What nobody owns ──────────────────────────────────────────────────────────
+
+fn person(user_id: &str) -> Option<Actor> {
+    Some(Actor { user_id: user_id.into(), email: None })
+}
+
+/// The level each of the principals was given on a table or node itself.
+async fn given_on(database: &TestStore, id: &str) -> Vec<(String, AccessLevel)> {
+    let grants = database.grants_on(&texts(&[id])).await.unwrap();
+    let mut given: Vec<_> = grants.into_iter().filter(|grant| grant.level > AccessLevel::None).map(|grant| (grant.principal, grant.level)).collect();
+    given.sort();
+    given
+}
+
+#[tokio::test]
+async fn integration_whoever_opens_the_setup_link_owns_what_nobody_owned() {
+    let store = make_test_store().await;
+    let is = |principal: &str, level: AccessLevel| (principal.to_string(), level);
+    for table_id in ["task", "mixed", "recipes", "bobs"] {
+        store.create_table(table_id, table_id).await.unwrap();
+    }
+    store.patch_row_value(TABLES_REGISTRY, "mixed", "class_ids", json!(["mixed", "task"])).await.unwrap();
+    write_nodes(&store, "task", [("milk".into(), texts(&["task"]), vec![]), ("loose".into(), vec![], vec![])]).await;
+    // Made before there were accounts: everyone's.
+    for (list, id) in [(TABLES_REGISTRY, "task"), (TABLES_REGISTRY, "mixed"), (TABLES_REGISTRY, "recipes"), (TABLES_REGISTRY, TABLES_REGISTRY), ("nodes", "loose")] {
+        store.set_node_grant(list, id, "public", Edit.into(), &clock(1)).await.unwrap();
+    }
+    with_actor(person("bob"), async {
+        store.set_node_grant(TABLES_REGISTRY, "bobs", "user:bob", Owner.into(), &clock(2)).await.unwrap();
+        store.set_node_grant(TABLES_REGISTRY, "bobs", "public", View.into(), &clock(3)).await.unwrap();
+    })
+    .await;
+    let code = SetupCode::of(&[("test".to_string(), "postgres://test".to_string())]);
+    let state = AppState::new(store.inner.clone(), Default::default()).with_setup_code(code.clone());
+    let take = |actor: Option<Actor>, code: String| {
+        let state = &state;
+        with_actor(actor, async move { state.take_over(&code, texts(&["recipes"])).await })
+    };
+
+    assert!(take(None, code.text()).await.is_err(), "nobody can own it signed out");
+    assert!(take(person("ana"), "wrong".into()).await.is_err());
+    assert_eq!(given_on(&store, "task").await, [is("public", Edit)], "nothing was taken over by those");
+    let owned = take(person("ana"), code.text()).await.unwrap();
+    assert!(owned >= 5, "three tables, the registry and the loose node: {owned}");
+    assert!(take(person("eve"), code.text()).await.is_err(), "the link works once");
+
+    assert_eq!(given_on(&store, "task").await, [is("user:ana", Owner)], "closed to everyone else");
+    assert_eq!(given_on(&store, "loose").await, [is("user:ana", Owner)]);
+    assert_eq!(given_on(&store, "recipes").await, [is("public", Edit), is("user:ana", Owner)], "stays open");
+    assert_eq!(given_on(&store, "bobs").await, [is("public", View), is("user:bob", Owner)], "Bob's stays as it was");
+    let visitor = |links: Links| {
+        let store = &store;
+        async move { store.granted(&texts(&["public"]), &links).await.unwrap() }
+    };
+    assert!(!visitor(Links::default()).await.sees_table("recipes") && visitor(Links::to(["recipes"])).await.sees_table("recipes"), "to who has its link");
+    // The class the table shows besides its own: Ana answers for it now, so sharing the table gives its items.
+    with_actor(person("ana"), store.set_node_grant(TABLES_REGISTRY, "mixed", "user:cid", View.into(), &clock(9_999_999_999))).await.unwrap();
+    assert_eq!(readable(&store, "mixed", &["public", "user:cid"]).await, ["milk"]);
 }

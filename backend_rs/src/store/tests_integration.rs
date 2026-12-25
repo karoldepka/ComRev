@@ -1825,7 +1825,7 @@ async fn integration_ops_log_no_pending_after_all_writes_succeed() {
     // Marked applied in the background, right after the write.
     let mut ours = Vec::new();
     for _ in 0..MARK_WAIT_TRIES {
-        let pending = store.database.pending_operations().await.unwrap();
+        let pending = store.database.pending_operations(std::time::Duration::ZERO).await.unwrap();
         ours = pending.into_iter().filter(|logged| logged.operation.starts_with("flag.") || logged.operation.starts_with("row.")).collect();
         if ours.is_empty() {
             break;
@@ -2224,6 +2224,45 @@ async fn integration_views_of_classes_with_child_classes() {
     let row = fetch_row(&**store, milestones, milestone).await.expect("milestone");
     assert_eq!(row["parent_child"], serde_json::json!([sub_milestone, task]));
     println!("views of classes test: {} ms", started.elapsed().as_millis());
+}
+
+/// Below a view's nodes, however deep, come those of no class and of its child classes; elsewhere those are not its own.
+/// Pages of it keep one order and all know how many there are.
+#[tokio::test]
+async fn integration_a_view_shows_what_is_deep_below_its_nodes() {
+    let store = make_test_store().await;
+    let (goals, steps, people) = ("deep_test_goal", "deep_test_step", "deep_test_person");
+    for (view, name) in [(goals, "Goals"), (steps, "Steps"), (people, "People")] {
+        store.create_table(view, name).await.unwrap();
+    }
+    store.patch_row_value("tables", goals, "child_class_ids", serde_json::json!([steps])).await.unwrap();
+    // goal > note > step > deep note > last step; the goal's person, and what is under them, is not part of the view.
+    for (view, id) in [(goals, "goal"), (goals, "note"), (steps, "step"), (goals, "deep_note"), (steps, "last_step"), (people, "person"), (steps, "persons_step"), (steps, "loose_step"), (goals, "loose_note")] {
+        store.create_row(view, id, Some(id), None).await.unwrap();
+    }
+    for note in ["note", "deep_note", "loose_note"] {
+        store.patch_row_value(goals, note, "classes", serde_json::json!([])).await.unwrap();
+    }
+    for (above, below) in [("goal", vec!["note", "person"]), ("note", vec!["step"]), ("step", vec!["deep_note"]), ("deep_note", vec!["last_step"]), ("person", vec!["persons_step"])] {
+        store.patch_row_value(goals, above, "parent_child", serde_json::json!(below)).await.unwrap();
+    }
+    store.patch_row_value(goals, "step", "effort", serde_json::json!(3)).await.unwrap();
+
+    let page = |page: u32| {
+        let store = store.clone();
+        async move {
+            let query = RowQuery { page, per_page: 2, sort: Some("full_name:desc".into()), ..Default::default() };
+            let page = store.list_data_rows(goals, &query).await.unwrap();
+            (page.total, page.data)
+        }
+    };
+    let ids = |rows: &[serde_json::Value]| rows.iter().map(|row| row["id"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+    let (first, second, third, past) = (page(1).await, page(2).await, page(3).await, page(4).await);
+    assert_eq!((first.0, ids(&first.1)), (5, vec!["step".to_owned(), "note".to_owned()]));
+    assert_eq!((second.0, ids(&second.1)), (5, vec!["last_step".to_owned(), "goal".to_owned()]));
+    assert_eq!((third.0, ids(&third.1)), (5, vec!["deep_note".to_owned()]));
+    assert_eq!((past.0, past.1.len()), (5, 0), "past the end it still knows how many there are");
+    assert_eq!(first.1[0]["effort"], 3, "a row of the page has its values");
 }
 
 /// Validation rules of a view: one rule per write into `view_options`, set, replaced and removed.

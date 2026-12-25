@@ -12,10 +12,10 @@ mod tests;
 use std::sync::Arc;
 
 use anyhow::Result;
-use sync_model::access::{principals_of, AccessLevel, Accesses, Granted, Places, CLASS_OF_CLASSES, COMMON_CLASSES, TABLES_REGISTRY};
+use sync_model::access::{principals_of, AccessLevel, Accesses, Granted, Links, Places, CLASS_OF_CLASSES, COMMON_CLASSES, TABLES_REGISTRY};
 use sync_model::permissions::{asked, is_for_editors, readable_remark, subjects_of_remark, unknown_or_hidden, with_hint, Subject};
 use sync_model::proto;
-use sync_model::service::{actor_principals, current_actor, refused};
+use sync_model::service::{actor_principals, current_actor, refused, shown_links};
 
 use crate::custom_column::CustomColumn;
 use crate::flag::CellFlag;
@@ -37,11 +37,16 @@ pub struct Reading {
 }
 
 impl Reading {
-    /// For the current actor.
+    /// For the current actor, with the links the request shows.
     pub async fn new(store: Arc<dyn DataStore>) -> Result<Self> {
+        Self::of(store, &[]).await
+    }
+
+    /// The same, asked about these tables and nodes: naming them shows the link to them.
+    pub async fn of(store: Arc<dyn DataStore>, ids: &[&str]) -> Result<Self> {
         let actor = current_actor();
         let principals = actor_principals(actor.as_ref());
-        let granted = store.granted(&principals).await?;
+        let granted = store.granted(&principals, &shown_links().and_to(ids.iter().copied())).await?;
         Ok(Self { store, person: actor.map(|actor| actor.user_id), principals, granted })
     }
 
@@ -90,7 +95,7 @@ impl Reading {
 
     /// What anyone with the link was given.
     async fn public(&self) -> Result<Arc<Granted>> {
-        self.store.granted(&principals_of(None, None)).await
+        self.store.granted(&principals_of(None, None), &Links::Any).await
     }
 
     // ── Flags, remarks, hidden things ─────────────────────────────────────────

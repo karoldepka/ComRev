@@ -5,13 +5,15 @@
 
 mod classes;
 mod granted;
+mod links;
 mod places;
 mod tables;
 #[cfg(test)]
 pub(crate) mod test_helpers;
 
 pub use classes::ClassTree;
-pub use granted::{Granted, GrantedTable, Reach};
+pub use granted::{GivenNodes, Granted, GrantedTable, Reach};
+pub use links::{Links, LINKS_HEADER};
 pub use places::{Accesses, NodeAccesses, NodePlace, NodePlaces, Places, CLASS_OF_CLASSES, COLUMNS_SCOPE, COMMON_CLASSES, TABLES_REGISTRY};
 pub use tables::{PassedOn, SharedTable, Sharing};
 

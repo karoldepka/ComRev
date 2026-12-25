@@ -123,7 +123,7 @@ mod tests {
         tasks.grants.insert("user:cid".into(), Access::new(Edit, View));
         tasks.class_givers = [("task".to_string(), "user:ana".to_string())].into();
         let tables = [("task", shared_table(&["task"], &[("user:ana", Owner)])), ("tasks", tasks)];
-        let granted = Granted::new(Arc::new(sharing(&tables)), &principals_of(Some(person), None), HashMap::new(), Default::default());
+        let granted = Granted::new(Arc::new(sharing(&tables)), &principals_of(Some(person), None), &Links::Any, Default::default());
         let places = Places { nodes: places(&[("item", &["task"], &[])]), ..Default::default() };
         let grants = vec![
             grant("tables", "tasks", "user:ana", Owner, "ana"),

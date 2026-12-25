@@ -57,18 +57,19 @@ impl PgStore {
             validated_sort_with_paths(query.sort.as_deref(), &columns.types, &columns.paths)
         };
         let mut page = QueryBuilder::new(format!(
-            // The page is found first; each of its rows then gets its matrix cells, so those are looked up for the page
-            // only. The outer select keeps the order of the inner one.
-            "SELECT total, row || {} FROM (SELECT COUNT(*) OVER () AS total, id, {} AS row FROM nodes WHERE ",
-            matrix_cells_sql("page", query.select.as_deref()),
+            // The page is found first, by its rows' ids: putting together what a row shows costs more than finding it, so
+            // that is done for the page only, not for all the rows it is chosen from.
+            "SELECT total, (SELECT {} || {} FROM nodes WHERE nodes.id = page.id) \
+             FROM (SELECT *, row_number() OVER () AS place FROM (SELECT COUNT(*) OVER () AS total, id FROM nodes WHERE ",
             page_row_json_sql(query.select.as_deref()),
+            matrix_cells_sql("nodes", query.select.as_deref()),
         ));
         push_shown_nodes(&mut page, table_id, query, &columns, reach);
         // Equal keys (rows not yet ordered by hand, say) keep the order they were made in, on every page and in every
         // database (ids compare by their bytes).
         page.push(format!(" ORDER BY {order}, when_created ASC, id COLLATE \"C\""));
         push_page(&mut page, query);
-        page.push(") page");
+        page.push(") found) page ORDER BY place");
         let mut count = QueryBuilder::new("SELECT COUNT(*) FROM nodes WHERE ");
         push_shown_nodes(&mut count, table_id, query, &columns, reach);
         self.read_page(page, count, query).await

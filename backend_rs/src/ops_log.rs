@@ -4,6 +4,8 @@
 
 mod replay;
 
+use std::time::Duration;
+
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use serde_json::Value;
@@ -13,7 +15,7 @@ use sync_model::service::{current_actor, current_edit_clock};
 
 use crate::store::{LoggedChange, LoggedItem, PendingOperation};
 
-pub use replay::replay_pending;
+pub use replay::{replay_pending, Replayed};
 
 /// Logs an operation as not done yet, with who does it (the signed-in user, and the device) and what it touches
 /// (`edit_targets`). One that is logged already stays as it is.
@@ -58,12 +60,13 @@ pub async fn mark_skipped(pool: &PgPool, id: &str, reason: &str) {
     }
 }
 
-/// The operations not known to be done, in the order they were logged.
-pub async fn pending(pool: &PgPool) -> Result<Vec<PendingOperation>> {
+/// The operations not known to be done, in the order they were logged, but for those logged less than `settled` ago.
+pub async fn pending(pool: &PgPool, settled: Duration) -> Result<Vec<PendingOperation>> {
     let entries: Vec<(String, String, Value, DateTime<Utc>, Option<String>)> = sqlx::query_as(
         "SELECT id, op, payload, when_created, who_created FROM operations_log
-          WHERE applied_at IS NULL AND skipped_at IS NULL ORDER BY seq",
+          WHERE applied_at IS NULL AND skipped_at IS NULL AND when_created <= NOW() - make_interval(secs => $1) ORDER BY seq",
     )
+    .bind(settled.as_secs_f64())
     .fetch_all(pool)
     .await?;
     let pending = entries.into_iter().map(|(id, operation, payload, when_created, who_created)| PendingOperation {

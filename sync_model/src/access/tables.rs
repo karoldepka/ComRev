@@ -10,7 +10,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::classes::reached;
-use super::{email_principal, user_id_of, Access, AccessLevel, ClassTree, GrantedTable, COMMON_CLASSES, PUBLIC_PRINCIPAL};
+use super::{email_principal, user_id_of, Access, AccessLevel, ClassTree, GrantedTable, Links, COMMON_CLASSES, PUBLIC_PRINCIPAL};
 
 /// What a table passes on, by class.
 pub type PassedOn = HashMap<String, Access>;
@@ -87,13 +87,15 @@ impl Sharing {
         ids
     }
 
-    /// Everything `principals` were given, by grants on tables and on those above them.
-    pub fn given_to(&self, principals: &[String]) -> HashMap<String, GrantedTable> {
+    /// Everything `principals` were given, by grants on tables and on those above them. What is only open to anyone with
+    /// the link is left out unless `links` has the one to it, or to a table above it.
+    pub fn given_to(&self, principals: &[String], links: &Links) -> HashMap<String, GrantedTable> {
         self.tables
             .iter()
             .map(|(table_id, table)| (table_id, table, self.table_access(table_id, principals)))
             .filter(|(_, _, access)| access.level() >= AccessLevel::View)
             .map(|(table_id, table, access)| (table_id.clone(), self.granted_table(table_id, table, access, principals)))
+            .filter(|(table_id, table)| !table.is_by_link() || self.with_those_above_it(table_id).iter().any(|id| links.open(id)))
             .collect()
     }
 
@@ -242,7 +244,7 @@ mod tests {
     use AccessLevel::{Admin, Edit, Owner, View};
 
     fn gives(sharing: &Sharing, principal: &str, table_id: &str, class_id: &str) -> AccessLevel {
-        let given = sharing.given_to(&[PUBLIC_PRINCIPAL.to_string(), principal.to_string()]);
+        let given = sharing.given_to(&[PUBLIC_PRINCIPAL.to_string(), principal.to_string()], &Links::Any);
         given.get(table_id).map_or(AccessLevel::None, |table| table.gives(class_id).level())
     }
 
@@ -295,7 +297,7 @@ mod tests {
     #[test]
     fn while_nobody_owns_a_table_its_editors_stand_in_for_an_owner() {
         let sharing = sharing(&[("tasks", shared_table(&["tasks"], &[("public", Edit)])), ("view", shared_table(&["tasks"], &[("public", Edit)]))]);
-        let anyone = sharing.given_to(&[PUBLIC_PRINCIPAL.to_string()]);
+        let anyone = sharing.given_to(&[PUBLIC_PRINCIPAL.to_string()], &Links::Any);
         assert!(anyone["tasks"].may_manage() && !anyone["tasks"].owned);
         assert_eq!(anyone["view"].gives("tasks").level(), Edit, "a view made signed out shows all of it");
         assert_eq!(anyone["tasks"].access, Access::new(Edit, Edit));
@@ -321,11 +323,31 @@ mod tests {
         let above = [("tasks".to_string(), texts(&["work"])), ("work".to_string(), texts(&["tasks"]))].into();
         let sharing = Sharing::new(tables, above, ClassTree::default(), HashMap::new());
         assert_eq!(gives(&sharing, "user:ana", "tasks", "tasks"), Owner);
-        let bob = sharing.given_to(&texts(&["public", "user:bob"]));
+        let bob = sharing.given_to(&texts(&["public", "user:bob"]), &Links::Any);
         assert!(!bob["tasks"].only_public && bob["tasks"].owned);
         assert_eq!(sharing.with_those_above_it("tasks"), texts(&["tasks", "work"]), "each once, though they are in a circle");
         assert_eq!(sharing.with_those_above_it("unknown"), texts(&["unknown"]));
-        assert!(sharing.given_to(&texts(&["public"]))["tasks"].only_public);
+        assert!(sharing.given_to(&texts(&["public"]), &Links::Any)["tasks"].only_public);
+    }
+
+    #[test]
+    fn a_table_open_by_its_link_is_given_only_with_the_link() {
+        let tables = tables_by_id(&[
+            ("work", shared_table(&["work"], &[("user:ana", Owner), ("public", View)])),
+            ("tasks", shared_table(&["tasks"], &[])),
+            ("everyones", shared_table(&["everyones"], &[("public", Edit)])),
+        ]);
+        let sharing = Sharing::new(tables, [("tasks".to_string(), texts(&["work"]))].into(), ClassTree::default(), HashMap::new());
+        let given = |principal: &str, links: &Links| {
+            let mut ids: Vec<String> = sharing.given_to(&texts(&["public", principal]), links).into_keys().collect();
+            ids.sort();
+            ids
+        };
+        assert_eq!(given("user:bob", &Links::default()), texts(&["everyones"]), "nobody owns it: it is everyone's");
+        assert_eq!(given("user:bob", &Links::to(["work"])), texts(&["everyones", "tasks", "work"]), "with what is under it");
+        assert_eq!(given("user:bob", &Links::to(["tasks"])), texts(&["everyones", "tasks"]));
+        assert_eq!(given("user:bob", &Links::Any), texts(&["everyones", "tasks", "work"]));
+        assert_eq!(given("user:ana", &Links::default()), texts(&["everyones", "tasks", "work"]), "her own need no link");
     }
 
     #[test]

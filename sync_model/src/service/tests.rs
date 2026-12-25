@@ -5,7 +5,7 @@ mod store;
 
 use super::listen::Listener;
 use super::*;
-use crate::access::{AccessLevel, TABLES_REGISTRY};
+use crate::access::{AccessLevel, Links, TABLES_REGISTRY};
 use store::{Page, Store};
 use tokio_stream::StreamExt;
 
@@ -58,8 +58,13 @@ impl Scene {
         Self { service: SyncService::new(store.clone()), store, operations: Default::default() }
     }
 
+    /// Signed out ("") someone has it open by the link to Ana's tasks.
     async fn page(&self, user_id: &str) -> Page {
-        let mut listener = Listener::new(Arc::clone(&self.service.backend), person(user_id).as_ref(), user_id.into());
+        self.page_with(user_id, if user_id.is_empty() { Links::to(["task"]) } else { Links::default() }).await
+    }
+
+    async fn page_with(&self, user_id: &str, links: Links) -> Page {
+        let mut listener = Listener::new(Arc::clone(&self.service.backend), person(user_id).as_ref(), links, user_id.into());
         listener.beat().await;
         Page::new(listener, self.store.announcer().listen())
     }
@@ -107,6 +112,40 @@ async fn an_operation_sent_again_gets_its_answer_again_but_only_who_sent_it() {
     assert_eq!(scene.store.done(), ["create new"]);
     assert_eq!(page.hears().await, ["created new by"]);
     assert!(is_refused(send("cid").await), "the id of someone else's operation opens nothing");
+}
+
+/// How each operation of a request went; the last one may say that it is to be sent again.
+async fn answers(scene: &Scene, user_id: &str, ops: Vec<ClientOp>) -> Vec<String> {
+    let mut request = Request::new(ClientOps { ops });
+    request.extensions_mut().insert(person(user_id).unwrap());
+    let answers = scene.service.apply_ops(request).await.unwrap().into_inner();
+    let told = answers.map(|answer| match answer {
+        Ok(answer) => format!("{} {}", answer.op_id, if answer.ok { "done" } else { "refused" }),
+        Err(status) => format!("again: {:?}", status.code()),
+    });
+    told.collect().await
+}
+
+#[tokio::test]
+async fn several_operations_at_once_are_done_in_their_order_and_answered_one_by_one() {
+    let scene = Scene::new();
+    let [a, b, c] = ["a", "b", "c"].map(|letter| letter.repeat(21));
+    let ops = || vec![operation(&a, create("task", "new", "{}", "")), operation(&b, patch("s1")), operation(&c, patch("new"))];
+    let expected = [format!("op:{a} done"), format!("op:{b} refused"), format!("op:{c} done")];
+    assert_eq!(answers(&scene, "bob", ops()).await, expected);
+    assert_eq!(scene.store.done(), ["create new", "cell new.due"]);
+    assert_eq!(answers(&scene, "bob", ops()).await, expected, "sent again: the same answers");
+    assert!(scene.store.done().is_empty(), "…and nothing done twice");
+}
+
+#[tokio::test]
+async fn one_that_cannot_be_done_now_holds_back_those_after_it() {
+    let scene = Scene::new();
+    scene.store.set_unreachable(true);
+    let ops = || vec![operation("a", patch("t1")), operation("b", patch("t2"))];
+    assert_eq!(answers(&scene, "bob", ops()).await, ["again: Aborted"]);
+    scene.store.set_unreachable(false);
+    assert_eq!(answers(&scene, "bob", ops()).await, ["op:a done", "op:b done"]);
 }
 
 #[tokio::test]
@@ -187,6 +226,21 @@ async fn a_change_reaches_everyone_who_may_see_it() {
     scene.does("ana", OpPayload::PatchCell(PatchCellOp { table_id: "secret".into(), row_id: "s1".into(), col_id: "due".into(), value_json: "1".into(), ..Default::default() })).await.unwrap();
     assert_eq!(ana.hears().await, ["cell t1.due", "cell s1.due"]);
     assert_eq!((cid.hears().await, guest.hears().await), (vec!["cell t1.due".to_string()], vec!["cell t1.due".to_string()]));
+}
+
+#[tokio::test]
+async fn what_is_open_by_its_link_is_told_only_to_who_has_it() {
+    let scene = Scene::new();
+    let (mut with_link, mut without) = (scene.page("").await, scene.page_with("", Links::default()).await);
+    let mut stranger = scene.page_with("dan", Links::to(["task", "secret"])).await;
+    scene.does("ana", patch("t1")).await.unwrap();
+    scene.does("ana", patch("s1")).await.unwrap();
+    assert_eq!(with_link.hears().await, ["cell t1.due"]);
+    assert_eq!(stranger.hears().await, ["cell t1.due"], "a link to what is not open to anyone opens nothing");
+    assert!(without.hears().await.is_empty());
+    scene.does("ana", share(TABLES_REGISTRY, "task", "public", "")).await.unwrap();
+    assert_eq!(with_link.hears().await, ["resync"]);
+    assert!(without.hears().await.is_empty(), "nor that it was closed");
 }
 
 #[tokio::test]
@@ -328,8 +382,11 @@ async fn a_page_catches_up_once_the_server_can_read_again_what_its_person_may_se
 
 // ── The stream ────────────────────────────────────────────────────────────────
 
+/// Of a page signed out that has the link to Ana's tasks.
 async fn stream_of(service: &SyncService<Store>) -> SubscribeStream {
-    service.subscribe(Request::new(SubscribeRequest { client_id: "page".into() })).await.unwrap().into_inner()
+    let mut request = Request::new(SubscribeRequest { client_id: "page".into() });
+    request.metadata_mut().insert(crate::access::LINKS_HEADER, "task".parse().unwrap());
+    service.subscribe(request).await.unwrap().into_inner()
 }
 
 #[tokio::test]

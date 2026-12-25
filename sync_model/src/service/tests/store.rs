@@ -8,7 +8,7 @@ use tokio::sync::broadcast;
 
 use super::super::listen::Listener;
 use super::super::*;
-use crate::access::{Access, AccessLevel, ClassTree, NodePlace, NodePlaces, SharedTable, Sharing, TABLES_REGISTRY};
+use crate::access::{Access, AccessLevel, ClassTree, Links, NodePlace, NodePlaces, SharedTable, Sharing, TABLES_REGISTRY};
 
 /// What is wrong when a node is written that is not there any more.
 #[derive(Debug)]
@@ -181,10 +181,10 @@ impl SyncBackend for Store {
         Ok(ManyToManyValue { table_id: op.table_id, row_id: op.row_id, field_id: op.field_id, item_ids: vec![] })
     }
 
-    async fn granted(&self, principals: &[String]) -> anyhow::Result<Arc<Granted>> {
+    async fn granted(&self, principals: &[String], links: &Links) -> anyhow::Result<Arc<Granted>> {
         let tables = self.world()?.tables.clone();
         let sharing = Sharing::new(tables, HashMap::new(), ClassTree::default(), HashMap::new());
-        Ok(Arc::new(Granted::new(Arc::new(sharing), principals, HashMap::new(), Default::default())))
+        Ok(Arc::new(Granted::new(Arc::new(sharing), principals, links, Default::default())))
     }
     async fn places(&self, _: &Asked) -> anyhow::Result<Arc<Places>> {
         // Looked up in a database: whoever waits for it may be gone meanwhile.

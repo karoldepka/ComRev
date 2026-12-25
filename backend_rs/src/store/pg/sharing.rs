@@ -10,6 +10,7 @@ use sync_model::access::{Access, NodePlace, Places, Reach, TABLES_REGISTRY};
 use sync_model::permissions::{clock_of_changed_grant, Asked};
 
 use super::{actor_id, node_scope, PgStore};
+use crate::ownership::TakeOver;
 use crate::store::access::{Grant, SharingState, SharingStore};
 use crate::store::is_built_in_column;
 
@@ -139,6 +140,10 @@ impl SharingStore for PgStore {
         .await?;
         transaction.commit().await?;
         Ok(changed)
+    }
+
+    async fn take_over_unowned(&self, taking: &TakeOver) -> Result<u64> {
+        self.take_over(taking).await
     }
 }
 

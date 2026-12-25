@@ -40,7 +40,8 @@ impl HistoryParams {
 
 /// `GET /tables/:table_id/history`: of a table, a node or a cell.
 pub async fn of_table(State(state): State<AppState>, Path(table_id): Path<String>, Query(params): Query<HistoryParams>) -> ApiResult<Json<History>> {
-    Ok(Json(state.reading().await?.history(params.of(Some(table_id))).await?))
+    let reading = state.reading_of(&[&table_id, params.row_id.as_deref().unwrap_or_default()]).await?;
+    Ok(Json(reading.history(params.of(Some(table_id))).await?))
 }
 
 /// `GET /history`: of everything its reader may edit (with `who`: one person's).

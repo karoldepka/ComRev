@@ -17,12 +17,13 @@ use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 use futures::StreamExt;
 use serde_json::json;
-use sync_model::access::{Access, Granted, Places};
+use sync_model::access::{Access, Granted, Links, Places};
 use sync_model::permissions::Asked;
 use tokio::time::{timeout_at, Instant};
 
 use super::reads::{read_timeout, Answers};
 use super::{Database, MultiStore};
+use crate::ownership::TakeOver;
 use crate::store::access::{Combined, Grant, SharingState, SharingStore};
 use crate::store::access_changes::AccessChange;
 use crate::store::access_memory::AccessMemory;
@@ -93,8 +94,12 @@ impl SharingStore for MultiStore {
         self.write("node_grant.set", payload, |store| store.set_node_grant(table_id, row_id, principal, wanted, hlc)).await
     }
 
-    async fn granted(&self, principals: &[String]) -> Result<Arc<Granted>> {
-        self.memory.granted(self, principals).await
+    async fn take_over_unowned(&self, taking: &TakeOver) -> Result<u64> {
+        self.write("ownership.take_over", serde_json::to_value(taking)?, |store| store.take_over_unowned(taking)).await
+    }
+
+    async fn granted(&self, principals: &[String], links: &Links) -> Result<Arc<Granted>> {
+        self.memory.granted(self, principals, links).await
     }
 
     async fn places(&self, asked: &Asked) -> Result<Places> {

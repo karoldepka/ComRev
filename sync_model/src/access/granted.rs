@@ -11,7 +11,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use super::tables::{may_manage, PassedOn};
-use super::{Access, AccessLevel, NodeAccesses, NodePlace, NodePlaces, Sharing, COMMON_CLASSES, TABLES_REGISTRY};
+use super::{Access, AccessLevel, Links, NodeAccesses, NodePlace, NodePlaces, Sharing, COMMON_CLASSES, TABLES_REGISTRY};
 
 type Children<'a> = HashMap<&'a str, Vec<&'a str>>;
 
@@ -37,6 +37,11 @@ impl GrantedTable {
     /// Whether they may change what it shows, put it under another table, or delete it.
     pub fn may_manage(&self) -> bool {
         may_manage(self.access, self.owned)
+    }
+
+    /// Whether they have it only by its link. (While nobody owns it, a table open to everyone is everyone's.)
+    pub fn is_by_link(&self) -> bool {
+        self.only_public && self.owned
     }
 
     /// Whether it can be opened. A deleted one only by whoever may restore it.
@@ -83,14 +88,31 @@ impl GrantedTable {
     }
 }
 
+/// What someone was given of single nodes.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GivenNodes {
+    /// Each holds for everything under its node too.
+    pub access: HashMap<String, Access>,
+    /// Those of them they have only by a link.
+    pub by_link: HashSet<String>,
+    /// The classes, with what they inherit from, of these nodes and of everything under them.
+    pub class_ids: HashSet<String>,
+    /// Those of the classes that only nodes they have by a link have.
+    pub class_ids_by_link: HashSet<String>,
+}
+
 /// Everything one person (or anyone with the link) was given.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Granted {
     pub tables: HashMap<String, GrantedTable>,
     /// Grants on nodes; each holds for everything under its node too.
     pub nodes: HashMap<String, Access>,
+    /// Those of these nodes they have only by a link.
+    pub nodes_by_link: HashSet<String>,
     /// The homes of the classes of those nodes, when they were not given to them: opened, they list only those nodes.
     pub tables_of_nodes: HashSet<String>,
+    /// Those of them that show only nodes they have by a link.
+    pub tables_of_nodes_by_link: HashSet<String>,
     /// Classes whose name and icon they need for what they may see.
     pub known_class_ids: HashSet<String>,
     pub sharing: Arc<Sharing>,
@@ -116,15 +138,19 @@ impl Reach {
 }
 
 impl Granted {
-    /// `principals`: everyone the person counts as; `nodes`: what those were given of nodes; `classes_of_nodes`: the
-    /// classes, with what they inherit from, of those nodes and of everything under them.
-    pub fn new(sharing: Arc<Sharing>, principals: &[String], nodes: HashMap<String, Access>, classes_of_nodes: HashSet<String>) -> Self {
-        let tables = sharing.given_to(principals);
-        let tables_of_nodes = sharing.homes_showing(&classes_of_nodes).filter(|table_id| !tables.contains_key(*table_id)).cloned().collect();
-        let mut granted = Self { tables, nodes, tables_of_nodes, known_class_ids: HashSet::new(), sharing };
+    /// `principals`: everyone the person counts as; `links`: those they have; `nodes`: what both give of nodes.
+    pub fn new(sharing: Arc<Sharing>, principals: &[String], links: &Links, nodes: GivenNodes) -> Self {
+        let tables = sharing.given_to(principals, links);
+        let homes_of = |class_ids: &HashSet<String>| -> HashSet<String> {
+            sharing.homes_showing(class_ids).filter(|table_id| !tables.contains_key(*table_id)).cloned().collect()
+        };
+        let (tables_of_nodes, tables_of_nodes_by_link) = (homes_of(&nodes.class_ids), homes_of(&nodes.class_ids_by_link));
+        let GivenNodes { access, by_link, class_ids, .. } = nodes;
+        let mut granted =
+            Self { tables, nodes: access, nodes_by_link: by_link, tables_of_nodes, tables_of_nodes_by_link, known_class_ids: HashSet::new(), sharing };
         let given = granted.classes_given(AccessLevel::View);
         let mut known_class_ids: HashSet<String> = granted.sharing.classes.family(given).into_iter().map(str::to_string).collect();
-        known_class_ids.extend(classes_of_nodes);
+        known_class_ids.extend(class_ids);
         granted.known_class_ids = known_class_ids;
         granted
     }
@@ -160,9 +186,14 @@ impl Granted {
     /// link, not listed (while nobody owns it, it is everyone's).
     pub fn lists_table(&self, table_id: &str) -> bool {
         match self.tables.get(table_id) {
-            Some(table) => table.registered && table.is_open() && !(table.only_public && table.owned),
-            None => self.tables_of_nodes.contains(table_id) && self.sharing.is_registered(table_id),
+            Some(table) => table.registered && table.is_open() && !table.is_by_link(),
+            None => self.tables_of_nodes.contains(table_id) && !self.tables_of_nodes_by_link.contains(table_id) && self.sharing.is_registered(table_id),
         }
+    }
+
+    /// Whether they have this table or node only by the link to it.
+    pub fn is_by_link(&self, id: &str) -> bool {
+        self.nodes_by_link.contains(id) || self.tables.get(id).is_some_and(GrantedTable::is_by_link)
     }
 
     /// Whether they have this level on anything at all.
@@ -204,12 +235,17 @@ impl Granted {
 
     /// Whether what they had `before` is less, more or gone now, so that what they see on screen may be wrong. Not when
     /// only new things came: those are told as they are made. Nor when something opened to everyone: they can see it
-    /// when they look for it.
+    /// when they look for it. (But when it opened to a link they have: they are looking at it.)
     pub fn changed_since(&self, before: &Granted) -> bool {
         let table_changed = |(id, table): (&String, &GrantedTable)| self.tables.get(id).is_none_or(|now| !now.gives_the_same_as(table));
         let node_changed = |(id, access): (&String, &Access)| self.nodes.get(id) != Some(access);
-        let came = |(id, table): (&String, &GrantedTable)| !table.only_public && !before.tables.contains_key(id) && before.sharing.is_class(id);
-        before.tables.iter().any(table_changed) || before.nodes.iter().any(node_changed) || self.tables.iter().any(came)
+        let is_theirs = |table: &GrantedTable| !table.only_public || table.is_by_link();
+        let came = |(id, table): (&String, &GrantedTable)| is_theirs(table) && !before.tables.contains_key(id) && before.sharing.is_class(id);
+        let opened = |id: &String| !before.nodes.contains_key(id);
+        before.tables.iter().any(table_changed)
+            || before.nodes.iter().any(node_changed)
+            || self.tables.iter().any(came)
+            || self.nodes_by_link.iter().any(opened)
     }
 
     // ── Classes ───────────────────────────────────────────────────────────────
@@ -408,14 +444,41 @@ mod tests {
             class_tree(&[("bug", "task"), ("task", "dated")]),
             HashMap::new(),
         );
-        let classes_of_nodes: HashSet<String> = texts(&["invoice", "letter"]).into_iter().collect();
-        let bob = Granted::new(Arc::new(shared), &principals_of(Some("bob"), None), [("one_invoice".to_string(), Access::from(Edit))].into(), classes_of_nodes);
+        let nodes = GivenNodes {
+            access: [("one_invoice".to_string(), Access::from(Edit))].into(),
+            class_ids: ["invoice", "letter"].map(str::to_string).into(),
+            ..Default::default()
+        };
+        let shared = Arc::new(shared);
+        let bob = Granted::new(Arc::clone(&shared), &principals_of(Some("bob"), None), &Links::default(), nodes.clone());
         assert_eq!(bob.known_class_ids, ["task", "bug", "dated", "invoice", "letter"].map(str::to_string).into());
         assert_eq!(bob.tables_of_nodes, ["invoice", "letter"].map(str::to_string).into(), "the homes of the classes, not other people's views");
         assert!(bob.lists_table("task") && bob.lists_table("invoice") && bob.sees_table("letter"));
         assert!(!bob.lists_table("letter"), "a class without a table");
         assert!(!bob.sees_table("letters_and_more"));
         assert_eq!((bob.opened_table("letter").level(), bob.opened_table("letters_and_more")), (View, Access::NONE));
+
+        let by_link = GivenNodes { by_link: ["one_invoice".to_string()].into(), class_ids_by_link: ["invoice".to_string()].into(), ..nodes };
+        let with_link = Granted::new(shared, &principals_of(Some("bob"), None), &Links::to(["one_invoice"]), by_link);
+        assert!(with_link.sees_table("invoice") && !with_link.lists_table("invoice"), "a link puts nothing into their list of tables");
+        assert!(with_link.is_by_link("one_invoice") && !with_link.is_by_link("task"));
+    }
+
+    #[test]
+    fn who_has_a_link_hears_that_it_opened_or_closed() {
+        let shared = |public: AccessLevel| {
+            Arc::new(sharing(&[("tasks", shared_table(&["tasks"], &[("user:ana", Owner), ("public", public)])), ("notes", shared_table(&["notes"], &[("public", public)]))]))
+        };
+        let anyone = |public: AccessLevel, links: &[&str], nodes: &[&str]| {
+            let access = nodes.iter().map(|id| (id.to_string(), Access::from(View))).collect();
+            let by_link = nodes.iter().map(|id| id.to_string()).collect();
+            Granted::new(shared(public), &principals_of(None, None), &Links::to(links.iter().copied()), GivenNodes { access, by_link, ..Default::default() })
+        };
+        let changed = |links: &[&str], before: AccessLevel, now: AccessLevel| anyone(now, links, &[]).changed_since(&anyone(before, links, &[]));
+        assert!(changed(&["tasks"], AccessLevel::None, View) && changed(&["tasks"], View, AccessLevel::None));
+        assert!(anyone(View, &["n1"], &["n1"]).changed_since(&anyone(View, &["n1"], &[])), "a node opened");
+        assert!(anyone(View, &["n1"], &[]).changed_since(&anyone(View, &["n1"], &["n1"])), "and closed");
+        assert!(!changed(&[], AccessLevel::None, View), "nobody else is told, nor that what nobody owns opened to everyone");
     }
 
     #[test]

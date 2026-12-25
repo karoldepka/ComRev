@@ -12,7 +12,7 @@ use crate::error::ApiResult;
 use crate::row_class::RowClass;
 
 pub async fn list(State(state): State<AppState>, Path(table_id): Path<String>) -> ApiResult<Json<Vec<RowClass>>> {
-    Ok(Json(state.reading().await?.row_classes(&table_id).await?))
+    Ok(Json(state.reading_of(&[&table_id]).await?.row_classes(&table_id).await?))
 }
 
 #[derive(Debug, Deserialize)]

@@ -15,6 +15,8 @@ use axum::{
 use jsonwebtoken::{decode, decode_header, jwk::JwkSet, Algorithm, DecodingKey, Validation};
 use serde::Deserialize;
 
+use sync_model::access::{Links, LINKS_HEADER};
+use sync_model::service::with_links;
 pub use sync_model::service::{with_actor, Actor};
 
 use crate::store::DataStore;
@@ -154,10 +156,15 @@ fn authorization(headers: &HeaderMap) -> Option<&str> {
     headers.get(axum::http::header::AUTHORIZATION).and_then(|value| value.to_str().ok())
 }
 
-/// REST: run the handler as the token's user; a bad token is refused (401) so the client signs in again.
+fn links(headers: &HeaderMap) -> Links {
+    headers.get(LINKS_HEADER).and_then(|value| value.to_str().ok()).map(Links::shown_in).unwrap_or_default()
+}
+
+/// REST: run the handler as the token's user, with the links the request shows; a bad token is refused (401) so the
+/// client signs in again.
 pub async fn rest_middleware(State(auth): State<Auth>, request: Request, next: Next) -> Response {
     match auth.actor_from(authorization(request.headers())) {
-        Ok(actor) => with_actor(actor, next.run(request)).await,
+        Ok(actor) => with_links(links(request.headers()), with_actor(actor, next.run(request))).await,
         Err(reason) => (StatusCode::UNAUTHORIZED, reason).into_response(),
     }
 }

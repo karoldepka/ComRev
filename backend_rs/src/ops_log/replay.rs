@@ -6,6 +6,7 @@
 //! tells the same.)
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::Result;
 use serde::de::DeserializeOwned;
@@ -18,25 +19,46 @@ use crate::hidden::{Hidden, HiddenKind};
 use crate::remark::Remark;
 use crate::store::{definite_reason, DatabaseStore, LoggedItem, NewRow, PendingOperation, Refusal, RelationMove};
 
-/// After so many failures one after the other the database does not answer: the rest waits for the next start.
+/// After so many failures one after the other the database does not answer: the rest waits for the next time.
 const FAILURES_IN_A_ROW: usize = 3;
 
-/// Does again what is pending in the database `name`, and notes there what became of it.
-pub async fn replay_pending(name: &str, store: &Arc<dyn DatabaseStore>) {
-    let pending = match store.pending_operations().await {
+/// What there was to do again.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Replayed {
+    Nothing,
+    Everything,
+    /// Some of it still fails (all of it perhaps).
+    NotEverything,
+}
+
+/// Does again what is pending in the database `name` for at least `settled`, and notes there what became of it.
+pub async fn replay_pending(name: &str, store: &Arc<dyn DatabaseStore>, settled: Duration) -> Replayed {
+    let pending = match store.pending_operations(settled).await {
         Ok(pending) => pending,
-        Err(e) => return tracing::error!("store[{name}]: the operations it may have missed cannot be read: {e:#}"),
+        Err(e) => {
+            tracing::error!("store[{name}]: the operations it may have missed cannot be read: {e:#}");
+            return Replayed::NotEverything;
+        }
     };
-    if !pending.is_empty() {
-        tracing::warn!("store[{name}]: {} operation(s) may not have been done: doing them again", pending.len());
+    if pending.is_empty() {
+        return Replayed::Nothing;
     }
+    tracing::warn!("store[{name}]: {} operation(s) may not have been done: doing them again", pending.len());
+    let mut replayed = Replayed::Everything;
     let mut failures = 0;
-    for (done, operation) in pending.iter().enumerate() {
-        failures = if replay_and_note(name, store, operation).await { 0 } else { failures + 1 };
+    for (tried, operation) in pending.iter().enumerate() {
+        if replay_and_note(name, store, operation).await {
+            failures = 0;
+            continue;
+        }
+        replayed = Replayed::NotEverything;
+        failures += 1;
         if failures == FAILURES_IN_A_ROW {
-            return tracing::error!("store[{name}]: does not answer, {} operation(s) are left for the next start", pending.len() - done - 1);
+            tracing::error!("store[{name}]: does not answer, {} operation(s) are left for the next time", pending.len() - tried - 1);
+            break;
         }
     }
+    replayed
 }
 
 /// False: it failed for now, and stays pending.
@@ -181,6 +203,7 @@ async fn other(store: &dyn DatabaseStore, fields: Fields<'_>) -> Result<()> {
             let wanted = Access::new(level("level"), level("share_up_to"));
             store.set_node_grant(fields.text("table_id")?, fields.text("row_id")?, fields.text("principal")?, wanted, &fields.clock()).await.map(drop)
         }
+        "ownership.take_over" => store.take_over_unowned(&serde_json::from_value(fields.0.payload.clone())?).await.map(drop),
         _ => Err(fields.unknown()),
     }
 }
