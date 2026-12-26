@@ -231,6 +231,7 @@ import AddAttributeToClassDialog from './tree-table/AddAttributeToClassDialog';
 import { useItemAttributes } from './tree-table/useItemAttributes';
 import { columnPropertyChanges } from './tree-table/columnProperties';
 import SummaryBar from './tree-table/SummaryBar';
+import TableBarMenu from './tree-table/TableBarMenu';
 import type { SummaryPart, ViewSummary } from '../services/viewSummaries';
 import { useSummaryResults } from './tree-table/useSummaryResults';
 import MenuIcon from './MenuIcon';
@@ -5373,7 +5374,7 @@ export default function TreeTable({
           onNodeMenu={(rowId, at) => openRowMenuAt(rowId, at)}
         />
         {!isColumnsSetup && (
-          <button type="button" className="summary-add" title={`Slideshow: the nodes one at a time (${commandHint('slideshow')})`} aria-label="Slideshow" onClick={openSlideshow}>
+          <button type="button" className="summary-add table-bar-slideshow-button" title={`Slideshow: the nodes one at a time (${commandHint('slideshow')})`} aria-label="Slideshow" onClick={openSlideshow}>
             <Presentation size={16} aria-hidden />
           </button>
         )}
@@ -5395,6 +5396,24 @@ export default function TreeTable({
             <SummaryBar summaries={summaries} resultOf={summaryResults.resultOf} rowCount={summaryResults.rowCount} onChange={onSummaryChange} />
           </div>
         )}
+        {/* Phones: the slideshow and pivot buttons above give their bar space to the totals and
+            live in this menu instead (CSS shows one or the other). */}
+        <TableBarMenu
+          onSlideshow={isColumnsSetup ? undefined : openSlideshow}
+          slideshowHint={commandHint('slideshow')}
+        >
+          {onSummaryChange && !isColumnsSetup && (
+            <PivotButton
+              variant="menu"
+              pivots={pivots}
+              onChange={(pivotId, setup) => onSummaryChange(pivotId, 'pivot', setup)}
+              columns={allLeafColumns}
+              rows={summaryResults.shownRows}
+              totalRows={Math.max(total - hiddenRowIds.size, summaryResults.rowCount)}
+              readCell={pivotCell}
+            />
+          )}
+        </TableBarMenu>
       </div>
       </InSlot>
       {rows.length === 0 && columns.length === 0 ? (

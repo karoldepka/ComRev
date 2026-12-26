@@ -6476,3 +6476,120 @@ tr.row-cut > td {
     width: 11rem;
   }
 }
+
+/* ── Mobile-first table page ──────────────────────────────────────────────
+   Phones (max-width 767px, the breakpoint the rest of the app uses): the
+   chrome gives its height to the rows. Desktop rules above are untouched. */
+
+/* The table bar's overflow menu (slideshow, pivot): phones only. */
+.table-bar-menu-button {
+  display: none;
+}
+
+@media (max-width: 767px) {
+  /* One compact header row: menu, title (ellipsised), share/search/chat.
+     The table's bar (breadcrumb + totals) takes the full-width second row
+     instead of wrapping the header into three rows and clipping chips. */
+  .table-toolbar {
+    flex-wrap: wrap;
+    row-gap: 0;
+    padding-block: 0;
+    padding-left: 4px;
+  }
+
+  .table-hamburger,
+  .table-search-button {
+    min-width: 40px;
+    min-height: 40px;
+  }
+
+  .table-title {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    padding-block: 8px;
+    font-size: 0.95rem;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
+  .table-title-input {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 40px;
+  }
+
+  .table-back-link {
+    display: inline-flex;
+    min-height: 40px;
+    align-items: center;
+  }
+
+  /* Pins scroll sideways in the header row instead of wrapping it taller. */
+  .toolbar-pins {
+    max-width: 40vw;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .table-bar-slot {
+    order: 10;
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+
+  /* Breadcrumb scrolls sideways (active end reachable), totals never clip:
+     the whole bar scrolls as one strip when it cannot fit. */
+  .table-bar {
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+    scroll-snap-type: x proximity;
+  }
+
+  .table-bar > .node-breadcrumb {
+    flex: 1 1 auto;
+    min-width: 8rem;
+    scroll-snap-align: start;
+  }
+
+  .node-breadcrumb-item,
+  .node-breadcrumb-current {
+    max-width: 16em;
+  }
+
+  .table-bar-totals {
+    flex: none;
+    scroll-snap-align: end;
+  }
+
+  .summary-bar {
+    overflow-x: visible;
+    padding-right: 4px;
+  }
+
+  .summary-chip,
+  .summary-add {
+    min-height: 40px;
+  }
+
+  /* Slideshow and pivot live in the overflow menu on phones. */
+  .table-bar-slideshow-button,
+  .table-bar-pivot-button {
+    display: none;
+  }
+
+  .table-bar-menu-button {
+    display: inline-flex;
+    flex: none;
+    min-width: 40px;
+    min-height: 40px;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    background: var(--surface);
+    color: var(--app-fg);
+    cursor: pointer;
+  }
+}

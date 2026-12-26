@@ -32,10 +32,12 @@ type Props = {
   rows: DataRow[];
   totalRows: number;
   readCell: PivotCellReader;
+  /** 'menu': a labelled menu item (the phone overflow menu) instead of the bar's icon button. */
+  variant?: 'icon' | 'menu';
 };
 
 /** Opens the view's pivot table. */
-export default function PivotButton({ pivots, onChange, columns, rows, totalRows, readCell }: Props) {
+export default function PivotButton({ pivots, onChange, columns, rows, totalRows, readCell, variant = 'icon' }: Props) {
   const [open, setOpen] = useState(false);
   const [firstId] = useState(newId);
   const usable = useMemo(() => columns.filter((column) => column.id !== PARENT_CHILD_FIELD_ID && column.id !== CLASSES_COL_ID && !column.matrix), [columns]);
@@ -50,9 +52,16 @@ export default function PivotButton({ pivots, onChange, columns, rows, totalRows
   const close = useCallback(() => setOpen(false), []);
   return (
     <>
-      <button type="button" className="summary-add" title="Pivot table of the rows" aria-label="Pivot table" onClick={() => setOpen(true)}>
-        <Table2 size={16} />
-      </button>
+      {variant === 'menu' ? (
+        <button type="button" className="table-actions-item" title="Pivot table of the rows" onClick={() => setOpen(true)}>
+          <Table2 size={16} aria-hidden />
+          <span>Pivot table</span>
+        </button>
+      ) : (
+        <button type="button" className="summary-add table-bar-pivot-button" title="Pivot table of the rows" aria-label="Pivot table" onClick={() => setOpen(true)}>
+          <Table2 size={16} />
+        </button>
+      )}
       {open && (
         <PivotDialog
           setup={setup}
