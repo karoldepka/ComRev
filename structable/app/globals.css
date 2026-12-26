@@ -6636,3 +6636,78 @@ tr.row-cut > td {
     hyphens: none;
   }
 }
+
+@media (max-width: 767px) {
+  /* One compact bottom bar: row count, pager, Actions. Page size lives in
+     Actions → View settings; selection stats ellipsise instead of wrapping
+     the bar taller. */
+  .table-note {
+    flex-wrap: nowrap;
+    gap: 8px;
+    padding: 4px 8px calc(4px + env(safe-area-inset-bottom, 0px)) 12px;
+  }
+
+  .table-pagination {
+    flex: 1 1 auto;
+    flex-wrap: nowrap;
+    min-width: 0;
+    gap: 6px;
+  }
+
+  .table-note-count {
+    flex: none;
+    white-space: nowrap;
+  }
+
+  .table-pager {
+    flex: none;
+  }
+
+  .table-pager button {
+    min-width: 40px;
+    min-height: 40px;
+  }
+
+  .selection-stats-root {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .selection-stats {
+    max-width: 100%;
+    min-height: 40px;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
+  .table-note-actions {
+    flex: none;
+    margin-left: auto;
+  }
+
+  .table-actions-trigger {
+    min-height: 40px;
+  }
+
+  /* The + button: finger-sized, not screen-eating, clear of the footer
+     and the outliner toolbar, inside the safe area. */
+  .add-node-button {
+    width: 48px;
+    height: 48px;
+    right: max(12px, env(safe-area-inset-right, 0px));
+    bottom: calc(var(--keyboard-inset, 0px) + 56px + 52px + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+/* The page itself never scrolls sideways; only the table does. Dynamic
+   viewport height keeps bottom bars clear of the browser chrome. */
+html,
+body {
+  max-width: 100%;
+  overflow-x: clip;
+}
+
+body {
+  min-height: 100dvh;
+}

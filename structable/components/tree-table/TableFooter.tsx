@@ -120,13 +120,6 @@ export default function TableFooter(props: Props) {
                 <span className="hidden md:inline">Next </span>→
               </button>
             </span>
-            <FooterSelect
-              title="Rows per page"
-              label="Rows per page:"
-              value={perPage}
-              options={PER_PAGE_OPTIONS.map((n) => ({ value: n, text: n === ALL_ROWS ? '(All)' : String(n) }))}
-              onChange={onPerPageChange}
-            />
           </>
         )}
       </span>
@@ -240,6 +233,7 @@ function AiMenu({ onAiFill, onAiFillClasses, onActionSelected }: Pick<Props, 'on
 function ViewSettings({
   maxCellLines, onMaxCellLinesChange, doneFilter, onDoneFilterChange, classes, childClassIds,
   onChildClassIdsChange, inheritanceTreeView = false, onInheritanceTreeViewChange,
+  paged, perPage, onPerPageChange,
 }: Props) {
   const activeFilter = DONE_FILTER_OPTIONS.find((option) => option.value === doneFilter && option.value !== 'all');
   return (
@@ -263,6 +257,16 @@ function ViewSettings({
           </div>
           <div className="view-settings-section">
             <span className="view-settings-heading">Cells</span>
+          {paged && (
+            <FooterSelect
+              inPopover
+              title="Rows per page"
+              label="Rows per page"
+              value={perPage}
+              options={PER_PAGE_OPTIONS.map((n) => ({ value: n, text: n === ALL_ROWS ? '(All)' : String(n) }))}
+              onChange={onPerPageChange}
+            />
+          )}
           <FooterSelect
             inPopover
             title="Max lines shown per cell"
