@@ -6504,7 +6504,7 @@ tr.row-cut > td {
   }
 
   .table-title {
-    flex: 1 1 auto;
+    flex: 1 1 0;
     min-width: 0;
     overflow: hidden;
     padding-block: 8px;
@@ -6514,7 +6514,7 @@ tr.row-cut > td {
   }
 
   .table-title-input {
-    flex: 1 1 auto;
+    flex: 1 1 0;
     min-width: 0;
     min-height: 40px;
   }
@@ -6571,6 +6571,21 @@ tr.row-cut > td {
   .summary-chip,
   .summary-add {
     min-height: 40px;
+  }
+
+  /* Sync state is the dot (and count) on phones; the words would push
+     search/chat onto a third header row. Tap opens the full label. */
+  .sync-indicator-wrapper {
+    flex: none;
+  }
+
+  .sync-label {
+    display: none;
+  }
+
+  /* The tests'-backend label would cover the bar's menu button. */
+  .sync-test-backend {
+    display: none;
   }
 
   /* Slideshow and pivot live in the overflow menu on phones. */

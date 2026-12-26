@@ -6360,7 +6360,7 @@ export default function TreeTable({
             // A node's own and subtree rules are one place: saving one takes the other out. Attribute and
             // all-cells rules stand beside each other.
             const ruleOf = (reachScope: typeof scope) => (reachScope === 'attribute'
-              ? allLeafColumns.find((col) => col.id === targetId)?.validation ?? legacyColumnRule(viewRules, targetId) || null
+              ? allLeafColumns.find((col) => col.id === targetId)?.validation ?? (legacyColumnRule(viewRules, targetId) || null)
               : viewRule(viewRules, reachScope, reachScope === 'all' ? 'all' : targetId) || null);
             const before = ruleReaches.map((reach) => ({ scope: reach.scope, rule: ruleOf(reach.scope) }));
             const exclusive = ruleEditor.kind === 'node';

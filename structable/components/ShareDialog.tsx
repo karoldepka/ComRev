@@ -37,6 +37,8 @@ type Props = {
   api: SyncClient;
   /** Table of the nodes; "tables" when sharing whole tables (row ids = table ids). */
   tableId: string;
+  /** Scope the grants are recorded under, when it differs from the table (sharing an attribute: the columns scope). */
+  grantTableId?: string;
   rowIds: string[];
   /** What is being shared, in words ('"Plan"', '3 nodes'). */
   subject: string;
@@ -54,9 +56,9 @@ const openEmail = (mailto: string) => { window.location.href = mailto; };
  * anyone with the link. It offers what the server would take (the same rule: SyncClient.grantRefusal). Changes are
  * queued like every other change, so sharing works offline; the list shows them at once. On phones it is a bottom sheet.
  */
-export default function ShareDialog({ api, tableId, rowIds, subject, onClose }: Props) {
+export default function ShareDialog({ api, tableId, grantTableId, rowIds, subject, onClose }: Props) {
   const single = rowIds.length === 1 ? rowIds[0] : null;
-  const { sharing, loadError, applyLocally } = useNodeSharing(api, tableId, single);
+  const { sharing, loadError, applyLocally } = useNodeSharing(api, grantTableId ?? tableId, single);
   const online = useOnline();
   const { shareNotifyByEmail } = useBehaviorSubject(settings$, DEFAULT_SETTINGS);
   const link = typeof window === 'undefined' ? '' : sharedLink(tableId, rowIds, window.location);

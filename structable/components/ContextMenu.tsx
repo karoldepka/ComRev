@@ -91,6 +91,8 @@ export type HeaderMenuProps = BaseProps & {
   hasNumberFormat?: boolean;
   /** Open the Columns setup view for this table. */
   onOpenColumnsSetup?: () => void;
+  /** Share this attribute itself (specific-attribute sharing); undefined when not shareable. */
+  onShare?: (colId: string) => void;
 };
 
 export type CellMenuProps = BaseProps & {
@@ -189,7 +191,7 @@ export default function ContextMenu(props: ContextMenuProps) {
       column, mode, isLeaf, isGroup, allColsToHide,
       sort, draftText, setDraftText,
       onSetMode, onSort, thenBy = [], onThenBy, onRemoveSort, filterSection,
-      onHide, onMoveToLeftEdge, onAddColClick, onToggleFrozen, onDeleteCol, onProperties, onValidationRule, onColumnOption, hasColorRules, hasNumberFormat, onOpenColumnsSetup,
+      onHide, onMoveToLeftEdge, onAddColClick, onToggleFrozen, onDeleteCol, onProperties, onValidationRule, onColumnOption, hasColorRules, hasNumberFormat, onOpenColumnsSetup, onShare,
     } = props;
 
     const flagKey    = `header:${column.id}`;
@@ -365,6 +367,15 @@ export default function ContextMenu(props: ContextMenuProps) {
               onClick={(e) => { e.stopPropagation(); onOpenColumnsSetup(); onClose(); }}
             >
               <MenuIcon icon={Columns3} />Columns setup…
+            </button>
+          )}
+          {onShare && (
+            <button
+              type="button"
+              data-keywords="share attribute access people"
+              onClick={(e) => { e.stopPropagation(); onShare(column.id); onClose(); }}
+            >
+              <MenuIcon icon={ShieldCheck} />Share attribute…
             </button>
           )}
         </>
