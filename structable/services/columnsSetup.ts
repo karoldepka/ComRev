@@ -430,6 +430,6 @@ export async function applyColumnSetupCellEdit(
   const formulaProblem = setting === 'expression' && typed.trim() ? columnFormulaError(typed.trim()) : null;
   if (formulaProblem) throw new Error(formulaProblem);
   // One cell of the column node, queued (works offline; the column stays where it is in the column tree).
-  await api.setColumnSetting(rowId, setting, typed);
+  await api.setColumnSetting(rowId, setting, typed, targetTableId);
   return customColumns.map((cc) => (cc.id === rowId ? withColumnSetting(cc, setting, typed) : cc));
 }

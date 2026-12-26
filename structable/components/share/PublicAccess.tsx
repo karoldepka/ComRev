@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { Globe } from 'lucide-react';
 import { allows } from '../../services/access';
-import { TABLES_REGISTRY, type GivenAccess } from '../../services/sharing';
+import { isPublicIncrease, TABLES_REGISTRY, type GivenAccess } from '../../services/sharing';
 import type { SyncClient } from '../../services/syncClient';
 import { LoadingLabel } from '../Spinner';
 import AccessSelect from './AccessSelect';
@@ -25,7 +25,8 @@ export default function PublicAccess({ api, tableId, rowIds, value, offered, loa
   /** The access chosen, until it is confirmed. */
   const [asking, setAsking] = useState<GivenAccess | null>(null);
   const choose = (given: GivenAccess | null) => {
-    if (given && !value) setAsking(given);
+    // Opening it up, and opening it wider than it already is, says first what becomes visible.
+    if (isPublicIncrease(value, given)) setAsking(given);
     else {
       setAsking(null);
       onChange(given);
@@ -51,6 +52,7 @@ export default function PublicAccess({ api, tableId, rowIds, value, offered, loa
           tableId={tableId === TABLES_REGISTRY && rowIds.length === 1 ? rowIds[0] : null}
           several={rowIds.length > 1}
           given={asking}
+          alreadyOpen={value !== null}
           onConfirm={() => { setAsking(null); onChange(asking); }}
           onCancel={() => setAsking(null)}
         />
@@ -59,12 +61,14 @@ export default function PublicAccess({ api, tableId, rowIds, value, offered, loa
   );
 }
 
-function PublicPreview({ api, tableId, several, given, onConfirm, onCancel }: {
+function PublicPreview({ api, tableId, several, given, alreadyOpen, onConfirm, onCancel }: {
   api: SyncClient;
   /** The table opened up; null: nodes (or several tables). */
   tableId: string | null;
   several: boolean;
   given: GivenAccess;
+  /** Anyone with the link may already do something: this widens it. */
+  alreadyOpen: boolean;
   onConfirm: () => void;
   onCancel: () => void;
 }) {
@@ -81,7 +85,9 @@ function PublicPreview({ api, tableId, several, given, onConfirm, onCancel }: {
         {allows(given.level, 'edit') && ' They can also change and delete everything in it, and see its history.'}
       </p>
       <div className="share-preview-actions">
-        <button type="button" className="dialog-btn-primary" onClick={onConfirm}>Open to anyone with the link</button>
+        <button type="button" className="dialog-btn-primary" onClick={onConfirm}>
+          {alreadyOpen ? 'Give anyone with the link more' : 'Open to anyone with the link'}
+        </button>
         <button type="button" className="dialog-btn-secondary" onClick={onCancel}>Cancel</button>
       </div>
     </div>

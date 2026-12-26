@@ -1,4 +1,4 @@
-import { ACCESS_LEVELS, type Access, type AccessLevel } from './access';
+import { ACCESS_LEVELS, rankOf, type Access, type AccessLevel } from './access';
 import { backendFetch, REST_BASE } from './apiBase';
 import { nodeAddress, tablePath } from './nodeAddress';
 
@@ -206,6 +206,32 @@ export function broughtInBy(grants: readonly SharedGrant[], principal: string): 
     }
   }
   return [...found];
+}
+
+/**
+ * What the Share dialog goes by before who has access is read (several nodes, or no copy offline): the level
+ * already known of what is shared (the lowest, of several), not an owner's by default. Nothing known: everything
+ * is offered and the server refuses what is not allowed. No grants are known either way.
+ */
+export function seedSharing(levels: readonly Access[], shareUpTo: Access): NodeSharing {
+  const known = levels.filter((level): level is AccessLevel | 'none' => level !== undefined);
+  const lowest = known.sort((a, b) => rankOf(a) - rankOf(b))[0];
+  return { my_level: lowest ?? 'owner', my_share_up_to: shareUpTo, me: [], grants: [] };
+}
+
+/** Whether `given` opens what anyone with the link may do wider than `value` already does (a preview is shown). */
+export function isPublicIncrease(value: GivenAccess | null, given: GivenAccess | null): boolean {
+  return given !== null && (value === null || rankOf(given.level) > rankOf(value.level));
+}
+
+/** Whom `principal` brought in, split by whether whoever removes them may take theirs away too. */
+export function broughtInSplit(
+  grants: readonly SharedGrant[],
+  principal: string,
+  removable: (grant: SharedGrant) => boolean,
+): { removable: SharedGrant[]; staying: SharedGrant[] } {
+  const people = broughtInBy(grants, principal);
+  return { removable: people.filter(removable), staying: people.filter((grant) => !removable(grant)) };
 }
 
 /** A principal in words: "Anyone with the link", an email, or "a person" (an id we have no email for). */

@@ -23,6 +23,9 @@ export const viewport: Viewport = {
 export const metadata: Metadata = {
   title: 'Structable Tree Table',
   description: 'Resizable grouped React tree table with multi-cell selection',
+  // Search engines stay out (docs/auth.md §3): a public link is for who gets it, not for an index.
+  // There is no per-table switch to let them in yet.
+  robots: { index: false, follow: false },
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

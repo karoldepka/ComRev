@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ACCESS_LEVELS, accessOfRow, allows, whyNotAllowed } from './access';
+import { ACCESS_LEVELS, accessOfRow, allows, linkedTitle, PRIVATE_ITEM, rowOfFlagKey, whyNotAllowed, whyNotGrant } from './access';
 
 describe('access levels', () => {
   it('each includes the ones before it', () => {
@@ -30,11 +30,54 @@ describe('access levels', () => {
     expect(accessOfRow({ id: 'a', my_level: 'beginner' }, 'edit')).toBe('edit');
   });
 
+  it('a link to something the reader may not read shows as a private item, without its name or id', () => {
+    expect(linkedTitle('Anna', true)).toBe('Anna');
+    expect(linkedTitle('Anna', false)).toBe('Anna');
+    expect(linkedTitle(undefined, true)).toBe(PRIVATE_ITEM);
+    expect(linkedTitle(undefined, false)).toBe('…'); // still being found out: neither a name nor a verdict
+  });
+
   it('says why something is not offered', () => {
     expect(whyNotAllowed('view', 'edit')).toBe('You can only read here, not change anything.');
     expect(whyNotAllowed('comment', 'note')).toBe('You can read and comment here, not add notes.');
     expect(whyNotAllowed('edit', 'admin')).toBe('Only its admins and owners can do that.');
     expect(whyNotAllowed('none', 'view')).toBe('This is no longer shared with you.');
     expect(whyNotAllowed('edit', 'edit')).toBeNull();
+  });
+});
+
+describe('what the queue refuses before sending', () => {
+  it('a flag key names its row, a header flag none', () => {
+    expect([rowOfFlagKey('milk:due'), rowOfFlagKey('a:b:due'), rowOfFlagKey('header:due')]).toEqual(['milk', 'a:b', null]);
+  });
+
+  it('anyone with the link is changed by admins and owners only, and gets edit at most', () => {
+    expect(whyNotGrant('edit', 'edit', 'public', { level: 'view', shareUpTo: 'none' }, false)).toMatch(/admins and owners/);
+    expect(whyNotGrant('view', undefined, 'public', null, false)).toMatch(/admins and owners/);
+    expect(whyNotGrant('admin', undefined, 'public', { level: 'admin', shareUpTo: 'none' }, false)).toMatch(/edit access at most/);
+    expect(whyNotGrant('owner', undefined, 'public', { level: 'edit', shareUpTo: 'view' }, false)).toMatch(/edit access at most/);
+    expect(whyNotGrant('admin', undefined, 'public', { level: 'edit', shareUpTo: 'none' }, false)).toBeNull();
+    expect(whyNotGrant(undefined, undefined, 'public', { level: 'view', shareUpTo: 'none' }, false)).toBeNull();
+  });
+
+  it('below edit nobody shares; an editor only up to their right, never the right itself', () => {
+    const give = (level: 'view' | 'comment' | 'edit' | 'admin', shareUpTo: 'none' | 'view' = 'none') => ({ level, shareUpTo });
+    expect(whyNotGrant('note', undefined, 'email:a@x.org', give('view'), false)).not.toBeNull();
+    expect(whyNotGrant('none', undefined, 'email:a@x.org', give('view'), false)).toBe('This is no longer shared with you.');
+    expect(whyNotGrant('edit', 'none', 'email:a@x.org', give('view'), false)).toMatch(/not share it/);
+    expect(whyNotGrant('edit', 'comment', 'email:a@x.org', give('edit'), false)).toMatch(/up to comment/);
+    expect(whyNotGrant('edit', 'comment', 'email:a@x.org', give('comment'), false)).toBeNull();
+    expect(whyNotGrant('edit', 'edit', 'email:a@x.org', give('edit', 'view'), false)).toMatch(/let others share/);
+    expect(whyNotGrant('edit', undefined, 'email:a@x.org', give('view'), false)).toBeNull();
+    expect(whyNotGrant('edit', undefined, 'email:a@x.org', give('admin'), false)).toMatch(/only an owner/i);
+  });
+
+  it('admins give below admin, owners anything, and everyone may give up their own', () => {
+    expect(whyNotGrant('admin', undefined, 'email:a@x.org', { level: 'admin', shareUpTo: 'none' }, false)).toMatch(/only an owner/i);
+    expect(whyNotGrant('admin', undefined, 'email:a@x.org', { level: 'edit', shareUpTo: 'edit' }, false)).toBeNull();
+    expect(whyNotGrant('admin', undefined, 'email:a@x.org', null, false)).toBeNull();
+    expect(whyNotGrant('owner', undefined, 'email:a@x.org', { level: 'owner', shareUpTo: 'none' }, false)).toBeNull();
+    expect(whyNotGrant('view', undefined, 'user:me', null, true)).toBeNull();
+    expect(whyNotGrant(undefined, undefined, 'email:a@x.org', { level: 'owner', shareUpTo: 'none' }, false)).toBeNull();
   });
 });

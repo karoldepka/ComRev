@@ -8,11 +8,12 @@ import { useNodeSharing } from '../hooks/useNodeSharing';
 import { useOnline } from '../hooks/useOnline';
 import {
   accessLabel,
-  broughtInBy,
+  broughtInSplit,
   changesOffered,
   givenBy,
   PUBLIC_PRINCIPAL,
   principalLabel,
+  seedSharing,
   sharedLink,
   shareEmailLink,
   TABLES_REGISTRY,
@@ -21,6 +22,7 @@ import {
   type NodeSharing,
   type SharedGrant,
 } from '../services/sharing';
+import { accessOfNode, shareUpToOfTable, useAccessVersion } from '../services/knownAccess';
 import { DEFAULT_SETTINGS, settings$ } from '../services/settings';
 import type { SyncClient } from '../services/syncClient';
 import { copyLink } from '../utils/copyLink';
@@ -40,9 +42,6 @@ type Props = {
   subject: string;
   onClose: () => void;
 };
-
-/** Not known who has access (several nodes, or no copy offline): everything is offered; the server refuses what is not allowed. */
-const NOT_KNOWN: NodeSharing = { my_level: 'owner', me: [], grants: [] };
 
 /** Someone it is not shared with yet. */
 const SOMEONE_NEW = 'email:someone.new@example.com';
@@ -70,7 +69,16 @@ export default function ShareDialog({ api, tableId, rowIds, subject, onClose }: 
   }, [onClose]);
 
   const loading = Boolean(single) && !sharing && !loadError;
-  const known = sharing ?? NOT_KNOWN;
+  // Before who has access is read (several nodes, or no copy offline) the dialog goes by the level already
+  // known of what is shared, so it does not offer an owner's choices to a viewer.
+  useAccessVersion();
+  const seeded = seedSharing(
+    rowIds.map((rowId) => accessOfNode(tableId, rowId)),
+    tableId === TABLES_REGISTRY
+      ? rowIds.map((rowId) => shareUpToOfTable(rowId)).find((shareUpTo) => shareUpTo !== undefined)
+      : shareUpToOfTable(tableId),
+  );
+  const known: NodeSharing = sharing ?? seeded;
   const givable = loading ? [] : changesOffered(known, SOMEONE_NEW, ask).offered;
   const forEveryone = loading ? [] : changesOffered(known, PUBLIC_PRINCIPAL, ask).offered;
   const direct = known.grants.filter((grant) => !grant.inherited);
@@ -91,9 +99,13 @@ export default function ShareDialog({ api, tableId, rowIds, subject, onClose }: 
   /** Of someone with access: another one, or none any more (then it is asked about those they brought in). */
   const changePerson = (principal: string, given: GivenAccess | null) => {
     const isMe = known.me.includes(principal);
-    const people = given || isMe ? [] : broughtInBy(known.grants, principal).filter((grant) => changesOffered(known, grant.principal, ask).removable);
+    // Whom they brought in keep theirs; all of them are named, also those whose access cannot be taken away here.
+    const brought = given || isMe
+      ? { removable: [], staying: [] }
+      : broughtInSplit(known.grants, principal, (grant) => changesOffered(known, grant.principal, ask).removable);
     const email = known.grants.find((grant) => grant.principal === principal)?.email;
-    setLeftBehind(people.length > 0 ? { by: principalLabel(principal, email), people } : null);
+    const anyone = brought.removable.length + brought.staying.length > 0;
+    setLeftBehind(anyone ? { by: principalLabel(principal, email), people: brought.removable, staying: brought.staying } : null);
     setGrant(principal, given);
   };
 
@@ -115,7 +127,7 @@ export default function ShareDialog({ api, tableId, rowIds, subject, onClose }: 
         </p>
         {!online && <p className="share-notice">Offline: changes are kept on this device and shared when you are back online.</p>}
         {online && loadError && <p className="share-notice">Who has access can’t be shown right now. You can still share; it is sent when the server answers.</p>}
-        {sharing && givable.length === 0 && <p className="share-notice">{whyNotShared(sharing)}</p>}
+        {!loading && givable.length === 0 && known.my_level !== 'owner' && <p className="share-notice">{whyNotShared(known)}</p>}
 
         <AddPeople offered={givable} notify={shareNotifyByEmail} onAdd={addPeople} />
 

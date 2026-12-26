@@ -127,13 +127,34 @@ export async function readThrough<T>(path: string, live: () => Promise<T>): Prom
   }
 }
 
+/** Whether the copy kept under `key` is of `own` itself, under it, or of it with a query (`/sharing?…`). */
+export function isCopyOf(key: string, own: string): boolean {
+  return key === own || key.startsWith(`${own}/`) || key.startsWith(`${own}?`);
+}
+
+/**
+ * The read paths that may hold what a table shows: the table and everything under it (rows, columns, its
+ * history), and the lists kept whole (remarks, flags, who has access, the history of everything), which name
+ * its nodes among others. Those are read again whole, as whoever may still see them.
+ */
+export function readPathsOfTable(tableId: string): string[] {
+  return [`/tables/${encodeURIComponent(tableId)}`, '/remarks', '/flags', '/sharing', '/history'];
+}
+
 /** Drops this device's copies of everything read under `path` (its own too), of whoever is signed in. */
 export async function forgetReads(path: string): Promise<void> {
-  const [own, under] = [copyKey(path), `${copyKey(path)}/`];
-  for (const key of [...memory.keys()]) if (key === own || key.startsWith(under)) memory.delete(key);
+  const own = copyKey(path);
+  for (const key of [...memory.keys()]) if (isCopyOf(key, own)) memory.delete(key);
   const db = await openCache();
   await db.delete(CACHE_STORE, own);
-  await db.delete(CACHE_STORE, IDBKeyRange.bound(under, `${under}\uffff`));
+  for (const under of [`${own}/`, `${own}?`]) {
+    await db.delete(CACHE_STORE, IDBKeyRange.bound(under, `${under}\uffff`));
+  }
+}
+
+/** A table is no longer shared with whoever uses the app: nothing this device kept of it stays (readPathsOfTable). */
+export async function forgetTableReads(tableId: string): Promise<void> {
+  await Promise.all(readPathsOfTable(tableId).map((path) => forgetReads(path)));
 }
 
 function saveRead(key: string, value: unknown, readAt: number): void {

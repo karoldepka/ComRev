@@ -23,8 +23,8 @@ which of those levels should be able to unshare / de-admin / de-owner ?
 `- [x]` = live and covered by a test, `- [ ]` = not yet. Add a `- [ ]` line anywhere to ask for something.
 
 In work now: the boxes left below — the **Private** mark, sharing a specific column (and the intersection of row
-and column grants), signed file addresses, and the smaller app items (the globe on boards is drawn, board comments
-open at Comment; neither has a component test yet). The server rules of sections 3 and 4 are on.
+and column grants), signed file addresses, and the smaller app items (board comments
+open at Comment; no component test yet). The server rules of sections 3 and 4 are on.
 
 ## 1. Who may unshare, de-admin, de-owner
 
@@ -63,12 +63,12 @@ remove owners.
       row header/name as needed to identify each value, but it is not a grant to edit or read other cells.
 - [ ] A person can receive several independent grants: only the rows and columns in the intersection of those grants are
       returned. Giving a row and a column should reveal only the cells at those row-and-column coordinates.
-- [ ] Before a table goes public, the dialog says what becomes visible: how many nodes, which columns (hidden ones too),
-      which tables under it.
+- [x] Before a table goes public, the dialog says what becomes visible: how many nodes, which columns (hidden ones too),
+      which tables under it. The same preview is shown when what anyone with the link may do is raised.
 - [x] **A public link opens the table at once**, without an account or a sign-in screen.
 - [x] **View only looks like view only:** nothing on screen offers a change. Sorting, filters, search, folding, zoom,
       column widths, the slideshow and copying all work, and stay on the visitor's device.
-- [ ] **Public is marked:** a globe next to the table's name, for everyone who can edit it.
+- [x] **Public is marked:** a globe next to the table's name, for everyone who can edit it.
 - [x] **Not shared looks like not there:** "This table is private, or the link is wrong", with *Sign in*.
 - [ ] **Losing access works at once:** the table closes with a message and its offline copy is deleted from that device.
       Changes not sent yet are kept and shown as refused.
@@ -109,14 +109,16 @@ Specific grants do not cross their scope:
 - [x] Admin and Owner also see who has access.
 - [x] People below Edit get no email addresses, no user ids and no list of readers.
 - [x] A private note is read only by its author and the people named on it.
-- [ ] A link to something you may not read shows as "Private item", without its name.
+- [x] A link to something you may not read shows as "Private item", without its name. (In a reference attribute,
+      and in a filter naming one; a change told in words still says "a node".)
 - [ ] **Private** is a mark on a node or column. It stops what comes from above: only the people named on it can read it,
       and everything under it.
 - [x] Visitors of a public table don't show their cursors, and opening a node doesn't count as "last touched".
 - [x] A visitor can't list which other tables are public: those open by their link only.
 - [x] Nobody else hears of what is open by its link (in lists, search, live updates) until they open that link.
 - [x] In what everyone keeps in one place (boards, tracked time, classes) each sees their own and what is shared with them.
-- [ ] Search engines are told to stay out, unless that is switched on for the table.
+- [ ] Search engines are told to stay out, unless that is switched on for the table. (They are told to stay out
+      everywhere for now — robots meta and `X-Robots-Tag: noindex, nofollow`; the per-table switch is not there yet.)
 
 ## 4. The server
 

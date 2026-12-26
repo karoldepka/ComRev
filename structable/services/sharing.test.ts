@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { accessKey, accessLabel, broughtInBy, GIVABLE, type SharedGrant } from './sharing';
+import { accessKey, accessLabel, broughtInBy, broughtInSplit, GIVABLE, isPublicIncrease, seedSharing, type SharedGrant } from './sharing';
 
 const grant = (principal: string, given: Partial<SharedGrant> = {}): SharedGrant => ({
   table_id: 'nodes', row_id: 'plan', principal, level: 'view', inherited: false, email: null, when_created: '2026-12-25T00:00:00Z', ...given,
@@ -43,5 +43,30 @@ describe('what the Share dialog offers', () => {
     ]);
     expect(accessLabel({ level: 'edit', shareUpTo: 'comment' })).toBe('Can edit, and share for commenting');
     expect(accessLabel({ level: 'edit', shareUpTo: 'note' })).toBe('Can edit, and share for notes');
+  });
+});
+
+describe('the Share dialog before who has access is read', () => {
+  it('goes by the lowest level already known, not an owner’s by default', () => {
+    expect(seedSharing(['edit', 'view'], 'comment')).toMatchObject({ my_level: 'view', my_share_up_to: 'comment', grants: [] });
+    expect(seedSharing(['none'], undefined).my_level).toBe('none');
+    expect(seedSharing([undefined, undefined], undefined).my_level).toBe('owner');
+    expect(seedSharing([], undefined).my_level).toBe('owner');
+  });
+
+  it('previews opening anyone-with-the-link wider, not narrowing or closing it', () => {
+    const at = (level: 'view' | 'comment' | 'edit') => ({ level, shareUpTo: 'none' as const });
+    expect([isPublicIncrease(null, at('view')), isPublicIncrease(at('view'), at('edit')), isPublicIncrease(at('edit'), at('view')),
+      isPublicIncrease(at('view'), at('view')), isPublicIncrease(at('view'), null)]).toEqual([true, true, false, false, false]);
+  });
+
+  it('names whom someone brought in even where theirs cannot be taken away here', () => {
+    const grants = [
+      grant('user:bob', { level: 'edit' }),
+      grant('email:cid@x.org', { who_created: 'bob' }),
+      grant('user:dan', { who_created: 'bob', level: 'admin' }),
+    ];
+    const split = broughtInSplit(grants, 'user:bob', (each) => each.level !== 'admin');
+    expect([names(split.removable), names(split.staying)]).toEqual([['email:cid@x.org'], ['user:dan']]);
   });
 });

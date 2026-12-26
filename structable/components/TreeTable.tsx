@@ -81,6 +81,7 @@ import type { ClassChoice } from './CreateFromSearch';
 import NodeLabel from './NodeLabel';
 import { remarkQuoteOn, useRemarkQuoteHighlights } from './tree-table/remarkQuotes';
 import { useReferenceRows } from '../hooks/useReferenceRows';
+import { linkedTitle } from '../services/access';
 import { classInheritanceChildrenByParent, classesInHierarchies, classesWithSubclasses, effectiveClassIds, instancesFor } from './tree-table/classInstances';
 import { expandMatrixColumns, isMatrixTypes, matrixValueOf, withMatrixValue, type MatrixCell } from './tree-table/matrix';
 import { isTriangularTypes, parseTriangular } from './tree-table/triangular';
@@ -632,8 +633,10 @@ export default function TreeTable({
       if ('hidden_row' in ev) setHiddenRowIds((prev) => new Set(idsAfter([...prev], ev.hidden_row.kind, ev.hidden_row.data.row_id)));
       if ('hidden_col' in ev && !isColumnsSetup) setHiddenColumns((prev) => idsAfter(prev, ev.hidden_col.kind, ev.hidden_col.data.column_id));
     });
-    // What other devices changed while the live stream was down never arrived: all that is shown is read again in place.
-    const missed = api.missed$.subscribe(() => readAgainQuietly('changes may have been missed'));
+    // What other devices changed while the live stream was down never arrived, and what may be seen here may be
+    // less now (a node's access taken away, not only the table's): all that is shown is read again in place, so
+    // rows, remarks and flags that are no longer shared go. (accessChanged$ also fires when changes were missed.)
+    const missed = api.accessChanged$.subscribe(() => readAgainQuietly('access changed, or changes may have been missed'));
     return () => {
       sub.unsubscribe();
       missed.unsubscribe();
@@ -1266,7 +1269,7 @@ export default function TreeTable({
   useEffect(() => { setHeaderMenuMode('menu'); }, [openMenuColumn]);
 
   // ── Reference & matrix columns: rows of the tables they choose nodes from ──
-  const { rowsByTable: referenceRows, addRow: addReferenceRow } = useReferenceRows(
+  const { rowsByTable: referenceRows, settledTables: referenceSettled, addRow: addReferenceRow } = useReferenceRows(
     api,
     useMemo(() => customColumns
       .filter((cc) => cc.ref_table_id && (cc.types?.includes(REFERENCE_TYPE) || isMatrixTypes(cc.types)))
@@ -1852,7 +1855,7 @@ export default function TreeTable({
   const isGlobalSearchSettling = globalSearchQuery.trim() !== globalSearchTerm;
 
   // ── Reference columns ──────────────────────────────────────────────────────
-  /** The nodes a reference cell points to, with their class icons; a node not loaded yet shows its id. */
+  /** The nodes a reference cell points to, with their class icons; one this reader may not read shows as "Private item", without its name or id. */
   const referenceNodes = useCallback((row: DataRow, col: Column & { refTableId: string }): ReferenceNode[] | null => {
     // Effective classes as this device works them out (the same as in Properties; current before the server's copy).
     const ids = col.id === EFFECTIVE_CLASSES_COL_ID ? effectiveClassIds(row, classDataRows) : referenceIds(rowVal(row, col.id, col.sourcePath));
@@ -1860,12 +1863,12 @@ export default function TreeTable({
     const targets = referenceRows.get(col.refTableId) ?? [];
     return ids.map((id) => {
       const target = targets.find((candidate) => String(candidate['id'] ?? '') === id);
-      if (!target) return { id, title: id, badges: [] };
+      if (!target) return { id, title: linkedTitle(undefined, referenceSettled.has(col.refTableId)), badges: [] };
       // A class shows its own icon (Person: 👤), not that of the class of classes.
       const badgeClassIds = col.refTableId === CLASSES_TABLE_ID ? [id] : rowClassIds(target);
       return { id, title: rowTitle(target), richTitle: rowRichTitle(target), badges: badgesOfClasses(classBadgeById, badgeClassIds) };
     });
-  }, [referenceRows, classBadgeById, classDataRows]);
+  }, [referenceRows, referenceSettled, classBadgeById, classDataRows]);
   /** A reference cell as text (sorting, grouping, copying): the referenced nodes' names. */
   const referenceLabel = useCallback((row: DataRow, col: Column & { refTableId: string }): string | null => (
     referenceNodes(row, col)?.map((node) => node.title).join(', ') ?? null
@@ -1895,8 +1898,8 @@ export default function TreeTable({
   const filterValueLabel = (colId: string, value: string): string => {
     const col = allLeafColumns.find((candidate) => candidate.id === colId);
     if (col && isBooleanColumn(col)) return yesNoWords(value);
-    const nodes = new Map(col && isReferenceColumn(col) ? referenceChoices(col).map((target) => [String(target['id'] ?? ''), target]) : []);
-    return valuesWords(value, (one) => { const node = nodes.get(one); return node ? rowTitle(node) : one; });
+    const nodes = new Map(col && isReferenceColumn(col) ? (referenceRows.get(col.refTableId) ?? []).map((target) => [String(target['id'] ?? ''), target]) : []);
+    return valuesWords(value, (one) => { const node = nodes.get(one); if (node) return rowTitle(node); return col && isReferenceColumn(col) ? linkedTitle(undefined, referenceSettled.has(col.refTableId)) : one; });
   };
 
   /** Classes an item made in a reference cell's picker can have: the column's (then their subclasses), else the target table's. */
@@ -4263,8 +4266,8 @@ export default function TreeTable({
 
   /** A new column made required: its setting queued right after the column itself. */
   const queueRequired = useCallback((columnId: string, required: boolean | undefined) => (
-    required ? api?.setColumnSetting(columnId, 'required', true) : undefined
-  ), [api]);
+    required ? api?.setColumnSetting(columnId, 'required', true, tableId) : undefined
+  ), [api, tableId]);
 
   const handleDialogConfirm = useCallback((afterColId: string, payload: AddColumnPayload) => {
     if (!api) return;
@@ -4436,7 +4439,7 @@ export default function TreeTable({
       redo: () => setColumnFormulaRef.current(columnId, formula),
     });
     setCustomColumns((prev) => prev.map((candidate) => candidate.id === columnId ? { ...candidate, expression: formula } : candidate));
-    api.setColumnSetting(columnId, 'expression', formula).catch((err: unknown) => {
+    api.setColumnSetting(columnId, 'expression', formula, tableId).catch((err: unknown) => {
       logger.error({ err, columnId, formula }, 'queueing the column formula failed');
       showProblem('Could not save the formula', err);
     });
@@ -4467,7 +4470,7 @@ export default function TreeTable({
     if (setup && columnsSetupForTableId) showViewRows(setupView(setupDataWithColumns(columnsSetupForTableId, setup, withChanges(setup.customColumns))));
     else setCustomColumns(withChanges);
     for (const [setting, value] of changes) {
-      api.setColumnSetting(columnId, setting, value).catch((err: unknown) => {
+      api.setColumnSetting(columnId, setting, value, tableId).catch((err: unknown) => {
         logger.error({ err, columnId, setting }, 'queueing a column setting failed');
         showProblem('Could not update the column', err);
       });
@@ -4528,7 +4531,7 @@ export default function TreeTable({
     const { colId } = pendingDeleteCol;
     const colMeta = customColByColumnId.get(colId);
     if (!colMeta || isColumnReadOnly(colMeta)) return;
-    api.deleteCustomColumn(colMeta.id);
+    api.deleteCustomColumn(colMeta.id, tableId).catch((err: unknown) => logger.error({ err, colId }, 'delete column: could not queue it'));
     setHiddenColumns((prev) => prev.filter((c) => c !== colId));
     setPendingDeleteCol(null);
     setDeletingCols((prev) => new Set([...prev, colId]));
@@ -4536,7 +4539,7 @@ export default function TreeTable({
       setCustomColumns((prev) => prev.filter((c) => c.id !== colMeta.id));
       setDeletingCols((prev) => { const next = new Set(prev); next.delete(colId); return next; });
     }, 380);
-  }, [api, customColByColumnId, pendingDeleteCol]);
+  }, [api, tableId, customColByColumnId, pendingDeleteCol]);
 
   const deletion = useNodeDeletion({
     api,
@@ -4631,7 +4634,7 @@ export default function TreeTable({
     const { ids, labels } = pendingSetupDelete;
     setPendingSetupDelete(null);
     if (setupDataRef.current) showViewRows(setupView(setupDataWithoutColumns(columnsSetupForTableId, setupDataRef.current, ids)));
-    Promise.all(ids.map((id) => api.deleteCustomColumn(id)))
+    Promise.all(ids.map((id) => api.deleteCustomColumn(id, columnsSetupForTableId)))
       .catch((err: unknown) => {
         logger.error({ err, ids, tableId: columnsSetupForTableId }, 'columns setup: delete columns failed');
         showProblem(`Could not delete ${ids.length === 1 ? `column "${labels[0]}"` : `${ids.length} columns`}`, err);
@@ -4834,10 +4837,12 @@ export default function TreeTable({
       return next;
     });
     Object.entries(toSet).forEach(([key, classId]) => {
-      api.upsertFlag(key, classId);
+      api.upsertFlag(key, classId, tableId).catch((err: unknown) => logger.error({ err, key }, 'flag: could not queue it'));
     });
-    toDelete.forEach((key) => { api.deleteFlag(key); });
-  }, [api, undoHistory]);
+    toDelete.forEach((key) => {
+      api.deleteFlag(key, tableId).catch((err: unknown) => logger.error({ err, key }, 'flag: could not queue its removal'));
+    });
+  }, [api, tableId, undoHistory]);
   handleFlagsChangeRef.current = handleFlagsChange;
 
   const cellRemarksRef = useRef(cellRemarks);
@@ -6324,7 +6329,7 @@ export default function TreeTable({
               if (entry.rule === before[index].rule && rules === after) return;
               if (entry.scope === 'attribute') {
                 setCustomColumns((columns) => columns.map((cc) => (cc.id === targetId ? withColumnSetting(cc, 'validation', entry.rule) : cc)));
-                api?.setColumnSetting(targetId, 'validation', entry.rule).catch((err: unknown) => {
+                api?.setColumnSetting(targetId, 'validation', entry.rule, tableId).catch((err: unknown) => {
                   logger.error({ err, targetId }, 'queueing the attribute validation rule failed');
                   showProblem('Could not save the validation rule', err);
                 });

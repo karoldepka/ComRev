@@ -12,7 +12,7 @@ import { BehaviorSubject, NEVER, Observable, of, Subject } from 'rxjs';
 import { debounceTime, filter, first, map, share, shareReplay, takeUntil, throttleTime } from 'rxjs/operators';
 import logger from '../utils/logger';
 import { backendFetch, GRPC_BASE, HAS_BACKEND, REST_BASE } from './apiBase';
-import { cachedRead, forgetReads, peekRead, readThrough, type ReadCopy } from './offlineReads';
+import { cachedRead, forgetReads, forgetTableReads, peekRead, readThrough, type ReadCopy } from './offlineReads';
 import { fetchLiveTable, openedTablePath, overlayOpenedTable, type OpenedTable } from './openedTable';
 import { knownSession, renewRefusedToken, session$ } from './auth';
 import { extraChangedSince } from './liveExtras';
@@ -25,9 +25,9 @@ import type { UsedNode } from './recentlyUsed';
 import { SentChanges } from './sentChanges';
 import { withOwnEmail, type HistoryEntry, type HistoryPage, type HistoryReader, type HistoryScope } from './history';
 import { askForPersistentStorage } from './persistentStorage';
-import { allows, whyNotAllowed, type Access, type AccessLevel } from './access';
+import { allows, rowOfFlagKey, whyNotAllowed, whyNotGrant, type Access, type AccessLevel } from './access';
 import { hiddenHere, hideHere, isVisitor, showHere } from './hiddenHere';
-import { accessOfNode, forgetAccess, learnMade, learnPage, learnTables, toldAccessOfNode } from './knownAccess';
+import { accessOfNode, accessOfTable, forgetAccess, learnMade, learnPage, learnTables, OPEN_LISTS, shareUpToOfTable, toldAccessOfNode } from './knownAccess';
 import { linksHeader$ } from './links';
 import { emailPrincipal, fetchLiveNodeSharing, PUBLIC_PRINCIPAL, sharingPath, userPrincipal, type GivenAccess, type GrantQuestion, type NodeSharing } from './sharing';
 import { viewRuleField, type ViewRuleScope } from './viewRules';
@@ -42,7 +42,8 @@ import { localStore } from './localStore';
 // ── Proto-aligned event types (mirrors structable.proto ServerEvent) ──────────
 
 export type FlagData      = { id: string; key: string; color: string };
-export type RemarkTarget  = { row_id: string; column_id: string };
+/** What a remark is about; `table_id`: where it was made ('' row: the table, '' column: the whole row). */
+export type RemarkTarget  = { row_id: string; column_id: string; table_id?: string };
 export type RemarkData    = { id: string; body: string; kind: 'note'|'comment'; is_private: boolean; user_ids_can_read: string[]; resolved_at: string; targets: RemarkTarget[] };
 /** Someone's pointer and selection on a node (a board), live; `gone` when their page closed. */
 export type PresenceData  = { session_id: string; table_id: string; row_id: string; name: string; color: string; x: number; y: number; selected_ids: string[]; gone: boolean; elements_json?: string };
@@ -384,6 +385,13 @@ export class SyncClient {
     queueLength$.pipe(first((waiting) => waiting > 0)).subscribe(() => { void askForPersistentStorage(); });
 
     client.tellRejected();
+    // Who may see what changed: the lists kept whole (remarks, flags, who has access) may name what is no longer
+    // shared with whoever uses the app, so their copies go and are read again as them.
+    client.accessChanged$.subscribe(() => {
+      for (const path of ['/remarks', '/flags', '/sharing']) {
+        forgetReads(path).catch((error: unknown) => logger.warn({ error: String(error), path }, 'could not drop an offline copy after access changed'));
+      }
+    });
     if (typeof window !== 'undefined') {
       window.addEventListener('online', () => {
         logger.info('browser online: sending and listening for changes at once');
@@ -546,8 +554,13 @@ export class SyncClient {
 
   // ── Mutations ────────────────────────────────────────────────────────────────
 
-  upsertFlag(key: string, color: string):         Promise<void>   { return this.inner.upsert_flag(key, color); }
-  deleteFlag(key: string):                         Promise<void>   { return this.inner.delete_flag(key); }
+  /** A flag on a cell or a column header: changing it needs edit access there (`tableId`: where it is shown). */
+  upsertFlag(key: string, color: string, tableId?: string): Promise<void> {
+    return refuseFlag(key, tableId) ?? this.inner.upsert_flag(key, color);
+  }
+  deleteFlag(key: string, tableId?: string): Promise<void> {
+    return refuseFlag(key, tableId) ?? this.inner.delete_flag(key);
+  }
 
   upsertRemark(
     id: string | null,
@@ -555,7 +568,13 @@ export class SyncClient {
     body: string,
     targets: RemarkTarget[],
   ): Promise<string> {
-    return this.inner.upsert_remark(id, kind, body, JSON.stringify(targets));
+    // A comment needs comment access to what it is about, a note the right to add notes (docs/auth.md §1).
+    const needed = kind === 'comment' ? 'comment' : 'note';
+    const refused = targets.length === 0
+      ? Promise.reject(new Error('A remark needs something it is about.'))
+      : targets.map((target) => refuse(target.table_id ?? '', target.row_id ? [target.row_id] : [], 'remark on', needed)
+          ?? (target.row_id ? null : refuseTable(target.table_id ?? '', needed))).find((why) => why !== null) ?? null;
+    return refused ?? this.inner.upsert_remark(id, kind, body, JSON.stringify(targets));
   }
 
   deleteRemark(id: string):          Promise<void> { return this.inner.delete_remark(id); }
@@ -580,7 +599,10 @@ export class SyncClient {
   async removeHiddenColumn(columnId: string): Promise<void> {
     if (!showHere('columns', columnId)) await this.inner.remove_hidden_column(columnId);
   }
-  deleteCustomColumn(id: string):                   Promise<void>   { return this.inner.delete_custom_column(id); }
+  /** `tableId`: the view it is deleted from, where known. */
+  deleteCustomColumn(id: string, tableId?: string): Promise<void> {
+    return (tableId ? refuseTable(tableId, 'edit') : null) ?? this.inner.delete_custom_column(id);
+  }
 
   createCustomColumn(tableId: string, payload: {
     title?: string | null; description?: string | null; expression?: string | null; position_before?: string | null; position_after?: string | null;
@@ -589,7 +611,9 @@ export class SyncClient {
     /** The view it was added from when it belongs to a class (that view shows it while queued). */
     view_id?: string;
   }, id?: string): Promise<string> {
-    return this.inner.create_custom_column(JSON.stringify({ ...payload, table_id: tableId, id: id ?? null }));
+    // A column is made in the view it was added from (else in what owns it): edit access there, where known.
+    const refused = refuseTable(payload.view_id ?? tableId, 'edit');
+    return refused ?? this.inner.create_custom_column(JSON.stringify({ ...payload, table_id: tableId, id: id ?? null }));
   }
 
   // ── Reads ────────────────────────────────────────────────────────────────────
@@ -741,7 +765,7 @@ export class SyncClient {
   async fetchTable(tableId: string): Promise<OpenedTable | null> {
     const table = await this.readLive(this.tableRead(tableId));
     // Not theirs (any more): what this device kept of it goes.
-    if (!table) forgetReads(openedTablePath(tableId)).catch((error: unknown) => logger.warn({ error: String(error), tableId }, 'could not drop the offline copies of a table no longer shared'));
+    if (!table) forgetTableReads(tableId).catch((error: unknown) => logger.warn({ error: String(error), tableId }, 'could not drop the offline copies of a table no longer shared'));
     return table;
   }
   cachedTable(tableId: string): Promise<OpenedTable | null | undefined> { return this.cachedReadOf(this.tableRead(tableId)); }
@@ -795,7 +819,11 @@ export class SyncClient {
 
   /** `under`: the node it is made under, among its children (one operation: it is never there without its parent). */
   createRow(tableId: string, rowId: string, values: Record<string, unknown> = {}, under?: ChildPlace): Promise<void> {
-    const refused = refuse(under?.parentTableId ?? tableId, under ? [under.parentId] : [], 'add rows to');
+    // At the top level of a table that is not an open list (tables, classes, boards…), adding needs edit access
+    // to the table itself; under a node, edit access to that node.
+    const refused = under
+      ? refuse(under.parentTableId ?? tableId, [under.parentId], 'add rows to')
+      : refuseVirtualTable(tableId, 'add rows to') ?? (OPEN_LISTS.has(tableId) ? null : refuseTable(tableId, 'edit'));
     if (refused) return refused;
     learnMade(tableId, rowId, session$.value !== null, under);
     return this.inner.create_row(tableId, rowId, JSON.stringify(values), under?.parentId, under?.afterId, under?.beforeId);
@@ -806,7 +834,8 @@ export class SyncClient {
   }
   /** Undo a soft delete (queued); the row comes back where it was. */
   restoreRow(tableId: string, rowId: string): Promise<void> {
-    return refuseVirtualTable(tableId, 'restore rows in') ?? this.inner.restore_row(tableId, rowId);
+    // Bringing back needs what deleting did: edit on a node, managing a table.
+    return refuse(tableId, [rowId], 'restore rows in', tableId === TABLES_TABLE_ID ? 'admin' : 'edit') ?? this.inner.restore_row(tableId, rowId);
   }
   deleteRow(tableId: string, rowId: string): Promise<void> {
     return refuse(tableId, [rowId], 'delete rows of', tableId === TABLES_TABLE_ID ? 'admin' : 'edit') ?? this.inner.delete_row(tableId, rowId);
@@ -834,6 +863,11 @@ export class SyncClient {
   }
   /** Share a node with a principal (null stops sharing); queued. A table is row `id` of "tables". */
   async setNodeGrant(tableId: string, rowId: string, principal: string, given: GivenAccess | null): Promise<void> {
+    const user = session$.value?.user;
+    const own = principal === (user ? userPrincipal(user.id) : '') || principal === (user?.email ? emailPrincipal(user.email) : '');
+    const shareUpTo = tableId === TABLES_TABLE_ID ? shareUpToOfTable(rowId) : undefined;
+    const reason = whyNotGrant(toldAccessOfNode(tableId, rowId), shareUpTo, principal, given, own);
+    if (reason) throw new Error(reason);
     await this.inner.set_node_grant(tableId, rowId, principal, given?.level ?? '', given && given.shareUpTo !== 'none' ? given.shareUpTo : '');
   }
   /** Why the server would refuse a change of who has access; null: it would not (the same rule runs here). */
@@ -875,11 +909,17 @@ export class SyncClient {
   }
 
   createRowClass(tableId: string, id: string, name: string, color?: string | null): Promise<void> {
-    return refuseVirtualTable(tableId, 'create row classes in') ?? this.inner.create_row_class(tableId, id, name, color ?? '');
+    // A class of one's own is made in the open list of classes; in a table, making one needs edit access there.
+    const refused = refuseVirtualTable(tableId, 'create row classes in')
+      ?? (OPEN_LISTS.has(tableId) ? null : refuseTable(tableId, 'edit'));
+    return refused ?? this.inner.create_row_class(tableId, id, name, color ?? '');
   }
 
   deleteRowClass(tableId: string, classId: string): Promise<void> {
-    return refuseVirtualTable(tableId, 'delete row classes from') ?? this.inner.delete_row_class(tableId, classId);
+    // Deleting a class is managing it (admin), as deleting a table is.
+    return refuseVirtualTable(tableId, 'delete row classes from')
+      ?? refuse('classes', [classId], 'delete row classes from', 'admin')
+      ?? this.inner.delete_row_class(tableId, classId);
   }
 
   setManyToMany(tableId: string, rowId: string, fieldId: string, itemIds: string[]): Promise<void> {
@@ -908,8 +948,10 @@ export class SyncClient {
    * One setting of a column (Full Name, Description, Formula, Type…): that cell of the column node, queued like
    * any cell (kept on this device first, works offline; the later edit wins). The column stays where it is.
    */
-  setColumnSetting(columnId: string, setting: ColumnSetting, value: unknown): Promise<void> {
-    return this.inner.upsert_cell_value(COLUMNS_SCOPE, columnId, setting, JSON.stringify(columnSettingValue(setting, value)), undefined);
+  /** `tableId`: the view the column is changed from, where known (its columns setup counts as the table). */
+  setColumnSetting(columnId: string, setting: ColumnSetting, value: unknown, tableId?: string): Promise<void> {
+    const refused = tableId ? refuseTable(tableId, 'edit') : null;
+    return refused ?? this.inner.upsert_cell_value(COLUMNS_SCOPE, columnId, setting, JSON.stringify(columnSettingValue(setting, value)), undefined);
   }
 
   /** Moves an item from one row's list into another's (between neighbours) as one op. */
@@ -980,4 +1022,21 @@ function refuseVirtualTable(tableId: string, action: string): Promise<never> | n
 function refuse(tableId: string, rowIds: readonly string[], action: string, needed: AccessLevel = 'edit'): Promise<never> | null {
   const reason = rowIds.map((rowId) => whyNotAllowed(toldAccessOfNode(tableId, rowId), needed)).find((why) => why !== null);
   return refuseVirtualTable(tableId, action) ?? (reason ? Promise.reject(new Error(reason)) : null);
+}
+
+/**
+ * Why a change of a whole table must not be queued, where its level is known and does not allow it. An open list
+ * (tables, classes, boards…) is everyone's to add their own to, so its level never refuses. Null: queue it.
+ */
+function refuseTable(tableId: string, needed: AccessLevel): Promise<never> | null {
+  if (!tableId || OPEN_LISTS.has(tableId)) return null;
+  const reason = whyNotAllowed(accessOfTable(tableId), needed);
+  return reason ? Promise.reject(new Error(reason)) : null;
+}
+
+/** Why a flag change must not be queued: edit access to its row (a header flag: to the table showing it). */
+function refuseFlag(key: string, tableId?: string): Promise<never> | null {
+  const rowId = rowOfFlagKey(key);
+  if (rowId === null) return tableId ? refuseTable(tableId, 'edit') : null;
+  return refuse(tableId ?? '', [rowId], 'flag rows of');
 }
