@@ -6711,3 +6711,12 @@ body {
 body {
   min-height: 100dvh;
 }
+
+@media (pointer: coarse), (max-width: 767px) {
+  /* Denser cells on phones; height is capped by the per-device max-lines
+     setting (3 by default here, View settings to change, editor shows all). */
+  .tree-table th,
+  .tree-table td {
+    padding-block: 4px;
+  }
+}

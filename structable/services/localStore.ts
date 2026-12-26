@@ -106,6 +106,13 @@ export const localStore = {
   getShowRowNumbers: (tableId: string): boolean | null => parse(tableKey(tableId, 'show-row-numbers'), null),
   setShowRowNumbers: (tableId: string, v: boolean) => store(tableKey(tableId, 'show-row-numbers'), v),
 
+  /**
+   * This device's hidden attributes for a table; null: this device has no list of its own yet and
+   * follows the synced one (services/deviceViewConfig.ts).
+   */
+  getDeviceHiddenColumns: (tableId: string): string[] | null => parse(tableKey(tableId, 'device-hidden-columns'), null),
+  setDeviceHiddenColumns: (tableId: string, v: string[]) => store(tableKey(tableId, 'device-hidden-columns'), v),
+
   getShowAddColumn: (tableId: string): boolean | null => parse(tableKey(tableId, 'show-add-column'), null),
   setShowAddColumn: (tableId: string, v: boolean) => store(tableKey(tableId, 'show-add-column'), v),
 };

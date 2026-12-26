@@ -26,15 +26,20 @@ type Options = {
   undoHistory: UndoHistory;
   /** Closes the header menus a hide or show was picked in. */
   closeMenus: () => void;
+  /**
+   * Keeps the hidden list where the caller wants it (this device's own list, services/deviceViewConfig.ts);
+   * without it, hiding is sent to the server as before.
+   */
+  persistHidden?: (ids: string[], hidden: boolean) => void;
 };
 
 /**
- * Which columns show: columns hidden and shown again (folding away smoothly; hidden-column prefs are this device's,
- * sent to the server), '#' and the "+" column, Show all, Hide all except the tree. Each is an undo step.
+ * Which columns show: columns hidden and shown again (folding away smoothly; hidden attributes are this device's own list
+ * (the synced list is only the fallback a device starts from)), '#' and the "+" column, Show all, Hide all except the tree. Each is an undo step.
  */
 export function useColumnVisibility({
   api, access, allLeafColumns, visibleLeafColumns, treeColumnId, hiddenColumns, setHiddenColumns, setDeletingCols,
-  showRowNumbers, setShowRowNumbers, showAddColumn, setShowAddColumn, undoHistory, closeMenus,
+  showRowNumbers, setShowRowNumbers, showAddColumn, setShowAddColumn, undoHistory, closeMenus, persistHidden,
 }: Options) {
   const hiddenColumnsRef = useRef(hiddenColumns);
   hiddenColumnsRef.current = hiddenColumns;
@@ -48,18 +53,20 @@ export function useColumnVisibility({
   /** Hides columns (they fold away, then leave the layout); no undo step. */
   const hideColumnsNow = useCallback((ids: string[]) => {
     if (!api || ids.length === 0) return;
-    ids.forEach((id) => api.addHiddenColumn(id, access));
+    if (persistHidden) persistHidden(ids, true);
+    else ids.forEach((id) => api.addHiddenColumn(id, access));
     setDeletingCols((d) => new Set([...d, ...ids]));
     setTimeout(() => {
       setHiddenColumns((h) => [...h, ...ids.filter((id) => !h.includes(id))]);
       setDeletingCols((d) => { const next = new Set(d); ids.forEach((id) => next.delete(id)); return next; });
     }, FOLD_MS);
-  }, [api, access, setDeletingCols, setHiddenColumns]);
+  }, [api, access, setDeletingCols, setHiddenColumns, persistHidden]);
   const showColumnsNow = useCallback((ids: string[]) => {
     if (ids.length === 0) return;
     setHiddenColumns((prev) => prev.filter((c) => !ids.includes(c)));
-    ids.forEach((id) => api?.removeHiddenColumn(id));
-  }, [api, setHiddenColumns]);
+    if (persistHidden) persistHidden(ids, false);
+    else ids.forEach((id) => api?.removeHiddenColumn(id));
+  }, [api, setHiddenColumns, persistHidden]);
 
   /** Hide columns (an undo step); closes the column menu. */
   const hideColumns = useCallback((ids: string[]) => {

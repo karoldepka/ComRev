@@ -233,6 +233,7 @@ import { columnPropertyChanges } from './tree-table/columnProperties';
 import SummaryBar from './tree-table/SummaryBar';
 import TableBarMenu from './tree-table/TableBarMenu';
 import { shownColumnWidth } from './tree-table/columnWidths';
+import { defaultMaxCellLines, followsSyncedHidden, hiddenColumnsForDevice } from '../services/deviceViewConfig';
 import type { SummaryPart, ViewSummary } from '../services/viewSummaries';
 import { useSummaryResults } from './tree-table/useSummaryResults';
 import MenuIcon from './MenuIcon';
@@ -633,7 +634,10 @@ export default function TreeTable({
       if ('flag' in ev) setCellFlags((prev) => flagsAfter(prev, ev.flag));
       if ('remark' in ev) setCellRemarks((prev) => remarksAfter(prev, ev.remark));
       if ('hidden_row' in ev) setHiddenRowIds((prev) => new Set(idsAfter([...prev], ev.hidden_row.kind, ev.hidden_row.data.row_id)));
-      if ('hidden_col' in ev && !isColumnsSetup) setHiddenColumns((prev) => idsAfter(prev, ev.hidden_col.kind, ev.hidden_col.data.column_id));
+      // Hidden attributes are this device's own list once it has one; the synced list is its fallback.
+      if ('hidden_col' in ev && !isColumnsSetup && followsSyncedHidden(localStore.getDeviceHiddenColumns(tableId))) {
+        setHiddenColumns((prev) => idsAfter(prev, ev.hidden_col.kind, ev.hidden_col.data.column_id));
+      }
     });
     // What other devices changed while the live stream was down never arrived, and what may be seen here may be
     // less now (a node's access taken away, not only the table's): all that is shown is read again in place, so
@@ -705,7 +709,19 @@ export default function TreeTable({
     () => localStore.getShowAddColumn(tableId) ?? !isColumnsSetup,
   );
   const showAddColumn = wantsAddColumn && access.may('edit');
-  const [hiddenColumns, setHiddenColumns] = useState<string[]>([]);
+  const [hiddenColumns, setHiddenColumns] = useState<string[]>(
+    () => (isColumnsSetup ? [] : localStore.getDeviceHiddenColumns(tableId) ?? []),
+  );
+  const hiddenColumnsRef = useRef(hiddenColumns);
+  hiddenColumnsRef.current = hiddenColumns;
+  /** Hiding/showing an attribute here writes this device's list, not the synced one. */
+  const persistDeviceHidden = useCallback((ids: string[], hidden: boolean) => {
+    const base = localStore.getDeviceHiddenColumns(tableId) ?? hiddenColumnsRef.current;
+    const next = hidden
+      ? [...base, ...ids.filter((id) => !base.includes(id))]
+      : base.filter((id) => !ids.includes(id));
+    localStore.setDeviceHiddenColumns(tableId, next);
+  }, [tableId]);
   const [customColumns, setCustomColumns] = useState<ApiCustomColumn[]>(
     () => (isColumnsSetup ? COLUMNS_SETUP_COLUMNS : []),
   );
@@ -883,7 +899,7 @@ export default function TreeTable({
   const resizingRef = useRef<{ id: string; startX: number; startWidth: number } | null>(null);
   const pendingFocusColRef = useRef<string | null>(null);
   const [perPage, setPerPage] = useState(() => localStore.getPerPage(tableId) ?? 50);
-  const [maxCellLines, setMaxCellLines] = useState(() => localStore.getMaxCellLines(tableId) ?? DEFAULT_MAX_CELL_LINES);
+  const [maxCellLines, setMaxCellLines] = useState(() => localStore.getMaxCellLines(tableId) ?? defaultMaxCellLines(touchLayout, DEFAULT_MAX_CELL_LINES));
 
   const isManualOrder = sort.col === MANUAL_ORDER_SORT.col && sort.dir === MANUAL_ORDER_SORT.dir;
   /** The sort's further levels ("then by", services/sortLevels.ts); none in manual order. */
@@ -932,7 +948,7 @@ export default function TreeTable({
   const showTableExtras = ({ flags, hiddenColumns: hiddenColsData, hiddenRows, remarks }: TableExtras) => {
     const flagMap: Record<string, string> = {};
     flags.forEach((f) => { flagMap[f.key] = f.color; });
-    if (!isColumnsSetup) setHiddenColumns(hiddenColsData.map((c) => c.column_id));
+    if (!isColumnsSetup) setHiddenColumns(hiddenColumnsForDevice(localStore.getDeviceHiddenColumns(tableId), hiddenColsData.map((c) => c.column_id)));
     setCellFlags(flagMap);
     setHiddenRowIds(new Set(hiddenRows.map((r) => r.row_id)));
     setCellRemarks(remarksByCell(remarks));
@@ -3420,6 +3436,7 @@ export default function TreeTable({
     api, access: access.ofTable, allLeafColumns, visibleLeafColumns, treeColumnId, hiddenColumns, setHiddenColumns, setDeletingCols,
     showRowNumbers, setShowRowNumbers, showAddColumn, setShowAddColumn, undoHistory,
     closeMenus: () => { closeColumnMenu(); setRowNumberHeaderMenu(null); setAddColumnMenu(null); },
+    persistHidden: isColumnsSetup ? undefined : persistDeviceHidden,
   });
   /** The columns a header stands for: itself, or all in the group. */
   const leafIdsOf = (columnId: string): string[] => {
