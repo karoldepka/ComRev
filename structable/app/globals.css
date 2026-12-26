@@ -6593,3 +6593,46 @@ tr.row-cut > td {
     cursor: pointer;
   }
 }
+
+@media (pointer: coarse), (max-width: 767px) {
+  /* Attribute headers keep a capped height: the name clamps to two lines
+     with an ellipsis instead of wrapping to four or five (or mid-word);
+     the full name stays on the label's title and in the attribute menu. */
+  .tree-table thead th {
+    vertical-align: top;
+  }
+
+  .column-group {
+    overflow-wrap: normal;
+    word-break: normal;
+    hyphens: none;
+  }
+
+  .col-label {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* Finger-sized sort/menu targets in the header. */
+  .column-action-button,
+  .column-sort-button {
+    min-width: 40px;
+    min-height: 40px;
+  }
+
+  .header-actions {
+    display: inline-flex;
+  }
+
+  /* Cells: no mid-word breaks either; long words ellipsise via the
+     existing line clamp, references keep to their column. */
+  .tree-table td {
+    overflow-wrap: break-word;
+    word-break: normal;
+    hyphens: none;
+  }
+}

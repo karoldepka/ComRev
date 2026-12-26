@@ -232,6 +232,7 @@ import { useItemAttributes } from './tree-table/useItemAttributes';
 import { columnPropertyChanges } from './tree-table/columnProperties';
 import SummaryBar from './tree-table/SummaryBar';
 import TableBarMenu from './tree-table/TableBarMenu';
+import { shownColumnWidth } from './tree-table/columnWidths';
 import type { SummaryPart, ViewSummary } from '../services/viewSummaries';
 import { useSummaryResults } from './tree-table/useSummaryResults';
 import MenuIcon from './MenuIcon';
@@ -1588,13 +1589,18 @@ export default function TreeTable({
    * table then ends after it. While "+" is hidden, what is left of the screen goes to the tree column.
    */
   const spareWidthColumnId = showAddColumn ? null : treeColumnId;
+  /** A column's drawn width: on touch layouts never below a readable floor (columnWidths.ts). */
+  const drawnColumnWidth = useCallback(
+    (col: { id: string; width?: number }) => shownColumnWidth(columnWidths[col.id] ?? col.width ?? 120, col.id === treeColumnId, touchLayout),
+    [columnWidths, treeColumnId, touchLayout],
+  );
   const tableWidth = useMemo(() => {
     const columnsWidth = visibleLeafColumns.reduce(
-      (sum, col) => sum + (deletingCols.has(col.id) ? 0 : columnWidths[col.id] ?? 120),
+      (sum, col) => sum + (deletingCols.has(col.id) ? 0 : drawnColumnWidth(col)),
       (showRowNumbers ? rowNumColWidth : 0) + (showAddColumn ? ADD_COL_WIDTH : 0),
     );
     return showAddColumn ? `${columnsWidth}px` : `max(${columnsWidth}px, 100%)`;
-  }, [visibleLeafColumns, deletingCols, columnWidths, showRowNumbers, rowNumColWidth, showAddColumn]);
+  }, [visibleLeafColumns, deletingCols, drawnColumnWidth, showRowNumbers, rowNumColWidth, showAddColumn]);
 
   const frozenLeftByColumn = useMemo(() => {
     let left = showRowNumbers ? rowNumColWidth : 0;
@@ -1602,10 +1608,10 @@ export default function TreeTable({
     for (const col of visibleLeafColumns) {
       if (!col.isFrozen) continue;
       map.set(col.id, left);
-      left += columnWidths[col.id] ?? col.width ?? 120;
+      left += drawnColumnWidth(col);
     }
     return map;
-  }, [visibleLeafColumns, columnWidths, showRowNumbers, rowNumColWidth]);
+  }, [visibleLeafColumns, drawnColumnWidth, showRowNumbers, rowNumColWidth]);
   const headerRows = useMemo(
     () => buildHeaderRows(columns, getColumnDepth(columns), hiddenSet),
     [columns, hiddenSet],
@@ -5466,8 +5472,8 @@ export default function TreeTable({
                 <col
                   key={col.id}
                   style={{
-                    width: deletingCols.has(col.id) ? '0px' : col.id === spareWidthColumnId ? 'auto' : `${columnWidths[col.id] ?? 120}px`,
-                    minWidth: deletingCols.has(col.id) ? '0px' : '8px',
+                    width: deletingCols.has(col.id) ? '0px' : col.id === spareWidthColumnId ? 'auto' : `${drawnColumnWidth(col)}px`,
+                    minWidth: deletingCols.has(col.id) ? '0px' : col.id === spareWidthColumnId && touchLayout ? `${drawnColumnWidth(col)}px` : '8px',
                     transition: 'width 0.3s ease-out, min-width 0.3s ease-out',
                   }}
                 />
@@ -5608,6 +5614,7 @@ export default function TreeTable({
                           ) : (
                             <span
                               className="col-label"
+                              title={column.label}
                               onDoubleClick={!isLeaf && isSavedGroup(column.id) ? (e) => {
                                 e.stopPropagation();
                                 setEditingGroupLabel((prev) => ({ ...prev, [column.id]: column.label }));
