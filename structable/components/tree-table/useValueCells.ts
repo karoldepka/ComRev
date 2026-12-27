@@ -26,6 +26,8 @@ type Options = {
   treeRows: TreeRow[];
   /** The table's rows now (names of nodes, a cell's value when a preview arrives). */
   rowsRef: { readonly current: DataRow[] };
+  /** Rows of the tables reference attributes link to, by table: a linked node is named from there too. */
+  linkedRowsByTable?: Map<string, DataRow[]>;
   selectableColumns: Column[];
   selectedKeys: string[];
   cursorPos: CursorPos | null;
@@ -46,7 +48,7 @@ type Options = {
  * numbers continuing), or given today's date.
  */
 export function useValueCells({
-  tableId, treeRows, rowsRef, selectableColumns, selectedKeys, cursorPos, cellKey, rowIndexOfKey, selectBlock,
+  tableId, treeRows, rowsRef, linkedRowsByTable, selectableColumns, selectedKeys, cursorPos, cellKey, rowIndexOfKey, selectBlock,
   isCellEditable, persistCellValue, undoHistory, isEditing, valueCells,
 }: Options) {
   /** The selected cells (else the cursor's) as a block: displayed rows × columns, in display order. */
@@ -68,8 +70,13 @@ export function useValueCells({
     settings$.value.valueCells === 'sheet' && block.columns.some((col) => col.id !== FULL_NAME_COL_ID);
 
   const nameOfNode = (id: string) => {
-    const row = rowsRef.current.find((candidate) => String(candidate['id'] ?? '') === id);
-    return row ? rowTitle(row) : undefined;
+    const own = rowsRef.current.find((candidate) => String(candidate['id'] ?? '') === id);
+    if (own) return rowTitle(own);
+    for (const linked of linkedRowsByTable?.values() ?? []) {
+      const row = linked.find((candidate) => String(candidate['id'] ?? '') === id);
+      if (row) return rowTitle(row);
+    }
+    return undefined;
   };
 
   /** Each cell of the block that can be written: its node, column and value now. */
@@ -89,7 +96,7 @@ export function useValueCells({
   const copyValues = (block: { rowIndexes: number[]; columns: Column[] }, cut: boolean) => {
     const values = block.rowIndexes.map((rowIndex) =>
       block.columns.map((col) => rowVal(treeRows[rowIndex].row, col.id, col.sourcePath) ?? null));
-    const texts = values.map((row) => row.map((value) => cellCopyText(value, nameOfNode)));
+    const texts = values.map((row) => row.map((value, index) => cellCopyText(value, nameOfNode, block.columns[index])));
     const count = block.rowIndexes.length * block.columns.length;
     copyCells({ tableId, columnIds: block.columns.map((col) => col.id), values }, texts)
       .then(() => {
@@ -127,7 +134,7 @@ export function useValueCells({
         if (!target || !isCellEditable(to.col.id, target.rowId) || !parseCellText(to.col, '').ok) continue;
         const sourceValue = value ?? rowVal(treeRows[from.rowIndex].row, from.col.id, from.col.sourcePath);
         const parsed = copiedCellValue(to.col, {
-          value: sourceValue, sameColumn: from.col.id === to.col.id, text: cellCopyText(sourceValue, nameOfNode),
+          value: sourceValue, sameColumn: from.col.id === to.col.id, text: cellCopyText(sourceValue, nameOfNode, from.col),
         });
         if (!parsed.ok) { refused.add(parsed.reason); continue; }
         persistCellValue(target.rowId, to.col.id, parsed.value ?? (to.col.id === FULL_NAME_COL_ID ? '' : null));

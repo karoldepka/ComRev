@@ -1,15 +1,29 @@
-import { CLASSES_COL_ID, FULL_NAME_COL_ID, isBooleanColumn, isFileColumn, isNumberColumn, isRatingColumn, isReferenceColumn, isTimestampColumn, isTriStateColumn, parseNumberInput, PARENT_CHILD_FIELD_ID, type Column } from './columns';
+import { CLASSES_COL_ID, EFFECTIVE_CLASSES_COL_ID, FULL_NAME_COL_ID, isBooleanColumn, isFileColumn, isNumberColumn, isRatingColumn, isReferenceColumn, isTimestampColumn, isTriStateColumn, parseNumberInput, PARENT_CHILD_FIELD_ID, type Column } from './columns';
+import { PRIVATE_ITEM } from '../../services/access';
 import { isTriangularTypes, parseTriangular, triangularEditText } from './triangular';
 import { parseTimestampInput, timestampEditText } from '../../utils/formatting';
 import { searchText } from './search';
 import { evaluateCellFormula, isCellFormula } from '../../services/cellFormula';
 
-/** A value as text for the clipboard (what a spreadsheet gets): yes/no as TRUE/FALSE, node lists as their names. */
-export function cellCopyText(value: unknown, nameOf: (id: string) => string | undefined): string {
+/** The attribute holds links to nodes (a reference, the classes, the children): its strings are node ids, not words. */
+const holdsLinks = (column: Column | undefined): boolean => !!column
+  && (isReferenceColumn(column) || column.id === CLASSES_COL_ID || column.id === EFFECTIVE_CLASSES_COL_ID
+    || column.id === PARENT_CHILD_FIELD_ID);
+
+/**
+ * A value as text for the clipboard (what a spreadsheet gets): yes/no as TRUE/FALSE, node lists as their names.
+ * A linked node `nameOf` cannot name — one this reader may not read, or has not loaded — is "Private item" when
+ * the attribute is known to hold links, never its id, which may itself be a name someone chose (docs/auth.md).
+ * Without the attribute, a string list is words and stays as it is.
+ */
+export function cellCopyText(value: unknown, nameOf: (id: string) => string | undefined, column?: Column): string {
   if (value == null) return '';
   if (typeof value === 'boolean') return value ? 'TRUE' : 'FALSE';
+  if (holdsLinks(column) && typeof value === 'string') return value === '' ? '' : nameOf(value) ?? PRIVATE_ITEM;
   if (Array.isArray(value)) {
-    return value.map((item) => (typeof item === 'string' ? nameOf(item) ?? item : searchText(item))).filter(Boolean).join(', ');
+    return value.map((item) => (typeof item === 'string'
+      ? nameOf(item) ?? (holdsLinks(column) ? PRIVATE_ITEM : item)
+      : searchText(item))).filter(Boolean).join(', ');
   }
   return searchText(value).replace(/\s+/g, (space) => (space.includes('\n') ? '\n' : ' ')).trim();
 }

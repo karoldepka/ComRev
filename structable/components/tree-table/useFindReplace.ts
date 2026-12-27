@@ -43,7 +43,7 @@ export function useFindReplace({ treeRows, columns, cursor, selectedBlock, isCel
         .filter((col) => isCellEditable(col.id, treeRow.rowId))
         .map((col) => {
           const value = rowVal(treeRow.row, col.id, col.sourcePath);
-          return { rowIndex, col, value, text: typeof value === 'string' ? value : cellCopyText(value, nameOfNode) };
+          return { rowIndex, col, value, text: typeof value === 'string' ? value : cellCopyText(value, nameOfNode, col) };
         });
     });
   };

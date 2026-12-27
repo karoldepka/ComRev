@@ -110,7 +110,7 @@ Specific grants do not cross their scope:
 - [x] People below Edit get no email addresses, no user ids and no list of readers.
 - [x] A private note is read only by its author and the people named on it.
 - [x] A link to something you may not read shows as "Private item", without its name. (In a reference attribute,
-      and in a filter naming one; a change told in words still says "a node".)
+      in a filter naming one, and in copied, exported and AI-fill text; a change told in words still says "a node".)
 - [ ] **Private** is a mark on a node or column. It stops what comes from above: only the people named on it can read it,
       and everything under it.
 - [x] Visitors of a public table don't show their cursors, and opening a node doesn't count as "last touched".

@@ -24,7 +24,7 @@ export function nodeAttributeValues(columns: readonly Column[], row: DataRow, re
     if (structure.has(column.id) || column.isGroup || column.matrix || !read.hasAttribute(row, column.id)) continue;
     const value = read.valueOf(row, column);
     const text = isEmptyValue(value) ? ''
-      : isTimestampColumn(column) ? cellEditText(column, value) : cellCopyText(value, read.nameOfNode);
+      : isTimestampColumn(column) ? cellEditText(column, value) : cellCopyText(value, read.nameOfNode, column);
     if (text) filled.push({ columnId: column.id, label: column.label, text });
     else empty.push(column.label);
   }

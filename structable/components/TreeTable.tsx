@@ -1944,7 +1944,7 @@ export default function TreeTable({
     if (isReferenceColumn(col)) return referenceLabel(row, col) ?? '';
     if (col.id === CLASSES_COL_ID) {
       return rowClassIds(row)
-        .map((classId) => rowClasses.find((candidate) => candidate.id === classId)?.name ?? classId)
+        .map((classId) => rowClasses.find((candidate) => candidate.id === classId)?.name ?? linkedTitle(undefined, true))
         .join(' ');
     }
     const compiled = compiledExprs.get(col.id);
@@ -3859,6 +3859,10 @@ export default function TreeTable({
   const prepareExport = useCallback(async (onlyZoomed: boolean): Promise<ExportInput> => {
     const allRows = (await wholeTableRows('export')).filter((row) => !hiddenRowIds.has(String(row['id'] ?? '')));
     const byId = new Map(allRows.map((row) => [String(row['id'] ?? ''), row]));
+    // A linked node may live in another table: name it from the rows those tables answered with, as the chips do.
+    for (const linked of [...referenceRows.values(), classDataRows]) {
+      for (const row of linked) if (!byId.has(String(row['id'] ?? ''))) byId.set(String(row['id'] ?? ''), row);
+    }
     const nameOf = (id: string) => { const row = byId.get(id); return row ? rowTitle(row) : undefined; };
     const columnById = new Map(visibleLeafColumns.map((col) => [col.id, col]));
     const nameColumn = allLeafColumns.find((col) => col.id === FULL_NAME_COL_ID);
@@ -3870,7 +3874,7 @@ export default function TreeTable({
       nameOf: (row) => cellCopyText(rowVal(row, FULL_NAME_COL_ID), nameOf),
       cellText: (row, columnId) => {
         const col = columnById.get(columnId);
-        return cellCopyText(rowVal(row, columnId, col?.sourcePath), nameOf);
+        return cellCopyText(rowVal(row, columnId, col?.sourcePath), nameOf, col);
       },
       richText: (row, columnId) => {
         const value = rowVal(row, columnId ?? FULL_NAME_COL_ID, columnId === null ? undefined : columnById.get(columnId)?.sourcePath);
@@ -3880,7 +3884,7 @@ export default function TreeTable({
         .map((remark) => (remark.kind === 'note' ? remark.body : `Comment: ${remark.body}`)),
       isDone,
     };
-  }, [wholeTableRows, hiddenRowIds, visibleLeafColumns, allLeafColumns, zoomRowId, cellRemarks]);
+  }, [wholeTableRows, hiddenRowIds, visibleLeafColumns, allLeafColumns, zoomRowId, cellRemarks, referenceRows, classDataRows]);
 
   /** "Move into…": pick a new parent (searchable, whole table) for one or several nodes. */
   const openMoveRows = useCallback((rowIds: string[], anchor: { top: number; left: number }, purpose: 'move' | 'add-child' = 'move') => {
@@ -4123,7 +4127,7 @@ export default function TreeTable({
   const {
     selectedCellBlock, actsOnValues, nameOfNode, copyValues, clearValues, insertNow, fillDown, fillRight, fillHandleStart, fillHandleOver, fillCornerKey, fillHandleEnd, pasteValues,
   } = useValueCells({
-    tableId, treeRows, rowsRef, selectableColumns, selectedKeys, cursorPos, cellKey, rowIndexOfKey, selectBlock,
+    tableId, treeRows, rowsRef, linkedRowsByTable: referenceRows, selectableColumns, selectedKeys, cursorPos, cellKey, rowIndexOfKey, selectBlock,
     isCellEditable, persistCellValue, undoHistory, isEditing: editingCell !== null, valueCells: appSettings.valueCells,
   });
 
@@ -4389,7 +4393,7 @@ export default function TreeTable({
   const aiFill = useAiFill({
     tableId, tableName: viewTitle || 'the table', treeRows, selectedKeys, columns: visibleLeafColumns,
     descriptionOf: (columnId) => customColByColumnId.get(columnId)?.description ?? undefined,
-    rowsRef, ancestorsOf: (rowId) => ancestorPathOf.get(rowId) ?? [], zoomedNode, makeColumn, importNodes, persistCellValue,
+    rowsRef, nameOfNode, ancestorsOf: (rowId) => ancestorPathOf.get(rowId) ?? [], zoomedNode, makeColumn, importNodes, persistCellValue,
     groupUndo: undoHistory.group,
   });
   /** Columns a file column can go into, the name first. */

@@ -24,6 +24,8 @@ type Options = {
   descriptionOf: (columnId: string) => string | undefined;
   /** The rows as they are now (the run reads them again after each slow step). */
   rowsRef: { current: DataRow[] };
+  /** A linked node's name, from the table it lives in; undefined when this reader may not read it. */
+  nameOfNode: (id: string) => string | undefined;
   /** A top-level node's ancestors the view does not show (a zoom, a filter match). */
   ancestorsOf: (rowId: string) => DataRow[];
   /** The node the view is zoomed into (new nodes go inside it). */
@@ -54,8 +56,8 @@ export function useAiFill(options: Options) {
     const now = latest.current;
     const rowById = new Map(now.rowsRef.current.map((row) => [idOf(row), row]));
     // Reference cells as the names of the nodes they link to.
-    const nameOfId = (id: string) => { const row = rowById.get(id); return row ? rowTitle(row) : undefined; };
-    const textOf = (row: DataRow, column: Column) => cellCopyText(rowVal(row, column.id, column.sourcePath), nameOfId);
+    const nameOfId = (id: string) => { const row = rowById.get(id); return row ? rowTitle(row) : now.nameOfNode(id); };
+    const textOf = (row: DataRow, column: Column) => cellCopyText(rowVal(row, column.id, column.sourcePath), nameOfId, column);
     const nameOfRow = (row: DataRow) => textOf(row, { id: FULL_NAME_COL_ID, label: '' }) || rowTitle(row);
     const pathOf = (treeRow: TreeRow) => {
       const ids = treeRow.pathKey.split('/').slice(0, -1);
