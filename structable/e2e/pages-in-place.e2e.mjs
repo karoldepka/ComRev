@@ -58,5 +58,7 @@ await e2e('pages in place', async ({ page, check, client, cleanup, waitFor, sync
   const opened = page.context().waitForEvent('page', { timeout: 15_000 }).catch(() => null);
   await page.locator('.table-dropdown').getByText('Columns setup', { exact: true }).click({ modifiers: ['ControlOrMeta'] });
   const tab = await opened;
-  check('Ctrl-click opens a tab, and this page stays', tab !== null && decodeURIComponent(new URL(tab.url()).pathname) === `${TABLE_PATH}/columns` && path() === TABLE_PATH, `${tab?.url()} ${path()}`);
+  // (A new tab has no address for a moment.)
+  await tab?.waitForURL(/\/columns$/, { waitUntil: 'commit', timeout: 15_000 }).catch(() => {});
+  check('Ctrl-click opens a tab, and this page stays', tab !== null && decodeURIComponent(tab.url()).endsWith(`${TABLE_PATH}/columns`) && path() === TABLE_PATH, `${tab?.url()} ${path()}`);
 });

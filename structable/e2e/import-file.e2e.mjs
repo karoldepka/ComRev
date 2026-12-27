@@ -46,7 +46,7 @@ await e2e('import a file', async ({ page, check, client, cleanup, waitFor }) => 
   check('the column left out is not added', (await columnIdOf(note)) === null);
   const [first, second] = await importedRowIds();
   const cellText = (rowId) => page.locator(`[data-key="cell:${rowId}:${scoreId}"]`).innerText().then((text) => text.trim(), () => '(not shown)');
-  check('numbers are numbers', await waitFor(() => cellText(first), '10') && await waitFor(() => cellText(second), '1 234.5'), `${await cellText(first)} / ${await cellText(second)}`);
+  check('numbers are numbers', await waitFor(() => cellText(first), '10') && await waitFor(() => cellText(second), "1'234.5"), `${await cellText(first)} / ${await cellText(second)}`);
 
   await page.keyboard.press('Control+KeyZ');
   check('Ctrl+Z takes the rows back', await waitFor(async () => (await importedRowIds()).length, 0));

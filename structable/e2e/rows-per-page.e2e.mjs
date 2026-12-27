@@ -40,6 +40,21 @@ await e2e('rows per page', async ({ page, check, client, synced, waitFor }) => {
   const shownRows = () => page.evaluate(() => new Set([...document.querySelectorAll('td[data-row]')].map((cell) => cell.getAttribute('data-row'))).size);
   const footer = async () => (await page.locator('.table-note-count').innerText()).replace(/\s+/g, ' ').trim();
   const rowsPerPage = page.getByLabel('Rows per page', { exact: true });
+  /** The setting's place: Actions > View settings. */
+  const openSettings = async () => {
+    await page.getByRole('button', { name: 'Actions', exact: true }).click();
+    await page.getByRole('button', { name: 'View settings' }).click();
+    await rowsPerPage.waitFor();
+  };
+  const closeSettings = async () => {
+    for (let open = 0; open < 2; open += 1) await page.keyboard.press('Escape');
+    await rowsPerPage.waitFor({ state: 'detached' });
+  };
+  const choose = async (option) => {
+    await openSettings();
+    await rowsPerPage.selectOption(option);
+    await closeSettings();
+  };
   const shows = async (name, rowCount, pages) => {
     const ok = await waitFor(shownRows, rowCount) && await waitFor(footer, `${ROW_COUNT} rows — page 1 of ${pages}`);
     check(name, ok, `${await shownRows()} rows; ${await footer()}`);
@@ -49,18 +64,20 @@ await e2e('rows per page', async ({ page, check, client, synced, waitFor }) => {
   await page.locator('[data-key^="header:full_name:"]').first().click({ button: 'right' });
   await page.getByPlaceholder('Search actions…').fill('ascending');
   await page.getByRole('button', { name: 'Ascending', exact: true }).click();
-  await rowsPerPage.selectOption('50');
+  await choose('50');
   await shows('50 rows per page: 9 pages', 50, 9);
 
-  await rowsPerPage.selectOption({ label: '(All)' });
+  await choose({ label: '(All)' });
   await shows('"(All)": every row on one page', ROW_COUNT, 1);
   const names = await page.locator('td[data-row][data-col="full_name"]').allInnerTexts();
   const numbers = names.map((name) => name.match(/rpp_(\d{3})/)?.[1]).filter(Boolean);
   check('…each once, in order', numbers.length === ROW_COUNT && numbers.every((number, index) => Number(number) === index + 1), `${numbers.length} names`);
   await page.reload({ waitUntil: 'domcontentloaded' });
   await shows('…also after a reload', ROW_COUNT, 1);
+  await openSettings();
   check('…and the choice says "(All)"', (await rowsPerPage.evaluate((select) => select.selectedOptions[0].text)) === '(All)');
+  await closeSettings();
 
-  await rowsPerPage.selectOption('50');
+  await choose('50');
   await shows('back to 50: pages again', 50, 9);
 });

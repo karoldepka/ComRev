@@ -11,10 +11,11 @@ const second = { id: `__Test_Claude_nf2${stamp}`, name: `__Test_Claude_nf2_${sta
 await e2e('number format', async ({ page, check, client, cleanup, waitFor, openPage, synced }) => {
   const cellOn = (onPage) => onPage.locator(`[data-key="cell:${row.id}:${amount}"]`);
   const cellText = (onPage) => cellOn(onPage).innerText().then((text) => text.trim(), () => '(not shown)');
-  // As the browser's locale shows it (the check does not depend on the machine's language).
+  // As the browser's locale shows it (the check does not depend on the machine's language), with thousands apart the
+  // Swiss way (services/viewFormats.ts).
   const eurosOf = (value) => page.evaluate((amount) => new Intl.NumberFormat(undefined, {
     style: 'currency', currency: 'EUR', minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping: true,
-  }).format(amount), value);
+  }).formatToParts(amount).map((part) => (part.type === 'group' ? "'" : part.value)).join(''), value);
   const euros = await eurosOf(row.value);
 
   cleanup(() => client('await c.deleteCustomColumn(a);', amount));
@@ -71,7 +72,7 @@ await e2e('number format', async ({ page, check, client, cleanup, waitFor, openP
     await page.keyboard.press('Enter');
   };
   await typeInto('($1,234.50)');
-  check('"($1,234.50)" typed is -1234.5', await waitFor(() => cellText(page), '-1 234.5'), await cellText(page));
+  check('"($1,234.50)" typed is -1234.5', await waitFor(() => cellText(page), "-1'234.5"), await cellText(page));
   await typeInto('25%');
   check('"25%" typed is 0.25', await waitFor(() => cellText(page), '0.25'), await cellText(page));
 });
