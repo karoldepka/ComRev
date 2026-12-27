@@ -248,19 +248,16 @@ per-cell later-edit-wins rule (`cell_hlc`), which is already what a CRDT registe
 - [x] Refused changes are kept on the device (IndexedDB `rejected` store) and listed in the sync panel with Retry, Copy
       and Discard.
 - [x] Changes queued before IndexedDB opened are stored then, after the older ones.
-- [ ] A change this device could not store is told where people look (the status, its panel, a message), stored as soon
-      as that works again, and sent either way; storage that hangs or is full included. *Built and tested, goes live
-      with the next server.*
+- [x] A change this device could not store is told where people look (the status, its panel, a message), stored as soon
+      as that works again, and sent either way; storage that hangs or is full included.
 - [x] Sent at once when the browser comes online and when the tab becomes visible or hidden.
-- [ ] Sent at once when the window gets the focus. *Built and tested, goes live with the next server.*
+- [x] Sent at once when the window gets the focus.
 - [ ] One flusher per browser (Web Locks + BroadcastChannel). Today each tab sends the shared queue it loaded;
       operations are idempotent.
-- [ ] Batched sending (`ApplyOps`). Today: one request per operation. *Built and tested, goes live with the next
-      server.*
+- [x] Batched sending (`ApplyOps`).
 - [ ] `tx_id`: the operations of one action are grouped.
-- [ ] Tables (making, renaming, deleting), frozen columns and source paths through the queue: a table made offline opens,
-      takes rows and is listed at once, also after a reload. Today: direct REST. *Built and tested, goes live with the
-      next server.*
+- [x] Tables (making, renaming, deleting), frozen columns and source paths through the queue: a table made offline opens,
+      takes rows and is listed at once, also after a reload.
 
 **The status**
 
@@ -268,16 +265,15 @@ per-cell later-edit-wins rule (`cell_hlc`), which is already what a CRDT registe
 - [x] "Needs attention", with how many changes were refused.
 - [x] A quick save moves nothing on screen: the status keeps its room, and passing states are a dot and a count.
 - [ ] No flicker for round trips under a second: states change smoothly.
-- [ ] "Not connected" when the browser is online but the server is not heard. *Built and tested, goes live with the next
-      server.*
+- [x] "Not connected" when the browser is online but the server is not heard.
 
 **Merging**
 
 - [x] String row ids end to end (remark targets, hidden rows).
 - [x] `when_created` from the client, `when_last_modified` on every change.
-- [ ] A new node is last changed and last touched (`when_last_modified`, `when_last_touched`) when it was made: at once on
+- [x] A new node is last changed and last touched (`when_last_modified`, `when_last_touched`) when it was made: at once on
       screen, and on the server however late it is sent and whatever values it is made with (`finish_row`,
-      `backend_rs/src/store/pg/nodes.rs`). *Built and tested, goes live with the next server.*
+      `backend_rs/src/store/pg/nodes.rs`).
 - [x] Hybrid logical clocks on operations (`sync_model/src/hlc.rs`; the server clamps clocks more than 5 min ahead,
       devices observe the server's time).
 - [x] Per cell the later edit wins (`cell_hlc` per row); a stale edit is not applied and the winning value is broadcast.
@@ -302,9 +298,8 @@ per-cell later-edit-wins rule (`cell_hlc`), which is already what a CRDT registe
       and live in the other: the later of the delete and the live copy's last change (a restore counts) wins. Built-in
       fields (`position`, `when_deleted`, …) are never stored as, nor read from, custom values.
 - [ ] Relation lists that differ (a removal or move that reached one database only; by `moved_hlc`).
-- [ ] Operations left pending are replayed while the server runs, not only at its start (every 5 min, only for a
-      database that failed to take some, so that a sleeping one is not woken). *Built and tested, goes live with the
-      next server.*
+- [x] Operations left pending are replayed while the server runs, not only at its start (every 5 min, only for a
+      database that failed to take some, so that a sleeping one is not woken).
 - [ ] A sweep in the background that does not wait for reads.
 
 **Reading and live updates**
@@ -313,9 +308,8 @@ per-cell later-edit-wins rule (`cell_hlc`), which is already what a CRDT registe
       restores included (`services/queuedOverlay.ts`).
 - [x] The app opens with no network (`public/sw.js`, production builds: pages network-first with a 4 s fallback, hashed
       assets cache-first).
-- [ ] Every table and whiteboard opens offline, also one whose address was never visited here: all addresses are one
+- [x] Every table and whiteboard opens offline, also one whose address was never visited here: all addresses are one
       page (`components/PageAtAddress.tsx`), and going between them asks the server for no page (`services/goTo.ts`).
-      *Built and tested, goes live with the next server.*
 - [x] One server event stream per browser (the holder of a Web Lock relays on a BroadcastChannel;
       `services/sharedEventStream.ts`).
 - [x] Older values do not come back: a cell event carries the clock of its edit, and one older than this device's queued
@@ -323,12 +317,11 @@ per-cell later-edit-wins rule (`cell_hlc`), which is already what a CRDT registe
 - [x] Operation ids: each operation has a random `operation_id`, the same in the device's queue, the server's log and
       the events it causes. A page skips events it already showed and the deletions it made itself; the server answers
       an operation sent again from memory, without applying or announcing it twice (`sync_model/src/operations.rs`).
-- [ ] A live stream that went silent is noticed and opened again; another tab takes it over from one the browser froze
-      (`services/tabLeader.ts`, `services/liveness.ts`). *Built and tested, goes live with the next server.*
-- [ ] Flags, remarks, hidden rows and hidden columns changed elsewhere show at once too (`services/liveExtras.ts`).
-      *Built and tested, goes live with the next server.*
-- [ ] Someone's cursor in a table or on a whiteboard goes at once when they close the page, not after 45 s (the last
-      message is sent with `keepalive`, `sync_core/src/transport.rs`). *Built, goes live with the next server.*
+- [x] A live stream that went silent is noticed and opened again; another tab takes it over from one the browser froze
+      (`services/tabLeader.ts`, `services/liveness.ts`).
+- [x] Flags, remarks, hidden rows and hidden columns changed elsewhere show at once too (`services/liveExtras.ts`).
+- [x] Someone's cursor in a table or on a whiteboard goes at once when they close the page, not after 45 s (the last
+      message is sent with `keepalive`, `sync_core/src/transport.rs`).
 - [ ] `ListOperations(since)` on the server, and `as_of` on reads (section 3b, steps 1, 2).
 - [ ] Catching up: operations made elsewhere while the page was away reach the device (replaces `resync`; step 4).
 - [ ] The rest fetched in the background (step 5).

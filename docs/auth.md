@@ -154,7 +154,7 @@ Switching the rules on:
 - [x] Every existing table gets an owner, so that someone can manage access.
 - [x] That happens by a setup link the server prints: who opens it signed in owns what nobody owns, and chooses which
       tables stay open. It works once.
-- [ ] While nobody owns a table or class, whoever may edit it manages it: the app offers them to delete it, to place it
+- [x] While nobody owns a table or class, whoever may edit it manages it: the app offers them to delete it, to place it
       and to choose which classes it shows, and the server takes it (`may_manage`, said with every table and class).
 - [x] The server makes the app's own tables (boards, their items, tracked time) at its start: they belong to nobody who
       happened to be the first.
