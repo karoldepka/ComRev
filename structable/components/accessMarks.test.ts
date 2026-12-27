@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { accessMark } from './accessMark';
+import { accessMark } from './accessMarks';
 
 describe('the marks next to a name', () => {
   it('a globe for everyone who can edit a public table, saying what the link gives', () => {
