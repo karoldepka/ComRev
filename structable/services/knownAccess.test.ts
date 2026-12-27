@@ -77,6 +77,14 @@ describe('what a table offers', () => {
     expect(access.may('owner', ['milk']) && access.mayAdd([null]) && access.mayAdd(['milk'])).toBe(true);
   });
 
+  it('everything where the server does not tell levels (it leaves them empty), and the queue refuses nothing', () => {
+    const untold = { my_level: '', my_share_up_to: '', data: [{ id: 'milk' }] } as unknown as Parameters<typeof learnPage>[1];
+    for (const fresh of [false, true]) learnPage('tasks', untold, fresh);
+    const access = tableAccess('tasks');
+    expect([access.whyNot('edit'), access.whyNot('edit', ['milk']), access.mayAdd([null])]).toEqual([null, null, true]);
+    expect([accessOfTable('tasks'), shareUpToOfTable('tasks'), toldAccessOfNode('tasks', 'milk')]).toEqual([undefined, undefined, undefined]);
+  });
+
   it('to a viewer adding only under the nodes they may edit', () => {
     learnPage('tasks', page('view', [{ id: 'milk' }, { id: 'shop', my_level: 'edit' }]), true);
     const access = tableAccess('tasks');

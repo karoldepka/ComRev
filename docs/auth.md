@@ -162,6 +162,7 @@ Switching the rules on:
 
 - [x] A public address skips the sign-in screen.
 - [x] The table's first answer says your level, and one function decides from it what is offered.
+- [x] A level the server does not say (or one the app has not heard of) holds nothing back here: the server decides.
 - [x] The queue refuses a change your level doesn't allow before sending it.
 - [ ] Offline copies are kept per person, so the next one to sign in on the device doesn't see them.
 

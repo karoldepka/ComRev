@@ -17,14 +17,17 @@ export const rankOf = (level: string): number => ACCESS_LEVELS.indexOf(level as 
 /** Whether `access` includes `needed`. While it is not known, yes: the server refuses what is not allowed. */
 export const allows = (access: Access, needed: AccessLevel): boolean => access === undefined || rankOf(access) >= rankOf(needed);
 
+/**
+ * A level as the server says it. Empty, as a server that does not tell levels leaves it (protobuf's default), or a
+ * level this app has not heard of: not known.
+ */
+export const levelSaid = (said: unknown): Access => (typeof said === 'string' && (said === 'none' || rankOf(said) > 0) ? said as Access : undefined);
+
 /** What a row says of its reader's level, where it differs from that on its table. */
 export const MY_LEVEL_FIELD = 'my_level';
 
 /** Someone's level on a row of a table on which they have `ofTable`. */
-export function accessOfRow(row: DataRow | undefined, ofTable: Access): Access {
-  const own = row?.[MY_LEVEL_FIELD];
-  return typeof own === 'string' && (own === 'none' || rankOf(own) > 0) ? own as Access : ofTable;
-}
+export const accessOfRow = (row: DataRow | undefined, ofTable: Access): Access => levelSaid(row?.[MY_LEVEL_FIELD]) ?? ofTable;
 
 /** A link to something its reader may not read, as it shows (docs/auth.md): without its name, and without its id. */
 export const PRIVATE_ITEM = 'Private item';

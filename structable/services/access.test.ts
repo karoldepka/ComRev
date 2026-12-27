@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ACCESS_LEVELS, accessOfRow, allows, linkedTitle, PRIVATE_ITEM, rowOfFlagKey, whyNotAllowed, whyNotGrant } from './access';
+import { ACCESS_LEVELS, accessOfRow, allows, levelSaid, linkedTitle, PRIVATE_ITEM, rowOfFlagKey, whyNotAllowed, whyNotGrant } from './access';
 
 describe('access levels', () => {
   it('each includes the ones before it', () => {
@@ -12,6 +12,11 @@ describe('access levels', () => {
   it('nothing is held back before the level is known', () => {
     expect(allows(undefined, 'owner')).toBe(true);
     expect(whyNotAllowed(undefined, 'edit')).toBeNull();
+  });
+
+  it('a level the server leaves empty, or one not heard of here, is not known: it is not taken for no access', () => {
+    expect(['', 'superuser', null, undefined, 3].map(levelSaid)).toEqual([undefined, undefined, undefined, undefined, undefined]);
+    expect(['none', ...ACCESS_LEVELS].map(levelSaid)).toEqual(['none', ...ACCESS_LEVELS]);
   });
 
   it('commenting does not include adding notes', () => {

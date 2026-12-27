@@ -5,7 +5,7 @@
  */
 import { useSyncExternalStore } from 'react';
 import type { ApiTable, ChildPlace, DataRow, PagedResponse } from '../types/table';
-import { accessOfRow, allows, MY_LEVEL_FIELD, type Access } from './access';
+import { accessOfRow, allows, levelSaid, MY_LEVEL_FIELD, type Access } from './access';
 import { CLASSES_TABLE_ID } from './hardcodedClasses';
 import { nodeScope, TABLES_TABLE_ID } from './nodeScope';
 import { shownTable } from './virtualTables';
@@ -31,7 +31,8 @@ function changed(): void {
 }
 
 /** `fresh`: just read from the server. An older copy only tells what is not known yet. Returns whether that is news. */
-function learn(known: Map<string, Access>, key: string, access: Access, fresh: boolean): boolean {
+function learn(known: Map<string, Access>, key: string, said: unknown, fresh: boolean): boolean {
+  const access = levelSaid(said);
   if (access === undefined || known.get(key) === access || (!fresh && known.has(key))) return false;
   known.set(key, access);
   return true;
@@ -72,20 +73,20 @@ export function learnTables(tables: readonly Pick<ApiTable, 'id' | 'my_level' | 
 
 /** From a page of rows: its table's level, and those of the rows that differ from it. */
 export function learnPage(tableId: string, page: Pick<PagedResponse, 'data' | 'my_level' | 'my_share_up_to'>, fresh: boolean): void {
-  if (page.my_level === undefined) return;
-  const level = learn(ofTables, shownTable(tableId), page.my_level, fresh);
+  const ofTable = levelSaid(page.my_level);
+  if (ofTable === undefined) return;
+  const level = learn(ofTables, shownTable(tableId), ofTable, fresh);
   const shareUpTo = learn(shareUpToOfTables, shownTable(tableId), page.my_share_up_to, fresh);
   const table = level || shareUpTo;
-  const rows = page.data.map((row) => learnRow(tableId, row, page.my_level, fresh));
+  const rows = page.data.map((row) => learnRow(tableId, row, ofTable, fresh));
   if (table || rows.some(Boolean)) changed();
 }
 
 function learnRow(tableId: string, row: DataRow, ofTable: Access, fresh: boolean): boolean {
   if (typeof row.id !== 'string') return false;
   if (tableId === TABLES_TABLE_ID) {
-    const shareUpTo = typeof row['my_share_up_to'] === 'string' ? row['my_share_up_to'] as Access : undefined;
     const level = learn(ofTables, row.id, accessOfRow(row, ofTable), fresh);
-    const share = learn(shareUpToOfTables, row.id, shareUpTo, fresh);
+    const share = learn(shareUpToOfTables, row.id, row['my_share_up_to'], fresh);
     return level || share;
   }
   const key = nodeKey(tableId, row.id);
