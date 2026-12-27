@@ -324,7 +324,7 @@ export interface InitOutput {
     readonly wasm_bindgen__convert__closures_____invoke__hab0dd23d867ed9a1: (a: number, b: number, c: any) => void;
     readonly wasm_bindgen__convert__closures_____invoke__h5aca8bfea67682f4: (a: number, b: number, c: any) => void;
     readonly wasm_bindgen__convert__closures_____invoke__hb03734a26f0dbfa7: (a: number, b: number, c: any) => void;
-    readonly wasm_bindgen__convert__closures_____invoke__hb6b719a906d2beaf: (a: number, b: number, c: any) => void;
+    readonly wasm_bindgen__convert__closures_____invoke__h60878c9bf82c975e: (a: number, b: number, c: any) => void;
     readonly wasm_bindgen__convert__closures_____invoke__h1d8ad3d6f57141da: (a: number, b: number) => void;
     readonly __wbindgen_malloc: (a: number, b: number) => number;
     readonly __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;

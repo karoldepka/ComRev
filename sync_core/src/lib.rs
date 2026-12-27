@@ -1112,27 +1112,7 @@ mod tests {
 
     #[test]
     fn custom_col_missing_title_serializes_as_null() {
-        let col = CustomCol {
-            id: "stars_diff".into(),
-            title: None,
-            expression: String::new(),
-            position_after: String::new(),
-            description: String::new(),
-            read_only: false,
-            types: vec!["text".into()],
-            is_frozen: false,
-            position_before: String::new(),
-            source_path: vec![],
-            data_types: vec!["text".into()],
-            parent_ids: vec![],
-            is_group: true,
-            ref_table_id: String::new(),
-            ref_class_ids: vec![],
-            tree_parent_id: String::new(),
-            owner_ids: vec![],
-            class_distance: 0,
-            required: false,
-        };
+        let col = CustomCol { id: "stars_diff".into(), title: None, is_group: true, ..Default::default() };
         let json = serde_json::to_value(&col).unwrap();
         assert_eq!(json["title"], serde_json::Value::Null);
         assert_ne!(json["title"], serde_json::Value::String(String::new()));

@@ -1736,7 +1736,7 @@ function __wbg_get_imports() {
         },
         __wbindgen_cast_0000000000000005: function(arg0, arg1) {
             // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("IDBVersionChangeEvent")], shim_idx: 263, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
-            const ret = makeMutClosure(arg0, arg1, wasm_bindgen__convert__closures_____invoke__hb6b719a906d2beaf);
+            const ret = makeMutClosure(arg0, arg1, wasm_bindgen__convert__closures_____invoke__h60878c9bf82c975e);
             return ret;
         },
         __wbindgen_cast_0000000000000006: function(arg0, arg1) {
@@ -1791,8 +1791,8 @@ function wasm_bindgen__convert__closures_____invoke__hb03734a26f0dbfa7(arg0, arg
     wasm.wasm_bindgen__convert__closures_____invoke__hb03734a26f0dbfa7(arg0, arg1, arg2);
 }
 
-function wasm_bindgen__convert__closures_____invoke__hb6b719a906d2beaf(arg0, arg1, arg2) {
-    wasm.wasm_bindgen__convert__closures_____invoke__hb6b719a906d2beaf(arg0, arg1, arg2);
+function wasm_bindgen__convert__closures_____invoke__h60878c9bf82c975e(arg0, arg1, arg2) {
+    wasm.wasm_bindgen__convert__closures_____invoke__h60878c9bf82c975e(arg0, arg1, arg2);
 }
 
 function wasm_bindgen__convert__closures_____invoke__hbeecec0f4f776524(arg0, arg1, arg2) {
