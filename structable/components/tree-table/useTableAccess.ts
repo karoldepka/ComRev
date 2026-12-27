@@ -3,12 +3,8 @@
 import { useMemo } from 'react';
 import { toast } from 'sonner';
 import { rankOf, whyNotAllowed, type Access, type AccessLevel } from '../../services/access';
-import { CLASSES_TABLE_ID } from '../../services/hardcodedClasses';
-import { accessOfNode, accessOfTable, OPEN_LISTS, useAccessVersion } from '../../services/knownAccess';
+import { accessOfNode, accessOfTable, accessToManage, accessToManageTable, MANAGED_LISTS, OPEN_LISTS, useAccessVersion } from '../../services/knownAccess';
 import { TABLES_TABLE_ID } from '../../services/nodeScope';
-
-/** A table or class is deleted by who manages it: with it goes everything it shows. */
-const MANAGED_LISTS: ReadonlySet<string> = new Set([TABLES_TABLE_ID, CLASSES_TABLE_ID]);
 
 export type TableAccess = {
   ofTable: Access;
@@ -30,10 +26,12 @@ export type TableAccess = {
   toPlace: AccessLevel;
 };
 
-/** The least that is allowed on any of these rows (of the table: without rows). */
-function leastOf(tableId: string, rowIds?: readonly string[]): Access {
-  if (!rowIds) return accessOfTable(tableId);
-  const known = rowIds.map((rowId) => accessOfNode(tableId, rowId)).filter((access) => access !== undefined);
+/** The least that is allowed on any of these rows (of the table: without rows), for what takes `needed`. */
+function leastOf(tableId: string, rowIds?: readonly string[], needed?: AccessLevel): Access {
+  const manages = needed === 'admin';
+  if (!rowIds) return manages ? accessToManageTable(tableId) : accessOfTable(tableId);
+  const of = manages && MANAGED_LISTS.has(tableId) ? accessToManage : accessOfNode;
+  const known = rowIds.map((rowId) => of(tableId, rowId)).filter((access) => access !== undefined);
   return known.reduce<Access>((least, access) => (least === undefined || rankOf(access) < rankOf(least) ? access : least), undefined);
 }
 
@@ -44,7 +42,7 @@ function told(reason: string | null): boolean {
 }
 
 export function tableAccess(tableId: string): TableAccess {
-  const whyNot: TableAccess['whyNot'] = (needed, rowIds) => whyNotAllowed(leastOf(tableId, rowIds), needed);
+  const whyNot: TableAccess['whyNot'] = (needed, rowIds) => whyNotAllowed(leastOf(tableId, rowIds, needed), needed);
   const ofTable = accessOfTable(tableId);
   const whyNotAdd = (parentIds: readonly (string | null)[]): string | null => {
     const under = parentIds.filter((id) => id !== null);

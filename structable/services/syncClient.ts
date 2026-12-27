@@ -27,7 +27,7 @@ import { withOwnEmail, type HistoryEntry, type HistoryPage, type HistoryReader, 
 import { askForPersistentStorage } from './persistentStorage';
 import { allows, rowOfFlagKey, whyNotAllowed, whyNotGrant, type Access, type AccessLevel } from './access';
 import { hiddenHere, hideHere, isVisitor, showHere } from './hiddenHere';
-import { accessOfNode, accessOfTable, forgetAccess, learnMade, learnPage, learnTables, OPEN_LISTS, shareUpToOfTable, toldAccessOfNode } from './knownAccess';
+import { accessOfNode, accessOfTable, forgetAccess, learnMade, learnPage, learnTables, MANAGED_LISTS, OPEN_LISTS, shareUpToOfTable, toldAccessOfNode, toldAccessToManage } from './knownAccess';
 import { linksHeader$ } from './links';
 import { emailPrincipal, fetchLiveNodeSharing, PUBLIC_PRINCIPAL, sharingPath, userPrincipal, type GivenAccess, type GrantQuestion, type NodeSharing } from './sharing';
 import { viewRuleField, type ViewRuleScope } from './viewRules';
@@ -1020,7 +1020,8 @@ function refuseVirtualTable(tableId: string, action: string): Promise<never> | n
  * refuse whoever is signed in (it would only wait among the refused changes). Null: queue it.
  */
 function refuse(tableId: string, rowIds: readonly string[], action: string, needed: AccessLevel = 'edit'): Promise<never> | null {
-  const reason = rowIds.map((rowId) => whyNotAllowed(toldAccessOfNode(tableId, rowId), needed)).find((why) => why !== null);
+  const told = needed === 'admin' && MANAGED_LISTS.has(tableId) ? toldAccessToManage : toldAccessOfNode;
+  const reason = rowIds.map((rowId) => whyNotAllowed(told(tableId, rowId), needed)).find((why) => why !== null);
   return refuseVirtualTable(tableId, action) ?? (reason ? Promise.reject(new Error(reason)) : null);
 }
 

@@ -57,6 +57,8 @@ export type TableLevels = {
   my_share_up_to: Access;
   /** What anyone with the link may do. */
   public_level: Access;
+  /** They may change which classes it shows, place it and delete it: its admins, and while nobody owns it, its editors. */
+  may_manage: boolean;
 };
 
 /** Validation rules of a view (services/validation.ts syntax, e.g. ">0"), by column id and by row id. */

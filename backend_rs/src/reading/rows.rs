@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use serde_json::Value;
-use sync_model::access::{AccessLevel, TABLES_REGISTRY};
+use sync_model::access::{AccessLevel, CLASS_OF_CLASSES, TABLES_REGISTRY};
 use sync_model::conflict::VALUE_NOTE_SUFFIX;
 use sync_model::permissions::{is_for_editors, without_people, Subject};
 
@@ -17,6 +17,9 @@ use crate::types::{PagedResponse, RowQuery, EMPTY_VALUE};
 
 /// What the reader may do with a row, where that is not what they may do with its table.
 const MY_LEVEL: &str = "my_level";
+
+/// Said of a class where classes are listed: whether the reader may delete it. (Tables say it with their levels.)
+const MAY_MANAGE: &str = "may_manage";
 
 /// Fields every row answer keeps, readable schema or not: what names and places the row, its classes (filtered to
 /// the ones they may see), and when it was made and changed. Who made it is among them here and taken out below
@@ -254,9 +257,10 @@ impl Reading {
             if level < AccessLevel::Edit {
                 without_people(row);
             }
-            if let Some(fields) = row.as_object_mut().filter(|_| level != of_table) {
-                fields.insert(MY_LEVEL.to_string(), level.as_str().into());
-            }
+            let may_manage = (table_id == CLASS_OF_CLASSES).then(|| self.granted.may_manage(id_of(row)));
+            let Some(fields) = row.as_object_mut() else { continue };
+            fields.extend((level != of_table).then(|| (MY_LEVEL.to_string(), level.as_str().into())));
+            fields.extend(may_manage.map(|may_manage| (MAY_MANAGE.to_string(), may_manage.into())));
         }
         Ok(())
     }

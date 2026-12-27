@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { tableAccess } from '../components/tree-table/useTableAccess';
-import { accessOfNode, accessOfTable, forgetAccess, learnMade, learnPage, learnTables, shareUpToOfTable, toldAccessOfNode } from './knownAccess';
+import { accessOfNode, accessOfTable, forgetAccess, learnMade, learnPage, learnTables, shareUpToOfTable, toldAccessOfNode, toldAccessToManage } from './knownAccess';
 
 vi.mock('sonner', () => ({ toast: { info: vi.fn() } }));
 
@@ -105,5 +105,56 @@ describe('what a table offers', () => {
     const access = tableAccess('tables');
     expect([access.may(access.toDelete, ['tasks']), access.may(access.toDelete, ['plan'])]).toEqual([false, true]);
     expect([access.may(access.toPlace, ['tasks']), tableAccess('tasks').toDelete]).toEqual([false, 'edit']);
+  });
+
+  it('while nobody owns a table or class, its editors manage it, as the server says', () => {
+    learnTables([{ id: 'plan', my_level: 'edit', may_manage: true }, { id: 'shared', my_level: 'edit', may_manage: false }], true);
+    learnPage('tables', page('view', [{ id: 'tasks', my_level: 'edit', may_manage: true }]), true);
+    learnPage('classes', page('view', [{ id: 'bug', my_level: 'edit', may_manage: true }, { id: 'theirs', my_level: 'edit' }]), true);
+    const [tables, classes] = [tableAccess('tables'), tableAccess('classes')];
+    expect(['plan', 'tasks', 'shared'].map((id) => tables.may(tables.toDelete, [id]))).toEqual([true, true, false]);
+    expect(['bug', 'theirs'].map((id) => classes.may(classes.toDelete, [id]))).toEqual([true, false]);
+    expect(tables.may(tables.toDelete, ['tasks', 'shared'])).toBe(false);
+    expect([tables.may(tables.toPlace, ['tasks']), toldAccessToManage('tables', 'tasks')]).toEqual([true, 'admin']);
+    // What it shows is changed on the table itself; everything else stays as its level says.
+    expect(['plan', 'shared'].map((id) => tableAccess(id).may('admin'))).toEqual([true, false]);
+    expect([accessOfTable('plan'), tables.of('tasks')]).toEqual(['edit', 'edit']);
+  });
+
+  it('…until someone owns it, or somebody else is signed in', () => {
+    learnTables([{ id: 'plan', my_level: 'edit', may_manage: true }], true);
+    learnTables([{ id: 'plan', my_level: 'edit', may_manage: false }], false);
+    expect(tableAccess('plan').may('admin')).toBe(true);
+    learnTables([{ id: 'plan', my_level: 'edit', may_manage: false }], true);
+    expect(tableAccess('plan').may('admin')).toBe(false);
+    learnTables([{ id: 'plan', my_level: 'edit', may_manage: true }], true);
+    forgetAccess();
+    learnTables([{ id: 'plan', my_level: 'edit' }], true);
+    expect(tableAccess('plan').may('admin')).toBe(false);
+  });
+
+  it('an older copy does not say that something is closed: it may have been made or shared since', () => {
+    learnTables([{ id: 'plan', my_level: 'none' }], false);
+    learnPage('plan', page('none'), false);
+    expect([accessOfTable('plan'), tableAccess('plan').may('edit')]).toEqual([undefined, true]);
+    learnTables([{ id: 'plan', my_level: 'none' }], true);
+    expect(tableAccess('plan').may('edit')).toBe(false);
+  });
+
+  it('a table made where none was, signed out, can be edited at once', () => {
+    learnPage('tables', page('edit'), true);
+    learnTables([{ id: 'plan', my_level: 'none' }], true);
+    learnMade('tables', 'plan', false);
+    expect(accessOfTable('plan')).toBe('edit');
+  });
+
+  it('who makes a table or class manages it, signed in or not', () => {
+    learnPage('tables', page('view'), true);
+    learnPage('classes', page('view'), true);
+    learnMade('tables', 'mine', true);
+    learnMade('tables', 'everyones', false);
+    learnMade('classes', 'kind', false);
+    const manages = (list: string, id: string) => tableAccess(list).may('admin', [id]);
+    expect([manages('tables', 'mine'), manages('tables', 'everyones'), manages('classes', 'kind')]).toEqual([true, true, true]);
   });
 });

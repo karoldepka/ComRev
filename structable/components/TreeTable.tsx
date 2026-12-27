@@ -6209,7 +6209,7 @@ export default function TreeTable({
             </button>
           )}
           </IfMay>
-          <IfMay level={access.toDelete}>
+          {access.may(access.toDelete, [rowMenu.rowId]) && (
           <button
             type="button"
             title="Delete (with everything under it; can be undone)"
@@ -6221,7 +6221,7 @@ export default function TreeTable({
           >
             <MenuIcon icon={X} />{isTableItem(rowMenu.rowId) ? 'Delete table' : 'Delete node'}
           </button>
-          </IfMay>
+          )}
           <div className="menu-divider" />
           {onViewRuleChange && access.may('edit') && (
             <button type="button" data-rare={nodeHasRule(viewRules, rowMenu.rowId) ? undefined : 'true'} onClick={() => { setRowMenu(null); setRuleEditor({ kind: 'node', targetId: rowMenu.rowId }); }}>

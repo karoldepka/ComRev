@@ -233,6 +233,33 @@ async fn integration_a_public_table_opens_for_everyone_who_has_its_link() {
     assert_eq!(owned.listed.table.who_created.as_deref(), Some("ana"));
 }
 
+/// A table made signed out is everyone's: they are told they manage it, as its editors. One with an owner, only its admins do.
+#[tokio::test]
+async fn integration_who_manages_a_table_or_class_is_told_so() {
+    let app = App::new().await;
+    let made = CreateRowOp { table_id: TABLES_REGISTRY.into(), row_id: "open".into(), values_json: json!({ "full_name": "Open" }).to_string(), ..Default::default() };
+    app.apply_as(SignedOut, Payload::CreateRow(made)).await.unwrap();
+    app.share(TABLES_REGISTRY, "tasks", "email:bob@example.com", "edit").await;
+    app.share(TABLES_REGISTRY, "tasks", "user:eve", "admin").await;
+
+    for (reader, of_open, of_tasks) in [(Ana, true, true), (Eve, true, true), (Bob, true, false), (SignedOut, true, false)] {
+        let reading = app.reading(reader).await;
+        let listed = reading.tables().await.unwrap();
+        let in_list = |id: &str| listed.iter().any(|told| told.table.id == id && told.levels.may_manage);
+        assert_eq!((in_list("open"), in_list("tasks")), (of_open, of_tasks), "{reader:?}, in the list of tables");
+        for list in [TABLES_REGISTRY, CLASS_OF_CLASSES] {
+            let rows = reading.rows(list, page()).await.unwrap().data;
+            let in_rows = |id: &str| rows.iter().any(|row| row["id"] == id && row["may_manage"] == true);
+            assert_eq!((in_rows("open"), in_rows("tasks")), (of_open, of_tasks), "{reader:?}, in the rows of {list}");
+        }
+        let may_delete = |id: &'static str| app.apply_as(reader, Payload::DeleteRow(DeleteRowOp { table_id: TABLES_REGISTRY.into(), row_id: id.into() }));
+        if !of_tasks {
+            assert!(is_refused(may_delete("tasks").await), "{reader:?}: as told");
+        }
+    }
+    app.apply_as(Bob, Payload::DeleteRow(DeleteRowOp { table_id: TABLES_REGISTRY.into(), row_id: "open".into() })).await.unwrap();
+}
+
 /// Nobody below Edit is told who made or changed an item, not even by looking for it.
 #[tokio::test]
 async fn integration_a_viewer_is_not_told_who_made_what() {

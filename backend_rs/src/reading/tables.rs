@@ -19,6 +19,8 @@ pub struct TableLevels {
     pub my_share_up_to: AccessLevel,
     /// What anyone with the link may do. (The app marks such a table with a globe.)
     pub public_level: AccessLevel,
+    /// They may change which classes it shows, place it and delete it: its admins, and while nobody owns it, its editors.
+    pub may_manage: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -92,7 +94,12 @@ impl Reading {
 
     pub(super) fn levels_of_table(&self, table_id: &str, public: &Granted) -> TableLevels {
         let access = self.granted.opened_table(table_id);
-        TableLevels { my_level: access.level(), my_share_up_to: access.may_give().level(), public_level: public.table_access(table_id).level() }
+        TableLevels {
+            my_level: access.level(),
+            my_share_up_to: access.may_give().level(),
+            public_level: public.table_access(table_id).level(),
+            may_manage: self.granted.may_manage(table_id),
+        }
     }
 }
 

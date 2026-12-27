@@ -23,7 +23,7 @@ import logger from '../utils/logger';
 import { showProblem } from './problemToast';
 import { useTableHere } from '../hooks/useTableHere';
 import { rankOf } from '../services/access';
-import { accessOfNode, OPEN_LISTS } from '../services/knownAccess';
+import { accessToManage, OPEN_LISTS } from '../services/knownAccess';
 import { CLASSES_TABLE_ID } from '../services/hardcodedClasses';
 import ClosedNotice, { DeletedNotice } from './ClosedNotice';
 import { useSearchNavigation } from '../hooks/useSearchNavigation';
@@ -118,7 +118,7 @@ export default function TablePage({ tableId }: Props) {
 
   /** A class's instances live in the table with the class's id: whoever manages the class makes it on first open. */
   const openClassAsTable = useCallback((classId: string, className: string) => {
-    const mayMakeTable = rankOf(accessOfNode(CLASSES_TABLE_ID, classId) ?? 'none') >= rankOf('admin');
+    const mayMakeTable = rankOf(accessToManage(CLASSES_TABLE_ID, classId) ?? 'none') >= rankOf('admin');
     if (mayMakeTable && !tables.some((t) => t.id === classId)) {
       const title = classDefaultViewTitle(className);
       getSyncClient()
