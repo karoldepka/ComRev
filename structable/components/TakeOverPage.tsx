@@ -4,7 +4,9 @@ import { useMemo, useState } from 'react';
 import { useTables } from '../hooks/useTables';
 import { askToSignIn, useSession } from '../services/auth';
 import { takeOver, withoutOwner } from '../services/ownership';
+import { named, searchList } from '../utils/listSearch';
 import { problemOf } from '../utils/problems';
+import ClosestNote from './ClosestNote';
 
 /** From here on a list has a search box. */
 const LONG_LIST = 8;
@@ -76,8 +78,7 @@ type OpenTablesProps = { tables: readonly { id: string; title: string }[]; openI
 /** Which tables stay as open as they are. */
 function OpenTables({ tables, openIds, onToggle }: OpenTablesProps) {
   const [search, setSearch] = useState('');
-  const words = search.trim().toLowerCase();
-  const shown = tables.filter((table) => (table.title || table.id).toLowerCase().includes(words));
+  const { items: shown, closest } = searchList(tables, search, (table) => named(table.title || table.id));
   if (tables.length === 0) return null;
   return (
     <fieldset className="take-over-tables">
@@ -92,10 +93,11 @@ function OpenTables({ tables, openIds, onToggle }: OpenTablesProps) {
           onChange={(event) => setSearch(event.target.value)}
           onKeyDown={(event) => {
             if (event.key === 'Escape') setSearch('');
-            if (event.key === 'Enter' && words && shown.length > 0) onToggle(shown[0].id);
+            if (event.key === 'Enter' && search.trim() && shown.length > 0) onToggle(shown[0].id);
           }}
         />
       )}
+      <ClosestNote query={search} closest={closest} />
       <ul className="take-over-list">
         {shown.map((table) => (
           <li key={table.id}>

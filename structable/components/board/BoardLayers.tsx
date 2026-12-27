@@ -4,7 +4,8 @@ import { useMemo, useState } from 'react';
 import { Lock, LockOpen } from 'lucide-react';
 import type { ExcalidrawElement } from '@excalidraw/excalidraw/element/types';
 import SearchField from '../SearchField';
-import { actionMatches } from '../MenuFilter';
+import ClosestNote from '../ClosestNote';
+import { named, searchList } from '../../utils/listSearch';
 import { BORDER_ELEMENT_ID, elementName } from './boardElements';
 
 type Props = {
@@ -29,12 +30,13 @@ export default function BoardLayers({ elements, selectedIds, onSelect, onRename,
     .filter((element) => !element.isDeleted && element.id !== BORDER_ELEMENT_ID && !(element.type === 'text' && element.containerId))
     .map((element) => ({ element, name: elementName(element) }))
     .reverse(), [elements]);
-  const shown = layers.filter((layer) => actionMatches(layer.name, query));
+  const { items: shown, closest } = searchList(layers, query, (layer) => named(layer.name));
 
   return (
     <aside className="board-panel board-layers" aria-label="Layers">
       <h2 className="board-panel-title">Layers <span className="board-panel-count">{layers.length}</span></h2>
       <SearchField value={query} onChange={setQuery} placeholder="Find a layer…" label="Find a layer" onSubmit={() => { if (shown[0]) onSelect(shown[0].element.id, false); }} />
+      <ClosestNote query={query} closest={closest} />
       <ul className="board-layer-list">
         {shown.map(({ element, name }) => (
           <li key={element.id} className={['board-layer', selectedIds.has(element.id) ? 'is-selected' : ''].filter(Boolean).join(' ')}>

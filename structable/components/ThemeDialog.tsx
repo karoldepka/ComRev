@@ -6,7 +6,8 @@ import { Check } from 'lucide-react';
 import { toast } from 'sonner';
 import DialogCloseButton from './ui/DialogCloseButton';
 import SearchFilterPopup, { type SearchFilterItemProps } from './SearchFilterPopup';
-import { actionMatches } from './MenuFilter';
+import { actionNamed } from './actionKeywords';
+import { searchList } from '../utils/listSearch';
 import { useBehaviorSubject } from '../hooks/useBehaviorSubject';
 import { DEFAULT_SETTINGS, settings$, type Settings } from '../services/settings';
 import { isAdjusted, type ThemeColors } from '../services/themeColors';
@@ -113,7 +114,7 @@ function ThemeEditor() {
 export default function ThemeDialog({ onClose }: { onClose: () => void }) {
   const settings = useBehaviorSubject(settings$, DEFAULT_SETTINGS);
   const [query, setQuery] = useState('');
-  const entries = entriesOf(settings).filter((entry) => actionMatches(entry.name, query, entry.group));
+  const { items: entries, closest } = searchList(entriesOf(settings), query, (entry) => actionNamed(entry.name, entry.group));
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose(); };
@@ -133,6 +134,7 @@ export default function ThemeDialog({ onClose }: { onClose: () => void }) {
           placeholder="Find a theme"
           label="Find a theme"
           items={entries}
+          closest={closest}
           itemKey={(entry) => entry.id}
           ItemComponent={ThemeOption}
           context={{ selectedId: settings.themeId }}

@@ -8,7 +8,8 @@ import { DEFAULT_SETTINGS, settings$, updateSetting, type Settings } from '../se
 import { previewTapSound } from '../services/tapSound';
 import { allThemes, selectTheme } from '../services/theme';
 import { SYSTEM_THEME_ID } from '../services/themes';
-import { actionMatches } from './MenuFilter';
+import { actionNamed } from './actionKeywords';
+import { searchList } from '../utils/listSearch';
 import SearchFilterPopup, { type SearchFilterItemProps } from './SearchFilterPopup';
 
 function Setting({ label, description, children }: { label: string; description: string; children: ReactNode }) {
@@ -181,7 +182,7 @@ const SETTINGS: SettingEntry[] = [
 /** Preferences for behaviour that suits some people and distracts others; kept on this device. */
 export default function SettingsDialog({ onClose }: { onClose: () => void }) {
   const [query, setQuery] = useState('');
-  const shown = SETTINGS.filter((setting) => actionMatches(setting.label, query, setting.description));
+  const { items: shown, closest } = searchList(SETTINGS, query, (setting) => actionNamed(setting.label, setting.description));
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
@@ -202,6 +203,7 @@ export default function SettingsDialog({ onClose }: { onClose: () => void }) {
           placeholder="Find a setting"
           label="Find a setting"
           items={shown}
+          closest={closest}
           itemKey={(setting) => setting.label}
           ItemComponent={SettingItem}
           context={undefined}

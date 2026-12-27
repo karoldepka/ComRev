@@ -14,6 +14,8 @@ import SegmentedControl from './ui/SegmentedControl';
 import SearchableSelect from './ui/SearchableSelect';
 import { MATRIX_VALUE_TYPES, type MatrixValueType } from './tree-table/matrix';
 import FormulaField, { type FormulaFieldChoice } from './FormulaField';
+import ClosestNote from './ClosestNote';
+import { named, searchList } from '../utils/listSearch';
 import { columnFormulaError } from '../services/columnFormulas';
 import { columnLineage, type GroupChoice } from './tree-table/columns';
 import type { ApiCustomColumn } from '../types/table';
@@ -156,11 +158,11 @@ export default function AddColumnDialog({ afterColId, existingNames, existingCol
   const isFormula = columnType === 'formula';
   const formulaOk = !isFormula || (expression.trim().length > 0 && !columnFormulaError(expression));
   const parentGroupLineage = parentGroupId ? columnLineage(existingColumns, parentGroupId) : [];
-  const groupableColumns = existingColumns.filter((column) => (
-    !parentGroupLineage.includes(column.id)
-    && !BUILTIN_IDS.has(column.id)
-    && `${column.title ?? ''} ${column.id}`.toLowerCase().includes(groupSearch.trim().toLowerCase())
-  ));
+  const { items: groupableColumns, closest: groupableAreClosest } = searchList(
+    existingColumns.filter((column) => !parentGroupLineage.includes(column.id) && !BUILTIN_IDS.has(column.id)),
+    groupSearch,
+    (column) => named(column.title, column.id),
+  );
   const tableChoices = [
     ...(tables.some((table) => table.id === currentTableId) ? [] : [{ value: currentTableId, label: 'This table' }]),
     ...tables.map((table) => ({ value: table.id, label: `${table.title || table.id}${table.id === currentTableId ? ' (this table)' : ''}` })),
@@ -277,6 +279,7 @@ export default function AddColumnDialog({ afterColId, existingNames, existingCol
               onChange={(event) => setGroupSearch(event.target.value)}
               placeholder="Search columns…"
             />
+            <ClosestNote query={groupSearch} closest={groupableAreClosest} />
             <div style={{ maxHeight: '12rem', overflowY: 'auto' }}>
               {groupableColumns.length === 0 && <span className="dialog-hint">No matching custom columns.</span>}
               {groupableColumns.map((column) => {

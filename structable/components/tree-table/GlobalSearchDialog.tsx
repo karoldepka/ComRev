@@ -27,7 +27,7 @@ const SEARCH_ORDERS = [
   { rowsFirst: false, label: 'Columns first' },
 ];
 
-type ResultItemContext = { badgesFor: (classIds: string[]) => ClassBadge[] };
+type ResultItemContext = { badgesFor: (classIds: string[]) => ClassBadge[]; closest: boolean };
 
 /** "+ New node “…”" / "+ New column “…”": made from the search term, after the matches. */
 type CreateItem = { id: string; kind: 'create'; what: 'node' | 'column'; title: string };
@@ -35,7 +35,7 @@ type SearchItem = GlobalSearchResult | CreateItem;
 const CREATE_GROUP_HEADING = 'Create';
 
 function ResultItem({ item, query, context }: SearchFilterItemProps<SearchItem, ResultItemContext>) {
-  const needle = query.trim().toLowerCase();
+  const needle = query.trim();
   if (item.kind === 'create') {
     return (
       <>
@@ -50,7 +50,7 @@ function ResultItem({ item, query, context }: SearchFilterItemProps<SearchItem, 
   return (
     <>
       <span className="search-result-title">
-        <NodeLabel title={item.title} badges={'classIds' in item ? context.badgesFor(item.classIds) : []} needle={needle} />
+        <NodeLabel title={item.title} badges={'classIds' in item ? context.badgesFor(item.classIds) : []} needle={needle} closest={context.closest} />
       </span>
       <span className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-xs text-app-muted"><MatchText text={item.detail} needle={needle} /></span>
     </>
@@ -64,6 +64,10 @@ type Props = {
   onScopeChange: (scope: SearchScope) => void;
   /** The matches; with nothing typed, the recently used nodes. */
   results: GlobalSearchResult[];
+  /** Nothing fits as typed: `results` are the closest names. */
+  closest: boolean;
+  /** Looking for the closest names (nothing fits as typed). */
+  closestLoading: boolean;
   recent: Pick<RecentSearch, 'loading' | 'error'>;
   allRowSearch: AllRowSearchState;
   /** Query typed but not yet debounced into `results`; avoids flashing "No matches". */
@@ -83,7 +87,7 @@ type Props = {
 };
 
 export default function GlobalSearchDialog({
-  query, onQueryChange, scope, onScopeChange, results, recent, allRowSearch, isSettling,
+  query, onQueryChange, scope, onScopeChange, results, closest, closestLoading, recent, allRowSearch, isSettling,
   onActivate, onCreateNode, onCreateColumn, badgesFor, onClose, restoreFocus, continueTyping = false,
 }: Props) {
   const hasTerm = query.trim().length > 0;
@@ -132,10 +136,11 @@ export default function GlobalSearchDialog({
         placeholder={placeholder}
         label="Search columns and rows"
         items={items}
+        closest={closest && hasTerm}
         itemKey={(result) => result.id}
         groupLabel={groupHeading}
         ItemComponent={ResultItem}
-        context={{ badgesFor }}
+        context={{ badgesFor, closest }}
         onSelect={activate}
         onEscape={onClose}
         icon={<Search size={16} aria-hidden="true" />}
@@ -164,7 +169,7 @@ export default function GlobalSearchDialog({
             )}
           </div>
         }
-        emptyContent={hasTerm && !isSettling && !allRowSearch.loading && !allRowSearch.error
+        emptyContent={hasTerm && !isSettling && !allRowSearch.loading && !closestLoading && !allRowSearch.error
           ? <div className="px-3 py-4 text-sm text-app-muted">No matches</div>
           : null}
         footer={
@@ -179,6 +184,9 @@ export default function GlobalSearchDialog({
               <div className="px-3 py-4 text-sm text-app-muted">
                 <LoadingLabel label={scope === 'all-tables' ? 'Searching all tables and columns…' : 'Searching all rows…'} />
               </div>
+            )}
+            {hasTerm && closestLoading && (
+              <div className="px-3 py-4 text-sm text-app-muted"><LoadingLabel label="Looking for similar names…" /></div>
             )}
             {hasTerm && allRowSearch.error && (
               <div className="px-3 py-4 text-sm text-app-danger">

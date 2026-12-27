@@ -1,15 +1,22 @@
 import React, { Fragment } from 'react';
+import { matchRanges } from '../../utils/listSearch';
 
-/** `text` with every occurrence of `needle` (lower case; case ignored) marked, so a result shows why it matched. */
-export default function MatchText({ text, needle }: { text: string; needle: string }) {
-  if (!needle) return <>{text}</>;
-  const lower = text.toLowerCase();
+type Props = {
+  text: string;
+  /** What was typed in the search. */
+  needle: string;
+  /** Nothing fits as typed and this is one of the closest: the words taken for the typed ones are marked. */
+  closest?: boolean;
+};
+
+/** `text` with what was searched for marked, so a result shows why it was found. */
+export default function MatchText({ text, needle, closest }: Props) {
   const parts: React.ReactNode[] = [];
   let from = 0;
-  for (let at = lower.indexOf(needle); at >= 0; at = lower.indexOf(needle, at + needle.length)) {
-    if (at > from) parts.push(<Fragment key={`text-${from}`}>{text.slice(from, at)}</Fragment>);
-    parts.push(<mark key={`match-${at}`} className="search-match">{text.slice(at, at + needle.length)}</mark>);
-    from = at + needle.length;
+  for (const match of matchRanges(text, needle, closest)) {
+    if (match.from > from) parts.push(<Fragment key={`text-${from}`}>{text.slice(from, match.from)}</Fragment>);
+    parts.push(<mark key={`match-${match.from}`} className="search-match">{text.slice(match.from, match.to)}</mark>);
+    from = match.to;
   }
   if (from < text.length) parts.push(<Fragment key={`text-${from}`}>{text.slice(from)}</Fragment>);
   return <>{parts}</>;

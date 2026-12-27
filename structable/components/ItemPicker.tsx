@@ -10,6 +10,7 @@ import type { ClassBadge } from './tree-table/classBadges';
 import { LoadingLabel } from './Spinner';
 import { coloredStyle } from '../services/themeColors';
 import CreateFromSearch, { type ClassChoice } from './CreateFromSearch';
+import { named, searchList } from '../utils/listSearch';
 
 export type PickerItem = {
   id: string;
@@ -70,8 +71,10 @@ type PickerRowContext = {
   selected: ReadonlySet<string>;
   hasChildren: ReadonlySet<string>;
   single: boolean;
-  /** The search (lower case): marked in matching names. */
+  /** The search: marked in the names found. */
   needle: string;
+  /** Nothing fits the search as typed: the closest names show. */
+  closest: boolean;
   toggleOpen: (row: PickerRow) => void;
   toggle: (id: string) => void;
 };
@@ -107,7 +110,7 @@ function PickerResult({ item: row, context }: SearchFilterItemProps<PickerRow, P
           <span className="row-class-chip" style={coloredStyle(item.color)}>{item.label}</span>
         ) : item.node ? (
           <span className="item-picker-label item-picker-node">
-            <NodeLabel title={item.label} richTitle={item.node.richLabel} badges={item.node.badges} needle={row.isMatch ? context.needle : undefined} />
+            <NodeLabel title={item.label} richTitle={item.node.richLabel} badges={item.node.badges} needle={row.isMatch ? context.needle : undefined} closest={context.closest} />
           </span>
         ) : (
           <span className="item-picker-label">{item.label}</span>
@@ -234,7 +237,8 @@ export default function ItemPicker({
     return set;
   }, [localItems]);
 
-  const needle = search.toLowerCase();
+  const needle = search.trim();
+  const { items: found, closest } = useMemo(() => searchList(localItems, needle, (item) => named(item.label)), [localItems, needle]);
 
   /**
    * Rows shown. Browsing: the tree, minus collapsed branches. Searching: every item whose name matches, at the
@@ -256,14 +260,14 @@ export default function ItemPicker({
       return rows;
     }
     const isOpenInSearch = (key: string) => openSearchRows.has(key);
-    for (const item of localItems.filter((candidate) => candidate.label.toLowerCase().includes(needle))) {
+    for (const item of found) {
       const key = `match/${item.id}`;
       const open = isOpenInSearch(key);
       rows.push({ item, depth: 0, key, open, isMatch: true });
       if (open) visit(item.id, 1, key, isOpenInSearch);
     }
     return rows;
-  }, [needle, localItems, childrenByParent, collapsedIds, openSearchRows]);
+  }, [needle, found, childrenByParent, collapsedIds, openSearchRows]);
 
   function toggle(id: string) {
     if (localItems.find((item) => item.id === id)?.disabled) return;
@@ -329,9 +333,10 @@ export default function ItemPicker({
           placeholder="Search…"
           label={`Search ${title.replace(/…$/, '')}`}
           items={visibleRows}
+          closest={closest}
           itemKey={(row) => row.key}
           ItemComponent={PickerResult}
-          context={{ selected, hasChildren: hasChildrenSet, single, needle, toggleOpen, toggle }}
+          context={{ selected, hasChildren: hasChildrenSet, single, needle, closest, toggleOpen, toggle }}
           onSelect={(row) => {
             const pickableRow = row.item.disabled ? visibleRows.find((candidate) => !candidate.item.disabled) : row;
             if (pickableRow) toggle(pickableRow.item.id);

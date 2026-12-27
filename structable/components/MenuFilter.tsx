@@ -2,8 +2,10 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { ITEM_SELECTOR } from '../hooks/useMenuKeyboard';
+import { searchList } from '../utils/listSearch';
+import ClosestNote from './ClosestNote';
 import SearchField from './SearchField';
-import { actionSearchWords, wordsOf } from './actionKeywords';
+import { actionNamed } from './actionKeywords';
 
 /** An action's name: its text without the shortcut hint ("Move into…", not "Move into…Ctrl+Shift+M"). */
 function actionName(button: HTMLElement): string {
@@ -11,16 +13,6 @@ function actionName(button: HTMLElement): string {
     .filter((node) => !(node instanceof HTMLElement && node.classList.contains('menu-shortcut')))
     .map((node) => node.textContent ?? '')
     .join('');
-}
-
-/**
- * Every typed word starts a word of the name or of its keywords: "co" finds Copy and Add comment, "mo in" finds
- * Move into, "add sub-item" finds Add child (see actionKeywords.ts).
- */
-export function actionMatches(name: string, query: string, extraKeywords = ''): boolean {
-  const terms = wordsOf(query);
-  const words = actionSearchWords(name, extraKeywords);
-  return terms.every((term) => words.some((word) => word.startsWith(term)));
 }
 
 /** Menu parts that belong to the search itself, not to the actions. */
@@ -54,14 +46,22 @@ function hideEmptySections(elements: HTMLElement[]): void {
   });
 }
 
+type Matching = {
+  matches: number;
+  /** Rare actions behind "More…". */
+  rare: number;
+  /** Nothing matches as typed: the actions shown are the closest ones. */
+  closest: boolean;
+};
+
 /**
  * Shows only the menu's actions matching `query` (section labels and dividers step aside while filtering);
  * less used actions (`data-rare`) show only when searching or when the menu is expanded ("More…").
  * Returns how many match and how many rare actions wait behind "More…". Works on the rendered buttons and links,
  * so any menu built from them can use it.
  */
-function useMatchingActions(menuRef: RefObject<HTMLElement | null>, query: string, expanded: boolean): { matches: number; rare: number } {
-  const [result, setResult] = useState({ matches: -1, rare: 0 });
+function useMatchingActions(menuRef: RefObject<HTMLElement | null>, query: string, expanded: boolean): Matching {
+  const [result, setResult] = useState<Matching>({ matches: -1, rare: 0, closest: false });
   useLayoutEffect(() => {
     const menu = menuRef.current;
     if (!menu) return;
@@ -69,10 +69,12 @@ function useMatchingActions(menuRef: RefObject<HTMLElement | null>, query: strin
     let matches = 0;
     let rare = 0;
     const elements = (Array.from(menu.children) as HTMLElement[]).filter((element) => !isSearchPart(element));
+    const { items, closest } = searchList(elements.filter(isSearchable), query, (element) => actionNamed(searchNameOf(element), element.dataset.keywords));
+    const found = new Set(items);
     for (const element of elements) {
       if (isSearchable(element)) {
         const tucked = element.dataset.rare === 'true' && !filtering && !expanded;
-        const match = !tucked && (!filtering || actionMatches(searchNameOf(element), query, element.dataset.keywords));
+        const match = !tucked && found.has(element);
         element.hidden = !match;
         if (match) matches++;
         if (tucked) rare++;
@@ -81,7 +83,7 @@ function useMatchingActions(menuRef: RefObject<HTMLElement | null>, query: strin
       }
     }
     if (!filtering) hideEmptySections(elements);
-    setResult((previous) => (previous.matches === matches && previous.rare === rare ? previous : { matches, rare }));
+    setResult((previous) => (previous.matches === matches && previous.rare === rare && previous.closest === closest ? previous : { matches, rare, closest }));
   });
   return result;
 }
@@ -102,7 +104,7 @@ export function useMenuFilter(menuRef: RefObject<HTMLElement | null>, { enabled 
   const [expanded, setExpanded] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
   useEffect(() => { setQuery(''); setExpanded(false); }, [resetKey]);
-  const { matches, rare } = useMatchingActions(menuRef, enabled ? query : '', expanded || !enabled);
+  const { matches, rare, closest } = useMatchingActions(menuRef, enabled ? query : '', expanded || !enabled);
   if (!enabled) return { search: null, footer: null };
   const firstMatch = () => menuRef.current?.querySelector<HTMLElement>(
     [...ITEM_SELECTOR.split(', '), `${SEARCHABLE_PART}:not([hidden])`].map((item) => `:scope > ${item}`).join(', '),
@@ -127,6 +129,7 @@ export function useMenuFilter(menuRef: RefObject<HTMLElement | null>, { enabled 
           onEscape={onClose}
           escapeClearsFirst={false}
         />
+        <ClosestNote query={query} closest={closest} />
       </div>
     ),
     footer: (

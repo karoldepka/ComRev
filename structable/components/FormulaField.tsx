@@ -3,7 +3,8 @@
 import { useRef, useState } from 'react';
 import { FORMULA_FUNCTIONS, formulaFieldRef } from '../services/formula';
 import { columnFormulaError, compileColumnFormula } from '../services/columnFormulas';
-import { actionMatches } from './MenuFilter';
+import { actionNamed } from './actionKeywords';
+import { searchList } from '../utils/listSearch';
 import SearchFilterPopup, { type SearchFilterItemProps } from './SearchFilterPopup';
 
 export type FormulaFieldChoice = { id: string; label: string };
@@ -30,7 +31,7 @@ export default function FormulaField({ value, onChange, fields, onSubmit, autoFo
   const [query, setQuery] = useState('');
   const error = value.trim() ? columnFormulaError(value) : null;
   const unknownIds = unknownFieldIds(value, fields);
-  const shown = fields.filter((field) => actionMatches(field.label, query, field.id));
+  const { items: shown, closest } = searchList(fields, query, (field) => actionNamed(field.label, field.id));
 
   /** Puts the field's reference where the cursor is (or at the end) and keeps typing there. */
   const insertField = (field: FormulaFieldChoice) => {
@@ -78,6 +79,7 @@ export default function FormulaField({ value, onChange, fields, onSubmit, autoFo
               placeholder="Find a field…"
               label="Find a field to insert"
               items={shown}
+              closest={closest}
               itemKey={(field) => field.id}
               ItemComponent={FormulaFieldItem}
               context={undefined}

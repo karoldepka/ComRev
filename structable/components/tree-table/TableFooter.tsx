@@ -5,7 +5,7 @@ import React, { useState } from 'react';
 import * as Popover from '@radix-ui/react-popover';
 import { Download, Ellipsis, FileUp, EyeOff, History, Replace, SlidersHorizontal, Trash2, type LucideIcon } from 'lucide-react';
 import JobsIndicator from '../JobsIndicator';
-import { actionMatches } from '../MenuFilter';
+import { named, searchList } from '../../utils/listSearch';
 import SearchFilterPopup, { type SearchFilterItemProps } from '../SearchFilterPopup';
 import type { useJobs } from '../../hooks/useJobs';
 import ChildClassesSection from './ChildClassesSection';
@@ -357,7 +357,7 @@ function HiddenColumnsControls(props: Props) {
   const { onShowAll, onHideAllExceptTree, onOpenColumnsSetup } = props;
   const [query, setQuery] = useState('');
   const chips = hiddenColumnChips(props);
-  const shown = chips.filter((chip) => actionMatches(chip.label, query));
+  const { items: shown, closest } = searchList(chips, query, (chip) => named(chip.label));
   const hiddenCount = chips.length;
   if (hiddenCount === 0 && !onHideAllExceptTree && !onOpenColumnsSetup) return null;
   return (
@@ -378,6 +378,7 @@ function HiddenColumnsControls(props: Props) {
               placeholder="Find a hidden column"
               label="Find a hidden column"
               items={shown}
+              closest={closest}
               itemKey={(chip) => chip.id}
               ItemComponent={HiddenColumnFilterItem}
               context={undefined}

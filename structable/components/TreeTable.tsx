@@ -81,6 +81,7 @@ import ItemPicker, { type PickerItem, type ReferencePickerSetup } from './ItemPi
 import type { ClassChoice } from './CreateFromSearch';
 import NodeLabel from './NodeLabel';
 import { remarkQuoteOn, useRemarkQuoteHighlights } from './tree-table/remarkQuotes';
+import { useClosestRows } from '../hooks/useClosestRows';
 import { useReferenceRows } from '../hooks/useReferenceRows';
 import { linkedTitle } from '../services/access';
 import { classInheritanceChildrenByParent, classesInHierarchies, classesWithSubclasses, effectiveClassIds, instancesFor } from './tree-table/classInstances';
@@ -248,7 +249,7 @@ import { boardLink, boardLinkPattern, NEW_DRAWING_NAME, newDrawing, openBoardInD
 import { columnCreateBody, newColumnFromPayload } from './tree-table/newColumn';
 import { formatPx, parseCssLength } from '../utils/cssLength';
 import { addFileNow, addImageFromSource, clipboardImageSources, clipboardImages, fileRefsOf, imageLink, resumePendingUploads, subscribeFileFailures, type FileRef } from '../services/fileStore';
-import { type GlobalSearchResult, type GlobalSearchTarget, type SearchScope, NO_NAME, rowRichTitle, rowTitle, buildGlobalSearchResults, truncateText } from './tree-table/search';
+import { type GlobalSearchInput, type GlobalSearchResult, type GlobalSearchTarget, type SearchScope, NO_NAME, rowRichTitle, rowTitle, buildGlobalSearchResults, closestGlobalSearchResults, truncateText } from './tree-table/search';
 import {
   COLUMNS_SETUP_COLUMNS,
   TYPE_COL_ID,
@@ -1992,7 +1993,7 @@ export default function TreeTable({
     openNodeId: zoomRowId,
     findNode,
   });
-  const globalSearchMatches = useMemo(() => buildGlobalSearchResults({
+  const globalSearchInput = useMemo((): GlobalSearchInput => ({
     needle: globalSearchNeedle,
     scope: globalSearchScope,
     tableId: searchResultTableId,
@@ -2008,7 +2009,25 @@ export default function TreeTable({
       ? (row, column) => rowVal(row, column.id, column.sourcePath)
       : cellSearchValue,
   }), [allLeafColumns, allRowSearch, cellSearchValue, globalSearchNeedle, globalSearchScope, globalSearchTerm, hiddenSet, isColumnsSetup, rows, searchResultTableId, searchResultTableTitle, treeRows, visibleLeafColumns]);
-  const globalSearchResults = globalSearchNeedle ? globalSearchMatches : recent.results;
+  const globalSearchMatches = useMemo(() => buildGlobalSearchResults(globalSearchInput), [globalSearchInput]);
+  // Nothing fits as typed, here or on the server: a typing mistake, maybe.
+  const nothingFits = isGlobalSearchOpen && globalSearchMatches.length === 0 && globalSearchNeedle.length > 0
+    && allRowSearch.query === globalSearchTerm && !allRowSearch.loading;
+  const closestRows = useClosestRows({
+    api,
+    enabled: nothingFits,
+    term: globalSearchTerm,
+    scope: globalSearchScope,
+    tableId: globalSearchScope === 'all-tables' ? searchTableId : tableId,
+    tableTitle: searchResultTableTitle,
+    tables: searchTables,
+  });
+  const closestAreIn = nothingFits && !closestRows.loading;
+  const closestMatches = useMemo(
+    () => (closestAreIn ? closestGlobalSearchResults(globalSearchInput, closestRows.tables) : { results: [], closest: false }),
+    [closestAreIn, closestRows.tables, globalSearchInput],
+  );
+  const globalSearchResults = !globalSearchNeedle ? recent.results : nothingFits ? closestMatches.results : globalSearchMatches;
 
   /** Where a new node can go from this view: the view root first, then each ancestor up to the virtual root. */
   const viewRootParentChoices = useMemo<ParentChoice[]>(() => [
@@ -3529,12 +3548,12 @@ export default function TreeTable({
         rowId: result.kind === 'column' ? null : result.rowId,
         columnId: result.columnId,
         query: globalSearchTerm,
-        opensNode: result.kind === 'recent-row',
+        opensNode: result.kind === 'recent-row' || (result.kind === 'all-row' && result.opensNode),
       });
       return;
     }
 
-    if (result.kind === 'recent-row') {
+    if (result.kind === 'recent-row' || (result.kind === 'all-row' && result.opensNode)) {
       goToRecentNode(result.rowId);
       return;
     }
@@ -5390,6 +5409,8 @@ export default function TreeTable({
           scope={globalSearchScope}
           onScopeChange={setGlobalSearchScope}
           results={globalSearchResults}
+          closest={closestMatches.closest}
+          closestLoading={closestRows.loading}
           recent={recent}
           allRowSearch={allRowSearch}
           isSettling={isGlobalSearchSettling}

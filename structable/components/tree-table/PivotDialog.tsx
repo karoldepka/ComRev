@@ -6,7 +6,7 @@ import * as Popover from '@radix-ui/react-popover';
 import { Plus, X } from 'lucide-react';
 import DialogCloseButton from '../ui/DialogCloseButton';
 import SearchFilterPopup, { type SearchFilterItemProps } from '../SearchFilterPopup';
-import { actionMatches } from '../MenuFilter';
+import { named, searchList } from '../../utils/listSearch';
 import {
   computePivot, DATE_GROUPINGS, PIVOT_AGGREGATES,
   type DateGrouping, type PivotAggregate, type PivotField, type PivotGroup, type PivotOrder, type PivotSetup, type PivotValue, type ReadValue,
@@ -29,6 +29,7 @@ function AddField({ label, sources, onPick }: { label: string; sources: PivotSou
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const close = () => { setOpen(false); setQuery(''); };
+  const found = searchList(sources, query, (source) => named(source.label));
   return (
     <Popover.Root open={open} onOpenChange={(next) => (next ? setOpen(true) : close())}>
       <Popover.Trigger asChild>
@@ -41,7 +42,8 @@ function AddField({ label, sources, onPick }: { label: string; sources: PivotSou
             onQueryChange={setQuery}
             placeholder="Find a column"
             label="Find a column"
-            items={sources.filter((source) => actionMatches(source.label, query))}
+            items={found.items}
+            closest={found.closest}
             itemKey={(source) => source.id}
             ItemComponent={SourceOption}
             context={undefined}

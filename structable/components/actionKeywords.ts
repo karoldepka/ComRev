@@ -1,3 +1,5 @@
+import { wordsOf, type SearchedIn } from '../utils/listSearch';
+
 /**
  * Other words people search actions by, keyed by a word of the action's name (lowercase): "add sub-item" finds
  * Add child, "remove" finds Delete. Applies to every searchable menu, whatever the rest of the label says
@@ -40,16 +42,14 @@ const ACTION_SYNONYMS: Record<string, string[]> = {
   restore: ['undelete', 'recover', 'bin', 'trash'],
 };
 
-/** Lowercase words of a text: "Add sub-item" → add, sub, item. */
-export function wordsOf(text: string): string[] {
-  return text.toLocaleLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
-}
-
-/** The words an action is found by: its name's, their synonyms', and its own extra keywords. */
-export function actionSearchWords(name: string, extraKeywords = ''): string[] {
+/**
+ * What an action (or a setting, a column to choose…) is found by: the words of its name, their synonyms, and its own
+ * extra keywords. "co" finds Copy and Add comment, "mo in" finds Move into, "add sub-item" finds Add child.
+ */
+export function actionNamed(name: string, extraKeywords = ''): SearchedIn {
   const nameWords = wordsOf(name);
   const synonyms = nameWords.flatMap((word) => ACTION_SYNONYMS[word] ?? []);
   // "sub-item" is also found as "subitem".
   const joined = [...synonyms, extraKeywords].flatMap((phrase) => phrase.includes('-') ? [phrase.replace(/-/g, '')] : []);
-  return [...nameWords, ...wordsOf([...synonyms, ...joined, extraKeywords].join(' '))];
+  return { words: [...nameWords, ...wordsOf([...synonyms, ...joined, extraKeywords].join(' '))] };
 }

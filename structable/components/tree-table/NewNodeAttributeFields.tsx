@@ -1,12 +1,14 @@
 'use client';
 
 import { useRef, useState } from 'react';
+import ClosestNote from '../ClosestNote';
 import SearchField from '../SearchField';
 import NodeLabel from '../NodeLabel';
 import type { PickerItem } from '../ItemPicker';
 import type { Column } from './columns';
-import { attributeFieldLabel, attributeInputKind, attributeMatches, attributePlaceholder, yesNoChoices } from './newNodeAttributes';
+import { attributeFieldLabel, attributeInputKind, attributePlaceholder, yesNoChoices } from './newNodeAttributes';
 import FileCell from '../FileCell';
+import { named, searchList } from '../../utils/listSearch';
 import type { FileRef } from '../../services/fileStore';
 
 type Props = {
@@ -42,7 +44,7 @@ export default function NewNodeAttributeFields({
   const [query, setQuery] = useState('');
   const listRef = useRef<HTMLDivElement>(null);
   if (attributes.length === 0) return null;
-  const shown = attributes.filter((column) => attributeMatches(column, query));
+  const { items: shown, closest } = searchList(attributes, query, (column) => named(attributeFieldLabel(column)));
   const focusFirst = () => listRef.current?.querySelector<HTMLElement>(FIELD_SELECTOR)?.focus();
   return (
     <section className="dialog-field new-node-attributes" aria-label="Attributes">
@@ -58,6 +60,7 @@ export default function NewNodeAttributeFields({
         onArrowDown={focusFirst}
         onEscape={onEscape}
       />
+      <ClosestNote query={query} closest={closest} />
       <div ref={listRef} className="new-node-attribute-list">
         {shown.map((column) => (attributeInputKind(column) === 'file' ? (
           <div key={column.id} className="new-node-attribute">

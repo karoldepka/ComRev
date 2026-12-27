@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useId, useMemo, useRef, useState, type ComponentType, type ReactNode, type RefObject } from 'react';
+import ClosestNote from './ClosestNote';
 import SearchField from './SearchField';
 
 export type SearchFilterItemProps<Item, Context = undefined> = {
@@ -15,6 +16,8 @@ type Props<Item, Context = undefined> = {
   placeholder: string;
   label: string;
   items: readonly Item[];
+  /** Nothing fits as typed: `items` are the closest ones (utils/listSearch.ts), which is said above them. */
+  closest?: boolean;
   itemKey: (item: Item) => string;
   ItemComponent: ComponentType<SearchFilterItemProps<Item, Context>>;
   context: Context;
@@ -63,6 +66,7 @@ export default function SearchFilterPopup<Item, Context = undefined>({
   placeholder,
   label,
   items,
+  closest = false,
   itemKey,
   ItemComponent,
   context,
@@ -142,6 +146,7 @@ export default function SearchFilterPopup<Item, Context = undefined>({
       </div>
       {topHeaderSettings}
       {afterSearch}
+      <ClosestNote query={query} closest={closest} />
       <div
         ref={listRef}
         id={listId}

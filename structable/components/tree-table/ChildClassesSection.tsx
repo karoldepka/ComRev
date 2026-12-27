@@ -1,7 +1,7 @@
 'use client';
 
 import { useId, useState } from 'react';
-import { actionMatches } from '../MenuFilter';
+import { named, searchList } from '../../utils/listSearch';
 import SearchFilterPopup, { type SearchFilterItemProps } from '../SearchFilterPopup';
 import type { RowClass } from '../../types/table';
 import { coloredStyle } from '../../services/themeColors';
@@ -43,9 +43,8 @@ export default function ChildClassesSection({ classes, childClassIds, onChange, 
       : [...childClassIds, classId]),
     makeDefault: (classId) => onChange([classId, ...childClassIds.filter((id) => id !== classId)]),
   };
-  const shown = [...classes]
-    .sort((a, b) => a.name.localeCompare(b.name))
-    .filter((cls) => actionMatches(cls.name, query));
+  const byName = [...classes].sort((a, b) => a.name.localeCompare(b.name));
+  const { items: shown, closest } = searchList(byName, query, (cls) => named(cls.name));
   const defaultName = classes.find((cls) => cls.id === childClassIds[0])?.name;
   return (
     <div className="view-settings-section">
@@ -57,6 +56,7 @@ export default function ChildClassesSection({ classes, childClassIds, onChange, 
           placeholder="Find a class"
           label="Find a class allowed for sub-items"
           items={shown}
+          closest={closest}
           itemKey={(cls) => cls.id}
           ItemComponent={ChildClassFilterItem}
           context={choice}

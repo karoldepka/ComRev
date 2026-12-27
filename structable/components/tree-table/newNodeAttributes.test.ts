@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { attributeFieldLabel, attributeMatches, attributeValues, newNodeAttributes, yesNoChoices, type AttributeRules } from './newNodeAttributes';
+import { attributeFieldLabel, attributeValues, newNodeAttributes, yesNoChoices, type AttributeRules } from './newNodeAttributes';
 import { expandMatrixColumns } from './matrix';
 import { CLASSES_COL_ID, FULL_NAME_COL_ID, rowClassIds, type Column } from './columns';
 
@@ -47,16 +47,6 @@ describe('newNodeAttributes', () => {
     const seen: unknown[] = [];
     newNodeAttributes([stars], ['a', 'b'], { isEditable: () => true, hasAttribute: (row) => { seen.push(row[CLASSES_COL_ID]); return true; } });
     expect(seen).toEqual([['a', 'b']]);
-  });
-});
-
-describe('attributeMatches', () => {
-  it('finds by the starts of the words of the name, any case', () => {
-    expect(attributeMatches(stars, 'st 7')).toBe(true);
-    expect(attributeMatches(stars, 'STARS')).toBe(true);
-    expect(attributeMatches(due, 'date')).toBe(true);
-    expect(attributeMatches(due, 'ate')).toBe(false);
-    expect(attributeMatches(stars, '')).toBe(true);
   });
 });
 

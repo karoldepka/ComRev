@@ -1,4 +1,5 @@
 import { rowVal } from '../../utils/rowVal';
+import { named, searchList } from '../../utils/listSearch';
 import { plainText } from '../../utils/richText';
 import type { DataRow } from '../../types/table';
 import { FULL_NAME_COL_ID, rowClassIds, type Column, type TreeRow } from './columns';
@@ -40,6 +41,8 @@ export type GlobalSearchResult =
       columnId: string | null;
       title: string;
       detail: string;
+      /** Found by a name close to the typed one: it is opened, as no filter for what was typed would show it. */
+      opensNode?: boolean;
     }
   | {
       id: string;
@@ -141,36 +144,45 @@ export type GlobalSearchInput = {
   cellSearchValue: (row: DataRow, col: Column) => unknown;
 };
 
+const isColumnNamed = (col: Column, needle: string) => `${col.label} ${col.id}`.toLowerCase().includes(needle);
+
+function columnResult(col: Column, { hiddenColumnIds, tableId, tableTitle }: GlobalSearchInput): GlobalSearchResult {
+  return {
+    id: `column:${col.id}`,
+    kind: 'column',
+    tableId,
+    tableTitle,
+    columnId: col.id,
+    title: col.label,
+    detail: hiddenColumnIds.has(col.id) ? 'Column hidden' : 'Column',
+    hidden: hiddenColumnIds.has(col.id),
+  };
+}
+
 function columnResults(input: GlobalSearchInput): GlobalSearchResult[] {
-  const { needle, allLeafColumns, hiddenColumnIds, tableId, tableTitle } = input;
-  return allLeafColumns
-    .filter((col) => `${col.label} ${col.id}`.toLowerCase().includes(needle))
+  return input.allLeafColumns
+    .filter((col) => isColumnNamed(col, input.needle))
     .slice(0, MAX_COLUMN_RESULTS)
-    .map((col) => ({
-      id: `column:${col.id}`,
-      kind: 'column' as const,
-      tableId,
-      tableTitle,
-      columnId: col.id,
-      title: col.label,
-      detail: hiddenColumnIds.has(col.id) ? 'Column hidden' : 'Column',
-      hidden: hiddenColumnIds.has(col.id),
-    }));
+    .map((col) => columnResult(col, input));
+}
+
+function otherTableColumnResult(col: Column, table: GlobalSearchTableData): GlobalSearchResult {
+  return {
+    id: `column:${table.tableId}:${col.id}`,
+    kind: 'column',
+    tableId: table.tableId,
+    tableTitle: table.tableTitle,
+    columnId: col.id,
+    title: col.label,
+    detail: table.tableTitle,
+    hidden: false,
+  };
 }
 
 function allTableColumnResults(input: GlobalSearchInput): GlobalSearchResult[] {
   return (input.allTables ?? []).flatMap((table) => table.columns
-    .filter((col) => `${col.label} ${col.id}`.toLowerCase().includes(input.needle))
-    .map((col) => ({
-      id: `column:${table.tableId}:${col.id}`,
-      kind: 'column' as const,
-      tableId: table.tableId,
-      tableTitle: table.tableTitle,
-      columnId: col.id,
-      title: col.label,
-      detail: table.tableTitle,
-      hidden: false,
-    })))
+    .filter((col) => isColumnNamed(col, input.needle))
+    .map((col) => otherTableColumnResult(col, table)))
     .slice(0, MAX_COLUMN_RESULTS);
 }
 
@@ -284,6 +296,77 @@ function allTableRowResults(input: GlobalSearchInput): GlobalSearchResult[] {
     }
   }
   return results;
+}
+
+/** A column or row by its name: what the search compares with what was typed when nothing fits it. */
+type NamedResult = { searched: string; result: GlobalSearchResult };
+
+function namedColumns(input: GlobalSearchInput): NamedResult[] {
+  if (input.scope === 'row-names') return [];
+  const searched = (col: Column) => `${col.label} ${col.id}`;
+  return input.scope === 'all-tables'
+    ? (input.allTables ?? []).flatMap((table) => table.columns.map((col) => ({ searched: searched(col), result: otherTableColumnResult(col, table) })))
+    : input.allLeafColumns.map((col) => ({ searched: searched(col), result: columnResult(col, input) }));
+}
+
+function namedDisplayedRows(input: GlobalSearchInput): NamedResult[] {
+  return input.treeRows.flatMap(({ row, rowId }, rowIndex): NamedResult[] => (rowId ? [{
+    searched: searchText(rowTitleValue(row)),
+    result: {
+      id: `displayed:${rowId}:${FULL_NAME_COL_ID}`,
+      kind: 'displayed-row',
+      tableId: input.tableId,
+      tableTitle: input.tableTitle,
+      rowIndex,
+      rowId,
+      classIds: rowClassIds(row),
+      columnId: FULL_NAME_COL_ID,
+      title: rowTitle(row),
+      detail: input.tableTitle,
+    },
+  }] : []));
+}
+
+function namedOtherRows(input: GlobalSearchInput, tables: readonly Omit<GlobalSearchTableData, 'columns'>[]): NamedResult[] {
+  const displayed = new Set(input.treeRows.map(({ rowId }) => rowId));
+  return tables.flatMap((table) => table.rows
+    .filter((row) => row['id'] && !(table.tableId === input.tableId && displayed.has(String(row['id']))))
+    .map((row) => ({
+      searched: searchText(rowTitleValue(row)),
+      result: {
+        id: `all:${table.tableId}:${String(row['id'])}`,
+        kind: 'all-row' as const,
+        tableId: table.tableId,
+        tableTitle: table.tableTitle,
+        rowId: String(row['id']),
+        classIds: rowClassIds(row),
+        columnId: FULL_NAME_COL_ID,
+        title: rowTitle(row),
+        detail: table.tableTitle,
+        opensNode: true,
+      },
+    })));
+}
+
+/**
+ * For a search that nothing fits: the columns and rows whose names come closest to it. `others`: rows not shown here
+ * that may be meant (hooks/useClosestRows.ts).
+ */
+export function closestGlobalSearchResults(
+  input: GlobalSearchInput,
+  others: readonly Omit<GlobalSearchTableData, 'columns'>[],
+): { results: GlobalSearchResult[]; closest: boolean } {
+  if (input.needle.length === 0) return { results: [], closest: false };
+  const rows = input.scope === 'columns' ? [] : [...namedDisplayedRows(input), ...namedOtherRows(input, others)];
+  const { items, closest } = searchList([...namedColumns(input), ...rows], input.needle, ({ searched }) => named(searched));
+  const results = items.map(({ result }) => result);
+  return {
+    results: [
+      ...results.filter(({ kind }) => kind === 'column').slice(0, MAX_COLUMN_RESULTS),
+      ...results.filter(({ kind }) => kind !== 'column').slice(0, MAX_ROW_RESULTS),
+    ],
+    closest,
+  };
 }
 
 export function buildGlobalSearchResults(input: GlobalSearchInput): GlobalSearchResult[] {

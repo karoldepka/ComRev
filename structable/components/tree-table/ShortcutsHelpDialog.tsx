@@ -3,7 +3,9 @@
 import DialogCloseButton from '../ui/DialogCloseButton';
 import * as Dialog from '@radix-ui/react-dialog';
 import { useMemo, useState } from 'react';
+import ClosestNote from '../ClosestNote';
 import SearchField from '../SearchField';
+import { named, searchList } from '../../utils/listSearch';
 import { SHORTCUT_HINTS } from './outliner';
 import { commandHelp } from './tableCommands';
 
@@ -111,19 +113,20 @@ export const SHORTCUT_SECTIONS: Section[] = [
 
 export const SHORTCUTS_HELP_HINT = 'Ctrl+/';
 
-/** The sections with only the shortcuts whose keys or action have every word searched for. */
-function sectionsMatching(search: string): Section[] {
-  const words = search.toLowerCase().split(/\s+/).filter(Boolean);
-  const fits = ({ keys, action }: Shortcut) => words.every((word) => `${keys} ${action}`.toLowerCase().includes(word));
-  return SHORTCUT_SECTIONS
-    .map((section) => ({ ...section, shortcuts: section.shortcuts.filter(fits) }))
+/** The sections with only the shortcuts found by their keys or action. */
+function sectionsMatching(search: string): { sections: Section[]; closest: boolean } {
+  const { items, closest } = searchList(SHORTCUT_SECTIONS.flatMap((section) => section.shortcuts), search, ({ keys, action }) => named(keys, action));
+  const found = new Set(items);
+  const sections = SHORTCUT_SECTIONS
+    .map((section) => ({ ...section, shortcuts: section.shortcuts.filter((shortcut) => found.has(shortcut)) }))
     .filter((section) => section.shortcuts.length > 0);
+  return { sections, closest };
 }
 
 /** The list of keyboard shortcuts (Ctrl+/ or ? in the table). */
 export default function ShortcutsHelpDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const [search, setSearch] = useState('');
-  const sections = useMemo(() => sectionsMatching(search), [search]);
+  const { sections, closest } = useMemo(() => sectionsMatching(search), [search]);
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
@@ -133,6 +136,7 @@ export default function ShortcutsHelpDialog({ open, onOpenChange }: { open: bool
             <Dialog.Title className="dialog-title">Keyboard shortcuts</Dialog.Title>
             <Dialog.Description className="dialog-context">On a Mac, Cmd works where Ctrl is shown.</Dialog.Description>
             <SearchField value={search} onChange={setSearch} placeholder="Find a shortcut…" label="Find a shortcut" onEscape={() => onOpenChange(false)} autoFocus />
+            <ClosestNote query={search} closest={closest} />
             {sections.length === 0 && <p className="dialog-context">No shortcut matches.</p>}
             {sections.map((section) => (
               <section key={section.title} className="shortcuts-section">

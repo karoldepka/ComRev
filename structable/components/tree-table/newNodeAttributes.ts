@@ -1,6 +1,5 @@
 import type { DataRow } from '../../types/table';
 import { NOT_COPIED_FIELDS } from '../../services/rowTree';
-import { wordsOf } from '../actionKeywords';
 import { parseCellText } from './cellText';
 import {
   CLASSES_COL_ID, FULL_NAME_COL_ID, isBooleanColumn, isFileColumn, isNumberColumn, isRatingColumn, isReferenceColumn, isTimestampColumn, isTriStateColumn,
@@ -39,12 +38,6 @@ export function newNodeAttributes(columns: readonly Column[], classIds: readonly
 
 /** What a required attribute left empty says under its box. */
 export const REQUIRED_MESSAGE = 'Required: give it a value';
-
-/** Every typed word starts a word of the attribute's name ("st 7" finds "Stars 7d"); nothing typed: all. */
-export function attributeMatches(column: Column, query: string): boolean {
-  const words = wordsOf(column.label);
-  return wordsOf(query).every((term) => words.some((word) => word.startsWith(term)));
-}
 
 /** How an attribute's value is given: nodes picked (a reference), yes / no picked, everything else typed as text. */
 export function attributeInputKind(column: Column): 'reference' | 'file' | 'yes-no' | 'text' {

@@ -19,8 +19,10 @@ type Props = {
   badges?: ClassBadge[];
   /** Shown instead of class icons when there are none. */
   fallbackIcon?: ReactNode;
-  /** Marks this (lower case) in the name, so a search result shows why it matched. */
+  /** What was searched for: marked in the name, so a search result shows why it was found. */
   needle?: string;
+  /** Nothing fits `needle` as typed and this is one of the closest. */
+  closest?: boolean;
 };
 
 /** "Name (Class, Class)": a node's tooltip, naming every class (only the first icons show). */
@@ -33,10 +35,10 @@ export const nodeTooltip = (title: string, badges: ClassBadge[] = []): string =>
  * A node as it shows everywhere (links, breadcrumbs, pickers, search results): its class icons, then its name
  * on one line. The caller supplies the container (link, button, label).
  */
-export default function NodeLabel({ title, richTitle, badges = [], fallbackIcon, needle }: Props) {
+export default function NodeLabel({ title, richTitle, badges = [], fallbackIcon, needle, closest }: Props) {
   const name = richTitle && !needle
     ? <RichText text={richTitle} interactive={false} />
-    : <MatchText text={title || NO_NAME} needle={needle ?? ''} />;
+    : <MatchText text={title || NO_NAME} needle={needle ?? ''} closest={closest} />;
   return (
     <>
       {badges.length > 0

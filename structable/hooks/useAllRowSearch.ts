@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { SyncClient } from '../services/syncClient';
 import { fetchColumnsSetupData, parseColumnsSetupTableId, queryColumnsSetupRows } from '../services/columnsSetup';
 import type { StoredSort } from '../services/localStore';
-import type { ApiCustomColumn, ApiTable, DataRow } from '../types/table';
+import type { ApiCustomColumn, ApiTable, DataRow, PagedResponse } from '../types/table';
 import {
   columnsFromMetadata,
   deriveColumns,
@@ -40,6 +40,14 @@ type Params = {
   sort: StoredSort;
   customColumns: ApiCustomColumn[];
 };
+
+/** The rows of a table that `params` ask for; the columns setup's rows are the table's columns, made here. */
+export function readRowsOf(api: SyncClient, tableId: string, params: URLSearchParams): Promise<PagedResponse> {
+  const setupTargetId = parseColumnsSetupTableId(tableId);
+  return setupTargetId
+    ? fetchColumnsSetupData(api, setupTargetId).then(({ rows }) => queryColumnsSetupRows(rows, params))
+    : api.fetchDataRows(tableId, params);
+}
 
 /** Server-side search across all rows of the table (not just the loaded page). Pass an already-debounced `term`. */
 export function useAllRowSearch({ api, enabled, term, scope, tableId, tableTitle, tables, filters, sort, customColumns }: Params): AllRowSearchState {
@@ -115,11 +123,7 @@ export function useAllRowSearch({ api, enabled, term, scope, tableId, tableTitle
     else params.set('q', term);
     params.set('sort', sortParam(sort, customColumns));
 
-    const setupTargetId = parseColumnsSetupTableId(tableId);
-    const load = setupTargetId
-      ? fetchColumnsSetupData(api, setupTargetId).then(({ rows }) => queryColumnsSetupRows(rows, params))
-      : api.fetchDataRows(tableId, params);
-    load
+    readRowsOf(api, tableId, params)
       .then((payload) => {
         if (active) setState({ query: term, loading: false, rows: payload.data, total: payload.total, error: null, tables: [] });
       })
