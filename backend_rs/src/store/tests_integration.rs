@@ -1260,6 +1260,30 @@ async fn integration_a_class_names_its_superclasses() {
     assert_eq!(links().await, []);
 }
 
+/// A table made to show other classes puts the class made with it into the recycle bin, unless something is of it. Also
+/// in a database where no class has inherited from another yet.
+#[tokio::test]
+async fn integration_a_table_of_other_classes_leaves_no_unused_class_behind() {
+    let store = make_test_store().await;
+    for id in ["shown", "unused", "inherited", "derived"] {
+        store.create_table(id, id).await.unwrap();
+    }
+    let show = |table_id: &'static str, class_ids: &'static [&'static str]| store.patch_row_value("tables", table_id, "class_ids", serde_json::json!(class_ids));
+    let has_class = |class_id: &'static str| {
+        let store = store.clone();
+        async move { store.list_row_classes("classes").await.unwrap().iter().any(|class| class.id == class_id) }
+    };
+    show("unused", &["shown"]).await.unwrap();
+    assert!(!has_class("unused").await);
+    store.set_many_to_many_assignments("classes", "derived", "superclasses", &["inherited".to_owned()]).await.unwrap();
+    show("inherited", &["shown"]).await.unwrap();
+    assert!(has_class("inherited").await, "another class inherits from it");
+    store.delete_row("classes", "derived").await.unwrap();
+    show("inherited", &["shown", "inherited"]).await.unwrap();
+    show("inherited", &["shown"]).await.unwrap();
+    assert!(!has_class("inherited").await, "the class that inherited from it is gone");
+}
+
 // ── Global class (t_classes) tests ───────────────────────────────────────────
 
 #[tokio::test]

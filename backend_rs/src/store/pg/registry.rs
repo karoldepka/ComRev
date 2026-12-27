@@ -48,8 +48,8 @@ const REGISTER_CLASS: &str = "INSERT INTO tables (id, title, class_ids, who_crea
 /// subclass), so a table of existing classes leaves no empty class behind.
 const DELETE_UNUSED_CLASS: &str = "UPDATE nodes SET when_deleted = NOW()
      WHERE id = $1 AND when_deleted IS NULL AND classes ? 'classes' AND jsonb_array_length(parent_child) = 0
-       AND NOT EXISTS (SELECT 1 FROM nodes other
-                        WHERE other.when_deleted IS NULL AND other.id <> $1 AND (other.classes ? $1 OR other.superclasses ? $1))";
+       AND NOT EXISTS (SELECT 1 FROM nodes other WHERE other.when_deleted IS NULL AND other.id <> $1 AND other.classes ? $1)
+       AND NOT EXISTS (SELECT 1 FROM class_links() WHERE superclass_id = $1 AND subclass_id <> $1)";
 
 impl PgStore {
     /// Makes a table with its class, or completes one whose making was cut short.
