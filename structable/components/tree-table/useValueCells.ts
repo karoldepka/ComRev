@@ -35,7 +35,8 @@ type Options = {
   rowIndexOfKey: (key: string) => number;
   selectBlock: (from: CursorPos, to: CursorPos) => void;
   isCellEditable: (colId: string, rowId?: string) => boolean;
-  persistCellValue: (rowId: string, colId: string, value: unknown) => void;
+  /** False: not saved (a required value is not left empty). */
+  persistCellValue: (rowId: string, colId: string, value: unknown) => boolean;
   undoHistory: UndoHistory;
   /** A cell is being edited (the fill handle hides meanwhile). */
   isEditing: boolean;
@@ -137,7 +138,7 @@ export function useValueCells({
           value: sourceValue, sameColumn: from.col.id === to.col.id, text: cellCopyText(sourceValue, nameOfNode, from.col),
         });
         if (!parsed.ok) { refused.add(parsed.reason); continue; }
-        persistCellValue(target.rowId, to.col.id, parsed.value ?? (to.col.id === FULL_NAME_COL_ID ? '' : null));
+        if (!persistCellValue(target.rowId, to.col.id, parsed.value ?? (to.col.id === FULL_NAME_COL_ID ? '' : null))) { refused.add(`${to.col.label} is required`); continue; }
         written += 1;
       }
     });
@@ -312,7 +313,10 @@ export function useValueCells({
         const mayPreview = !cell.copied && targets.length === 1 && typeof parsed.value === 'string' && settings$.value.urlPreviewOnPaste;
         const url = mayPreview ? singleUrl(cell.text) : null;
         if (url) pasteUrlPreview(rowId, col.id, url);
-        else persistCellValue(rowId, col.id, parsed.value ?? (col.id === FULL_NAME_COL_ID ? '' : null));
+        else if (!persistCellValue(rowId, col.id, parsed.value ?? (col.id === FULL_NAME_COL_ID ? '' : null))) {
+          refused.push(`${col.label} is required`);
+          continue;
+        }
         written += 1;
       }
     });

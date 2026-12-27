@@ -40,6 +40,10 @@ type Options = {
   /** Saves a note pasted with its node (a ref: remarks are saved further down in the table). */
   putRemarkRef: { readonly current: (id: string, kind: 'note' | 'comment', body: string, targets: RemarkTarget[]) => void };
   rowClassBadges: (row: DataRow) => ClassBadge[];
+  /** Why these nodes may not be copied here (a required value is missing), in words; null: they may. */
+  whyNotCopied: (nodes: DataRow[]) => string | null;
+  /** The classes that nodes copied from another table take. */
+  viewClassIds: string[];
 };
 
 const idOf = (row: DataRow) => String(row['id'] ?? '');
@@ -52,6 +56,7 @@ const idOf = (row: DataRow) => String(row['id'] ?? '');
 export function useNodeClipboard({
   api, access, tableId, rows, rowsRef, treeRowsRef, allLeafColumns, setRows, setTotal, setCollapsedRowIds, placeTopLevelRow,
   moveRowsInto, wholeTableRows, putCursorOnRow, pushCreatedUndo, putRemarkRef, rowClassBadges,
+  whyNotCopied, viewClassIds,
 }: Options) {
   const appClipboard = useAppClipboard();
   /** Nodes cut and not yet pasted (shown faded until then). */
@@ -144,6 +149,13 @@ export function useNodeClipboard({
     return { rootIds: copy.rootIds, ids: created.map(idOf), idOfCopy: copy.idOfCopy };
   }, [api, tableId, allLeafColumns, placeTopLevelRow, setRows, setTotal]);
 
+  /** Whether these nodes may be copied here; says why when not. */
+  const mayCopy = useCallback((nodes: DataRow[], otherTable: boolean): boolean => {
+    const reason = whyNotCopied(otherTable ? nodes.map((node) => ({ ...node, [CLASSES_COL_ID]: viewClassIds })) : nodes);
+    if (reason) toast.warning(reason, { id: 'required-value' });
+    return reason === null;
+  }, [whyNotCopied, viewClassIds]);
+
   /** Notes of copied nodes onto their copies (queued after them; undoing the paste takes both away). */
   const addCopiedNotes = useCallback((clipboard: NodeClipboard, idOfCopy: ReadonlyMap<string, string>) => {
     for (const [nodeId, body] of Object.entries(clipboard.notes ?? {})) {
@@ -171,7 +183,7 @@ export function useNodeClipboard({
       return;
     }
     const target = rowsRef.current.find((row) => idOf(row) === targetId);
-    if (!target) return;
+    if (!target || !mayCopy(clipboard.nodes, clipboard.tableId !== tableId)) return;
     const existingChildren = childIdsOf(target);
     // In another table the copies take that table's class.
     const copy = addCopies(clipboard.nodes, clipboard.rootIds, targetId, existingChildren[existingChildren.length - 1] ?? '', clipboard.tableId !== tableId);
@@ -180,7 +192,7 @@ export function useNodeClipboard({
     const pasted = `Paste ${copy.ids.length === 1 ? 'a node' : `${copy.ids.length} nodes`} inside "${rowTitle(target)}"`;
     pushCreatedUndo(pasted, copy.ids);
     putCursorOnRow(copy.rootIds[0], targetId, copy.rootIds);
-  }, [api, tableId, rowsRef, moveRowsInto, wholeTableRows, addCopies, addCopiedNotes, setCollapsedRowIds, putCursorOnRow, pushCreatedUndo]);
+  }, [api, tableId, rowsRef, moveRowsInto, wholeTableRows, mayCopy, addCopies, addCopiedNotes, setCollapsedRowIds, putCursorOnRow, pushCreatedUndo]);
 
   /**
    * Duplicate nodes (with everything under them), Workflowy style: each copy lands right below its original,
@@ -191,6 +203,7 @@ export function useNodeClipboard({
     if (!access.allowAdding(rowIds.map((rowId) => treeRowsRef.current.find((treeRow) => treeRow.rowId === rowId)?.parentId ?? null))) return;
     const duplicate = (allRows: DataRow[]) => {
       const { nodes } = subtreeRows(allRows, rowIds);
+      if (!mayCopy(nodes, false)) return;
       const created: string[] = [];
       const copyIds: string[] = [];
       let firstCopy: { rowId: string; parentId: string | undefined } | null = null;
@@ -209,7 +222,7 @@ export function useNodeClipboard({
     const now = wholeTableRowsNow(api, tableId, rowsRef.current);
     if (now) duplicate(now);
     else void wholeTableRows('duplicate nodes').then(duplicate);
-  }, [api, access, tableId, rowsRef, treeRowsRef, addCopies, wholeTableRows, pushCreatedUndo, putCursorOnRow]);
+  }, [api, access, tableId, rowsRef, treeRowsRef, mayCopy, addCopies, wholeTableRows, pushCreatedUndo, putCursorOnRow]);
 
   /**
    * Nodes brought in from a file (services/importFile.ts) or found by the AI fill: the last children of `parentId`, or

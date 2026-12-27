@@ -64,3 +64,17 @@ Per-view, not per column: frozen columns (`tables.view_options.frozen_column_ids
    - [x] A column's settings (name, types, formula, description, …) are its cells: queued, merged and in the history like
          any cell.
    - [ ] The columns setup stops being a special virtual table and is a view of the `columns` scope zoomed into the class.
+
+## Required columns
+
+`- [x]` = live and tested, `- [ ]` = not yet.
+
+- [x] A column can be required ("Required" in its properties). A node is not added without a value in it: the Add dialog
+      lists such columns first and asks for them, and the keys that add a node in place (Enter, Ctrl+Enter…) open it.
+- [x] A required value can be changed, not taken away: by clearing the cell, in its editor, by pasting, filling or
+      replacing. The app says why. Undo still goes back to how it was.
+- [x] A node that lacks a required value is not duplicated or pasted here.
+- [x] Cells that were empty before the column was required are marked; everything else in their node can be edited.
+- [ ] Rows of an imported file, nodes added by the AI fill and nodes made in a reference's picker are held to it too.
+      Today: they are added, and marked.
+- [ ] The server refuses a node without its required values too (for whatever writes through its API).

@@ -7,7 +7,7 @@ export default function RequiredCheckbox({ checked, onChange }: { checked: boole
       <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />
       <span>
         Required
-        <span className="dialog-hint"> — every node with it should have a value: empty cells are marked, and adding a node asks for it</span>
+        <span className="dialog-hint"> — every node with it has a value: a node isn’t added without one, and it can’t be cleared; cells empty from before are marked</span>
       </span>
     </label>
   );

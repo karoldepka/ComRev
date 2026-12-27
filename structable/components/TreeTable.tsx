@@ -43,6 +43,7 @@ import AddRowDialog from './AddRowDialog';
 import DeletedNodeAttributes from './tree-table/DeletedNodeAttributes';
 import { nodeAttributeValues } from './tree-table/nodeAttributeValues';
 import { newNodeAttributes } from './tree-table/newNodeAttributes';
+import { whyNotCopied, whyNotEmptied } from './tree-table/requiredValues';
 import type { AddRowPayload, ParentChoice } from './AddRowDialog';
 import ColumnDeleteConfirmDialog from './ColumnDeleteConfirmDialog';
 import RowDeleteConfirmDialog from './RowDeleteConfirmDialog';
@@ -2938,8 +2939,8 @@ export default function TreeTable({
       .catch((err: unknown) => handleCellWriteError(rowId, err));
   }, [api, tableId, flashCell, handleCellWriteError]);
 
-  /** The latest persistCellValue (undo steps outlive the render that recorded them). */
-  const persistCellValueRef = useRef<(rowId: string, colId: string, value: unknown, base?: unknown, formula?: string) => void>(() => {});
+  /** The latest writeCellValue (undo steps outlive the render that recorded them). */
+  const writeCellValueRef = useRef<(rowId: string, colId: string, value: unknown, base?: unknown, formula?: string) => void>(() => {});
 
   /** Undo step for a cell edit: the value before comes back (merged, like any text edit, with edits made since). */
   const pushCellUndo = useCallback((rowId: string, colId: string, before: unknown, after: unknown, row: DataRow | undefined, formula?: string) => {
@@ -2950,8 +2951,8 @@ export default function TreeTable({
     const column = allLeafColumns.find((candidate) => candidate.id === (notedColumnId ?? colId))?.label ?? 'a cell';
     undoHistory.push({
       label: colId === FULL_NAME_COL_ID ? `Rename ${title}` : `Edit ${notedColumnId ? 'the note on ' : ''}${column} of ${title}`,
-      undo: () => persistCellValueRef.current(rowId, colId, before ?? null, after, formulaBefore),
-      redo: () => persistCellValueRef.current(rowId, colId, after, before ?? null, formula),
+      undo: () => writeCellValueRef.current(rowId, colId, before ?? null, after, formulaBefore),
+      redo: () => writeCellValueRef.current(rowId, colId, after, before ?? null, formula),
     });
   }, [allLeafColumns, undoHistory]);
 
@@ -2960,7 +2961,7 @@ export default function TreeTable({
    * merged (texts) or kept beside this one until someone chooses (see cellConflict).
    * `formula`: what the value was calculated from, when a formula was typed.
    */
-  const persistCellValue = useCallback((rowId: string, colId: string, value: unknown, base?: unknown, formula?: string) => {
+  const writeCellValue = useCallback((rowId: string, colId: string, value: unknown, base?: unknown, formula?: string) => {
     if (!api) return;
     const matrixCell = allLeafColumns.find((candidate) => candidate.id === colId)?.matrix;
     const previousRow = rowsRef.current.find((row) => String(row['id'] ?? '') === rowId);
@@ -3007,7 +3008,24 @@ export default function TreeTable({
       api.upsertCellValue(rowId, formulaField, formula ?? null, tableId).catch((err: unknown) => handleCellWriteError(rowId, err));
     }
   }, [api, tableId, columnsSetupForTableId, flashCell, handleCellWriteError, allLeafColumns, persistMatrixValue, pushCellUndo]);
-  persistCellValueRef.current = persistCellValue;
+  writeCellValueRef.current = writeCellValue;
+
+  /** Whether a cell takes this value; says why when not (a required one is not left empty). */
+  const takesValue = useCallback((rowId: string, colId: string, value: unknown): boolean => {
+    const row = rowsRef.current.find((candidate) => String(candidate['id'] ?? '') === rowId);
+    const column = allLeafColumns.find((candidate) => candidate.id === colId);
+    if (!row || !column?.required) return true;
+    const reason = whyNotEmptied(column, row, column.matrix ? withMatrixValue(row, column.matrix, value) : { ...row, [colId]: value }, hasAttribute);
+    if (reason) toast.warning(reason, { id: 'required-value' });
+    return reason === null;
+  }, [allLeafColumns, hasAttribute]);
+
+  /** Saves a cell's new value, as someone changed it (undoing one goes straight to writeCellValue); false: refused, and said why. */
+  const persistCellValue = useCallback((rowId: string, colId: string, value: unknown, base?: unknown, formula?: string): boolean => {
+    if (!takesValue(rowId, colId, value)) return false;
+    writeCellValue(rowId, colId, value, base, formula);
+    return true;
+  }, [takesValue, writeCellValue]);
 
   // A picture shown in a cell was resized by its corner: its new width goes into the cell's text.
   useImageResized((rowId, columnId, { fileId, index, width }) => {
@@ -3057,8 +3075,7 @@ export default function TreeTable({
 
   const saveCellValue = useCallback((rowIndex: number, rowId: string, colId: string, value: unknown, base?: unknown, formula?: string) => {
     restoreEditCursor(rowIndex, colId);
-    persistCellValue(rowId, colId, value, base, formula);
-    warnIfRuleBroken(rowIndex, colId, value);
+    if (persistCellValue(rowId, colId, value, base, formula)) warnIfRuleBroken(rowIndex, colId, value);
   }, [restoreEditCursor, persistCellValue, warnIfRuleBroken]);
 
   /**
@@ -3119,12 +3136,12 @@ export default function TreeTable({
       return true;
     }
     const parsed = parseEditorValue(colId, committed, value);
-    if (!parsed.ok) return false;
+    if (!parsed.ok || !takesValue(rowId, colId, parsed.value)) return false;
     closedEditRef.current = editingCell;
     setEditingCell(null);
     saveCellValue(rowIndex, rowId, colId, parsed.value, stored === undefined ? parsed.base : stored, parsed.formula);
     return true;
-  }, [editingCell, parseEditorValue, saveCellValue, restoreEditCursor]);
+  }, [editingCell, parseEditorValue, takesValue, saveCellValue, restoreEditCursor]);
 
   const saveEditInPlace = useCallback((): boolean => {
     if (!editingCell || closedEditRef.current === editingCell) return true;
@@ -3136,7 +3153,7 @@ export default function TreeTable({
     }
     const parsed = parseEditorValue(colId, committed, value);
     if (!parsed.ok) return false;
-    persistCellValue(rowId, colId, parsed.value, stored === undefined ? parsed.base : stored, parsed.formula);
+    if (!persistCellValue(rowId, colId, parsed.value, stored === undefined ? parsed.base : stored, parsed.formula)) return false;
     warnIfRuleBroken(rowIndex, colId, parsed.value);
     const nextEdit = { ...editingCell, value: committed, stored: parsed.value };
     editDraftRef.current = { edit: nextEdit, text: committed };
@@ -3188,8 +3205,7 @@ export default function TreeTable({
   const saveSlideText = (rowId: string, column: Column, text: string, startText: string, stored: unknown): SlideSave => {
     if (unchangedEdit(text, startText)) return { ok: true, stored };
     const parsed = parseEditorValue(column.id, text, startText);
-    if (!parsed.ok) return { ok: false };
-    persistCellValue(rowId, column.id, parsed.value, stored, parsed.formula);
+    if (!parsed.ok || !persistCellValue(rowId, column.id, parsed.value, stored, parsed.formula)) return { ok: false };
     return { ok: true, stored: parsed.value };
   };
 
@@ -3973,9 +3989,11 @@ export default function TreeTable({
   /** Set below, where remarks are saved. */
   const putRemarkRef = useRef<(id: string, kind: 'note' | 'comment', body: string, targets: RemarkTarget[]) => void>(() => {});
   // ── App clipboard: copy or cut nodes, paste them inside another node ──────
+  const whyNotCopiedHere = useCallback((nodes: DataRow[]) => whyNotCopied(allLeafColumns, nodes, hasAttribute, rowTitle), [allLeafColumns, hasAttribute]);
   const { cutRowIds, pasteLabel, copyNodes, duplicateNodes, pasteInsideChecked, importNodes } = useNodeClipboard({
     api, access, tableId, rows, rowsRef, treeRowsRef, allLeafColumns, setRows, setTotal, setCollapsedRowIds, placeTopLevelRow,
     moveRowsInto, wholeTableRows, putCursorOnRow, pushCreatedUndo, putRemarkRef, rowClassBadges,
+    whyNotCopied: whyNotCopiedHere, viewClassIds,
   });
 
   /**
@@ -4834,6 +4852,7 @@ export default function TreeTable({
     toggleDone,
     access,
     insertRow,
+    asksForValues: (isChild) => !isColumnsSetup && newNodeAttributesFor(newNodeClassIds(isChild)).some((column) => column.required),
     openAddRowDialog: (relation) => {
       setAddRowRelation(relation);
       setShowAddRowDialog(true);

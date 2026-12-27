@@ -21,7 +21,8 @@ type Deps = {
   cursor: { row: number; col: number } | null;
   selectedBlock: () => CellBlock | null;
   isCellEditable: (colId: string, rowId: string) => boolean;
-  persistCellValue: (rowId: string, colId: string, value: unknown) => void;
+  /** False: not saved (a required value is not left empty). */
+  persistCellValue: (rowId: string, colId: string, value: unknown) => boolean;
   groupUndo: (label: string, apply: () => void) => void;
   nameOfNode: (id: string) => string | undefined;
   selectCell: (rowIndex: number, columnId: string) => void;
@@ -107,7 +108,10 @@ export function useFindReplace({ treeRows, columns, cursor, selectedBlock, isCel
     });
     if (changes.length > 0) {
       groupUndo(`Replace "${request.query}" in ${changes.length === 1 ? '1 cell' : `${changes.length} cells`}`, () => {
-        for (const { cell, value } of changes) { write(cell, value); replaced += 1; }
+        for (const { cell, value } of changes) {
+          if (write(cell, value)) replaced += 1;
+          else refused.add(`${cell.col.label} is required`);
+        }
       });
     }
     const leftOut = refused.size > 0 ? `; left out: ${[...refused].slice(0, 3).join('; ')}` : '';

@@ -64,6 +64,8 @@ type Deps = {
   toggleDone: (rowIds: string[]) => void;
   insertRow: (payload: AddRowPayload, relation: RowRelation | null) => void;
   openAddRowDialog: (relation: RowRelation) => void;
+  /** Whether a new node (a child, or at the top level) has required attributes: it is made in the dialog, which asks for them. */
+  asksForValues: (isChild: boolean) => boolean;
   moveRowBy: (rowId: string, delta: MoveDelta) => void;
   /** Put a top-level row after/before rows (one queued op; the server computes the key). */
   placeTopLevelRow: (rowId: string, afterId: string, beforeId: string) => void;
@@ -147,7 +149,7 @@ export function useOutliner(deps: Deps) {
 
   const addNode = (relation: RowRelation, viaDialog: boolean) => {
     if (!deps.access.allowAdding(relation.parentIds)) return;
-    if (viaDialog) {
+    if (viaDialog || deps.asksForValues(relation.parentIds.length > 0)) {
       deps.openAddRowDialog(relation);
       return;
     }
