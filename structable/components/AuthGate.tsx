@@ -4,9 +4,11 @@ import { Fragment, useEffect, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { useBehaviorSubject } from '../hooks/useBehaviorSubject';
 import { useOpenByLink } from '../hooks/useOpenByLink';
-import { continueSignedOut, enabledProviders, sendSignInLink, signInAsked$, signInWithGoogle, useSession, useSignInSkipped } from '../services/auth';
+import { continueSignedOut, enabledProviders, sendSignInLink, signInAsked$, signInFailure, signInWithGoogle, useSession, useSignInSkipped } from '../services/auth';
 import { keepSetupCode } from '../services/ownership';
+import { returnAfterFailure } from '../services/signInReturn';
 import logger from '../utils/logger';
+import GoogleLogo from './GoogleLogo';
 import { showProblem } from './problemToast';
 import { LoadingLabel } from './Spinner';
 
@@ -21,6 +23,7 @@ export default function AuthGate({ children }: { children: ReactNode }) {
   const needsLink = session === null && !skipped;
   const isOpen = useOpenByLink(needsLink);
   useEffect(keepSetupCode, []); // before anyone can sign in
+  useEffect(tellSignInFailure, []);
   if (session === undefined) return null; // reading the stored session (instant, also offline)
   if (!session && isAsked) return <SignInScreen />;
   if (needsLink && isOpen === undefined) return <main className="table-loading-state"><LoadingLabel /></main>;
@@ -29,17 +32,29 @@ export default function AuthGate({ children }: { children: ReactNode }) {
   return <Fragment key={session?.user.id ?? 'visitor'}>{children}</Fragment>;
 }
 
+/** Says why the sign-in failed that this page was opened by (once the page can show messages). */
+function tellSignInFailure(): (() => void) | undefined {
+  if (!signInFailure) return undefined;
+  returnAfterFailure();
+  const timer = setTimeout(() => showProblem('Could not sign in', new Error(signInFailure ?? ''), { id: 'sign-in-failed' }));
+  return () => clearTimeout(timer);
+}
+
 /** `isLinkClosed`: they came by a link to something that is not open to everyone. */
 function SignInScreen({ isLinkClosed = false }: { isLinkClosed?: boolean }) {
   const [email, setEmail] = useState('');
   const [sentTo, setSentTo] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
-  const [providers, setProviders] = useState<string[]>([]);
+  /** null: not told yet (Google's button keeps its room, so nothing moves under the pointer when it is offered). */
+  const [providers, setProviders] = useState<string[] | null>(null);
 
   useEffect(() => {
     enabledProviders()
       .then(setProviders)
-      .catch((error: unknown) => logger.warn({ error: String(error) }, 'sign-in: could not read enabled providers'));
+      .catch((error: unknown) => {
+        logger.warn({ error: String(error) }, 'sign-in: could not read enabled providers');
+        setProviders([]);
+      });
   }, []);
 
   const send = async () => {
@@ -72,6 +87,19 @@ function SignInScreen({ isLinkClosed = false }: { isLinkClosed?: boolean }) {
           </>
         ) : (
           <form onSubmit={(e) => { e.preventDefault(); void send(); }} className="sign-in-form">
+            {(providers === null || providers.includes('google')) && (
+              <div className={`sign-in-google${providers === null ? ' invisible' : ''}`}>
+                <button
+                  type="button"
+                  className="sign-in-google-button"
+                  onClick={() => signInWithGoogle().catch((error: unknown) => showProblem('Google sign-in failed', error))}
+                >
+                  <GoogleLogo />
+                  Continue with Google
+                </button>
+                <span className="sign-in-or">or</span>
+              </div>
+            )}
             <label className="dialog-field">
               <span className="dialog-label">Email</span>
               <input
@@ -87,15 +115,6 @@ function SignInScreen({ isLinkClosed = false }: { isLinkClosed?: boolean }) {
             <button type="submit" className="dialog-btn-primary" disabled={sending || !email.trim()}>
               {sending ? 'Sending…' : 'Email me a sign-in link'}
             </button>
-            {providers.includes('google') && (
-              <button
-                type="button"
-                className="dialog-btn-secondary"
-                onClick={() => signInWithGoogle().catch((error: unknown) => showProblem('Google sign-in failed', error))}
-              >
-                Continue with Google
-              </button>
-            )}
           </form>
         )}
         <button type="button" className="sign-in-skip" onClick={continueSignedOut}>

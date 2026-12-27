@@ -74,6 +74,10 @@ export const localStore = {
   getSetupCode: (): string | null => parse(`${PREFIX}:setup-code`, null),
   setSetupCode: (v: string | null) => store(`${PREFIX}:setup-code`, v),
 
+  /** The cell shown when someone went to sign in, until they are back (services/signInReturn.ts). */
+  getSignInPlace: (): { page: string; hash: string } | null => parse(`${PREFIX}:sign-in-place`, null),
+  setSignInPlace: (v: { page: string; hash: string } | null) => store(`${PREFIX}:sign-in-place`, v),
+
   getColumnWidths: (tableId: string): Record<string, number>  => parse(tableKey(tableId, 'column-widths'), {}),
   setColumnWidths: (tableId: string, v: Record<string, number>) => store(tableKey(tableId, 'column-widths'), v),
 

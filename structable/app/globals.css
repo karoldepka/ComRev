@@ -633,6 +633,19 @@
     @apply flex flex-col gap-3;
   }
 
+  .sign-in-google {
+    @apply flex flex-col gap-3;
+  }
+
+  /* Google's own look for its button (white, its logo in its colours), alike in every theme. */
+  .sign-in-google-button {
+    @apply flex min-h-10 w-full cursor-pointer items-center justify-center gap-2.5 rounded border border-solid border-[#747775] bg-white px-3 py-2 text-sm font-medium text-[#1f1f1f] hover:bg-[#f2f2f2];
+  }
+
+  .sign-in-or {
+    @apply flex items-center gap-3 text-xs text-app-muted before:h-px before:flex-1 before:bg-app-border before:content-[''] after:h-px after:flex-1 after:bg-app-border after:content-[''];
+  }
+
   /* In place of a table or board that can't be opened. */
   .closed-notice {
     @apply flex h-full items-start justify-center overflow-auto p-4 pt-16;

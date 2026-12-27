@@ -161,6 +161,12 @@ Switching the rules on:
 ## 5. The app
 
 - [x] A public address skips the sign-in screen.
+- [x] Signing in brings one back to the page and the cell it was started from. One that fails says why, and leaves whoever
+      is signed in as they are.
+- [ ] Sign in with Google, offered first. *Built and tested; the button shows once Google is switched on in the Supabase
+      project (Authentication → Sign In / Providers).*
+- [ ] Sign in on the deployed app, by email too. *The Supabase project sends everyone back to `http://localhost:3000`:
+      the app's addresses are to be added to it (Authentication → URL Configuration).*
 - [x] The table's first answer says your level, and one function decides from it what is offered.
 - [x] A level the server does not say (or one the app has not heard of) holds nothing back here: the server decides.
 - [x] The queue refuses a change your level doesn't allow before sending it.

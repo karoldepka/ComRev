@@ -3,10 +3,14 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import { BehaviorSubject, firstValueFrom } from 'rxjs';
 import { filter } from 'rxjs/operators';
 import logger from '../utils/logger';
+import { returnAddress, returnToPlace, takeSignInFailure } from './signInReturn';
 import { SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from './supabaseConfig';
 
 /** Where the sign-in library keeps the session in this browser (its own default name; given, as it is read here too). */
 const SESSION_KEY = `sb-${new URL(SUPABASE_URL).hostname.split('.')[0]}-auth-token`;
+
+/** Why the sign-in that brought the browser to this page failed; null: none did. (Before the library reads the address.) */
+export const signInFailure: string | null = takeSignInFailure();
 
 /**
  * Sign-in (Supabase Auth). The session is kept in this browser's storage, so a signed-in user can use the
@@ -30,6 +34,8 @@ if (typeof window !== 'undefined') {
   supabase.auth.onAuthStateChange((event, next) => {
     // No session without a sign-out: the token could not be renewed for now, whoever is signed in stays so.
     const session = event === 'SIGNED_OUT' ? null : next ?? storedSession();
+    // Before the app is drawn for whoever this is: it goes to the cell in the address.
+    if (event === 'SIGNED_IN') returnToPlace();
     if (JSON.stringify(session) !== JSON.stringify(session$.value)) session$.next(session);
   });
 }
@@ -111,13 +117,13 @@ export async function renewRefusedToken(): Promise<void> {
 export async function sendSignInLink(email: string): Promise<void> {
   const { error } = await supabase.auth.signInWithOtp({
     email,
-    options: { emailRedirectTo: window.location.href, shouldCreateUser: true },
+    options: { emailRedirectTo: returnAddress(), shouldCreateUser: true },
   });
   if (error) throw error;
 }
 
 export async function signInWithGoogle(): Promise<void> {
-  const { error } = await supabase.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: window.location.href } });
+  const { error } = await supabase.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: returnAddress() } });
   if (error) throw error;
 }
 
