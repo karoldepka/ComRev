@@ -77,7 +77,7 @@ export function useTableHere(tableId: string): TableHere {
     const onLook = () => { if (document.visibilityState === 'visible' && Date.now() - askedAt > ASK_AGAIN_MS) load(); };
     document.addEventListener('visibilitychange', onLook);
     const live = getSyncClient().then((client) => {
-      const subscription = client.accessChanged$.subscribe(load);
+      const subscription = client.readAgain$.subscribe(load);
       subscription.add(client.events$.subscribe((event) => setAnswer((prev) => changedAnswer(prev, (tables) => tablesAfter(tables, event)))));
       return subscription;
     });

@@ -76,7 +76,7 @@ export function overlayTables(tables: ApiTable[], queue: readonly QueuedChange[]
 
 /**
  * The list after an event: a table renamed or set up, here or elsewhere. Tables made, shared or deleted change what
- * the reader may open, which only the server knows: the list is read again (SyncClient.accessChanged$).
+ * the reader may open, which only the server knows: the list is read again (SyncClient.readAgain$).
  */
 export function tablesAfter(tables: ApiTable[], event: ServerEvent): ApiTable[] {
   if (!('cell_value' in event) || event.cell_value.table_id !== TABLES_TABLE_ID) return tables;

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ALL_ROWS, fetchTablePage } from '../services/pagedRows';
 import { MANUAL_ORDER_SORT } from '../services/rowOrder';
 import type { SyncClient } from '../services/syncClient';
+import { whenSeen } from '../services/whenSeen';
 import type { DataRow } from '../types/table';
 import logger from '../utils/logger';
 
@@ -42,9 +43,12 @@ export function useReferenceRows(api: SyncClient | null, refTableIds: string[]):
           timers.push(setTimeout(() => load(tableId), RETRY_MS));
         });
     };
-    key.split('|').forEach(load);
+    const loadAll = () => key.split('|').forEach(load);
+    loadAll();
+    const readAgain = api.readAgain$.pipe(whenSeen()).subscribe(loadAll);
     return () => {
       active = false;
+      readAgain.unsubscribe();
       timers.forEach(clearTimeout);
     };
   }, [api, key, settle]);

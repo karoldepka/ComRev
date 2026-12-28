@@ -86,7 +86,7 @@ IndexedDB queue, flushing, the stream), `backend_rs` the server (stores, REST, t
    that the whole transaction is on the disk (`durability: strict`); one the browser took back (no room, say) is a
    failure. What this device can't store stays in memory, is sent all the same, and is tried again every 15 s; until
    then the status says "N changes only in this tab" and why, before anything else. A storage that does not answer
-   holds a change back for 10 s at most, and is then left alone for 30 s.
+   holds a change back for 2 s at most; after 10 s without an answer it is left alone for 30 s.
 3. **Coalesce** while queued: a newer op with the same logical key (same cell, same relation, same
    hidden column…) replaces the queued one made in the same tab, so a burst of typing sends one write,
    and takes over its record on the device. An op whose sending has begun even once is never replaced:
@@ -250,6 +250,10 @@ per-cell later-edit-wins rule (`cell_hlc`), which is already what a CRDT registe
 - [x] Changes queued before IndexedDB opened are stored then, after the older ones.
 - [x] A change this device could not store is told where people look (the status, its panel, a message), stored as soon
       as that works again, and sent either way; storage that hangs or is full included.
+- [x] A slow storage holds a change back for 2 s at most, then it is sent while it is still being stored. The message
+      comes only for changes that stay in this tab only (3 s), not for those the server has a moment later, and not
+      because the computer slept while something was being stored.
+- [ ] The slideshow shows the sync status too (in focus mode only when something is wrong).
 - [x] Sent at once when the browser comes online and when the tab becomes visible or hidden.
 - [x] Sent at once when the window gets the focus.
 - [ ] One flusher per browser (Web Locks + BroadcastChannel). Today each tab sends the shared queue it loaded;
@@ -325,8 +329,12 @@ per-cell later-edit-wins rule (`cell_hlc`), which is already what a CRDT registe
       read at once; it used to undo what the page had just shown, until the next read.
 - [x] A page in the background reads again only when it is looked at (`services/whenSeen.ts`), so that many open tabs do
       not all read at once whenever the connection comes back.
-- [x] A read that gets no answer is given up after 45 s and asked for again (`read_within`, `sync_core/src/transport.rs`):
-      on a connection that died silently it used to wait for minutes, the rows and columns with it.
+- [x] A read that gets no answer is given up after 45 s (`read_within`, `sync_core/src/transport.rs`): on a connection
+      that died silently it used to wait for minutes, the rows and columns with it.
+- [x] Where the server did not answer and a copy kept here is shown instead, it is asked again until it does, then the
+      page shows what it says (`services/missedReads.ts`); until then the status says "Updating…". One read lost to a
+      change of networks, or to a sign-in that ran out while the computer slept, used to leave the old copy on screen
+      for good, under a status that said all was well.
 - [ ] The server's sign of life (every 20 s) does not wait for its database, so that a slow one does not look like a lost
       connection.
 - [ ] A lost connection is noticed within 25 s: the server's sign of life comes every 10 s.

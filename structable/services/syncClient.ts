@@ -11,8 +11,9 @@
 import { BehaviorSubject, merge, NEVER, Observable, of, Subject } from 'rxjs';
 import { debounceTime, filter, first, map, share, shareReplay, takeUntil, throttleTime } from 'rxjs/operators';
 import logger from '../utils/logger';
+import { isFinalNo } from '../utils/problems';
 import { backendFetch, GRPC_BASE, HAS_BACKEND, REST_BASE } from './apiBase';
-import { cachedRead, forgetReads, forgetTableReads, peekRead, readThrough, tablesWithCopies, type ReadCopy } from './offlineReads';
+import { cachedRead, forgetReads, forgetTableReads, peekRead, readFresh, readThrough, tablesWithCopies, type ReadCopy } from './offlineReads';
 import { fetchLiveTable, openedTablePath, overlayOpenedTable, type OpenedTable } from './openedTable';
 import { knownSession, renewRefusedToken, session$ } from './auth';
 import { extraChangedSince } from './liveExtras';
@@ -23,6 +24,7 @@ import { overlayTables, pageOfTables, TABLES_PATH } from './tableList';
 import { pageRowsLocally } from './localRowQuery';
 import type { UsedNode } from './recentlyUsed';
 import { changeHeard } from './heardChanges';
+import { MissedReads } from './missedReads';
 import { RecentChanges, SentChanges } from './sentChanges';
 import { withOwnEmail, type HistoryEntry, type HistoryPage, type HistoryReader, type HistoryScope } from './history';
 import { askForPersistentStorage } from './persistentStorage';
@@ -320,6 +322,8 @@ export class SyncClient {
   readonly accessChanged$: Observable<void>;
   /** Changes made elsewhere may have passed unheard: what is shown is read again, quietly. */
   readonly missed$: Observable<void>;
+  /** Either of these: a page reads again what it shows. */
+  readonly readAgain$: Observable<void>;
   /** Refused changes kept on this device (Retry / Discard in the sync panel). */
   readonly rejected$ = new BehaviorSubject<RejectedChange[]>([]);
 
@@ -331,6 +335,10 @@ export class SyncClient {
   private rejectedSummary = '[]';
   /** What others changed lately, as the server told it: a read asked for before that may lack it. */
   private readonly heard = new RecentChanges();
+  private readonly answered$ = new Subject<void>();
+  private readonly missedReads = new MissedReads(() => this.answered$.next());
+  /** Whether something shown may be an old copy, as the server did not answer when it was read. */
+  readonly isBehind$ = this.missedReads.isBehind$;
   private readonly sent = new SentChanges({ read: () => localStore.getSentChanges<SentChange>(), write: (entries) => localStore.setSentChanges(entries) });
 
   private constructor(inner: WasmSyncClient, events$: Observable<ServerEvent>, isLive$: Observable<boolean>, queueLength$: BehaviorSubject<number>) {
@@ -339,7 +347,9 @@ export class SyncClient {
     this.isLive$     = isLive$;
     this.queueLength$ = queueLength$;
     this.accessChanged$ = events$.pipe(filter(isAboutMyAccess), debounceTime(ACCESS_CHANGES_SETTLE_MS), map(() => undefined), share());
-    this.missed$ = events$.pipe(filter((event) => 'resync' in event), debounceTime(ACCESS_CHANGES_SETTLE_MS), map(() => undefined), share());
+    const resync$ = events$.pipe(filter((event) => 'resync' in event), map(() => undefined));
+    this.missed$ = merge(resync$, this.answered$).pipe(debounceTime(ACCESS_CHANGES_SETTLE_MS), share());
+    this.readAgain$ = merge(this.accessChanged$, this.answered$.pipe(debounceTime(ACCESS_CHANGES_SETTLE_MS))).pipe(share());
   }
 
   static async create(): Promise<SyncClient> {
@@ -396,6 +406,7 @@ export class SyncClient {
 
     client.tellRejected();
     const heardAgain$ = isLive$.pipe(filter((isLive) => isLive));
+    heardAgain$.subscribe(() => client.missedReads.hurry());
     merge(heardAgain$, client.accessChanged$).pipe(debounceTime(CLOSED_TABLES_AFTER_MS)).subscribe(() => {
       client.forgetClosedTables().catch((error: unknown) => logger.warn({ error: String(error) }, 'could not check which tables are still shared'));
     });
@@ -410,10 +421,12 @@ export class SyncClient {
       window.addEventListener('online', () => {
         logger.info('browser online: sending and listening for changes at once');
         inner.hurry();
+        client.missedReads.hurry();
       });
       // Back to this tab (e.g. a phone waking up): send what waits now instead of after the retry back-off.
       const backHere = () => {
         inner.hurry();
+        client.missedReads.hurry();
         // Another tab may have left changes on the device meanwhile: take those too, then send.
         inner.rescan().catch((error: unknown) => logger.error({ error: String(error) }, 'sync: device queue rescan failed'));
       };
@@ -454,6 +467,7 @@ export class SyncClient {
       if (session?.user.id !== person) {
         forgetAccess();
         this.heard.forgetAll();
+        this.missedReads.forgetAll();
       }
       person = session?.user.id;
       this.inner.set_signed_in(session?.user.id, session?.access_token);
@@ -662,13 +676,22 @@ export class SyncClient {
     return value === undefined ? undefined : { value, readAt: 0 };
   }
   private async readLive<T>(read: ReadSpec<T>): Promise<T> {
-    const copy = await readThrough(read.path, read.live).catch((error: unknown) => {
-      const known = this.unsentCopy(read) ?? read.standIn?.();
-      if (!known) throw error;
-      logger.info({ path: read.path, error: String(error) }, 'could not be read, and there is no copy: made of what else this device knows');
-      return known;
+    return this.withChanges(await this.readOrCopy(read.path, read.live, () => this.unsentCopy(read) ?? read.standIn?.()), read);
+  }
+  /**
+   * The server's answer, else the copy kept here, else what `standIn` makes of what else this device knows. What is
+   * shown for want of an answer is asked for again until there is one (missedReads.ts).
+   */
+  private async readOrCopy<T>(path: string, live: () => Promise<T>, standIn?: () => ReadCopy<T> | undefined): Promise<ReadCopy<T>> {
+    const copy = await readThrough(path, live).catch((failure: unknown): ReadCopy<T> => {
+      const known = standIn?.();
+      if (!known) throw failure;
+      logger.info({ path, error: String(failure) }, 'could not be read, and there is no copy: made of what else this device knows');
+      return { ...known, failure };
     });
-    return this.withChanges(copy, read);
+    if (copy.isLive) this.missedReads.answered(path);
+    else if (copy.failure !== undefined && !isFinalNo(copy.failure)) this.missedReads.add(path, () => readFresh(path, live));
+    return copy;
   }
   private peekRead<T>(read: ReadSpec<T>): T | undefined {
     const copy = peekRead<T>(read.path) ?? this.unsentCopy(read);
@@ -903,7 +926,7 @@ export class SyncClient {
   }
   /** Who has access to a node: the server's answer (or its offline copy) with this device's queued changes on top. */
   async fetchNodeSharing(tableId: string, rowId: string): Promise<NodeSharing> {
-    const live = await readThrough(sharingPath(tableId, rowId), () => fetchLiveNodeSharing(tableId, rowId));
+    const live = await this.readOrCopy(sharingPath(tableId, rowId), () => fetchLiveNodeSharing(tableId, rowId));
     return overlayGrants(live.value, tableId, rowId, this.changesSince(live.readAt));
   }
   /** Share a node with a principal (null stops sharing); queued. A table is row `id` of "tables". */
@@ -945,7 +968,7 @@ export class SyncClient {
 
   async fetchRowClasses(tableId: string): Promise<import('../types/table').RowClass[]> {
     const path = rowClassesPath(tableId);
-    const copy = await readThrough<import('../types/table').RowClass[]>(path, async () => {
+    const copy = await this.readOrCopy<import('../types/table').RowClass[]>(path, async () => {
       const res = await backendFetch(`${this.restBase}${path}`);
       if (!res.ok) throw new Error(`fetchRowClasses: HTTP ${res.status}`);
       return res.json();

@@ -646,8 +646,8 @@ export default function TreeTable({
     });
     // What other devices changed while the live stream was down never arrived, and what may be seen here may be
     // less now (a node's access taken away, not only the table's): all that is shown is read again in place, so
-    // rows, remarks and flags that are no longer shared go. (accessChanged$ also fires when changes were missed.)
-    const missed = api.accessChanged$.pipe(whenSeen()).subscribe(() => readAgainQuietly('access changed, or changes may have been missed'));
+    // rows, remarks and flags that are no longer shared go. (readAgain$ also fires when changes were missed, or a read was.)
+    const missed = api.readAgain$.pipe(whenSeen()).subscribe(() => readAgainQuietly('access changed, or changes may have been missed'));
     return () => {
       sub.unsubscribe();
       missed.unsubscribe();

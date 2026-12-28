@@ -30,7 +30,7 @@ await e2e('device storage', async ({ page, check, client, cleanup, waitFor, open
     await device.waitForTimeout(31_000);
     await make('full', device);
     check('storage full: the status says the change is in this tab only', await waitFor(status(device), '1 change only in this tab'), await status(device)());
-    check('…and so does a message', await warning(device).isVisible());
+    check('…and so does a message', await waitFor(() => warning(device).isVisible(), true));
     await device.locator('.sync-indicator').click();
     const heading = await device.locator('.sync-panel-header').first().innerText();
     check('…and the panel says why', /browser's storage is full/.test(heading), heading);
@@ -46,13 +46,17 @@ await e2e('device storage', async ({ page, check, client, cleanup, waitFor, open
     await synced(device);
     // Writes are made but never said to be done.
     await device.evaluate(() => Object.defineProperty(IDBTransaction.prototype, 'oncomplete', { set() {}, configurable: true }));
+    const madeAt = performance.now();
     await make('hang', device);
-    check('storage that hangs: the change goes out all the same', await waitFor(isOnServer('hang'), 1, PATIENT));
+    check('storage that hangs: the change goes out all the same, soon', await waitFor(isOnServer('hang'), 1, PATIENT) && performance.now() - madeAt < 8000, `${Math.round(performance.now() - madeAt)} ms`);
     await make('next', device);
     check('…and the next one', await waitFor(isOnServer('next'), 1, PATIENT));
     const startedAt = performance.now();
     await make('third', device);
     check('once that is known, changes no longer wait for it', await waitFor(isOnServer('third'), 1, PATIENT) && performance.now() - startedAt < 8000, `${Math.round(performance.now() - startedAt)} ms`);
+    // By now the storage counts as not answering.
+    await device.waitForTimeout(Math.max(0, 14_000 - (performance.now() - madeAt)));
+    check('…and nobody is warned about changes that the server has', !(await warning(device).isVisible()), await status(device)());
   };
 
   const missing = async () => {

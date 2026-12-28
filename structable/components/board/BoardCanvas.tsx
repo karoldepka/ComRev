@@ -31,6 +31,8 @@ import { timeOfEdit } from '../../services/cellConflict';
 
 /** How often drawn changes are saved while drawing or dragging (each save sends only the fields that changed). */
 const SAVE_EVERY_MS = 250;
+/** A press that moved no further than this is a click, not a move of the view. */
+const CLICK_MOVE_PX = 5;
 /** Other people's new items are read this long after the last sign of them (several come together). */
 const NEW_ITEMS_READ_DELAY_MS = 400;
 
@@ -523,6 +525,18 @@ export default function BoardCanvas({ api, boardId, items, dark, toolsSlot, isRe
     return <iframe className="board-embed" src={embedAddress(target.tableId, target.nodeId)} title={target.nodeId ? 'A node of a table' : 'A table'} />;
   }, [origin]);
 
+  /** Where the pointer went down on a board to look at only: up at the same place is a click, elsewhere it moved the view. */
+  const pressedAtRef = useRef<{ x: number; y: number } | null>(null);
+  const picksByClick = isReadOnly && mayComment;
+  const handlePress = (event: React.PointerEvent) => { pressedAtRef.current = event.isPrimary && event.button === 0 ? { x: event.clientX, y: event.clientY } : null; };
+  /** Not when the pointer goes up: Excalidraw handles that after us, and chooses nothing. */
+  const handleClick = (event: React.MouseEvent) => {
+    const pressedAt = pressedAtRef.current;
+    pressedAtRef.current = null;
+    if (!pressedAt || Math.hypot(event.clientX - pressedAt.x, event.clientY - pressedAt.y) > CLICK_MOVE_PX) return;
+    if ((event.target as Element).tagName === 'CANVAS') boardScene.selectAt(event);
+  };
+
   const { scene } = boardScene;
   const selected = scene.elements.filter((element) => scene.selectedIds.has(element.id) && !element.isDeleted);
   return (
@@ -530,7 +544,7 @@ export default function BoardCanvas({ api, boardId, items, dark, toolsSlot, isRe
       {panels.layers && !isReadOnly && (
         <BoardLayers elements={scene.elements} selectedIds={scene.selectedIds} onSelect={boardScene.select} onRename={boardScene.rename} onToggleLock={boardScene.toggleLock} remarkCount={(elementId) => remarksOfElement(elementId).length} />
       )}
-      <div className="board-excalidraw">
+      <div className="board-excalidraw" onPointerDownCapture={picksByClick ? handlePress : undefined} onClick={picksByClick ? handleClick : undefined}>
     <Excalidraw
       excalidrawAPI={(excalidraw) => {
         excalidrawRef.current = excalidraw;
@@ -570,9 +584,11 @@ export default function BoardCanvas({ api, boardId, items, dark, toolsSlot, isRe
         </BoardDesign>
       )}
       {/* Comments are not part of designing: who may comment but not draw gets them on their own. */}
-      {isReadOnly && mayComment && selected.length === 1 && (
-        <aside className="board-panel board-comments-panel">
-          <BoardComments nodeId={nodeOfElementRef.current.get(selected[0].id)} remarks={remarksOfElement(selected[0].id)} onComment={addComment} />
+      {picksByClick && (
+        <aside className="board-panel board-comments-panel" aria-label="Comments on the board">
+          {selected.length === 1
+            ? <BoardComments nodeId={nodeOfElementRef.current.get(selected[0].id)} remarks={remarksOfElement(selected[0].id)} onComment={addComment} />
+            : <p className="board-panel-empty">Click something on the board to read its comments or add one.</p>}
         </aside>
       )}
     </div>

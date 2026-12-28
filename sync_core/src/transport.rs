@@ -116,6 +116,22 @@ pub(crate) async fn within<T>(deadline_ms: u32, what: &str, future: impl std::fu
     }
 }
 
+/// How long a change waits for this device's storage before it goes on its way without it.
+const STORAGE_PATIENCE_MS: u32 = 2_000;
+
+/// Does `work` on this device's storage before what follows, unless that takes long (a disk under load): then it goes on
+/// by itself, as a change is safer on the server than waiting here for its turn.
+pub(crate) async fn storage_first(what: &str, work: impl std::future::Future<Output = ()> + 'static) {
+    let done = future_to_promise(async move {
+        work.await;
+        Ok(JsValue::UNDEFINED)
+    });
+    let done = wasm_bindgen_futures::JsFuture::from(done);
+    if let futures_util::future::Either::Right(_) = futures_util::future::select(done, TimeoutFuture::new(STORAGE_PATIENCE_MS)).await {
+        logger::warn("sync_core", &format!("{what} takes longer than {STORAGE_PATIENCE_MS} ms: not waited for"));
+    }
+}
+
 /// What a gRPC read answers. Given up after a while, which cancels its request: on a connection that died silently (the
 /// network changed, the computer slept) it would wait for minutes, and with it whoever reads again until it works.
 pub(crate) async fn read_within<T>(

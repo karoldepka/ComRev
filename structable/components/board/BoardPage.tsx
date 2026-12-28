@@ -57,7 +57,7 @@ function useBoard(api: SyncClient | null, boardId: string): { board: Board | nul
       .catch((error: unknown) => logger.warn({ error: String(error), boardId }, 'board: could not read it from the server; showing this device’s copy'))
       .finally(() => { if (active) setIsDownloading(false); });
     void load();
-    const access = api.accessChanged$.subscribe(() => { void load(); });
+    const access = api.readAgain$.subscribe(() => { void load(); });
     return () => {
       active = false;
       access.unsubscribe();

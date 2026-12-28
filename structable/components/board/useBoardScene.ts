@@ -1,17 +1,20 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
-import { CaptureUpdateAction, getSceneVersion, newElementWith, restoreElements } from '@excalidraw/excalidraw';
+import { CaptureUpdateAction, getSceneVersion, newElementWith, restoreElements, viewportCoordsToSceneCoords } from '@excalidraw/excalidraw';
 import type { ExcalidrawElement } from '@excalidraw/excalidraw/element/types';
 import type { AppState, ExcalidrawImperativeAPI } from '@excalidraw/excalidraw/types';
 import type { DesignChange } from './BoardDesign';
 import type { FramePreset } from './BoardTools';
 import { newId } from '../../utils/ids';
 import { arrangeShifts, withBelongings, type Arrangement } from './boardArrange';
+import { elementAt } from './boardPick';
 
 export type BoardScene = { elements: readonly ExcalidrawElement[]; selectedIds: ReadonlySet<string>; grid: boolean; snap: boolean };
 
 const EMPTY_SCENE: BoardScene = { elements: [], selectedIds: new Set(), grid: false, snap: false };
+/** How far beside an object a click still chooses it, in pixels on screen. */
+const CLICK_TOLERANCE_PX = 6;
 const ADAPTIVE_RADIUS = 3; // Excalidraw's rounded corners that scale with the shape
 
 /** The patch of an element that a Design panel change makes. */
@@ -80,6 +83,15 @@ export function useBoardScene(excalidrawRef: RefObject<ExcalidrawImperativeAPI |
     if (element && !add) excalidraw.scrollToContent(element, { animate: true, fitToViewport: false });
   }, [excalidrawRef]);
 
+  /** Chooses the object at a place on screen, or none: for a board to look at only, where Excalidraw itself chooses nothing. */
+  const selectAt = useCallback((place: { clientX: number; clientY: number }) => {
+    const excalidraw = excalidrawRef.current;
+    if (!excalidraw) return;
+    const appState = excalidraw.getAppState();
+    const element = elementAt(excalidraw.getSceneElements(), viewportCoordsToSceneCoords(place, appState), CLICK_TOLERANCE_PX / appState.zoom.value);
+    excalidraw.updateScene({ appState: { selectedElementIds: element ? { [element.id]: true } : {} } });
+  }, [excalidrawRef]);
+
   const rename = useCallback((elementId: string, name: string) => edit(elementId, (element) => (
     element.type === 'frame' || element.type === 'magicframe' ? { name: name.trim() || null } : { customData: { ...element.customData, name: name.trim() } }
   ) as Partial<ExcalidrawElement>), [edit]);
@@ -113,7 +125,7 @@ export function useBoardScene(excalidrawRef: RefObject<ExcalidrawImperativeAPI |
   }), [addAtCenter]);
 
   return {
-    scene, track, select, rename, toggleLock, design, arrange, addAtCenter, addFrame,
+    scene, track, select, selectAt, rename, toggleLock, design, arrange, addAtCenter, addFrame,
     toggleGrid: () => setMode('gridModeEnabled'),
     toggleSnap: () => setMode('objectsSnapModeEnabled'),
   };

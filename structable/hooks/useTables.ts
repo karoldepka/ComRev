@@ -41,7 +41,7 @@ export function useTables(): [ApiTable[], Dispatch<SetStateAction<ApiTable[]>>, 
     load();
     const live = getSyncClient().then((client) => {
       // Tables made, deleted or shared with them (or no longer).
-      const subscription = client.accessChanged$.pipe(whenSeen()).subscribe(load);
+      const subscription = client.readAgain$.pipe(whenSeen()).subscribe(load);
       // Renamed or set up, in whichever tab or on whichever device.
       subscription.add(client.events$.subscribe((event) => setTables((prev) => tablesAfter(prev, event))));
       return subscription;

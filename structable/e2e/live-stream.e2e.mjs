@@ -76,20 +76,37 @@ await e2e('live stream', async ({ page, check, client, cleanup, waitFor, openPag
     await reader.unrouteAll({ behavior: 'ignoreErrors' });
   };
 
-  // As on a connection that died without a word: the first read of the rows never gets an answer.
+  // As on a connection that died without a word: the reads of the rows never get an answer, until it is back.
   const lostRead = async () => {
     const waiting = await openPage();
+    const address = waiting.url();
+    // Made while the page is away: its copy on the device lacks it, and nothing tells it later.
+    await waiting.goto('about:blank');
     const there = row('l');
     await make(there);
-    let asked = 0;
+    let [lost, answered] = [0, 0];
+    const backAt = Date.now() + 15_000;
     await waiting.route('**/structable.Sync/ListRepos', (route) => {
-      asked += 1;
-      return asked === 1 ? undefined : route.continue();
+      // (Other tables' rows, the classes' say, are read too.)
+      if (!route.request().postDataBuffer()?.includes(TABLE)) return route.continue();
+      if (Date.now() < backAt) {
+        lost += 1;
+        return undefined;
+      }
+      answered += 1;
+      return route.continue();
     });
-    await waiting.reload({ waitUntil: 'domcontentloaded' });
-    await waitFor(() => asked, 1);
-    check('a read that gets no answer is asked for again', await waitFor(() => asked > 1, true, PATIENT), `${asked} times`);
-    check('…and its rows show', await waitFor(shows(waiting, there), true));
+    await waiting.goto(address, { waitUntil: 'domcontentloaded' });
+    const reloadedAt = Date.now();
+    // (Given up after 45 s.)
+    const said = new Set();
+    const isThere = async () => {
+      const isShown = await shows(waiting, there)();
+      if (!isShown) said.add(await status(waiting)());
+      return isShown;
+    };
+    check('reads that get no answer are asked for again, and their rows show', await waitFor(isThere, true, PATIENT) && lost > 0 && answered > 0, `after ${Date.now() - reloadedAt} ms; ${lost} lost, ${answered} answered`);
+    check('…and until then the status does not say that all is well', !said.has('All Changes Synced!'), [...said].join(', '));
     await waiting.unrouteAll({ behavior: 'ignoreErrors' });
   };
 

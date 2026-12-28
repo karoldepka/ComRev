@@ -46,7 +46,7 @@ const PAGING_PARAMS = new Set(['page', 'per_page', 'sort']);
 let cacheDbPromise: Promise<IDBPDatabase> | null = null;
 
 /** A copy of a read and when the read was asked for (ms): changes sent after that may be missing from it. */
-export type ReadCopy<T> = { value: T; readAt: number; /** Just read from the server, not a copy kept here. */ isLive?: boolean };
+export type ReadCopy<T> = { value: T; readAt: number; /** Just read from the server, not a copy kept here. */ isLive?: boolean; /** Why it is a copy: the server's answer was asked for, and did not come. */ failure?: unknown };
 
 /** Under what the copy of `path` is kept for whoever is signed in (or for visitors). */
 const copyKey = (path: string): string => `${session$.value?.user.id ?? ''} ${path}`;
@@ -101,6 +101,16 @@ async function readCache(key: string): Promise<CachedRead | undefined> {
   }
 }
 
+/** `live()`, kept on this device as the copy of `path`. */
+export async function readFresh<T>(path: string, live: () => Promise<T>): Promise<ReadCopy<T>> {
+  // As whoever is signed in now: someone else may be by the time of the answer.
+  const key = copyKey(path);
+  const readAt = Date.now();
+  const value = await live();
+  saveRead(key, value, readAt);
+  return { value, readAt, isLive: true };
+}
+
 /**
  * `live()` when a backend is configured and answers; otherwise the freshest offline copy of `path`. With when it was
  * read: an offline copy misses every change made since it was saved, not only those made during this read.
@@ -111,19 +121,14 @@ export async function readThrough<T>(path: string, live: () => Promise<T>): Prom
     if (offline === undefined) throw new Error(`No backend configured (NEXT_PUBLIC_API_URL) and no offline copy of ${path}`);
     return offline;
   }
-  // As whoever is signed in now: someone else may be by the time of the answer.
-  const key = copyKey(path);
   try {
-    const readAt = Date.now();
-    const value = await live();
-    saveRead(key, value, readAt);
-    return { value, readAt, isLive: true };
+    return await readFresh(path, live);
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') throw error;
     const offline = await offlineCopy<T>(path);
     if (offline === undefined) throw error;
     logger.warn({ path, error: String(error) }, 'backend read failed; showing offline copy');
-    return offline;
+    return { ...offline, failure: error };
   }
 }
 

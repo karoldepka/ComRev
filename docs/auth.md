@@ -23,8 +23,7 @@ which of those levels should be able to unshare / de-admin / de-owner ?
 `- [x]` = live and covered by a test, `- [ ]` = not yet. Add a `- [ ]` line anywhere to ask for something.
 
 In work now: the boxes left below — the **Private** mark, sharing a specific column (and the intersection of row
-and column grants), signed file addresses, and the smaller app items (board comments
-open at Comment; no component test yet). The server rules of sections 3 and 4 are on.
+and column grants), and signed file addresses. The server rules of sections 3 and 4 are on.
 
 ## 1. Who may unshare, de-admin, de-owner
 
@@ -75,7 +74,7 @@ remove owners.
 - [ ] The same for one node of a table that stays open: its copy in the table's saved pages goes at once, not only when
       they are read again.
 - [x] Whiteboards are shared like tables: open for viewing they are drawn, without tools to change them.
-- [ ] Who may comment on a board can comment on what is drawn on it.
+- [x] Who may comment on a board can comment on what is drawn on it: a click on an object shows its comments.
 
 ## 3. Who may read what
 

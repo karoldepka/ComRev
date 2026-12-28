@@ -156,14 +156,11 @@ async fn store_and_send(inner: Rc<RefCell<Inner>>, op: QueuedOp) -> String {
     );
     emit_queue_change(&inner);
 
-    // Persist to IDB (fire-and-forget; crash insurance)
+    // On this device first: whatever comes of sending it, it is not lost.
     let has_store = inner.borrow().db.is_some();
     if has_store {
-        idb_put(&inner, &op).await;
-        logger::debug(
-            "sync_core",
-            &format!("persisted queued op to idb: op_id={}", op.op_id),
-        );
+        let (inner, op) = (Rc::clone(&inner), op.clone());
+        storage_first("storing a change", async move { idb_put(&inner, &op).await }).await;
     } else {
         logger::warn(
             "sync_core",

@@ -4,7 +4,7 @@ import { useEffect } from 'react';
 import SyncIndicator from './SyncIndicator';
 import type { SyncClient } from '../services/syncClient';
 import { useOnline } from '../hooks/useOnline';
-import { useIsLive } from '../hooks/useIsLive';
+import { useIsBehind, useIsLive } from '../hooks/useIsLive';
 import { useSyncChanges } from '../hooks/useSyncChanges';
 import { useUnloadWarning } from '../hooks/useUnloadWarning';
 import { deletedNodeOf, shownQueuedChange, shownRefusedChange, shownSyncedChange, shownUpload, type ChangeNames } from '../services/pendingChanges';
@@ -27,6 +27,9 @@ type Props = {
   names: ChangeNames;
 };
 
+/** A change that is only in this tab gets a message when it stays so: usually the server has it a moment later. */
+const STORAGE_FAULT_AFTER_MS = 3_000;
+
 /**
  * The one sync status of a page (top right), with its panel of pending, refused and synced changes. It follows the
  * queue by itself, so the page around it is not rendered again for every change sent. While a change is not on the
@@ -36,14 +39,18 @@ export default function SyncStatus({ api, hasUnsavedInput = false, isDownloading
   const changes = useSyncChanges(api);
   const isOnline = useOnline();
   const isLive = useIsLive(api);
+  const isBehind = useIsBehind(api);
   const pendingCount = changes.queued.length + changes.uploads.length;
   const onlyHereCount = [...changes.queued, ...changes.refused].filter((change) => change.only_here).length;
   useUnloadWarning(hasUnsavedInput || pendingCount > 0 || onlyHereCount > 0);
   const fault = onlyHereCount > 0 ? changes.storageFault : null;
   useEffect(() => {
     if (!fault) return;
-    showStorageFault(fault);
-    return clearStorageFault;
+    const timer = window.setTimeout(() => showStorageFault(fault), STORAGE_FAULT_AFTER_MS);
+    return () => {
+      window.clearTimeout(timer);
+      clearStorageFault();
+    };
   }, [fault]);
   const listChanges = () => ({
     pending: [...changes.queued.slice(0, SHOWN_PENDING_CHANGES).map((change) => shownQueuedChange(change, names)), ...changes.uploads.map(shownUpload)],
@@ -71,7 +78,7 @@ export default function SyncStatus({ api, hasUnsavedInput = false, isDownloading
   return (
     <SyncIndicator
       connection={!isOnline ? 'offline' : isLive ? 'live' : 'silent'}
-      isDownloading={isDownloading}
+      isDownloading={isDownloading || isBehind}
       tableId={tableId}
       badgesFor={badgesFor}
       pendingCount={pendingCount}

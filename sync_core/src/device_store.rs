@@ -39,6 +39,9 @@ const OPEN_DEADLINE_MS: u32 = 5_000;
 const QUEUE_DEADLINE_MS: u32 = 10_000;
 /// After that the storage is left alone this long: asking it for every change would delay each by the deadline.
 const SILENCE_MS: f64 = 30_000.0;
+/// A timer that rings this much too late says that the device slept (or the browser froze the page) meanwhile, which is
+/// no silence of the storage.
+const SLEPT_MS: f64 = 1_000.0;
 /// The error when it passed.
 pub const NO_ANSWER: &str = "the browser's storage does not answer";
 /// In the error when there is no room.
@@ -51,6 +54,11 @@ const RELAXED: &str = "relaxed";
 fn time_left(unanswered_since: f64, deadline_ms: u32, now: f64) -> Option<u32> {
     let left_ms = unanswered_since + f64::from(deadline_ms) - now;
     (left_ms > 0.0).then_some(left_ms.ceil() as u32)
+}
+
+/// Whether the device slept while a timer ran.
+fn has_slept(started_at: f64, timer_ms: u32, now: f64) -> bool {
+    now - started_at - f64::from(timer_ms) > SLEPT_MS
 }
 
 /// Whether an error stands for now: on another connection it would be the same.
@@ -256,6 +264,8 @@ impl DeviceStore {
             self.unanswered_since.set(begun_at);
         }
         let mut work = std::pin::pin!(work);
+        // Once: timers of a page in the background ring late too, again and again.
+        let mut may_have_slept = true;
         loop {
             let now = js_sys::Date::now();
             // A device clock set back meanwhile must not prolong it.
@@ -266,6 +276,11 @@ impl DeviceStore {
             if let Either::Left((done, _)) = select(work.as_mut(), timer).await {
                 self.unanswered_since.set(js_sys::Date::now());
                 return done;
+            }
+            let rang_at = js_sys::Date::now();
+            if may_have_slept && has_slept(now, left_ms, rang_at) {
+                may_have_slept = false;
+                self.unanswered_since.set(rang_at);
             }
         }
         logger::warn("sync_core", &format!("device store: no answer for {deadline_ms} ms; left alone for a while"));
@@ -504,7 +519,15 @@ mod tests {
         assert_eq!(time_left(1_000.0, 10_000, 1_000.0), Some(10_000), "just asked");
         assert_eq!(time_left(1_000.0, 10_000, 9_500.0), Some(1_500), "asked later than what already waits");
         assert_eq!(time_left(1_000.0, 10_000, 11_000.0), None);
-        assert_eq!(time_left(1_000.0, 10_000, 60_000.0), None, "the device slept");
+        assert_eq!(time_left(1_000.0, 10_000, 60_000.0), None);
+    }
+
+    #[test]
+    fn a_timer_that_rings_much_too_late_says_that_the_device_slept() {
+        assert!(!has_slept(1_000.0, 10_000, 11_000.0));
+        assert!(!has_slept(1_000.0, 10_000, 11_900.0), "a busy page");
+        assert!(has_slept(1_000.0, 10_000, 3_600_000.0));
+        assert!(!has_slept(1_000.0, 10_000, 500.0), "the clock was set back");
     }
 
     #[test]

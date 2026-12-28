@@ -6501,6 +6501,10 @@ tr.row-cut > td {
   .board-panel {
     width: 11rem;
   }
+  /* Nothing chosen yet: the board keeps the room. */
+  .board-comments-panel:has(> .board-panel-empty) {
+    display: none;
+  }
 }
 
 /* ── Mobile-first table page ──────────────────────────────────────────────

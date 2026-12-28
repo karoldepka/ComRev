@@ -266,11 +266,15 @@ async fn take_answer(inner: &Rc<RefCell<Inner>>, op: &QueuedOp, answer: OpResult
         return;
     }
     logger::info("sync_core", &format!("op acknowledged: op_id={} kind={}", op.op_id, op.kind));
-    // Kept first: after a crash before the next step it is sent and kept again, never missing.
-    keep_sent(inner, op).await;
-    if let Some(db) = &db {
-        idb_delete_sent(inner, db, op).await;
-    }
+    let (tidied, sent) = (Rc::clone(inner), op.clone());
+    storage_first("taking a sent change from the queue on this device", async move {
+        // Kept first: after a crash before the next step it is sent and kept again, never missing.
+        keep_sent(&tidied, &sent).await;
+        if let Some(db) = &db {
+            idb_delete_sent(&tidied, db, &sent).await;
+        }
+    })
+    .await;
     {
         let mut g = inner.borrow_mut();
         g.queue.retain(|queued| !is_same_op(queued, op));

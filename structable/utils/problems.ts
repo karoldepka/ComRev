@@ -15,6 +15,8 @@ const HTTP_STATUS = /\bHTTP (\d{3})\b|\(([45]\d{2})\)/;
 const BUSY_STATUSES = new Set([408, 429, 502, 503, 504]);
 /** gRPC statuses that are a definite no (sync_core writes errors out as 'status: PermissionDenied, message: "…"'). */
 const GRPC_REFUSED = /^status: (InvalidArgument|NotFound|AlreadyExists|PermissionDenied|FailedPrecondition|OutOfRange|Unauthenticated)\b/;
+/** The sign-in had run out: a new one is on its way. */
+const SIGN_IN_RAN_OUT = /^status: Unauthenticated\b|\bHTTP 401\b|\(401\)/;
 const REASON_MAX_CHARS = 240;
 
 const textOf = (error: unknown): string => (error instanceof Error ? error.message : typeof error === 'string' ? error : String(error));
@@ -53,6 +55,12 @@ function serverWords(text: string): string {
 const shortened = (text: string) => (text.length > REASON_MAX_CHARS ? `${text.slice(0, REASON_MAX_CHARS)}…` : text);
 
 const isOffline = () => typeof navigator !== 'undefined' && navigator.onLine === false;
+
+/** Whether asking again would get the same no. */
+export function isFinalNo(error: unknown): boolean {
+  const text = textOf(error);
+  return kindOf(text) === 'refused' && !SIGN_IN_RAN_OUT.test(text);
+}
 
 export function problemOf(error: unknown): Problem {
   const text = textOf(error);
