@@ -1,6 +1,7 @@
 'use client';
 import { CloudOff } from 'lucide-react';
 import { useEffect, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
+import { useLasts } from '../hooks/useLasts';
 import { BACKEND_OVERRIDE, HAS_BACKEND } from '../services/apiBase';
 import { syncHeading, syncLabel, syncStateOf, type SyncFacts, type SyncState } from '../services/syncState';
 import { Spinner } from './Spinner';
@@ -35,6 +36,9 @@ function useReservedRoom(ref: RefObject<HTMLElement | null>): void {
 /** Passing states (sending, updating) come and go with every edit: a dot and a count or a spinner, the words in the tooltip. */
 const isPassing = (state: SyncState): boolean => state === 'uploading' || state === 'downloading';
 
+/** One shorter than this (a quick save) only has the check fade for a moment: never "synced" while anything waits, and calm. */
+const PASSING_SHOWN_AFTER_MS = 1_000;
+
 const neverChanges = () => () => {};
 /** The tests' backend this device was pointed at (none on the server's render: the page hydrates as rendered). */
 const useBackendOverride = () => useSyncExternalStore(neverChanges, () => BACKEND_OVERRIDE, () => null);
@@ -67,13 +71,15 @@ export default function SyncIndicator({
   const facts: SyncFacts = { hasServer: HAS_BACKEND, connection, isDownloading, pendingCount, refusedCount, onlyHereCount, storageFault };
   const state = syncStateOf(facts);
   const label = syncLabel(facts);
+  const isLasting = useLasts(isPassing(state), PASSING_SHOWN_AFTER_MS);
+  const isCloud = state === 'synced' || (isPassing(state) && !isLasting);
   // No server is a permanent state, not news: a quiet icon, with the wording in the panel.
-  const iconOnly = state === 'local' || state === 'synced';
+  const iconOnly = state === 'local' || isCloud;
   const className = [
     'sync-indicator',
     `sync-indicator--${state}`,
     iconOnly && 'sync-indicator--icon-only',
-    iconOnly && pendingCount > 0 && 'sync-indicator--has-pending',
+    state === 'local' && pendingCount > 0 && 'sync-indicator--has-pending',
   ].filter(Boolean).join(' ');
 
   const backendOverride = useBackendOverride();
@@ -90,8 +96,8 @@ export default function SyncIndicator({
         aria-live="polite"
         onClick={() => setIsOpen((o) => !o)}
       >
-        {state === 'synced' ? (
-          <SyncedIcon />
+        {isCloud ? (
+          <CloudIcon isSynced={state === 'synced'} />
         ) : iconOnly ? (
           <CloudOff size={14} aria-hidden />
         ) : (
@@ -100,7 +106,7 @@ export default function SyncIndicator({
             {!isPassing(state) && <span className="sync-label">{label}</span>}
           </>
         )}
-        {state === 'uploading' && (
+        {state === 'uploading' && !isCloud && (
           <span className="sync-count">{pendingCount}</span>
         )}
       </button>
@@ -127,16 +133,18 @@ export default function SyncIndicator({
 }
 
 /**
- * Synced: a cloud with a big check (3x lucide's CloudCheck), readable at a glance; a halo in the indicator's colour
+ * A cloud, synced: with a big check (3x lucide's CloudCheck), readable at a glance; a halo in the indicator's colour
  * keeps the check clear where it crosses the cloud's line.
  */
-function SyncedIcon() {
+function CloudIcon({ isSynced }: { isSynced: boolean }) {
   const check = 'M21 5 8.5 18.5 3 13';
   return (
     <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
       <path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z" strokeWidth={1.5} opacity={0.7} />
-      <path d={check} strokeWidth={6} stroke="var(--surface-raised)" />
-      <path d={check} strokeWidth={3} />
+      <g className="sync-check" opacity={isSynced ? 1 : 0}>
+        <path d={check} strokeWidth={6} stroke="var(--surface-raised)" />
+        <path d={check} strokeWidth={3} />
+      </g>
     </svg>
   );
 }

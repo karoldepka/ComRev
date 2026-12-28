@@ -1539,7 +1539,12 @@ export default function TreeTable({
     return treePickerItemsFor(allRows, excluded, rowTitle, disabled)
       .map((item) => ({ ...item, node: nodePickerLook(rowById.get(item.id) ?? {}) }));
   };
-  const isTableItem = (rowId: string) => rowClassIds(rows.find((row) => String(row['id'] ?? '') === rowId)).includes(TABLES_TABLE_ID);
+  const isTableItem = (rowId: string) => rowClassIds(rows.find((row) => String(row['id'] ?? '') === rowId)).includes(TABLES_TABLE_ID);
+  /** What these rows are, in words: "table", "2 classes". */
+  const rowsInWords = (rowIds: string[]): string => {
+    const kind = tableId === TABLES_TABLE_ID || rowIds.every(isTableItem) ? 'table' : tableId === CLASSES_TABLE_ID ? 'class' : 'node';
+    return rowIds.length === 1 ? kind : `${rowIds.length} ${kind}${kind === 'class' ? 'es' : 's'}`;
+  };
 
   const treePickerItems = useMemo((): PickerItem[] => {
     const hardcodedItems: PickerItem[] = HARDCODED_CLASSES.map((cls) => ({
@@ -6054,7 +6059,7 @@ export default function TreeTable({
                 title="Delete (with everything under them; can be undone)"
                 onClick={() => { setRowMenu(null); requestRowsDelete(rowMenu.rowIds ?? [rowMenu.rowId]); }}
               >
-                <MenuIcon icon={X} />Delete {rowMenu.rowIds?.length} {isTableItem(rowMenu.rowId) ? 'tables' : 'nodes'}
+                <MenuIcon icon={X} />Delete {rowsInWords(rowMenu.rowIds ?? [])}
               </button>
               <button
                 type="button"
@@ -6224,7 +6229,7 @@ export default function TreeTable({
               else if (onDeleteTable(rowMenu.rowId)) removeLocalRow(rowMenu.rowId);
             }}
           >
-            <MenuIcon icon={X} />{isTableItem(rowMenu.rowId) ? 'Delete table' : 'Delete node'}
+            <MenuIcon icon={X} />Delete {rowsInWords([rowMenu.rowId])}
           </button>
           )}
           <div className="menu-divider" />
@@ -6308,9 +6313,7 @@ export default function TreeTable({
       )}
       {deletion.pending && (
         <RowDeleteConfirmDialog
-          heading={deletion.pending.rootIds.length === 1
-            ? `Delete ${isTableItem(deletion.pending.rootIds[0]) ? 'Table' : tableId === CLASSES_TABLE_ID ? 'class' : 'node'}?`
-            : `Delete ${deletion.pending.rootIds.length} ${deletion.pending.rootIds.every(isTableItem) ? 'tables' : tableId === CLASSES_TABLE_ID ? 'classes' : 'nodes'}?`}
+          heading={`Delete ${rowsInWords(deletion.pending.rootIds)}?`}
           busy={!deletion.pending.deleteIds}
           onConfirm={() => { deletion.confirm(); focusTableCell(); }}
           onCancel={() => { deletion.cancel(); focusTableCell(); }}

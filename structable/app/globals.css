@@ -310,8 +310,9 @@
     transition: opacity 0.4s ease, visibility 0.4s;
   }
 
-  /* Slideshow focus (tree-table/Slideshow.tsx): only the slide, so the sync status fades away with the controls and comes back with them. */
-  body:has(.slideshow[data-focus='true']) .sync-indicator-wrapper {
+  /* Slideshow focus (tree-table/Slideshow.tsx): only the slide, so the sync status fades away with the controls and comes
+     back with them — or when a change was refused or could be lost. */
+  body:has(.slideshow[data-focus='true']) .sync-indicator-wrapper:not(:has(.sync-indicator--attention, .sync-indicator--unstored)) {
     opacity: 0;
     visibility: hidden;
   }
@@ -372,8 +373,12 @@
   .sync-indicator--synced.sync-indicator--icon-only { color: var(--success); }
   .sync-indicator--has-pending { color: var(--warning); }
 
-  .sync-label {
+  .sync-check {
     transition: opacity 0.4s ease;
+  }
+
+  .sync-indicator > * {
+    animation: loading-label-in 0.4s ease;
   }
 
   .sync-count {

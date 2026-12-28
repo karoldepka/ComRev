@@ -253,7 +253,7 @@ per-cell later-edit-wins rule (`cell_hlc`), which is already what a CRDT registe
 - [x] A slow storage holds a change back for 2 s at most, then it is sent while it is still being stored. The message
       comes only for changes that stay in this tab only (3 s), not for those the server has a moment later, and not
       because the computer slept while something was being stored.
-- [ ] The slideshow shows the sync status too (in focus mode only when something is wrong).
+- [x] The slideshow shows the sync status too; in focus mode only when a change was refused or is in this tab only.
 - [x] Sent at once when the browser comes online and when the tab becomes visible or hidden.
 - [x] Sent at once when the window gets the focus.
 - [ ] One flusher per browser (Web Locks + BroadcastChannel). Today each tab sends the shared queue it loaded;
@@ -268,7 +268,8 @@ per-cell later-edit-wins rule (`cell_hlc`), which is already what a CRDT registe
 - [x] Pending changes listed in words; offline wording.
 - [x] "Needs attention", with how many changes were refused.
 - [x] A quick save moves nothing on screen: the status keeps its room, and passing states are a dot and a count.
-- [ ] No flicker for round trips under a second: states change smoothly.
+- [x] No flicker for round trips under a second: a quick save only has the check mark fade for a moment (it is never
+      there while a change waits), the count and the spinner come when it takes longer (`components/SyncIndicator.tsx`).
 - [x] "Not connected" when the browser is online but the server is not heard.
 
 **Merging**
