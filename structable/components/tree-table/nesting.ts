@@ -20,7 +20,7 @@ export type AskNesting = (question: NestingQuestion) => NestingBreach | null;
 const idOf = (row: DataRow) => String(row['id'] ?? '');
 const quoted = (row: DataRow) => `“${truncateText(rowTitle(row), 40)}”`;
 /** "Task, Bug or Step". */
-export const listed = (names: string[], last: 'or' | 'and') => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} ${last} ${names.at(-1)}`);
+export const listed = (names: readonly string[], last: 'or' | 'and') => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} ${last} ${names.at(-1)}`);
 
 /** What a class's row says in one of the two fields. */
 export const allowedIn = (classRow: DataRow | undefined, field: NestingField): string[] => referenceIds(classRow?.[field]);

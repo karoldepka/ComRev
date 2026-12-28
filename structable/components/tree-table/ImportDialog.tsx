@@ -11,7 +11,8 @@ import {
   type ImportColumn, type ImportTarget,
 } from '../../services/importFile';
 import type { NodeClipboard } from '../../services/appClipboard';
-import type { ImportPlan } from './useImportFile';
+import { whyLeftOut } from './importRead';
+import type { ImportCheck, ImportPlan } from './useImportFile';
 
 type Props = {
   tableId: string;
@@ -19,6 +20,8 @@ type Props = {
   placeLabel: string;
   /** Columns a file column can go into (the name first). */
   columns: ImportColumn[];
+  /** What an import would add and leave out. */
+  check: (plan: ImportPlan) => ImportCheck;
   onImport: (plan: ImportPlan) => void;
   onClose: () => void;
 };
@@ -47,7 +50,7 @@ async function readFile(file: File, tableId: string): Promise<ReadFile> {
 }
 
 /** Import a CSV, TSV, OPML, Markdown or text file into the table: rows into columns (matched, new or left out), or an outline. */
-export default function ImportDialog({ tableId, placeLabel, columns, onImport, onClose }: Props) {
+export default function ImportDialog({ tableId, placeLabel, columns, check, onImport, onClose }: Props) {
   const ids = useId();
   const [file, setFile] = useState<ReadFile | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -72,7 +75,7 @@ export default function ImportDialog({ tableId, placeLabel, columns, onImport, o
   const guessed = useMemo((): ImportTarget[] => (hasHeader
     ? guessTargets(headers, columns)
     : headers.map((_, index) => (index === 0 ? { kind: 'column', columnId: 'full_name' } : { kind: 'new' }))), [headers, hasHeader, columns]);
-  const targets = guessed.map((target, index) => chosenTargets[`${hasHeader}:${index}`] ?? target);
+  const targets = useMemo(() => guessed.map((target, index) => chosenTargets[`${hasHeader}:${index}`] ?? target), [guessed, chosenTargets, hasHeader]);
   const numberColumns = useMemo(() => headers.map((_, index) => isNumberColumnOf(dataRows.map((cells) => cells[index] ?? ''))), [headers, dataRows]);
 
   const choose = async (chosen: File | undefined) => {
@@ -96,13 +99,16 @@ export default function ImportDialog({ tableId, placeLabel, columns, onImport, o
     { value: SKIP, label: 'Leave out' },
   ];
   const importedColumns = targets.filter((target) => target.kind !== 'skip').length;
-  const count = file?.kind === 'outline' ? file.clipboard.nodes.length : dataRows.length;
-  const canImport = file?.kind === 'outline' || (file?.kind === 'rows' && dataRows.length > 0 && importedColumns > 0);
+  const plan = useMemo((): ImportPlan | null => {
+    if (file?.kind === 'outline') return { kind: 'outline', fileName: file.name, clipboard: file.clipboard };
+    return file?.kind === 'rows' ? { kind: 'rows', fileName: file.name, headers, rows: dataRows, targets, numberColumns } : null;
+  }, [file, headers, dataRows, targets, numberColumns]);
+  const checked = useMemo(() => (plan ? check(plan) : null), [plan, check]);
+  const canImport = checked !== null && checked.count > 0 && !checked.whyNot && (file?.kind === 'outline' || importedColumns > 0);
 
   const submit = () => {
-    if (file?.kind === 'outline') onImport({ kind: 'outline', fileName: file.name, clipboard: file.clipboard });
-    else if (file?.kind === 'rows') onImport({ kind: 'rows', fileName: file.name, headers, rows: dataRows, targets, numberColumns });
-    else return;
+    if (!plan || !canImport) return;
+    onImport(plan);
     onClose();
   };
 
@@ -166,10 +172,17 @@ export default function ImportDialog({ tableId, placeLabel, columns, onImport, o
           </ul>
         )}
 
+        {checked?.whyNot && <p className="dialog-error" role="alert">{checked.whyNot}</p>}
+        {checked && !checked.whyNot && checked.leftOut.length > 0 && (
+          <p className="dialog-context" role="status">
+            {plural(checked.leftOut.length, 'row')} will be left out: {whyLeftOut(checked.leftOut)}. You can copy {checked.leftOut.length === 1 ? 'it' : 'them'} afterwards.
+          </p>
+        )}
+
         <div className="dialog-actions">
           <button type="button" className="dialog-btn-secondary" onClick={onClose}>Cancel</button>
           <button type="button" className="dialog-btn-primary" disabled={!canImport} onClick={submit}>
-            {canImport ? `Import ${plural(count, file?.kind === 'outline' ? 'node' : 'row')}` : 'Import'}
+            {canImport ? `Import ${plural(checked.count, file?.kind === 'outline' ? 'node' : 'row')}` : 'Import'}
           </button>
         </div>
       </div>

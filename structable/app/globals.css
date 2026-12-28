@@ -4539,6 +4539,14 @@ tr.row-leading > td {
   border-top: 1px solid var(--border);
 }
 
+.item-picker-create-why {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 0.8rem;
+}
+
 .item-picker-create-button {
   display: flex;
   flex: 1;

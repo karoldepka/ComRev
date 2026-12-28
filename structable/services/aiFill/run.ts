@@ -33,8 +33,10 @@ export type AiFillRequest = {
   /** All columns' and shown nodes' names: examples for new ones, and not to suggest again. */
   columnNames: string[];
   nodeNames: string[];
-  /** Where new nodes go (the node the view is zoomed into), null: the top level. */
-  place: string | null;
+  /** Where new nodes go: the names of the nodes above them, outermost first (none: the top level). */
+  placePath: string[];
+  /** What a new node must have: looked up before it is added; without all of it, it is not. */
+  requiredColumns: AiColumn[];
   options: AiFillOptions;
 };
 
@@ -42,16 +44,20 @@ export type AiFillEvent =
   | { kind: 'activity'; text: string }
   | { kind: 'log'; text: string; tone: 'done' | 'nothing' | 'problem' };
 
+export type WrittenCells = { written: FilledCell[]; refused: string[] };
+
 export type AiFillDeps = {
   model: ChatModel;
   /** Null: no web search (the model answers from what it knows). */
   web: WebAccess | null;
   addColumns: (specs: NewColumnSpec[]) => AiColumn[];
   addNodes: (specs: NewNodeSpec[]) => AiNode[];
+  /** Adds a node with these cells, unless it would lack something required: then only says what (by name). */
+  addCompleteNode: (spec: NewNodeSpec, cells: FilledCell[]) => (WrittenCells & { missing: null }) | { missing: string[] };
   /** Whether a cell is empty now (the user may have filled it meanwhile). */
   isEmpty: (nodeId: string, columnId: string) => boolean;
   /** Writes a node's cells (one undoable step): those written, and why others were not. */
-  writeCells: (node: AiNode, cells: FilledCell[]) => { written: FilledCell[]; refused: string[] };
+  writeCells: (node: AiNode, cells: FilledCell[]) => WrittenCells;
   onEvent: (event: AiFillEvent) => void;
   today: string;
   signal: AbortSignal;
@@ -82,9 +88,22 @@ export async function runAiFill(request: AiFillRequest, given: AiFillDeps): Prom
       summary.columnsAdded = added?.length ?? 0;
     }
     if (options.addRows) {
-      const added = await addNodes(request, deps).catch((error: unknown) => rethrowIfStopped(error, deps, () => problem('Could not get new nodes', error)));
-      nodes = [...nodes, ...(added ?? [])];
-      summary.nodesAdded = added?.length ?? 0;
+      const specs = await findNodes(request, deps).catch((error: unknown) => rethrowIfStopped(error, deps, () => problem('Could not get new nodes', error))) ?? [];
+      if (request.requiredColumns.length > 0) {
+        const wanted = [...request.requiredColumns, ...(options.fillCells ? columns : [])];
+        for (const spec of specs) {
+          deps.signal.throwIfAborted();
+          const filled = await addComplete(request, spec, wanted, deps)
+            .catch((error: unknown) => rethrowIfStopped(error, deps, () => problem(`Could not look up “${spec.name}”: ${errorText(error)}`, error))) ?? null;
+          summary.nodesAdded += filled === null ? 0 : 1;
+          summary.cellsFilled += filled ?? 0;
+        }
+      } else if (specs.length > 0) {
+        const added = deps.addNodes(specs);
+        deps.onEvent({ kind: 'log', text: `Added ${plural(added.length, 'node')}: ${added.map((node) => node.name).join(', ')}`, tone: 'done' });
+        nodes = [...nodes, ...added];
+        summary.nodesAdded = added.length;
+      }
     }
     if (options.fillCells) {
       for (const node of nodes) {
@@ -136,13 +155,13 @@ async function addColumns(request: AiFillRequest, deps: AiFillDeps): Promise<AiC
   return added;
 }
 
-async function addNodes(request: AiFillRequest, deps: AiFillDeps): Promise<AiNode[]> {
+async function findNodes(request: AiFillRequest, deps: AiFillDeps): Promise<NewNodeSpec[]> {
   const { options } = request;
   deps.onEvent({ kind: 'activity', text: `Looking for ${plural(options.newRows, 'new node')}…` });
   const specs = await ask({
     model: deps.model, system: systemPrompt(deps.today, Boolean(deps.web)), tools: toolsOf(deps), runTool: runToolOf(deps),
     maxRounds: MAX_ROUNDS, signal: deps.signal,
-    prompt: newNodesPrompt(request.tableName, request.nodeNames, request.place, options.newRows, options.instructions),
+    prompt: newNodesPrompt(request.tableName, request.nodeNames, request.placePath.at(-1) ?? null, options.newRows, options.instructions),
     schema: NEW_NODES_SCHEMA,
     read: answerWith('items', (json) => parseNewNodes(json, request.nodeNames, options.newRows)),
   });
@@ -150,15 +169,27 @@ async function addNodes(request: AiFillRequest, deps: AiFillDeps): Promise<AiNod
     deps.onEvent({ kind: 'log', text: 'No new nodes found', tone: 'nothing' });
     return [];
   }
-  const added = deps.addNodes(specs);
-  deps.onEvent({ kind: 'log', text: `Added ${plural(added.length, 'node')}: ${added.map((node) => node.name).join(', ')}`, tone: 'done' });
-  return added;
+  return specs;
 }
 
-/** Looks up one node's cells (those still to fill) and writes them; how many were written. */
-async function fillNode(request: AiFillRequest, node: AiNode, columns: AiColumn[], deps: AiFillDeps): Promise<number> {
-  const wanted = request.options.onlyEmpty ? columns.filter((column) => deps.isEmpty(node.id, column.id)) : columns;
-  if (wanted.length === 0) return 0;
+/** Looks up what a new node must have (and its other cells to fill), then adds it with them: how many; null: not added. */
+async function addComplete(request: AiFillRequest, spec: NewNodeSpec, columns: AiColumn[], deps: AiFillDeps): Promise<number | null> {
+  const wanted = columns.filter((column, index) => columns.findIndex((other) => other.id === column.id) === index);
+  const cells = await lookUp(request, { id: '', name: spec.name, path: request.placePath, known: [] }, wanted, deps);
+  const added = deps.addCompleteNode(spec, cells);
+  if (added.missing) {
+    deps.onEvent({ kind: 'log', text: `“${spec.name}” not added: found no ${added.missing.join(', no ')}, which is required here`, tone: 'nothing' });
+    return null;
+  }
+  deps.onEvent({ kind: 'log', text: `Added “${spec.name}”: ${cellsText(added)}`, tone: 'done' });
+  return added.written.length;
+}
+
+const cellsText = ({ written, refused }: WrittenCells) =>
+  `${written.map((cell) => `${cell.column.name}: ${cell.text}`).join('; ') || 'nothing written'}${refused.length ? ` (not written: ${refused.join(', ')})` : ''}`;
+
+/** What the model finds for a node's cells. */
+async function lookUp(request: AiFillRequest, node: AiNode, wanted: AiColumn[], deps: AiFillDeps): Promise<FilledCell[]> {
   deps.onEvent({ kind: 'activity', text: `Looking up “${node.name}”…` });
   const cells = await ask({
     model: deps.model, system: systemPrompt(deps.today, Boolean(deps.web)), tools: toolsOf(deps), runTool: runToolOf(deps),
@@ -168,14 +199,21 @@ async function fillNode(request: AiFillRequest, node: AiNode, columns: AiColumn[
     read: answerWith('cells', (json) => parseFilledCells(json, wanted)),
   });
   deps.signal.throwIfAborted();
+  return cells ?? [];
+}
+
+/** Looks up one node's cells (those still to fill) and writes them; how many were written. */
+async function fillNode(request: AiFillRequest, node: AiNode, columns: AiColumn[], deps: AiFillDeps): Promise<number> {
+  const wanted = request.options.onlyEmpty ? columns.filter((column) => deps.isEmpty(node.id, column.id)) : columns;
+  if (wanted.length === 0) return 0;
+  const cells = await lookUp(request, node, wanted, deps);
   // Cells the user filled while the model was looking stay as the user left them.
-  const stillWanted = (cells ?? []).filter((cell) => !request.options.onlyEmpty || deps.isEmpty(node.id, cell.column.id));
+  const stillWanted = cells.filter((cell) => !request.options.onlyEmpty || deps.isEmpty(node.id, cell.column.id));
   if (stillWanted.length === 0) {
     deps.onEvent({ kind: 'log', text: `“${node.name}”: nothing found`, tone: 'nothing' });
     return 0;
   }
-  const { written, refused } = deps.writeCells(node, stillWanted);
-  const values = written.map((cell) => `${cell.column.name}: ${cell.text}`).join('; ');
-  deps.onEvent({ kind: 'log', text: `“${node.name}”: ${values || 'nothing written'}${refused.length ? ` (not written: ${refused.join(', ')})` : ''}`, tone: written.length ? 'done' : 'nothing' });
-  return written.length;
+  const outcome = deps.writeCells(node, stillWanted);
+  deps.onEvent({ kind: 'log', text: `“${node.name}”: ${cellsText(outcome)}`, tone: outcome.written.length ? 'done' : 'nothing' });
+  return outcome.written.length;
 }

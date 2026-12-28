@@ -230,6 +230,11 @@ export function useNodeClipboard({
     else void wholeTableRows('duplicate nodes').then(duplicate);
   }, [api, access, tableId, rowsRef, treeRowsRef, mayCopy, addCopies, wholeTableRows, pushCreatedUndo, putCursorOnRow]);
 
+  const parentNow = useCallback((parentId: string | null) => (parentId === null ? undefined : rowsRef.current.find((row) => idOf(row) === parentId)), [rowsRef]);
+  /** The nodes `importNodes` would make there: with the classes they get. */
+  const nodesAsMade = useCallback((clipboard: NodeClipboard, parentId: string | null): DataRow[] =>
+    withClassesHere(clipboard.nodes, clipboard.rootIds, parentNow(parentId), false, newClassIds), [parentNow, newClassIds]);
+
   /**
    * Nodes brought in from a file (services/importFile.ts) or found by the AI fill: the last children of `parentId`, or
    * after the last node shown at the top level (null); one undoable step, the cursor on the first and all of them
@@ -237,17 +242,16 @@ export function useNodeClipboard({
    */
   const importNodes = useCallback((clipboard: NodeClipboard, parentId: string | null, label: string): string[] => {
     if (!api || !access.allowAdding([parentId])) return [];
-    const parent = parentId === null ? undefined : rowsRef.current.find((row) => idOf(row) === parentId);
+    const parent = parentNow(parentId);
     const afterId = parent
       ? childIdsOf(parent).at(-1) ?? ''
       : treeRowsRef.current.filter((treeRow) => treeRow.depth === 0).at(-1)?.rowId ?? '';
-    const nodes = withClassesHere(clipboard.nodes, clipboard.rootIds, parent, false, newClassIds);
-    const copy = addCopies(nodes, clipboard.rootIds, parent ? parentId : null, afterId);
+    const copy = addCopies(nodesAsMade(clipboard, parentId), clipboard.rootIds, parent ? parentId : null, afterId);
     addCopiedNotes(clipboard, copy.idOfCopy);
     pushCreatedUndo(label, copy.ids);
     putCursorOnRow(copy.rootIds[0], parent ? parentId ?? undefined : undefined, copy.rootIds);
     return copy.rootIds;
-  }, [api, access, rowsRef, treeRowsRef, newClassIds, addCopies, addCopiedNotes, pushCreatedUndo, putCursorOnRow]);
+  }, [api, access, parentNow, nodesAsMade, treeRowsRef, addCopies, addCopiedNotes, pushCreatedUndo, putCursorOnRow]);
 
   /**
    * Paste, but first warn when the target already has a pasted node (the same node, or, for a copy, a child of the
@@ -282,5 +286,5 @@ export function useNodeClipboard({
     );
   };
 
-  return { appClipboard, cutRowIds, pasteLabel, copyNodes, duplicateNodes, pasteInsideChecked, importNodes };
+  return { appClipboard, cutRowIds, pasteLabel, copyNodes, duplicateNodes, pasteInsideChecked, importNodes, nodesAsMade };
 }

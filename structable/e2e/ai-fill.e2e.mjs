@@ -2,7 +2,8 @@
 // (its /api/tags, /api/show, /api/chat answered here), a run inside a zoomed node adds a column and a node, then
 // fills each node's empty cells, every value with its note (what it is, its sources, the model); the model's web
 // search goes through Structable's server (/web-search, real). Ctrl+Z takes the last node's values back; Stop ends
-// a run whose model does not answer. Unit tests: services/aiFill/aiFill.test.ts, tree-table/aiFillScope.test.ts.
+// a run whose model does not answer. Where a column is required, a new node is looked up first, and added with its value
+// or not at all. Unit tests: services/aiFill/aiFill.test.ts, tree-table/aiFillScope.test.ts.
 import { e2e, runStamp, TABLE } from './harness.mjs';
 
 const stamp = runStamp();
@@ -11,6 +12,10 @@ const children = ['a', 'b'].map((letter) => ({ id: `__Test_Claude_aif${letter}${
 const column = `__Test_Claude_aif_col_${stamp}`;
 const newColumn = `__Test_Claude_aif_count_${stamp}`;
 const newNode = { name: `__Test_Claude_aif_new_${stamp}` };
+const known = { name: `__Test_Claude_aif_known_${stamp}` };
+const unknown = { name: `__Test_Claude_aif_unknown_${stamp}` };
+/** The new nodes the model suggests. */
+let suggested = [newNode];
 const MODEL = 'qwen3:8b';
 const SOURCE = 'https://example.com/source';
 const OLLAMA = 'http://localhost:11434';
@@ -32,10 +37,10 @@ function chatAnswer(request) {
   }
   const shape = request.format?.properties ?? {};
   if (shape.columns) return reply({ content: JSON.stringify({ columns: [{ name: newColumn, type: 'number', description: 'How many there are' }] }) });
-  if (shape.items) return reply({ content: JSON.stringify({ items: [{ name: newNode.name, note: 'It belongs with these', sources: [SOURCE] }] }) });
+  if (shape.items) return reply({ content: JSON.stringify({ items: suggested.map(({ name }) => ({ name, note: 'It belongs with these', sources: [SOURCE] })) }) });
   if (shape.cells) {
     const asked = request.messages.filter((message) => message.role === 'user').map((message) => message.content).join('\n');
-    const node = [...children, newNode].find((each) => asked.includes(each.name));
+    const node = [...children, newNode, known].find((each) => asked.includes(each.name));
     const columns = shape.cells.items?.properties?.column?.enum ?? [];
     const cells = node ? [
       columns.includes(column) && { column, value: `ai value of ${node.name}`, note: `Found for ${node.name}`, sources: [SOURCE] },
@@ -146,9 +151,25 @@ await e2e('ai fill', async ({ page, check, client, cleanup, waitFor }) => {
   check('Ctrl+Z takes back the last node’s values', await waitFor(() => shownText(added?.id ?? '-', column), ''), await shownText(added?.id ?? '-', column));
   check('…only its', (await shownText(children[1].id, column)).includes(`ai value of ${children[1].name}`), await shownText(children[1].id, column));
 
-  hang = true;
+  await client("await c.setColumnSetting(a.column, 'required', true, a.t);", { t: TABLE, column });
+  suggested = [known, unknown];
   await page.keyboard.press('Alt+Shift+KeyF');
   await dialog.getByLabel('Add columns').uncheck();
+  await dialog.getByLabel('Fill cells').uncheck();
+  await dialog.getByLabel('How many rows').fill('2');
+  await waitFor(() => dialog.locator('.ai-fill-model-status').innerText(), 'ready');
+  await dialog.getByRole('button', { name: 'Start' }).click();
+  check('where a value is required, only the node it is found for is added', await waitFor(async () => (await summaryText()).includes('1 cell filled, 1 node added'), true, { tries: 120, stepMs: 500 }), await summaryText());
+  const logText = await dialog.locator('.ai-fill-log').innerText();
+  check('…and the log says why the other is not', logText.includes(`“${unknown.name}” not added: found no ${column}`), logText);
+  await closeButton.click();
+  check('…it has its value from the start', await waitFor(async () => (await byName())[known.name]?.[column], `ai value of ${known.name}`, { tries: 30, stepMs: 1000 })
+    && !(unknown.name in await byName()), JSON.stringify(Object.keys(await byName())));
+  await dialog.waitFor({ state: 'hidden' });
+
+  hang = true;
+  await page.keyboard.press('Alt+Shift+KeyF');
+  await dialog.getByLabel('Fill cells').check();
   await dialog.getByLabel('Add rows').uncheck();
   await waitFor(() => dialog.locator('.ai-fill-model-status').innerText(), 'ready');
   await dialog.getByRole('button', { name: 'Start' }).click();

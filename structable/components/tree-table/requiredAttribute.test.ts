@@ -4,7 +4,7 @@ import { describeFailures, ruleFailures } from '../../services/validation';
 import { columnPropertyChanges } from './columnProperties';
 import { requiredRule } from './useCellRules';
 import type { Column } from './columns';
-import { missingRequired, whyNotCopied, whyNotEmptied } from './requiredValues';
+import { missingRequired, requiredCheck, requiredOfNewItem, whyNotCopied, whyNotEmptied } from './requiredValues';
 
 const stored: ApiCustomColumn = {
   id: 'person', title: 'Person', description: null, expression: null, position_before: null, position_after: null,
@@ -63,9 +63,28 @@ describe('a node with required attributes', () => {
 
   it('is not copied without them, and the message names it and what it lacks', () => {
     const titleOf = (row: { full_name?: unknown }) => String(row.full_name);
-    expect(whyNotCopied(columns, [loan], always, titleOf)).toBeNull();
-    expect(whyNotCopied(columns, [loan, { id: 'b', full_name: 'Waffles', person: 'ada' }], always, titleOf)).toMatch(/^“Waffles” has no money amount,/);
+    expect(whyNotCopied([loan], requiredCheck(columns, always), titleOf)).toBeNull();
+    expect(whyNotCopied([loan, { id: 'b', full_name: 'Waffles', person: 'ada' }], requiredCheck(columns, always), titleOf)).toMatch(/^“Waffles” has no money amount,/);
     const score: Column = { id: 'score', label: 'Ada', types: ['numeric'], required: true, sourcePath: ['scores', 'ada'], matrix: { columnId: 'scores', instanceId: 'ada', valueType: 'numeric' } };
-    expect(whyNotCopied([score], [loan], always, titleOf)).toBeNull();
+    expect(whyNotCopied([loan], requiredCheck([score], always), titleOf)).toBeNull();
+  });
+});
+
+describe('what a new item of a class must have', () => {
+  const classRows = [{ id: 'person' }, { id: 'employee', superclasses: ['person'] }, { id: 'loan' }];
+  const attribute = (id: string, owner: string, more: Partial<ApiCustomColumn> = {}): ApiCustomColumn =>
+    ({ ...stored, id, title: id, types: ['text'], owner_ids: [owner], required: true, ...more });
+
+  it('is what its class, and the classes above it, require', () => {
+    const columns = [
+      attribute('email', 'person'), attribute('phone', 'person', { required: false }), attribute('salary', 'employee'), attribute('amount', 'loan'),
+    ];
+    expect(requiredOfNewItem(columns, 'employee', classRows)).toEqual(['email', 'salary']);
+    expect(requiredOfNewItem(columns, 'person', classRows)).toEqual(['email']);
+  });
+
+  it('is not its name, nor what is calculated or given per instance', () => {
+    const columns = [attribute('full_name', 'person'), attribute('age', 'person', { expression: '1 + 1' }), attribute('scores', 'person', { types: ['matrix'] })];
+    expect(requiredOfNewItem(columns, 'person', classRows)).toEqual([]);
   });
 });

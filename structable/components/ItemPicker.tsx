@@ -10,6 +10,7 @@ import type { ClassBadge } from './tree-table/classBadges';
 import { LoadingLabel } from './Spinner';
 import { coloredStyle } from '../services/themeColors';
 import CreateFromSearch, { type ClassChoice } from './CreateFromSearch';
+import { useRequiredOf, type RequiredOf } from '../hooks/useRequiredOf';
 import { named, searchList } from '../utils/listSearch';
 
 export type PickerItem = {
@@ -49,7 +50,12 @@ type Props = {
   createItem?: (label: string, color?: string) => PickerItem;
   colorChoices?: string[];
   /** Offers to make what was searched for, as an item of one of these classes (made only when the pick is confirmed). */
-  createFromSearch?: { classChoices: ClassChoice[]; createItem: (name: string, classId: string) => PickerItem };
+  createFromSearch?: {
+    classChoices: ClassChoice[];
+    createItem: (name: string, classId: string) => PickerItem;
+    /** What an item of the class must have besides its name, by name: with any, it is not made here. */
+    requiredOf?: RequiredOf;
+  };
   /** Single choice: clicking an item confirms it immediately; footer offers Clear instead of Apply. */
   single?: boolean;
   /** Single choice: something must be chosen (no Clear). */
@@ -172,6 +178,7 @@ export default function ItemPicker({
   const [openSearchRows, setOpenSearchRows] = useState<Set<string>>(new Set());
   const [newItemClassId, setNewItemClassId] = useState<string | null>(null);
   const newItemClass = createFromSearch?.classChoices.find((choice) => choice.id === newItemClassId) ?? createFromSearch?.classChoices[0];
+  const newItemRequirements = useRequiredOf(createFromSearch?.requiredOf, newItemClass?.id);
   const panelRef = useRef<HTMLDivElement>(null);
 
   const viewport = useVisibleViewport();
@@ -304,9 +311,10 @@ export default function ItemPicker({
     setSearch('');
   }
 
-  function createSearched() {
+  async function createSearched() {
     const name = search.trim();
-    if (name && createFromSearch && newItemClass) pickNew(createFromSearch.createItem(name, newItemClass.id));
+    if (!name || !createFromSearch || !newItemClass) return;
+    if ((await newItemRequirements.lookUp()).length === 0) pickNew(createFromSearch.createItem(name, newItemClass.id));
   }
 
   function addNew() {
@@ -348,7 +356,7 @@ export default function ItemPicker({
           searchClassName="item-picker-search-wrap"
           afterSearch={options && <div className="item-picker-options">{options}</div>}
           listClassName="item-picker-list"
-          onSubmitEmpty={createSearched}
+          onSubmitEmpty={() => void createSearched()}
           emptyContent={<div className="item-picker-empty">{loading ? <LoadingLabel /> : emptyText(search, allowCreate)}</div>}
         />
 
@@ -358,7 +366,8 @@ export default function ItemPicker({
             classChoices={createFromSearch.classChoices}
             chosen={newItemClass}
             onChoose={setNewItemClassId}
-            onCreate={createSearched}
+            onCreate={() => void createSearched()}
+            required={newItemRequirements.known}
           />
         )}
 

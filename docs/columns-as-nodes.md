@@ -98,6 +98,13 @@ it shows and what class a new sub-item gets.)
       replacing. The app says why. Undo still goes back to how it was.
 - [x] A node that lacks a required value is not duplicated or pasted here.
 - [x] Cells that were empty before the column was required are marked; everything else in their node can be edited.
-- [ ] Rows of an imported file, nodes added by the AI fill and nodes made in a reference's picker are held to it too.
-      Today: they are added, and marked.
+- [x] Rows of an imported file that lack a required value are left out: the dialog says how many and why before, and they
+      can be copied afterwards. A file's column can go into a column of links (by the linked nodes' names).
+- [ ] Names in a file that fit no node: the import offers to make those nodes.
+- [x] The AI fill looks a new node's required values up first and adds it with them, or not at all. Where nodes need
+      something it can't fill in (a link, a file), it adds none and says why.
+- [ ] The AI fill fills columns of links too, from the nodes there are.
+- [x] A node of a class that requires something is not made from a reference's picker by its name alone: the picker says
+      what it needs and links to its table. (Offline, for a class never seen on this device: it is made, and marked.)
+- [ ] It is made right there: the picker asks for what the class requires.
 - [ ] The server refuses a node without its required values too (for whatever writes through its API).

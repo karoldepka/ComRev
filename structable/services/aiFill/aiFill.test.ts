@@ -148,7 +148,7 @@ describe('asking with tools', () => {
 describe('an AI fill run', () => {
   const node: AiNode = { id: 'n1', name: 'Tokio', path: [], known: [] };
   const request = (options: Partial<AiFillRequest['options']> = {}): AiFillRequest => ({
-    tableName: 'Runtimes', nodes: [node], columns: [stars, docs], columnNames: ['Name', 'Stars', 'Has docs'], nodeNames: ['Tokio'], place: null,
+    tableName: 'Runtimes', nodes: [node], columns: [stars, docs], columnNames: ['Name', 'Stars', 'Has docs'], nodeNames: ['Tokio'], placePath: [], requiredColumns: [],
     options: { fillCells: true, addColumns: false, addRows: false, newColumns: 2, newRows: 2, onlyEmpty: true, instructions: '', ...options },
   });
   const depsWith = (model: ChatModel, filled = new Set<string>()) => {
@@ -158,6 +158,11 @@ describe('an AI fill run', () => {
       model, web, today: '2026-12-21', signal: new AbortController().signal,
       addColumns: (specs) => specs.map((spec, index) => ({ id: `new${index}`, name: spec.name, kind: spec.kind })),
       addNodes: (specs) => specs.map((spec, index) => ({ id: `node${index}`, name: spec.name, path: [], known: [] })),
+      addCompleteNode: (spec, cells) => {
+        if (!cells.some((cell) => cell.column.id === stars.id)) return { missing: ['Stars'] };
+        written.push(`${spec.name}:${cells.map((cell) => `${cell.column.id}=${cell.text}`).join()}`);
+        return { missing: null, written: cells, refused: [] };
+      },
       isEmpty: (nodeId, columnId) => !filled.has(`${nodeId}:${columnId}`),
       writeCells: (target, cells) => {
         written.push(...cells.map((cell) => `${target.id}:${cell.column.id}=${cell.text}`));
@@ -188,6 +193,19 @@ describe('an AI fill run', () => {
     const summary = await runAiFill(request({ addColumns: true, addRows: true }), deps);
     expect(summary).toMatchObject({ columnsAdded: 1, nodesAdded: 1, cellsFilled: 3 });
     expect(written).toEqual(['n1:new0=MIT', 'node0:c_stars=4000', 'node0:new0=Apache-2.0']);
+  });
+
+  it('where nodes must have a value, looks each new one up first and adds it with it, or not at all', async () => {
+    const model = scriptedModel([
+      { content: '{"items": [{"name": "smol", "note": "A small runtime"}, {"name": "embassy", "note": "For chips"}]}' },
+      { content: '{"cells": [{"column": "Stars", "value": "4000", "note": ""}, {"column": "Has docs", "value": "yes", "note": ""}]}' },
+      { content: '{"cells": [{"column": "Has docs", "value": "yes", "note": ""}]}' },
+    ]);
+    const { deps, written, events } = depsWith(model, new Set(['n1:c_stars', 'n1:c_docs']));
+    const summary = await runAiFill({ ...request({ addRows: true }), requiredColumns: [stars] }, deps);
+    expect(summary).toMatchObject({ nodesAdded: 1, cellsFilled: 2, problems: 0 });
+    expect(written).toEqual(['smol:c_stars=4000,c_docs=yes']);
+    expect(events).toContainEqual({ kind: 'log', text: '“embassy” not added: found no Stars, which is required here', tone: 'nothing' });
   });
 
   it('nodes found by searching: an answer in words after the search is asked again as JSON, not taken for none', async () => {

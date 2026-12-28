@@ -43,7 +43,8 @@ import AddRowDialog from './AddRowDialog';
 import DeletedNodeAttributes from './tree-table/DeletedNodeAttributes';
 import { nodeAttributeValues } from './tree-table/nodeAttributeValues';
 import { newNodeAttributes } from './tree-table/newNodeAttributes';
-import { whyNotCopied, whyNotEmptied } from './tree-table/requiredValues';
+import { requiredCheck, requiredOfNewItem, whyNotCopied, whyNotEmptied } from './tree-table/requiredValues';
+import { cellTextReader } from './tree-table/referenceText';
 import type { AddRowPayload, ParentChoice } from './AddRowDialog';
 import ColumnDeleteConfirmDialog from './ColumnDeleteConfirmDialog';
 import RowDeleteConfirmDialog from './RowDeleteConfirmDialog';
@@ -202,7 +203,7 @@ import LeftOutRows from './tree-table/LeftOutRows';
 import { TagClickContext } from './TaggedText';
 import ExportDialog from './tree-table/ExportDialog';
 import ImportDialog from './tree-table/ImportDialog';
-import { importableColumns, useImportFile } from './tree-table/useImportFile';
+import { importTargetColumns, useImportFile } from './tree-table/useImportFile';
 import { useMakeColumn } from './tree-table/useMakeColumn';
 import { useAiFill } from './tree-table/useAiFill';
 import { useSlideshowAddress } from './tree-table/useSlideshowAddress';
@@ -1940,13 +1941,28 @@ export default function TreeTable({
   /** The nodes a reference column can refer to, as a searchable list: one for its cells' editor and its filter alike. */
   const referencePickerItems = (col: Column & { refTableId: string }): PickerItem[] =>
     referenceChoices(col).map((target) => ({ id: String(target['id'] ?? ''), label: rowTitle(target), node: nodePickerLook(target) }));
+  const holdsSeveralReferences = useCallback(
+    (col: Column) => isMultiReferenceColumn(col) || (tableId === CLASSES_TABLE_ID && CLASS_INHERITANCE_FIELDS.has(col.id)), [tableId],
+  );
+  /** A cell's text as its column's value; a link's: the node of that name. */
+  const readCellText = useMemo(
+    () => cellTextReader((col) => instancesFor(col, referenceRows, classDataRows), holdsSeveralReferences),
+    [referenceRows, classDataRows, holdsSeveralReferences],
+  );
+  /** What a new node of a class must have besides its name. */
+  const requiredOfClass = useCallback(async (classId: string): Promise<string[]> => {
+    if (!api) return [];
+    const columns = api.peekCustomColumns(classId) ?? await api.fetchCustomColumns(classId);
+    return requiredOfNewItem(columns, classId, classDataRows);
+  }, [api, classDataRows]);
   /** A reference column's picker: one for its cells and the Add dialog alike (new nodes can be made from the search). */
   const referencePickerSetup = (col: Column & { refTableId: string }): ReferencePickerSetup => ({
-    single: !(isMultiReferenceColumn(col) || (tableId === CLASSES_TABLE_ID && CLASS_INHERITANCE_FIELDS.has(col.id))),
+    single: !holdsSeveralReferences(col),
     title: col.label,
     items: referencePickerItems(col),
     createFromSearch: {
       classChoices: newReferenceClasses(col),
+      requiredOf: requiredOfClass,
       createItem: (name, classId) => ({ id: newId(), label: name, newClassId: classId, node: nodePickerLook({ [FULL_NAME_COL_ID]: name, [CLASSES_COL_ID]: [classId] }) }),
     },
   });
@@ -4045,8 +4061,9 @@ export default function TreeTable({
   /** Set below, where remarks are saved. */
   const putRemarkRef = useRef<(id: string, kind: 'note' | 'comment', body: string, targets: RemarkTarget[]) => void>(() => {});
   // ── App clipboard: copy or cut nodes, paste them inside another node ──────
-  const whyNotCopiedHere = useCallback((nodes: DataRow[]) => whyNotCopied(allLeafColumns, nodes, hasAttribute, rowTitle), [allLeafColumns, hasAttribute]);
-  const { cutRowIds, pasteLabel, copyNodes, duplicateNodes, pasteInsideChecked, importNodes } = useNodeClipboard({
+  const lackingRequired = useMemo(() => requiredCheck(allLeafColumns, hasAttribute), [allLeafColumns, hasAttribute]);
+  const whyNotCopiedHere = useCallback((nodes: DataRow[]) => whyNotCopied(nodes, lackingRequired, rowTitle), [lackingRequired]);
+  const { cutRowIds, pasteLabel, copyNodes, duplicateNodes, pasteInsideChecked, importNodes, nodesAsMade } = useNodeClipboard({
     api, access, tableId, rows, rowsRef, treeRowsRef, allLeafColumns, setRows, setTotal, setCollapsedRowIds, placeTopLevelRow,
     moveRowsInto, wholeTableRows, putCursorOnRow, pushCreatedUndo, putRemarkRef, rowClassBadges,
     whyNotCopied: whyNotCopiedHere, classRules,
@@ -4460,19 +4477,21 @@ export default function TreeTable({
 
   /** Where columns made without the Add column dialog belong (an import's, the AI fill's): its first choice (the class, else the view). */
   const newColumnOwnerId = (columnOwnerChoices.find((choice) => choice.isClass) ?? columnOwnerChoices[0])?.id ?? tableId;
-  const runImport = useImportFile({
+  const fileImport = useImportFile({
     api, tableId, allLeafColumns, zoomRowId, setCustomColumns, insertColumnAfter, importNodes, ownerId: newColumnOwnerId,
+    nodesAsMade, lackingRequired, readCell: readCellText,
   });
   const makeColumn = useMakeColumn({ api, tableId, setCustomColumns, insertColumnAfter, ownerId: newColumnOwnerId });
   const aiFill = useAiFill({
     tableId, tableName: viewTitle || 'the table', treeRows, selectedKeys, columns: visibleLeafColumns,
     descriptionOf: (columnId) => customColByColumnId.get(columnId)?.description ?? undefined,
     rowsRef, nameOfNode, ancestorsOf: (rowId) => ancestorPathOf.get(rowId) ?? [], zoomedNode, makeColumn, importNodes, persistCellValue,
+    nodesAsMade, lackingRequired,
     groupUndo: undoHistory.group,
   });
   /** Columns a file column can go into, the name first. */
   const importColumnChoices = useMemo(() => {
-    const choices = importableColumns(allLeafColumns).map((column) => ({ id: column.id, label: column.label }));
+    const choices = importTargetColumns(allLeafColumns).map((column) => ({ id: column.id, label: column.label }));
     return [...choices.filter((choice) => choice.id === FULL_NAME_COL_ID), ...choices.filter((choice) => choice.id !== FULL_NAME_COL_ID)];
   }, [allLeafColumns]);
 
@@ -6508,7 +6527,7 @@ export default function TreeTable({
         />
       )}
       {showAiFill && (
-        <AiFillDialog scope={aiFill.scopeText} place={aiFill.place} start={aiFill.start} onClose={() => setShowAiFill(false)} />
+        <AiFillDialog scope={aiFill.scopeText} place={aiFill.place} whyNoRows={aiFill.whyNoRows} start={aiFill.start} onClose={() => { setShowAiFill(false); wrapperRef.current?.focus({ preventScroll: true }); }} />
       )}
       {showAiFillClasses && (
         <AiFillClassesDialog
@@ -6552,7 +6571,8 @@ export default function TreeTable({
           tableId={tableId}
           placeLabel={zoomedNode ? `inside “${rowTitle(zoomedNode)}”` : 'after the last node at the top level'}
           columns={importColumnChoices}
-          onImport={runImport}
+          check={fileImport.check}
+          onImport={fileImport.run}
           onClose={() => { setImportOpen(false); wrapperRef.current?.focus({ preventScroll: true }); }}
         />
       )}

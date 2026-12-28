@@ -26,6 +26,8 @@ type Props = {
   scope: string;
   /** Where new nodes go, in words. */
   place: string;
+  /** Why no nodes can be added here (null: they can). */
+  whyNoRows: string | null;
   start: AiFillStart;
   onClose: () => void;
 };
@@ -42,7 +44,7 @@ const gigabytes = (bytes: number) => `${(bytes / 1e9).toFixed(1)} GB`;
  * value with a note saying where it comes from; it can also add columns and nodes. Changes are the user's own
  * (stored on the device first, synced, undoable).
  */
-export default function AiFillDialog({ scope, place, start, onClose }: Props) {
+export default function AiFillDialog({ scope, place, whyNoRows, start, onClose }: Props) {
   const prefs = useBehaviorSubject(settings$, DEFAULT_SETTINGS).aiFill;
   const [instructions, setInstructions] = useState('');
   const [phase, setPhase] = useState<Phase>({ kind: 'setup' });
@@ -97,7 +99,7 @@ export default function AiFillDialog({ scope, place, start, onClose }: Props) {
     }
   };
 
-  const nothingChosen = !prefs.fillCells && !prefs.addColumns && !prefs.addRows;
+  const nothingChosen = !prefs.fillCells && !prefs.addColumns && (!prefs.addRows || whyNoRows !== null);
   const canStart = status?.ok === true && !nothingChosen && status.models.some((model) => model.name === prefs.model);
 
   const dialog = (
@@ -107,7 +109,7 @@ export default function AiFillDialog({ scope, place, start, onClose }: Props) {
         <h2 className="dialog-title">✦ AI fill</h2>
         {phase.kind === 'setup' && (
           <form className="ai-fill-form" onSubmit={(event) => { event.preventDefault(); if (canStart) void run(); }}>
-            <WhatToDo prefs={prefs} scope={scope} place={place} />
+            <WhatToDo prefs={prefs} scope={scope} place={place} whyNoRows={whyNoRows} />
             <div className="dialog-field">
               <label className="dialog-label" htmlFor="ai-fill-instructions">Instructions <span className="dialog-hint">(optional)</span></label>
               <textarea
@@ -162,7 +164,8 @@ function summaryText(summary: AiFillSummary): string {
   return summary.cellsFilled > 0 ? `${how} Each value’s note says where it comes from; Ctrl+Z undoes a node at a time.` : how;
 }
 
-function WhatToDo({ prefs, scope, place }: { prefs: AiFillPrefs; scope: string; place: string }) {
+function WhatToDo({ prefs, scope, place, whyNoRows }: { prefs: AiFillPrefs } & Pick<Props, 'scope' | 'place' | 'whyNoRows'>) {
+  const addsRows = prefs.addRows && whyNoRows === null;
   const count = (key: 'newColumns' | 'newRows', label: string) => (
     <input
       type="number"
@@ -194,10 +197,10 @@ function WhatToDo({ prefs, scope, place }: { prefs: AiFillPrefs; scope: string; 
         <span className="dialog-hint">— facts that tell these nodes apart</span>
       </div>
       <div className="ai-fill-check">
-        <input id="ai-fill-add-rows" type="checkbox" checked={prefs.addRows} onChange={(event) => updatePrefs({ addRows: event.target.checked })} />
+        <input id="ai-fill-add-rows" type="checkbox" checked={addsRows} disabled={whyNoRows !== null} aria-describedby="ai-fill-rows-hint" onChange={(event) => updatePrefs({ addRows: event.target.checked })} />
         <label htmlFor="ai-fill-add-rows">Add rows</label>
-        {prefs.addRows && count('newRows', 'How many rows')}
-        <span className="dialog-hint">— more nodes like these, {place}</span>
+        {addsRows && count('newRows', 'How many rows')}
+        <span id="ai-fill-rows-hint" className="dialog-hint">— {whyNoRows ? `not here: ${whyNoRows}` : `more nodes like these, ${place}`}</span>
       </div>
     </fieldset>
   );

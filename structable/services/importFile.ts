@@ -87,14 +87,14 @@ export function isNumberColumnOf(values: readonly string[]): boolean {
  */
 export function rowsClipboard(
   rows: readonly string[][], targetIds: readonly (string | null)[], tableId: string,
-  valueOf: (columnId: string, text: string) => unknown,
+  valueOf: (columnId: string, text: string, row: number) => unknown,
 ): NodeClipboard | null {
   const nodes: DataRow[] = rows.map((cells, index) => {
     const node: DataRow = { id: `imported${index}`, parent_child: [] };
     cells.forEach((text, column) => {
       const columnId = targetIds[column];
       if (!columnId || text.trim() === '') return;
-      const value = valueOf(columnId, text);
+      const value = valueOf(columnId, text, index);
       if (value !== undefined && value !== null) node[columnId] = value;
     });
     return node;
