@@ -37,10 +37,10 @@ await e2e('tables and classes nobody owns', async ({ check, client, cleanup, wai
   };
 
   const listed = await openMenu('tables', table);
-  const entry = other.getByRole('button', { name: /^Delete (table|node)$/ });
+  const entryFor = (what) => other.getByRole('button', { name: `Delete ${what}`, exact: true });
   const confirm = () => other.getByRole('alertdialog').getByRole('button', { name: 'Delete' }).click();
-  check('its menu in the list of tables offers to delete it', await waitFor(() => entry.isVisible(), true, SOON));
-  await entry.click();
+  check('its menu in the list of tables offers to delete it', await waitFor(() => entryFor('table').isVisible(), true, SOON));
+  await entryFor('table').click();
   await confirm();
   check('…which takes it off the list', await waitFor(() => listed.isVisible(), false, SOON));
   await synced(other);
@@ -49,8 +49,8 @@ await e2e('tables and classes nobody owns', async ({ check, client, cleanup, wai
   check('…and the server takes it', !isTableLeft && refused === '', refused);
 
   const ofKind = await openMenu('classes', kind);
-  check('so does the menu of a class', await waitFor(() => entry.isVisible(), true, SOON));
-  await entry.click();
+  check('so does the menu of a class', await waitFor(() => entryFor('class').isVisible(), true, SOON));
+  await entryFor('class').click();
   await confirm();
   check('…which deletes it', await waitFor(() => ofKind.isVisible(), false, SOON));
   await synced(other);

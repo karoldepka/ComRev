@@ -11,7 +11,7 @@ import {
   type ImportColumn, type ImportTarget,
 } from '../../services/importFile';
 import type { NodeClipboard } from '../../services/appClipboard';
-import { whyLeftOut } from './importRead';
+import { missingInWords, whyLeftOut } from './importRead';
 import type { ImportCheck, ImportPlan } from './useImportFile';
 
 type Props = {
@@ -57,6 +57,7 @@ export default function ImportDialog({ tableId, placeLabel, columns, check, onIm
   const [hasHeader, setHasHeader] = useState(true);
   /** Targets the user chose, by `<has header>:<file column>` (the rest as guessed). */
   const [chosenTargets, setChosenTargets] = useState<Record<string, ImportTarget>>({});
+  const [makesMissing, setMakesMissing] = useState(false);
   const [dragging, setDragging] = useState(false);
 
   useEffect(() => {
@@ -82,6 +83,7 @@ export default function ImportDialog({ tableId, placeLabel, columns, check, onIm
     if (!chosen) return;
     setProblem(null);
     setChosenTargets({});
+    setMakesMissing(false);
     const startedAt = performance.now();
     try {
       const read = await readFile(chosen, tableId);
@@ -101,8 +103,8 @@ export default function ImportDialog({ tableId, placeLabel, columns, check, onIm
   const importedColumns = targets.filter((target) => target.kind !== 'skip').length;
   const plan = useMemo((): ImportPlan | null => {
     if (file?.kind === 'outline') return { kind: 'outline', fileName: file.name, clipboard: file.clipboard };
-    return file?.kind === 'rows' ? { kind: 'rows', fileName: file.name, headers, rows: dataRows, targets, numberColumns } : null;
-  }, [file, headers, dataRows, targets, numberColumns]);
+    return file?.kind === 'rows' ? { kind: 'rows', fileName: file.name, headers, rows: dataRows, targets, numberColumns, makeMissing: makesMissing } : null;
+  }, [file, headers, dataRows, targets, numberColumns, makesMissing]);
   const checked = useMemo(() => (plan ? check(plan) : null), [plan, check]);
   const canImport = checked !== null && checked.count > 0 && !checked.whyNot && (file?.kind === 'outline' || importedColumns > 0);
 
@@ -170,6 +172,13 @@ export default function ImportDialog({ tableId, placeLabel, columns, check, onIm
               return <li key={rootId}>{String(node?.['full_name'] ?? '')}</li>;
             })}
           </ul>
+        )}
+
+        {checked && checked.missing.length > 0 && (
+          <label className="dialog-check-row import-missing">
+            <input type="checkbox" checked={makesMissing} onChange={(e) => setMakesMissing(e.target.checked)} />
+            <span>Make {plural(checked.missing.length, 'node')} that the file names and that {checked.missing.length === 1 ? 'does' : 'do'} not exist yet: {missingInWords(checked.missing)}</span>
+          </label>
         )}
 
         {checked?.whyNot && <p className="dialog-error" role="alert">{checked.whyNot}</p>}

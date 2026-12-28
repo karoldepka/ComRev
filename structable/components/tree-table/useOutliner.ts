@@ -204,12 +204,9 @@ export function useOutliner(deps: Deps) {
     deps.groupUndo(label, () => {
       for (const { edit, before } of steps) deps.pushMoveUndo(label, edit.rowId, before, edit.childLists);
     });
-    // One node after another, each against the lists as they were just before it (keeps their order).
-    steps.reduce(
-      (previous, { edit, before }) => previous.then(() => applyChildEdits(api, tableId,
-        childEditsForItem(edit.rowId, edit.childLists, (parentId) => before.get(parentId) ?? childIdsOf(parentId)))),
-      Promise.resolve(),
-    ).catch((err: unknown) => showProblem(`Could not ${description.toLowerCase()}`, err));
+    // One node after another, each against the lists as they were just before it (keeps their order); all queued now.
+    Promise.all(steps.map(({ edit, before }) => applyChildEdits(api, tableId,
+      childEditsForItem(edit.rowId, edit.childLists, (parentId) => before.get(parentId) ?? childIdsOf(parentId))))).catch((err: unknown) => showProblem(`Could not ${description.toLowerCase()}`, err));
     for (const { topLevelPlacement, rowId } of edits) {
       if (topLevelPlacement) deps.placeTopLevelRow(rowId, topLevelPlacement.afterId, topLevelPlacement.beforeId);
     }

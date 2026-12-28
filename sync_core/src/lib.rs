@@ -1202,6 +1202,51 @@ mod tests {
         assert!(!is_same_op(&first, &second));
     }
 
+    // ── Moves of one item, one after another ───────────────────────────────────
+
+    /// The moves (from, to) that wait after the item was moved so, none of them sent.
+    fn moves_waiting(moves: &[(&str, &str)]) -> Vec<(String, String)> {
+        let mut inner = state::Inner::new(String::new());
+        for (number, (from, to)) in moves.iter().enumerate() {
+            let data = serde_json::json!({ "table_id": "t", "field_id": "parent_child", "item_id": "i", "from_row_id": from, "row_id": to, "after_id": number.to_string(), "before_id": "" });
+            queue_change(&mut inner, "move_relation_item", data, format!("move{number}"), 10);
+        }
+        let text = |op: &QueuedOp, field: &str| op.data[field].as_str().unwrap().to_string();
+        inner.queue.iter().map(|op| (text(op, "from_row_id"), text(op, "row_id"))).collect()
+    }
+
+    /// Where the item is once the server has made these moves: a move from where it is not leaves it there too.
+    fn parents_after(start: &str, moves: &[(String, String)]) -> std::collections::BTreeSet<String> {
+        let mut parents = std::collections::BTreeSet::from([start.to_string()]);
+        for (from, to) in moves {
+            parents.remove(from);
+            parents.insert(to.clone());
+        }
+        parents
+    }
+
+    #[test]
+    fn an_item_moved_back_and_forth_before_anything_is_sent_ends_up_in_one_place() {
+        let journeys: [&[(&str, &str)]; 5] = [
+            &[("a", "b"), ("b", "c"), ("c", "b")],
+            &[("a", "b"), ("b", "a"), ("a", "b")],
+            &[("a", "b"), ("b", "b")],
+            &[("a", "b"), ("b", "c"), ("c", "b"), ("b", "c"), ("c", "b")],
+            &[("a", "b"), ("b", "c"), ("c", "a")],
+        ];
+        for journey in journeys {
+            let last = journey.last().unwrap().1;
+            let waiting = moves_waiting(journey);
+            assert_eq!(parents_after("a", &waiting).into_iter().collect::<Vec<_>>(), [last], "{journey:?} sent as {waiting:?}");
+        }
+    }
+
+    #[test]
+    fn a_move_within_the_new_place_replaces_the_one_that_led_there() {
+        assert_eq!(moves_waiting(&[("a", "b"), ("b", "b")]), [("a".to_string(), "b".to_string())]);
+        assert_eq!(moves_waiting(&[("a", "b"), ("d", "b")]).len(), 2, "another entry of the item, from elsewhere");
+    }
+
     fn edit_of(inner: &mut state::Inner, cell: &str, value: &str) -> QueuedOp {
         let data = serde_json::json!({ "table_id": "t", "row_id": cell, "col_id": "name", "value": value });
         queue_change(inner, "patch_cell", data, operations::new_operation_id(), 10)

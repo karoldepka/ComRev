@@ -88,13 +88,13 @@ export function useNesting({ api, classRows, setClassRows, rowClasses, rowsRef, 
     const before = allowedIn(classRowById.get(classId), field);
     const apply = (allowed: string[]) => {
       setClassRows((rows) => rows.map((row) => (idOf(row) === classId ? { ...row, [field]: allowed } : row)));
+      // Queued now, whatever becomes of looking for the column.
+      api.setClassNesting(classId, field, allowed).catch((error: unknown) => {
+        logger.error({ error: String(error), classId, field }, 'class rules: could not save');
+        showProblem('Could not save what may be under what', error);
+      });
       ensureColumn(api, field)
-        .catch((error: unknown) => logger.warn({ error: String(error), field }, 'class rules: could not make their column in the classes table'))
-        .then(() => api.setClassNesting(classId, field, allowed))
-        .catch((error: unknown) => {
-          logger.error({ error: String(error), classId, field }, 'class rules: could not save');
-          showProblem('Could not save what may be under what', error);
-        });
+        .catch((error: unknown) => logger.warn({ error: String(error), field }, 'class rules: could not make their column in the classes table'));
     };
     apply(classIds);
     // What may be under its items is there to be seen in its table.

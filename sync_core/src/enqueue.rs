@@ -76,7 +76,7 @@ pub(crate) fn queue_change(inner: &mut Inner, kind: &str, mut data: serde_json::
     let earlier = inner.queue.iter().rposition(is_earlier);
     if let Some(earlier) = earlier {
         keep_edit_base(&inner.queue[earlier], &mut data);
-        if inner.queue[earlier].stage == Stage::Waiting {
+        if inner.queue[earlier].stage == Stage::Waiting && (kind != MOVE_ITEM || takes_over_move(&inner.queue[earlier..], &mut data)) {
             op_id = inner.queue.remove(earlier).op_id;
         }
     }
@@ -99,6 +99,21 @@ pub(crate) fn queue_change(inner: &mut Inner, kind: &str, mut data: serde_json::
     };
     inner.queue.push(op.clone());
     op
+}
+
+const MOVE_ITEM: &str = "move_relation_item";
+
+/// Whether a move replaces the first of `queue`, a move of the same item to the same place that was never sent: only
+/// when it is what the item did last, and the new move goes on from there. It then starts where that one did. Else
+/// the moves in between would start from where the item, for the server, never was: it would be in two places.
+fn takes_over_move(queue: &[QueuedOp], data: &mut serde_json::Value) -> bool {
+    let item = |data: &serde_json::Value| ["table_id", "field_id", "item_id"].map(|field| data.get(field).cloned());
+    let Some((earlier, since)) = queue.split_first() else { return false };
+    if data.get("from_row_id") != earlier.data.get("row_id") || since.iter().any(|op| item(&op.data) == item(data)) {
+        return false;
+    }
+    data["from_row_id"] = earlier.data["from_row_id"].clone();
+    true
 }
 
 /// Queues a refused change again. It counts as made now, unless a later edit of the same thing waits: then it goes

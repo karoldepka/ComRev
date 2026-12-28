@@ -346,17 +346,16 @@ function itemsAlreadyInOrder(previous: string[], next: string[]): Set<string> {
   return staying;
 }
 
-/** Send child edits (queued: stored on the device first, then synced). */
+/**
+ * Send child edits. All are on the device's queue, in this order, when this returns (what it returns settles once they
+ * are sent): waiting for one before the next would lose the rest when the page is closed offline.
+ */
 export async function applyChildEdits(api: SyncClient, tableId: string, edits: ChildEdit[]): Promise<void> {
-  for (const edit of edits) {
-    if (edit.kind === 'place') {
-      await api.placeRelationItem(tableId, edit.parentId, PARENT_CHILD_FIELD, edit.itemId, edit.afterId, edit.beforeId);
-    } else if (edit.kind === 'move') {
-      await api.moveRelationItem(tableId, edit.fromParentId, edit.parentId, PARENT_CHILD_FIELD, edit.itemId, edit.afterId, edit.beforeId);
-    } else {
-      await api.removeRelationItem(tableId, edit.parentId, PARENT_CHILD_FIELD, edit.itemId);
-    }
-  }
+  await Promise.all(edits.map((edit) => {
+    if (edit.kind === 'place') return api.placeRelationItem(tableId, edit.parentId, PARENT_CHILD_FIELD, edit.itemId, edit.afterId, edit.beforeId);
+    if (edit.kind === 'move') return api.moveRelationItem(tableId, edit.fromParentId, edit.parentId, PARENT_CHILD_FIELD, edit.itemId, edit.afterId, edit.beforeId);
+    return api.removeRelationItem(tableId, edit.parentId, PARENT_CHILD_FIELD, edit.itemId);
+  }));
 }
 
 /** Persist a planned move of `itemId` (see planMove) as per-child edits. */

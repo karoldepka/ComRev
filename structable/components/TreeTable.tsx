@@ -15,6 +15,7 @@ import { commandHint, tableCommandOf, type TableCommand } from './tree-table/tab
 import { copyLink } from '../utils/copyLink';
 import { sharedLink } from '../services/sharing';
 import { useImageResized } from '../hooks/useImageResized';
+import { useRequiredOfAll } from '../hooks/useRequiredOf';
 import { withImageWidth } from '../utils/imageSize';
 import type { FindNode } from '../services/nodeMentions';
 import { MANUAL_ORDER_SORT, moveRowInList, planChildPlace, POSITION_FIELD, sortByPosition, type MoveDelta } from '../services/rowOrder';
@@ -201,6 +202,7 @@ import LeftOutRows from './tree-table/LeftOutRows';
 import { TagClickContext } from './TaggedText';
 import ExportDialog from './tree-table/ExportDialog';
 import ImportDialog from './tree-table/ImportDialog';
+import type { MissingNode } from './tree-table/importRead';
 import { importTargetColumns, useImportFile } from './tree-table/useImportFile';
 import { useMakeColumn } from './tree-table/useMakeColumn';
 import { useAiFill } from './tree-table/useAiFill';
@@ -1306,7 +1308,7 @@ export default function TreeTable({
   useEffect(() => { setHeaderMenuMode('menu'); }, [openMenuColumn]);
 
   // ── Reference & matrix columns: rows of the tables they choose nodes from ──
-  const { rowsByTable: referenceRows, settledTables: referenceSettled, addRow: addReferenceRow } = useReferenceRows(
+  const { rowsByTable: referenceRows, settledTables: referenceSettled, addRow: addReferenceRow, dropRows: dropReferenceRows } = useReferenceRows(
     api,
     useMemo(() => customColumns
       .filter((cc) => cc.ref_table_id && (cc.types?.includes(REFERENCE_TYPE) || isMatrixTypes(cc.types)))
@@ -1946,9 +1948,9 @@ export default function TreeTable({
   const holdsSeveralReferences = useCallback(
     (col: Column) => isMultiReferenceColumn(col) || (tableId === CLASSES_TABLE_ID && CLASS_INHERITANCE_FIELDS.has(col.id)), [tableId],
   );
-  /** A cell's text as its column's value; a link's: the node of that name. */
-  const readCellText = useMemo(
-    () => cellTextReader((col) => instancesFor(col, referenceRows, classDataRows), holdsSeveralReferences),
+  /** Reads a cell's text as its column's value; a link's: the node of that name (`more`: nodes there will be). */
+  const cellReader = useCallback(
+    (more?: (col: Column) => DataRow[]) => cellTextReader((col) => [...instancesFor(col, referenceRows, classDataRows), ...(more?.(col) ?? [])], holdsSeveralReferences),
     [referenceRows, classDataRows, holdsSeveralReferences],
   );
   /** What a new node of a class must have besides its name. */
@@ -3316,12 +3318,9 @@ export default function TreeTable({
       ...prev.filter((existing) => !newClasses.some((created) => created.id === existing.id)),
       ...newClasses,
     ]);
+    // All queued now, the classes before the node that gets them.
     for (const cls of newClasses) {
-      try {
-        await api.createRowClass('classes', cls.id, cls.name, cls.color);
-      } catch (err) {
-        showProblem(`Could not create class "${cls.name}"`, err);
-      }
+      api.createRowClass('classes', cls.id, cls.name, cls.color).catch((err: unknown) => showProblem(`Could not create class "${cls.name}"`, err));
     }
     try {
       await api.setRowClasses(tableId, rowId, selectedIds);
@@ -4046,11 +4045,8 @@ export default function TreeTable({
       return parentShown ? [...moved, ...working.filter((row) => arriving.has(idOf(row)) && !shown.has(idOf(row)))] : moved;
     });
     if (newParentId) setCollapsedRowIds((prev) => { const next = new Set(prev); next.delete(newParentId); return next; });
-    // One move after another, each against the lists as they were just before it (keeps the order).
-    moves.reduce(
-      (previous, move) => previous.then(() => applyMove(api, tableId, move.rowId, move.changes, move.before)),
-      Promise.resolve(),
-    ).catch((err: unknown) => showProblem('Could not move', err));
+    // One move after another, each against the lists as they were just before it (keeps the order); all queued now.
+    Promise.all(moves.map((move) => applyMove(api, tableId, move.rowId, move.changes, move.before))).catch((err: unknown) => showProblem('Could not move', err));
     putCursorOnRow(moves[0].rowId, newParentId ?? undefined, moves.map((move) => move.rowId));
     return true;
   }, [api, tableId, putCursorOnRow, undoHistory, pushMoveUndo, allowUnder]);
@@ -4449,9 +4445,40 @@ export default function TreeTable({
   /** Where columns made without the Add column dialog belong (an import's, the AI fill's): its first choice (the class, else the view). */
   const newColumnOwnerId = (columnOwnerChoices.find((choice) => choice.isClass) ?? columnOwnerChoices[0])?.id ?? tableId;
   const makeColumn = useMakeColumn({ add: columnEdits.add, ownerId: newColumnOwnerId });
+  /** The first class that a new node of a link column gets, by column; what it requires is looked up while a file is imported. */
+  const newLinkClasses = useMemo(() => new Map(!importOpen ? [] : importTargetColumns(allLeafColumns).filter(isReferenceColumn).flatMap((col) => {
+    const [first] = newReferenceClasses(col);
+    return first ? [[col.id, first] as const] : [];
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- newReferenceClasses: from classDataRows and rowClasses
+  })), [importOpen, allLeafColumns, classDataRows, rowClasses]);
+  const { known: requiredByClass } = useRequiredOfAll(requiredOfClass, [...new Set([...newLinkClasses.values()].map((cls) => cls.id))]);
+  /** Not when its table was not read (the node may well exist), for this view's own nodes, or when a name is not enough. */
+  const placeForMissing = useCallback((col: Column) => {
+    const cls = newLinkClasses.get(col.id);
+    if (!cls || !isReferenceColumn(col) || !referenceRows.has(col.refTableId)) return null;
+    if (col.refTableId === tableId || viewClassIds.includes(cls.id) || requiredByClass[cls.id]?.length !== 0) return null;
+    return { classId: cls.id, classLabel: cls.label, tableId: col.refTableId };
+  }, [newLinkClasses, referenceRows, tableId, viewClassIds, requiredByClass]);
+  /** Nodes of other tables, made for links to them: undone with what links to them. */
+  const makeLinkedNodes = (nodes: readonly MissingNode[]) => {
+    const show = (node: MissingNode) => addReferenceRow(node.tableId, { id: node.id, [FULL_NAME_COL_ID]: node.name, [CLASSES_COL_ID]: [node.classId], [PARENT_CHILD_FIELD_ID]: [] });
+    const queued = (what: string, change: Promise<void> | undefined) => change?.catch((err: unknown) => showProblem(`Could not ${what}`, err));
+    nodes.forEach((node) => createReferencedRow(node.tableId, { id: node.id, label: node.name, newClassId: node.classId }));
+    undoHistory.push({
+      label: `Add ${nodes.length === 1 ? `"${nodes[0].name}"` : `${nodes.length} nodes`}`,
+      undo: () => nodes.forEach((node) => {
+        dropReferenceRows(node.tableId, [node.id]);
+        queued(`take back "${node.name}"`, api?.deleteRow(node.tableId, node.id));
+      }),
+      redo: () => nodes.forEach((node) => {
+        show(node);
+        queued(`add "${node.name}" again`, api?.restoreRow(node.tableId, node.id));
+      }),
+    });
+  };
   const fileImport = useImportFile({
     tableId, allLeafColumns, zoomRowId, makeColumn, groupUndo: undoHistory.group, importNodes,
-    nodesAsMade, lackingRequired, readCell: readCellText,
+    nodesAsMade, lackingRequired, cellReader, placeForMissing, makeLinkedNodes,
   });
   const aiFill = useAiFill({
     tableId, tableName: viewTitle || 'the table', treeRows, selectedKeys, columns: visibleLeafColumns,

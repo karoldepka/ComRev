@@ -9,19 +9,28 @@ const LONGEST_WAIT_MS = 3000;
 
 const nothingAfter = (ms: number) => new Promise<string[]>((resolve) => { setTimeout(() => resolve([]), ms); });
 
-/** What a new item of the class must have: `known` once looked up (at once on showing the class), `lookUp` waits for it. */
-export function useRequiredOf(requiredOf: RequiredOf | undefined, classId: string | undefined) {
-  const [byClass, setByClass] = useState<Readonly<Record<string, string[]>>>({});
-  const known = classId === undefined ? undefined : byClass[classId];
-  const lookUp = useCallback(async (): Promise<string[]> => {
-    if (known || !requiredOf || classId === undefined) return known ?? [];
+/** What new items of these classes must have: `known` once looked up (at once on showing a class), `lookUp` waits for it. */
+export function useRequiredOfAll(requiredOf: RequiredOf | undefined, classIds: readonly string[]) {
+  const [known, setKnown] = useState<Readonly<Record<string, string[]>>>({});
+  const lookUp = useCallback(async (classId: string): Promise<string[]> => {
+    if (known[classId] || !requiredOf) return known[classId] ?? [];
     const names = await Promise.race([requiredOf(classId), nothingAfter(LONGEST_WAIT_MS)]).catch((error: unknown) => {
       logger.warn({ error: String(error), classId }, 'new item: could not look up what its class requires');
       return [];
     });
-    setByClass((before) => ({ ...before, [classId]: names }));
+    setKnown((before) => ({ ...before, [classId]: names }));
     return names;
-  }, [known, requiredOf, classId]);
-  useEffect(() => { void lookUp(); }, [lookUp]);
+  }, [known, requiredOf]);
+  const key = classIds.join('|');
+  useEffect(() => { if (key) key.split('|').forEach((classId) => void lookUp(classId)); }, [key, lookUp]);
   return { known, lookUp };
+}
+
+/** The same for one class (none yet: undefined). */
+export function useRequiredOf(requiredOf: RequiredOf | undefined, classId: string | undefined) {
+  const { known, lookUp } = useRequiredOfAll(requiredOf, classId === undefined ? [] : [classId]);
+  return {
+    known: classId === undefined ? undefined : known[classId],
+    lookUp: useCallback(() => (classId === undefined ? Promise.resolve([]) : lookUp(classId)), [classId, lookUp]),
+  };
 }

@@ -1,9 +1,9 @@
 import type { NodeClipboard } from '../../services/appClipboard';
 import { rowsClipboard } from '../../services/importFile';
 import type { DataRow } from '../../types/table';
-import type { ParsedCell } from './cellText';
 import type { Column } from './columns';
 import { listed } from './nesting';
+import { nameKey, type ParsedLink } from './referenceText';
 
 /** A row of the file that is not added: the required attributes it has no value for, and its cells that could not be read. */
 export type LeftOutRow = { cells: string[]; missing: string[]; unread: string[] };
@@ -16,13 +16,16 @@ export type ImportRead = {
   unread: string[];
 };
 
-type Source = {
+type FileCells = {
   rows: readonly string[][];
   /** The column each file column goes into (null: nowhere). */
   targetIds: readonly (string | null)[];
-  tableId: string;
   columnById: ReadonlyMap<string, Column>;
-  readCell: (column: Column, text: string) => ParsedCell;
+  readCell: (column: Column, text: string) => ParsedLink;
+};
+
+type Source = FileCells & {
+  tableId: string;
   /** For each node to be made: the required attributes it has no value for. */
   lackingIn: (clipboard: NodeClipboard) => Column[][];
 };
@@ -47,6 +50,43 @@ export function readImportRows({ rows, targetIds, tableId, columnById, readCell,
     leftOut: rows.flatMap((cells, row) => (isAdded(row) ? [] : [{ cells: [...cells], missing: lacking[row].map((column) => column.label), unread: unreadIn[row] }])),
     unread: unreadIn.flatMap((cells, row) => (isAdded(row) ? cells : [])),
   };
+}
+
+/** Where a node that a column's cell names is made: as an item of a class, in that class's table. */
+export type NewNodePlace = { classId: string; classLabel: string; tableId: string };
+/** A node that the file names and nobody has. */
+export type MissingNode = NewNodePlace & { id: string; name: string };
+
+/** The nodes that the file's links name and nobody has, each once, where they can be made (`placeFor`). */
+export function missingNodes({ rows, targetIds, columnById, readCell }: FileCells, placeFor: (column: Column) => NewNodePlace | null, newId: () => string): MissingNode[] {
+  const missing = new Map<string, MissingNode>();
+  targetIds.forEach((columnId, index) => {
+    const column = columnId === null ? undefined : columnById.get(columnId);
+    const place = column && placeFor(column);
+    if (!column || !place) return;
+    for (const cells of rows) {
+      for (const name of readCell(column, cells[index] ?? '').unknownNames ?? []) {
+        const key = `${place.classId}/${nameKey(name)}`;
+        if (!missing.has(key)) missing.set(key, { ...place, id: newId(), name });
+      }
+    }
+  });
+  return [...missing.values()];
+}
+
+/** Those of `nodes` that a copied node links to. */
+export function linkedFrom<Node extends { id: string }>(clipboard: NodeClipboard | null, nodes: readonly Node[]): Node[] {
+  const linked = new Set(clipboard?.nodes.flatMap((node) => Object.values(node).flat()));
+  return nodes.filter((node) => linked.has(node.id));
+}
+
+/** Missing nodes in words, by class: '"Ana", "Ola" (Human)'. */
+export function missingInWords(nodes: readonly MissingNode[]): string {
+  const classes = [...new Set(nodes.map((node) => node.classId))];
+  return classes.map((classId) => {
+    const ofClass = nodes.filter((node) => node.classId === classId);
+    return `${examplesOf(ofClass.map((node) => `“${node.name}”`))} (${ofClass[0].classLabel})`;
+  }).join(', ');
 }
 
 const EXAMPLES = 3;

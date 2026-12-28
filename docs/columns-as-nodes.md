@@ -105,7 +105,9 @@ it shows and what class a new sub-item gets.)
 - [x] Cells that were empty before the column was required are marked; everything else in their node can be edited.
 - [x] Rows of an imported file that lack a required value are left out: the dialog says how many and why before, and they
       can be copied afterwards. A file's column can go into a column of links (by the linked nodes' names).
-- [ ] Names in a file that fit no node: the import offers to make those nodes.
+- [x] Names in a file that fit no node: the import says which and offers to make those nodes, in the class that the
+      column links to (where a name is all that class requires). One undo takes them back with the rows. Not for links to
+      the table that is imported into: such a name may be another row of the file.
 - [x] The AI fill looks a new node's required values up first and adds it with them, or not at all. Where nodes need
       something it can't fill in (a link, a file), it adds none and says why.
 - [ ] The AI fill fills columns of links too, from the nodes there are.

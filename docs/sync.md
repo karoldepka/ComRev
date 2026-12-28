@@ -245,6 +245,8 @@ per-cell later-edit-wins rule (`cell_hlc`), which is already what a CRDT registe
 - [x] Rows: creating, deleting and cell edits go through the queue (they were direct REST calls, lost offline).
 - [x] Coalescing without losing an edit: one whose sending began is never replaced, also between two attempts, after a
       reload or in another tab (`sync_core/src/enqueue.rs`, `Stage` in `queued_op.rs`).
+- [x] What one action changes is on the queue at once (several nodes moved, a column group taken apart): the page can be
+      closed right after, also offline. A node moved back and forth before anything was sent ends up in one place.
 - [x] Refused changes are kept on the device (IndexedDB `rejected` store) and listed in the sync panel with Retry, Copy
       and Discard.
 - [x] Changes queued before IndexedDB opened are stored then, after the older ones.

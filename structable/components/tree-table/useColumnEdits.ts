@@ -50,15 +50,17 @@ export function useColumnEdits(deps: Deps) {
   const latest = useRef(deps);
   latest.current = deps;
   const { columnsNow, columnNames, undoHistory } = deps;
-  /** Sent one after another: an undo does not overtake the edit it takes back. */
-  const sent = useRef<Promise<unknown>>(Promise.resolve());
   /** Columns deleted here and not made again (their fading out may still be under way). */
   const deleted = useRef(new Set<string>());
 
-  const send = (what: string, work: (api: SyncClient) => Promise<unknown>) => {
+  /**
+   * `changes`: every call made at once, in order, which puts them all on this device's queue. Waiting for one before the
+   * next would wait for the server: closing the page meanwhile (offline: for long) would lose the rest.
+   */
+  const send = (what: string, changes: (api: SyncClient) => Promise<unknown>[]) => {
     const { api } = latest.current;
     if (!api) return;
-    sent.current = sent.current.then(() => work(api)).catch((error: unknown) => {
+    Promise.all(changes(api)).catch((error: unknown) => {
       logger.error({ error: String(error), viewId: latest.current.viewId }, `columns: could not ${what}`);
       showProblem(`Could not ${what}`, error);
       latest.current.readAgain();
@@ -73,19 +75,16 @@ export function useColumnEdits(deps: Deps) {
     const { viewId } = latest.current;
     const moreOwnerIds = place.groupId ? [] : ownersOf(column, viewId).slice(1);
     const firstOwnerId = place.groupId ? column.owner_ids?.[0] ?? viewId : place.treeParentId ?? viewId;
-    send(`create column "${column.title ?? column.id}"`, async (api) => {
-      const at = { position_after: place.afterId || null, position_before: place.beforeId || null };
-      await api.createCustomColumn(firstOwnerId, { ...columnCreateBody(column), ...at, view_id: viewId }, column.id);
-      for (const setting of LATER_SETTINGS) {
-        const value = column[COLUMN_SETTING_FIELDS[setting]];
-        if (Array.isArray(value) ? value.length > 0 : value) await api.setColumnSetting(column.id, setting, value, viewId);
-      }
-      for (const ownerId of moreOwnerIds) await api.placeRelationItem(COLUMNS_SCOPE, ownerId, PARENT_CHILD_FIELD_ID, column.id, '', '');
-      for (const [index, childId] of childIds.entries()) {
-        const from = placed.children.find((child) => child.id === childId)?.from ?? '';
-        await api.moveColumn(childId, from, column.id, childIds[index - 1] ?? '', '');
-      }
-    });
+    const at = { position_after: place.afterId || null, position_before: place.beforeId || null };
+    const settings = LATER_SETTINGS.map((setting) => [setting, column[COLUMN_SETTING_FIELDS[setting]]] as const)
+      .filter(([, value]) => (Array.isArray(value) ? value.length > 0 : value));
+    const fromOf = (childId: string) => placed.children.find((child) => child.id === childId)?.from ?? '';
+    send(`create column "${column.title ?? column.id}"`, (api) => [
+      api.createCustomColumn(firstOwnerId, { ...columnCreateBody(column), ...at, view_id: viewId }, column.id),
+      ...settings.map(([setting, value]) => api.setColumnSetting(column.id, setting, value, viewId)),
+      ...moreOwnerIds.map((ownerId) => api.placeRelationItem(COLUMNS_SCOPE, ownerId, PARENT_CHILD_FIELD_ID, column.id, '', '')),
+      ...childIds.map((childId, index) => api.moveColumn(childId, fromOf(childId), column.id, childIds[index - 1] ?? '', '')),
+    ]);
   };
 
   const deleteNow = (columnIds: string[], afterFading: (hide: () => void) => void = (hide) => hide()) => {
@@ -93,16 +92,16 @@ export function useColumnEdits(deps: Deps) {
     const names = latest.current.columnNames(columnIds);
     const { viewId } = latest.current;
     const steps = deletionSteps(latest.current.columnsNow(), columnIds);
-    send(`delete ${names}`, async (api) => {
-      for (const { group, movesOut } of steps) {
-        const [treeParentId, ...moreOwnerIds] = ownersOf(group, viewId);
-        for (const { id, afterId } of movesOut) {
-          for (const ownerId of moreOwnerIds) await api.placeRelationItem(COLUMNS_SCOPE, ownerId, PARENT_CHILD_FIELD_ID, id, afterId, '');
-          await api.moveColumn(id, group.id, treeParentId, afterId, '');
-        }
-        await api.deleteCustomColumn(group.id, viewId);
-      }
-    });
+    send(`delete ${names}`, (api) => steps.flatMap(({ group, movesOut }) => {
+      const [treeParentId, ...moreOwnerIds] = ownersOf(group, viewId);
+      return [
+        ...movesOut.flatMap(({ id, afterId }) => [
+          ...moreOwnerIds.map((ownerId) => api.placeRelationItem(COLUMNS_SCOPE, ownerId, PARENT_CHILD_FIELD_ID, id, afterId, '')),
+          api.moveColumn(id, group.id, treeParentId, afterId, ''),
+        ]),
+        api.deleteCustomColumn(group.id, viewId),
+      ];
+    }));
     afterFading(() => latest.current.show((columns) => withoutColumns(columns, columnIds.filter((id) => deleted.current.has(id)))));
   };
 
@@ -110,15 +109,14 @@ export function useColumnEdits(deps: Deps) {
     const from = latest.current.columnsNow().find((column) => column.id === columnId)?.tree_parent_id ?? '';
     latest.current.show((columns) => withColumnAt(columns, columnId, place));
     const to = place.groupId ?? place.treeParentId ?? latest.current.viewId;
-    send(`move ${latest.current.columnNames([columnId])}`, (api) => api.moveColumn(columnId, from, to, place.afterId, place.beforeId));
+    send(`move ${latest.current.columnNames([columnId])}`, (api) => [api.moveColumn(columnId, from, to, place.afterId, place.beforeId)]);
   };
 
   const changeNow = (columnId: string, changes: readonly ColumnChange[]) => {
     latest.current.show((columns) => columns.map((column) => (column.id === columnId
       ? changes.reduce((changed, [setting, value]) => withColumnSetting(changed, setting, value), column) : column)));
-    send(`change ${latest.current.columnNames([columnId])}`, async (api) => {
-      for (const [setting, value] of changes) await api.setColumnSetting(columnId, setting, value, latest.current.viewId);
-    });
+    const { viewId } = latest.current;
+    send(`change ${latest.current.columnNames([columnId])}`, (api) => changes.map(([setting, value]) => api.setColumnSetting(columnId, setting, value, viewId)));
   };
 
   /** A new column after `afterId` on this device (null: last); a group: with these columns moved into it. */

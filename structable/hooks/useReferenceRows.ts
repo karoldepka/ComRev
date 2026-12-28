@@ -12,11 +12,12 @@ const REFERENCE_FIELDS = 'full_name,classes';
 
 /**
  * Rows of every table referenced by a reference column, in manual order (the picker order).
- * Retries failed loads; keeps the last good rows meanwhile. `addRow` shows a row just made here at once.
+ * Retries failed loads; keeps the last good rows meanwhile. `addRow` shows a row just made here at once,
+ * `dropRows` takes away ones that were deleted here.
  * `settledTables`: the tables that have answered — read, or refused (not shared with this reader, and no copy
  * here) — so a link to a node that is not among their rows is known to be private, not merely not loaded yet.
  */
-export function useReferenceRows(api: SyncClient | null, refTableIds: string[]): { rowsByTable: Map<string, DataRow[]>; settledTables: ReadonlySet<string>; addRow: (tableId: string, row: DataRow) => void } {
+export function useReferenceRows(api: SyncClient | null, refTableIds: string[]): { rowsByTable: Map<string, DataRow[]>; settledTables: ReadonlySet<string>; addRow: (tableId: string, row: DataRow) => void; dropRows: (tableId: string, rowIds: readonly string[]) => void } {
   const [rowsByTable, setRowsByTable] = useState<Map<string, DataRow[]>>(new Map());
   const [settledTables, setSettledTables] = useState<ReadonlySet<string>>(new Set());
   const settle = useCallback((tableId: string) => {
@@ -57,5 +58,9 @@ export function useReferenceRows(api: SyncClient | null, refTableIds: string[]):
     setRowsByTable((prev) => new Map(prev).set(tableId, [...(prev.get(tableId) ?? []), row]));
   }, []);
 
-  return { rowsByTable, settledTables, addRow };
+  const dropRows = useCallback((tableId: string, rowIds: readonly string[]) => {
+    setRowsByTable((prev) => new Map(prev).set(tableId, (prev.get(tableId) ?? []).filter((row) => !rowIds.includes(String(row['id'] ?? '')))));
+  }, []);
+
+  return { rowsByTable, settledTables, addRow, dropRows };
 }
