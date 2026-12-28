@@ -25,6 +25,8 @@ export type TableHere = {
   table: ApiTable | undefined;
   /** 'open' also while it is not known yet: its rows show as soon as they are there. */
   state: TableState;
+  /** Closed now, but it was open on this page before. */
+  wasOpen: boolean;
   /** Asks the server again (e.g. after a deleted table was restored). */
   recheck: () => void;
 };
@@ -94,5 +96,8 @@ export function useTableHere(tableId: string): TableHere {
     setAnswer((prev) => changedAnswer(prev, change));
   }, [setListed]);
   const state = opened === null ? 'closed' : opened?.when_deleted ? 'deleted' : 'open';
-  return { tables, changeTables, table: listedTable ?? opened ?? undefined, state, recheck };
+  const table = listedTable ?? opened ?? undefined;
+  const [openedId, setOpenedId] = useState<string | null>(null);
+  if (table && openedId !== tableId) setOpenedId(tableId);
+  return { tables, changeTables, table, state, wasOpen: state === 'closed' && openedId === tableId, recheck };
 }

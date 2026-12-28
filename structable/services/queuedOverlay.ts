@@ -3,7 +3,7 @@ import { COLUMN_SETTING_FIELDS, COLUMNS_SCOPE, PARENT_CHILD_FIELD, withColumnOwn
 import { parseFrozenField } from './viewColumnOptions';
 import { givenAccess, withDirectGrant, type NodeSharing } from './sharing';
 import { nodeScope, TABLES_TABLE_ID } from './nodeScope';
-import { moveRowInList, POSITION_FIELD } from './rowOrder';
+import { moveRowInList, POSITION_FIELD, sortByPosition } from './rowOrder';
 import { laterTime, madeAt, WHEN_LAST_TOUCHED } from './lastTouched';
 import type { QueuedChange, ServerEvent } from './syncClient';
 
@@ -138,8 +138,10 @@ export function supersededByOwnChanges(event: ServerEvent, changes: QueuedChange
   return olderThanQueued(event, changes) || relationEditedBy(event, changes) || existenceEditedBy(event, changes);
 }
 
-/** A row created on this device and not yet synced, as a read would return it. */
+/** A row created on this device and not yet synced, as a read would return it; one made elsewhere, as the server told of it. */
 function createdRow(change: QueuedChange): DataRow {
+  const told = change.data['row'];
+  if (told && typeof told === 'object') return { classes: [], parent_child: [], ...told as DataRow };
   const values = (change.data['values'] ?? {}) as Record<string, unknown>;
   const whenCreated = text(values['when_created']) || new Date(change.enqueued_at).toISOString();
   const classes = change.data['table_id'] === TABLES_TABLE_ID ? [TABLES_TABLE_ID] : [];
@@ -150,7 +152,7 @@ function createdRow(change: QueuedChange): DataRow {
 export const restoredAfter = (deletion: QueuedChange, changes: readonly QueuedChange[]) => changes.slice(changes.indexOf(deletion) + 1)
   .some((change) => change.kind === 'restore_row' && change.data['row_id'] === deletion.data['row_id']);
 
-/** A page of a table's rows with this device's queued row changes applied, in queue order. */
+/** A page of a table's rows with the row changes it may miss applied, in their order: this device's, and those heard of. */
 export function overlayRows(page: PagedResponse, tableId: string, params: URLSearchParams, queue: QueuedChange[]): PagedResponse {
   // Cells, lists and deletions are the node's, whichever view they were made in; new rows and places are the view's
   // (a row made under a node is in the list of its children everywhere).
@@ -183,6 +185,8 @@ export function overlayRows(page: PagedResponse, tableId: string, params: URLSea
       total -= 1;
     } else {
       rows = rows.map((row) => applyToRow(row, change));
+      // Moved elsewhere: the server told its new key.
+      if (manualOrder && change.kind === 'patch_cell' && change.data['col_id'] === POSITION_FIELD) rows = sortByPosition(rows);
     }
   }
   return { ...page, data: rows, total: Math.max(total, rows.length) };

@@ -22,7 +22,7 @@ const CLEANUP_SYNC_MS = 120_000;
 /** Set by run.mjs on a local server: what makes sign-in tokens it takes. */
 const SIGNING_KEY = process.env.E2E_SIGNING_KEY;
 /** Where the app keeps who is signed in (services/auth.ts SESSION_KEY), and its sign-in service. */
-const SESSION_KEY = 'sb-peiabfabxjrxaadvsxxw-auth-token';
+export const SESSION_KEY = 'sb-peiabfabxjrxaadvsxxw-auth-token';
 const SIGN_IN_SERVICE = /^https:\/\/[^/]+\.supabase\.co\//;
 /** Set by run.mjs: the address of the browser that all checks of a run use. */
 const SHARED_BROWSER = process.env.E2E_BROWSER;

@@ -4,6 +4,7 @@ import { useEffect, useState, type Dispatch, type SetStateAction } from 'react';
 import { showLoadProblem } from '../components/problemToast';
 import { getSyncClient, peekSyncClient } from '../services/syncClient';
 import { tablesAfter } from '../services/tableList';
+import { whenSeen } from '../services/whenSeen';
 import type { ApiTable } from '../types/table';
 import logger from '../utils/logger';
 
@@ -40,7 +41,7 @@ export function useTables(): [ApiTable[], Dispatch<SetStateAction<ApiTable[]>>, 
     load();
     const live = getSyncClient().then((client) => {
       // Tables made, deleted or shared with them (or no longer).
-      const subscription = client.accessChanged$.subscribe(load);
+      const subscription = client.accessChanged$.pipe(whenSeen()).subscribe(load);
       // Renamed or set up, in whichever tab or on whichever device.
       subscription.add(client.events$.subscribe((event) => setTables((prev) => tablesAfter(prev, event))));
       return subscription;

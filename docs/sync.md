@@ -320,6 +320,16 @@ per-cell later-edit-wins rule (`cell_hlc`), which is already what a CRDT registe
 - [x] A live stream that went silent is noticed and opened again; another tab takes it over from one the browser froze
       (`services/tabLeader.ts`, `services/liveness.ts`).
 - [x] Flags, remarks, hidden rows and hidden columns changed elsewhere show at once too (`services/liveExtras.ts`).
+- [x] What others change while a page's own read is on its way stays: the changes heard since the read was asked for are
+      laid over its answer, as this device's own are (`services/heardChanges.ts`). An answer takes seconds when much is
+      read at once; it used to undo what the page had just shown, until the next read.
+- [x] A page in the background reads again only when it is looked at (`services/whenSeen.ts`), so that many open tabs do
+      not all read at once whenever the connection comes back.
+- [x] A read that gets no answer is given up after 45 s and asked for again (`read_within`, `sync_core/src/transport.rs`):
+      on a connection that died silently it used to wait for minutes, the rows and columns with it.
+- [ ] The server's sign of life (every 20 s) does not wait for its database, so that a slow one does not look like a lost
+      connection.
+- [ ] A lost connection is noticed within 25 s: the server's sign of life comes every 10 s.
 - [x] Someone's cursor in a table or on a whiteboard goes at once when they close the page, not after 45 s (the last
       message is sent with `keepalive`, `sync_core/src/transport.rs`).
 - [ ] `ListOperations(since)` on the server, and `as_of` on reads (section 3b, steps 1, 2).

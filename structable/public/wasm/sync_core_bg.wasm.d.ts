@@ -22,6 +22,7 @@ export const syncclient_fetch_hidden_columns: (a: number) => any;
 export const syncclient_fetch_hidden_rows: (a: number) => any;
 export const syncclient_fetch_remarks: (a: number) => any;
 export const syncclient_fetch_tables: (a: number) => any;
+export const syncclient_forget_table: (a: number, b: number, c: number) => any;
 export const syncclient_get_queue_summary: (a: number) => [number, number];
 export const syncclient_get_rejected_summary: (a: number) => [number, number];
 export const syncclient_hurry: (a: number) => void;

@@ -8,11 +8,11 @@
 // The WASM module is loaded lazily on first call to `getSyncClient()`.
 // Once loaded it is a singleton; safe to call from multiple components.
 
-import { BehaviorSubject, NEVER, Observable, of, Subject } from 'rxjs';
+import { BehaviorSubject, merge, NEVER, Observable, of, Subject } from 'rxjs';
 import { debounceTime, filter, first, map, share, shareReplay, takeUntil, throttleTime } from 'rxjs/operators';
 import logger from '../utils/logger';
 import { backendFetch, GRPC_BASE, HAS_BACKEND, REST_BASE } from './apiBase';
-import { cachedRead, forgetReads, forgetTableReads, peekRead, readThrough, type ReadCopy } from './offlineReads';
+import { cachedRead, forgetReads, forgetTableReads, peekRead, readThrough, tablesWithCopies, type ReadCopy } from './offlineReads';
 import { fetchLiveTable, openedTablePath, overlayOpenedTable, type OpenedTable } from './openedTable';
 import { knownSession, renewRefusedToken, session$ } from './auth';
 import { extraChangedSince } from './liveExtras';
@@ -22,7 +22,8 @@ import { isPlainPage, supersededByOwnChanges, overlayColumns, overlayFlags, over
 import { overlayTables, pageOfTables, TABLES_PATH } from './tableList';
 import { pageRowsLocally } from './localRowQuery';
 import type { UsedNode } from './recentlyUsed';
-import { SentChanges } from './sentChanges';
+import { changeHeard } from './heardChanges';
+import { RecentChanges, SentChanges } from './sentChanges';
 import { withOwnEmail, type HistoryEntry, type HistoryPage, type HistoryReader, type HistoryScope } from './history';
 import { askForPersistentStorage } from './persistentStorage';
 import { allows, rowOfFlagKey, whyNotAllowed, whyNotGrant, type Access, type AccessLevel } from './access';
@@ -177,6 +178,8 @@ interface WasmSyncClient {
   recently_used(tableId: string | undefined, limit: number): Promise<string>;
   /** Keeps what a page of the server's history (JSON) tells. */
   keep_history(pageJson: string): Promise<void>;
+  /** What others did in a table closed to whoever is signed in is no longer kept for them. */
+  forget_table(tableId: string): Promise<void>;
   retry_rejected(opId: string): Promise<void>;
   discard_rejected(opId: string): Promise<void>;
   /** Who is signed in (nothing: signed out): changes are made and sent, events come and kept histories are read, as them. */
@@ -255,6 +258,9 @@ const rowClassesPath = (tableId: string) => `/tables/${encodeURIComponent(tableI
 /** Listeners hear of a changed queue at once, then this often at most while it keeps changing (a big paste, a long queue going out). */
 const QUEUE_NOTICE_MS = 50;
 
+/** After the server is heard, or access changed: what is on screen is read first. */
+const CLOSED_TABLES_AFTER_MS = 2_000;
+
 /** A change the server has, and when it got there (ms). */
 export type SentChange = { change: QueuedChange; sentAt: number };
 /** How long after sending a change the server's echo of it may still arrive (the event stream lags the reply). */
@@ -323,6 +329,8 @@ export class SyncClient {
   private queueSummary: QueuedChange[] | null = null;
   /** The refused changes as last told to listeners (JSON). */
   private rejectedSummary = '[]';
+  /** What others changed lately, as the server told it: a read asked for before that may lack it. */
+  private readonly heard = new RecentChanges();
   private readonly sent = new SentChanges({ read: () => localStore.getSentChanges<SentChange>(), write: (entries) => localStore.setSentChanges(entries) });
 
   private constructor(inner: WasmSyncClient, events$: Observable<ServerEvent>, isLive$: Observable<boolean>, queueLength$: BehaviorSubject<number>) {
@@ -371,6 +379,8 @@ export class SyncClient {
     const isLive$ = HAS_BACKEND ? liveness(serverEvents$).pipe(shareReplay({ bufferSize: 1, refCount: true })) : of(true);
     client = new SyncClient(inner, events$, isLive$, queueLength$);
     client.followQueue();
+    // Before anyone else listens: whoever reads something again for an event finds it here.
+    events$.subscribe((event) => client.hear(event));
     // Before the stream opens and the first change goes out (init): both are as whoever is signed in.
     await client.followSignIn();
     // Without a backend there is nothing to stream.
@@ -385,6 +395,10 @@ export class SyncClient {
     queueLength$.pipe(first((waiting) => waiting > 0)).subscribe(() => { void askForPersistentStorage(); });
 
     client.tellRejected();
+    const heardAgain$ = isLive$.pipe(filter((isLive) => isLive));
+    merge(heardAgain$, client.accessChanged$).pipe(debounceTime(CLOSED_TABLES_AFTER_MS)).subscribe(() => {
+      client.forgetClosedTables().catch((error: unknown) => logger.warn({ error: String(error) }, 'could not check which tables are still shared'));
+    });
     // Who may see what changed: the lists kept whole (remarks, flags, who has access) may name what is no longer
     // shared with whoever uses the app, so their copies go and are read again as them.
     client.accessChanged$.subscribe(() => {
@@ -437,7 +451,10 @@ export class SyncClient {
     await knownSession();
     let person = session$.value?.user.id;
     session$.pipe(takeUntil(this.destroy$)).subscribe((session) => {
-      if (session?.user.id !== person) forgetAccess();
+      if (session?.user.id !== person) {
+        forgetAccess();
+        this.heard.forgetAll();
+      }
       person = session?.user.id;
       this.inner.set_signed_in(session?.user.id, session?.access_token);
       if (session) this.triggerFlush();
@@ -485,15 +502,26 @@ export class SyncClient {
     return this.inner.meet_operation(event.operation_id, event.operation_part ?? 0, edited);
   }
 
+  private hear(event: ServerEvent): void {
+    const change = changeHeard(event);
+    if (change) this.heard.add(change);
+  }
+
   /** Whether this device changed what a server event shows since (see supersededByOwnChanges, extraChangedSince). */
   private supersedes(event: ServerEvent, isOwn: boolean): boolean {
     const [sent, waiting] = [this.sent.since(Date.now() - OWN_ECHO_WINDOW_MS), this.getQueueSummary()];
     return supersededByOwnChanges(event, [...sent, ...waiting]) || extraChangedSince(event, isOwn, sent, waiting);
   }
 
-  /** Changes a copy read at `readAt` may miss: those sent since, then those still queued. */
-  private changesSince(readAt: number): QueuedChange[] {
+  /** Changes made here that a copy read at `readAt` may miss: those sent since, then those still queued. */
+  private ownChangesSince(readAt: number): QueuedChange[] {
     return [...this.sent.since(readAt), ...this.getQueueSummary()];
+  }
+
+  /** The same with what the server told of since: in the order they were sent and heard, then those still queued. */
+  private changesSince(readAt: number): QueuedChange[] {
+    const known = [...this.sent.entriesSince(readAt), ...this.heard.entriesSince(readAt)].sort((one, other) => one.sentAt - other.sentAt);
+    return [...known.map((entry) => entry.change), ...this.getQueueSummary()];
   }
 
   /** The last `count` changes this device sent (in the last half an hour), the latest first; of one cell only its last edit. */
@@ -620,7 +648,8 @@ export class SyncClient {
 
   // Keyed by the matching REST path, so these share offline copies with tableApi.
 
-  // Every read shows this device's queued changes on top (see queuedOverlay.ts): nothing seems lost after a reload.
+  // Every read shows the changes it may miss on top (see queuedOverlay.ts): this device's, so that nothing seems lost
+  // after a reload, and those the server told of while it was on its way.
   // `peek…` answers synchronously from this tab's RAM copy (a view opened again paints at once); `cached…` adds
   // IndexedDB (fresh page load); `fetch…` asks the backend (falling back to the offline copy).
 
@@ -738,7 +767,7 @@ export class SyncClient {
   }
   /** The table's rows that this device made lately (waiting or sent): what there is to show of a table never read. */
   rowsMadeHere(tableId: string): DataRow[] {
-    return overlayRows({ data: [], total: 0, page: 1, per_page: 1 }, tableId, new URLSearchParams(), this.changesSince(0)).data;
+    return overlayRows({ data: [], total: 0, page: 1, per_page: 1 }, tableId, new URLSearchParams(), this.ownChangesSince(0)).data;
   }
 
   // ── Table CRUD ────────────────────────────────────────────────────────────────
@@ -765,8 +794,24 @@ export class SyncClient {
   async fetchTable(tableId: string): Promise<OpenedTable | null> {
     const table = await this.readLive(this.tableRead(tableId));
     // Not theirs (any more): what this device kept of it goes.
-    if (!table) forgetTableReads(tableId).catch((error: unknown) => logger.warn({ error: String(error), tableId }, 'could not drop the offline copies of a table no longer shared'));
+    if (!table) this.forgetTable(tableId);
     return table;
+  }
+  private forgetTable(tableId: string): void {
+    Promise.all([forgetTableReads(tableId), this.inner.forget_table(tableId)])
+      .then(() => logger.info({ tableId }, 'closed to whoever uses the app: its offline copies are gone from this device'))
+      .catch((error: unknown) => logger.warn({ error: String(error), tableId }, 'could not drop the offline copies of a table no longer shared'));
+  }
+  /**
+   * Tables may close that are not open here now, also while this device was off: what it kept of those goes too. Asked
+   * one by one are only those not in the list of tables: opened by a link, or closed.
+   */
+  private async forgetClosedTables(): Promise<void> {
+    const kept = await tablesWithCopies();
+    const listed = new Set((await this.fetchTables()).map((table) => table.id));
+    for (const tableId of kept) {
+      if (!listed.has(tableId) && !OPEN_LISTS.has(tableId) && !isVirtualTableId(tableId)) await this.fetchTable(tableId);
+    }
   }
   cachedTable(tableId: string): Promise<OpenedTable | null | undefined> { return this.cachedReadOf(this.tableRead(tableId)); }
   /** Which classes may be children of this view's nodes (null: its own classes); one queued field. */

@@ -75,6 +75,14 @@ impl KeptOperation {
         self.seen_by.iter().any(|name| name == SIGNED_OUT || Some(name.as_str()) == reader)
     }
 
+    /// Without `reader`, who may not see it any more; None: there is nobody left to keep it for. What anyone may see they
+    /// could see too, so it is not that any more either.
+    fn closed_to(self, reader: Option<&str>) -> Option<Self> {
+        let is_closed = |name: &String| name == SIGNED_OUT || name == reader_name(reader);
+        let seen_by: Vec<String> = self.seen_by.iter().filter(|name| !is_closed(name)).cloned().collect();
+        (!seen_by.is_empty()).then_some(Self { seen_by, ..self })
+    }
+
     /// As `reader` may see it.
     fn shown_to(self, reader: Option<&str>) -> Self {
         Self { entry: redacted(self.entry, reader), ..self }
@@ -240,6 +248,19 @@ impl KeptOperations {
         Ok(used.into_iter().map(|used| KnownUse { summary: summary_of(&known, &used.row_id), used }).collect())
     }
 
+    /// `reader` may not open a table any more: what others did in it is not kept for them, nor how its nodes were called.
+    /// What they did there themselves stays theirs.
+    pub async fn forget_table(&self, table_id: &str, reader: Option<&str>) -> Result<(), String> {
+        let store = self.store().await?;
+        let kept: Vec<KeptOperation> = store.load_all(OPERATIONS).await?;
+        let of_table: Vec<KeptOperation> =
+            kept.into_iter().filter(|operation| operation.entry.table_id.as_deref() == Some(table_id) && operation.is_for(reader)).collect();
+        let is_own = |operation: &KeptOperation| reader.is_some() && operation.entry.who.as_deref() == reader;
+        let others: Vec<String> = of_table.iter().filter(|operation| !is_own(operation)).map(|operation| operation.id().to_owned()).collect();
+        store.revise_all(OPERATIONS, &others, |operation: KeptOperation| operation.closed_to(reader)).await?;
+        store.revise_all(NODES, &touched_nodes(&of_table), |_: KeptNode| None).await
+    }
+
     /// Forgets everything kept (after the whole database was emptied).
     pub async fn clear(&self) -> Result<(), String> {
         let store = self.store().await?;
@@ -342,6 +363,16 @@ mod tests {
         let shared = KeptOperation::merged(Some(of_ana), &shown_to("bo"));
         assert_eq!(shared.seen_by, ["ana", "bo"], "kept once, for both");
         assert!(shown_to(SIGNED_OUT).is_for(Some("bo")), "what anyone may see");
+    }
+
+    #[test]
+    fn what_is_closed_to_one_reader_stays_for_the_others() {
+        let seen_by = |names: &[&str]| KeptOperation { seen_by: names.iter().map(|name| name.to_string()).collect(), ..Default::default() };
+        let left = |operation: KeptOperation, reader: Option<&str>| operation.closed_to(reader).map(|left| left.seen_by);
+        assert_eq!(left(seen_by(&["ana", "bo"]), Some("bo")), Some(vec!["ana".to_string()]));
+        assert_eq!(left(seen_by(&["bo"]), Some("bo")), None, "nobody is left to keep it for");
+        assert_eq!(left(seen_by(&["ana", SIGNED_OUT]), Some("bo")), Some(vec!["ana".to_string()]), "nor may just anyone see it");
+        assert_eq!(left(seen_by(&[SIGNED_OUT]), None), None);
     }
 
     #[test]

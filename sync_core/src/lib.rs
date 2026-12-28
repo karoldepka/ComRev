@@ -330,6 +330,15 @@ impl SyncClient {
         })
     }
 
+    /// A table is closed to whoever is signed in: what others did in it is no longer kept on this device for them.
+    pub fn forget_table(&self, table_id: String) -> js_sys::Promise {
+        let (kept, reader) = self.kept_and_reader();
+        future_to_promise(async move {
+            kept.forget_table(&table_id, reader.as_deref()).await.map_err(js_error)?;
+            Ok(JsValue::UNDEFINED)
+        })
+    }
+
     fn kept_and_reader(&self) -> (KeptOperations, Option<String>) {
         let inner = self.inner.borrow();
         (inner.kept.clone(), inner.user_id.clone())
@@ -543,15 +552,8 @@ impl SyncClient {
         let base_url = self.inner.borrow().base_url.clone();
         future_to_promise(async move {
             let mut client = grpc_client(&base_url);
-            let resp = client
-                .list_flags(tonic::Request::new(ListRequest {
-                    table_id: String::new(),
-                }))
-                .await
-                .map_err(|e| JsValue::from_str(&e.to_string()))?;
-            let json = serde_json::to_string(&resp.into_inner().flags)
-                .map_err(|e| JsValue::from_str(&e.to_string()))?;
-            Ok(JsValue::from_str(&json))
+            let answer = read_within("list_flags", client.list_flags(tonic::Request::new(ListRequest { table_id: String::new() }))).await?;
+            to_json(&answer.flags)
         })
     }
 
@@ -577,15 +579,8 @@ impl SyncClient {
         let base_url = self.inner.borrow().base_url.clone();
         future_to_promise(async move {
             let mut client = grpc_client(&base_url);
-            let resp = client
-                .list_remarks(tonic::Request::new(ListRequest {
-                    table_id: String::new(),
-                }))
-                .await
-                .map_err(|e| JsValue::from_str(&e.to_string()))?;
-            let json = serde_json::to_string(&resp.into_inner().remarks)
-                .map_err(|e| JsValue::from_str(&e.to_string()))?;
-            Ok(JsValue::from_str(&json))
+            let answer = read_within("list_remarks", client.list_remarks(tonic::Request::new(ListRequest { table_id: String::new() }))).await?;
+            to_json(&answer.remarks)
         })
     }
 
@@ -593,15 +588,8 @@ impl SyncClient {
         let base_url = self.inner.borrow().base_url.clone();
         future_to_promise(async move {
             let mut client = grpc_client(&base_url);
-            let resp = client
-                .list_hidden_rows(tonic::Request::new(ListRequest {
-                    table_id: String::new(),
-                }))
-                .await
-                .map_err(|e| JsValue::from_str(&e.to_string()))?;
-            let json = serde_json::to_string(&resp.into_inner().rows)
-                .map_err(|e| JsValue::from_str(&e.to_string()))?;
-            Ok(JsValue::from_str(&json))
+            let answer = read_within("list_hidden_rows", client.list_hidden_rows(tonic::Request::new(ListRequest { table_id: String::new() }))).await?;
+            to_json(&answer.rows)
         })
     }
 
@@ -609,15 +597,8 @@ impl SyncClient {
         let base_url = self.inner.borrow().base_url.clone();
         future_to_promise(async move {
             let mut client = grpc_client(&base_url);
-            let resp = client
-                .list_hidden_columns(tonic::Request::new(ListRequest {
-                    table_id: String::new(),
-                }))
-                .await
-                .map_err(|e| JsValue::from_str(&e.to_string()))?;
-            let json = serde_json::to_string(&resp.into_inner().cols)
-                .map_err(|e| JsValue::from_str(&e.to_string()))?;
-            Ok(JsValue::from_str(&json))
+            let answer = read_within("list_hidden_columns", client.list_hidden_columns(tonic::Request::new(ListRequest { table_id: String::new() }))).await?;
+            to_json(&answer.cols)
         })
     }
 
@@ -625,13 +606,8 @@ impl SyncClient {
         let base_url = self.inner.borrow().base_url.clone();
         future_to_promise(async move {
             let mut client = grpc_client(&base_url);
-            let resp = client
-                .list_custom_columns(tonic::Request::new(ListRequest { table_id }))
-                .await
-                .map_err(|e| JsValue::from_str(&e.to_string()))?;
-            let json = serde_json::to_string(&resp.into_inner().cols)
-                .map_err(|e| JsValue::from_str(&e.to_string()))?;
-            Ok(JsValue::from_str(&json))
+            let answer = read_within("list_custom_columns", client.list_custom_columns(tonic::Request::new(ListRequest { table_id }))).await?;
+            to_json(&answer.cols)
         })
     }
 
@@ -880,13 +856,7 @@ impl SyncClient {
             };
             let mut client = grpc_client(&base_url);
             // Compatibility boundary: proto still calls these rows "repos".
-            let resp = client
-                .list_repos(tonic::Request::new(req))
-                .await
-                .map_err(|e| JsValue::from_str(&e.to_string()))?;
-            let json = serde_json::to_string(&resp.into_inner())
-                .map_err(|e| JsValue::from_str(&e.to_string()))?;
-            Ok(JsValue::from_str(&json))
+            to_json(&read_within("list_repos", client.list_repos(tonic::Request::new(req))).await?)
         })
     }
 }

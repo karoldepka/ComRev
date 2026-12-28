@@ -141,6 +141,20 @@ export function readPathsOfTable(tableId: string): string[] {
   return [`/tables/${encodeURIComponent(tableId)}`, '/remarks', '/flags', '/sharing', '/history'];
 }
 
+/** The table that the copy kept under `key` is of (undefined: of none, or someone else's); `own`: what the keys of whoever is signed in start with. */
+export function tableOfCopy(key: string, own: string): string | undefined {
+  const under = `${own}/tables/`;
+  return key.startsWith(under) ? decodeURIComponent(key.slice(under.length).split(/[/?]/, 1)[0]) : undefined;
+}
+
+/** The tables this device keeps something of for whoever is signed in. */
+export async function tablesWithCopies(): Promise<string[]> {
+  const own = copyKey('');
+  const db = await openCache();
+  const keys = [...memory.keys(), ...(await db.getAllKeys(CACHE_STORE)).map(String)];
+  return [...new Set(keys.map((key) => tableOfCopy(key, own)).filter((tableId) => tableId !== undefined))];
+}
+
 /** Drops this device's copies of everything read under `path` (its own too), of whoever is signed in. */
 export async function forgetReads(path: string): Promise<void> {
   const own = copyKey(path);

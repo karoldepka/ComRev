@@ -70,9 +70,11 @@ remove owners.
       column widths, the slideshow and copying all work, and stay on the visitor's device.
 - [x] **Public is marked:** a globe next to the table's name, for everyone who can edit it.
 - [x] **Not shared looks like not there:** "This table is private, or the link is wrong", with *Sign in*.
-- [ ] **Losing access works at once:** the table closes with a message and its offline copy is deleted from that device.
-      Changes not sent yet are kept and shown as refused.
-- [ ] Whiteboards are shared like tables: open for viewing they are drawn, without tools to change them.
+- [x] **Losing access works at once:** the table closes with a message and its offline copy is deleted from that device.
+      Changes not sent yet are kept and shown as refused. A table closed while the device was off goes when it is back.
+- [ ] The same for one node of a table that stays open: its copy in the table's saved pages goes at once, not only when
+      they are read again.
+- [x] Whiteboards are shared like tables: open for viewing they are drawn, without tools to change them.
 - [ ] Who may comment on a board can comment on what is drawn on it.
 
 ## 3. Who may read what
@@ -172,7 +174,7 @@ Switching the rules on:
 - [x] The table's first answer says your level, and one function decides from it what is offered.
 - [x] A level the server does not say (or one the app has not heard of) holds nothing back here: the server decides.
 - [x] The queue refuses a change your level doesn't allow before sending it.
-- [ ] Offline copies are kept per person, so the next one to sign in on the device doesn't see them.
+- [x] Offline copies are kept per person, so the next one to sign in on the device doesn't see them.
 
 ## 6. Order of work
 

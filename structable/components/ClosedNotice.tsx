@@ -4,11 +4,23 @@ import type { ReactNode } from 'react';
 import { signOut, askToSignIn, useSession } from '../services/auth';
 import { showProblem } from './problemToast';
 
+type ClosedProps = {
+  what: string;
+  /** They had it open: it was closed to them meanwhile. */
+  wasOpen?: boolean;
+};
+
 /** In place of a table or board that can't be opened: it is private, or not there. (The server does not say which.) */
-export default function ClosedNotice({ what }: { what: string }) {
+export default function ClosedNotice({ what, wasOpen = false }: ClosedProps) {
   const session = useSession();
   return (
-    <Notice title={`This ${what} is private, or the link is wrong`}>
+    <Notice title={wasOpen ? `This ${what} is no longer open to you` : `This ${what} is private, or the link is wrong`}>
+      {wasOpen && (
+        <p className="sign-in-text">
+          It was deleted, or it is no longer shared with you. What this device kept of it is removed. Changes of yours that did
+          not reach the server are kept in the sync status, top right.
+        </p>
+      )}
       {session ? (
         <>
           <p className="sign-in-text">

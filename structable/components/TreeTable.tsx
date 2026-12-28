@@ -83,6 +83,7 @@ import NodeLabel from './NodeLabel';
 import { remarkQuoteOn, useRemarkQuoteHighlights } from './tree-table/remarkQuotes';
 import { useClosestRows } from '../hooks/useClosestRows';
 import { useReferenceRows } from '../hooks/useReferenceRows';
+import { whenSeen } from '../services/whenSeen';
 import { linkedTitle } from '../services/access';
 import { classInheritanceChildrenByParent, classesInHierarchies, classesWithSubclasses, effectiveClassIds, instancesFor } from './tree-table/classInstances';
 import { expandMatrixColumns, isMatrixTypes, matrixValueOf, withMatrixValue, type MatrixCell } from './tree-table/matrix';
@@ -550,6 +551,8 @@ export default function TreeTable({
         const isNew = (rows: DataRow[]) => !rows.some((row) => String(row['id'] ?? '') === ev.row_created.row_id);
         // Counted once: a row made here was counted when it was added (its echo finds it already here).
         if (isNew(rowsRef.current)) setTotal((count) => count + 1);
+        // The answer on its way may lack it, and nothing lays it over that one (it was made in another table).
+        if (loadingRef.current && ev.row_created.table_id !== tableId) readAgainAfterRef.current = true;
         setRows((prev) => (isNew(prev) ? [...prev, created] : prev));
       }
       if ('store_error' in ev) {
@@ -644,7 +647,7 @@ export default function TreeTable({
     // What other devices changed while the live stream was down never arrived, and what may be seen here may be
     // less now (a node's access taken away, not only the table's): all that is shown is read again in place, so
     // rows, remarks and flags that are no longer shared go. (accessChanged$ also fires when changes were missed.)
-    const missed = api.accessChanged$.subscribe(() => readAgainQuietly('access changed, or changes may have been missed'));
+    const missed = api.accessChanged$.pipe(whenSeen()).subscribe(() => readAgainQuietly('access changed, or changes may have been missed'));
     return () => {
       sub.unsubscribe();
       missed.unsubscribe();
@@ -677,6 +680,8 @@ export default function TreeTable({
   loadingRef.current = loading;
   /** The next row read replaces what is on screen without "Loading…" (it already shows the result). */
   const quietRefreshRef = useRef(false);
+  /** Something came during a read that its answer may lack: the rows are read once more after it. */
+  const readAgainAfterRef = useRef(false);
   const bootstrappingRef = useRef(bootstrapping);
   bootstrappingRef.current = bootstrapping;
   /** The server's columns are on screen (an offline copy must not replace them). */
@@ -1075,6 +1080,18 @@ export default function TreeTable({
     return payload && pagedView(payload);
   };
 
+  /** The server's rows are on screen. */
+  const handleRowsRead = () => {
+    setLoading(false);
+    setShowingCopy(false);
+    setFetchProblem(null);
+    clearLoadProblem();
+    if (!readAgainAfterRef.current) return;
+    readAgainAfterRef.current = false;
+    quietRefreshRef.current = true;
+    setRetryKey((key) => key + 1);
+  };
+
   /** Zoomed view (the node's whole subtree plus its ancestors, never in pages) or the whole outline: every row of the table. */
   const loadAllRowsView = (signal: AbortSignal, elapsedMs: () => number) => {
     if (!api) return;
@@ -1103,10 +1120,7 @@ export default function TreeTable({
           return;
         }
         showViewRows(view);
-        setLoading(false);
-        setShowingCopy(false);
-        setFetchProblem(null);
-        clearLoadProblem();
+        handleRowsRead();
       })
       .catch((err: unknown) => {
         if (signal.aborted) return;
@@ -1183,10 +1197,7 @@ export default function TreeTable({
         if (aborter.signal.aborted) return;
         logger.info({ tableId, rows: payload.data.length, ms: elapsedMs() }, 'view: rows from the server');
         showViewRows(pagedView(payload));
-        setLoading(false);
-        setShowingCopy(false);
-        setFetchProblem(null);
-        clearLoadProblem();
+        handleRowsRead();
         if (payload.errors?.length) {
           toast.error(
             `Data discrepancy detected:\n${payload.errors.join('\n')}`,

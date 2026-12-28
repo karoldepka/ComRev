@@ -116,6 +116,25 @@ pub(crate) async fn within<T>(deadline_ms: u32, what: &str, future: impl std::fu
     }
 }
 
+/// What a gRPC read answers. Given up after a while, which cancels its request: on a connection that died silently (the
+/// network changed, the computer slept) it would wait for minutes, and with it whoever reads again until it works.
+pub(crate) async fn read_within<T>(
+    what: &str,
+    call: impl std::future::Future<Output = Result<tonic::Response<T>, tonic::Status>>,
+) -> Result<T, JsValue> {
+    let Some(answer) = within(READ_DEADLINE_MS, what, call).await else {
+        return Err(JsValue::from_str(&format!("{what} — no answer after {} s", READ_DEADLINE_MS / 1000)));
+    };
+    answer.map(tonic::Response::into_inner).map_err(|status| {
+        tell_if_token_refused(&status);
+        js_error(status)
+    })
+}
+
+pub(crate) fn to_json(value: &impl serde::Serialize) -> Result<JsValue, JsValue> {
+    serde_json::to_string(value).map(|json| JsValue::from_str(&json)).map_err(js_error)
+}
+
 pub(crate) fn js_error(error: impl std::fmt::Display) -> JsValue {
     JsValue::from_str(&error.to_string())
 }

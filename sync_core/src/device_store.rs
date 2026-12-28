@@ -168,6 +168,17 @@ impl DeviceStore {
         self.connected(|connection| async move { merge_all(&connection, store_name, keys, merged).await }).await
     }
 
+    /// Each value stored under these keys as `revise` makes it, or gone (None), all in one transaction.
+    pub async fn revise_all<T: Serialize + DeserializeOwned>(&self, store_name: &str, keys: &[String], revise: impl Fn(T) -> Option<T>) -> Result<(), String> {
+        // One that can't be understood stays as it is.
+        let revised = |stored: JsValue| match understood(store_name, &stored) {
+            Some(value) => revise(value).as_ref().map(as_object).transpose(),
+            None => Ok(Some(stored)),
+        };
+        let revised: &Revise = &revised;
+        self.connected(|connection| async move { revise_all(&connection, store_name, keys, revised).await }).await
+    }
+
     pub async fn delete(&self, store_name: &str, key: &str) -> Result<(), String> {
         self.connected(|connection| async move { delete(&connection, store_name, key).await }).await
     }
@@ -377,6 +388,9 @@ fn all_understood<T: DeserializeOwned>(store_name: &str, values: &[JsValue]) -> 
 /// What to store in place of the value number `index` of those given and the one stored under its key.
 type Merge<'a> = dyn Fn(usize, Option<JsValue>) -> Result<JsValue, String> + 'a;
 
+/// What to store in place of a value; None: nothing.
+type Revise<'a> = dyn Fn(JsValue) -> Result<Option<JsValue>, String> + 'a;
+
 /// A request to the database, asked and answered.
 macro_rules! ask {
     ($request:expr) => {
@@ -398,6 +412,22 @@ async fn merge_all(connection: &Connection, store_name: &str, keys: &[JsValue], 
     for (index, key) in keys.iter().enumerate() {
         let stored = ask!(work.store.get(key.clone()));
         ask!(work.store.put(&merged(index, stored)?, None));
+    }
+    work.written().await
+}
+
+async fn revise_all(connection: &Connection, store_name: &str, keys: &[String], revised: &Revise<'_>) -> Result<(), String> {
+    let work = connection.write(store_name)?;
+    for key in keys {
+        let key = JsValue::from_str(key);
+        let Some(stored) = ask!(work.store.get(key.clone())) else { continue };
+        match revised(stored)? {
+            Some(value) => ask!(work.store.put(&value, None)),
+            None => {
+                ask!(work.store.delete(key));
+                JsValue::UNDEFINED
+            }
+        };
     }
     work.written().await
 }

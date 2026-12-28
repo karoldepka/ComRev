@@ -2,7 +2,8 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import AppLink from '../AppLink';
-import { getSyncClient, peekSyncClient, type SyncClient } from '../../services/syncClient';
+import type { SyncClient } from '../../services/syncClient';
+import { useSyncClient } from '../../hooks/useSyncClient';
 import { BOARD_CLASS_ID, BOARD_ITEM_CLASS_ID, boardColumnTitle, boardHref, cachedBoard, fetchBoard, peekBoard, type Board } from '../../services/boards';
 import { itemHref } from '../../services/nodeAddress';
 import { settings$, DEFAULT_SETTINGS } from '../../services/settings';
@@ -23,16 +24,17 @@ import DialogCloseButton from '../ui/DialogCloseButton';
 import BoardCanvas from './BoardCanvas';
 import { LoadingLabel } from '../Spinner';
 import logger from '../../utils/logger';
-import { showProblem } from '../problemToast';
 
 /** Whether the app looks dark now (the board draws to match). */
 const looksDark = (): boolean => typeof document !== 'undefined' && isDarkColor(getComputedStyle(document.body).backgroundColor);
 
 /** The board as soon as there is a copy (this tab's, else this device's), then the server's; offline, the copy stays. */
-function useBoard(api: SyncClient | null, boardId: string): { board: Board | null; isDownloading: boolean; isClosed: boolean } {
+function useBoard(api: SyncClient | null, boardId: string): { board: Board | null; isDownloading: boolean; isClosed: boolean; wasOpen: boolean } {
   const [board, setBoard] = useState<Board | null>(() => (api ? peekBoard(api, boardId) ?? null : null));
   const [isDownloading, setIsDownloading] = useState(true);
   const [isClosed, setIsClosed] = useState(false);
+  const [wasOpen, setWasOpen] = useState(false);
+  if (board?.board && !wasOpen) setWasOpen(true);
   useEffect(() => {
     if (!api) return;
     let active = true;
@@ -61,7 +63,7 @@ function useBoard(api: SyncClient | null, boardId: string): { board: Board | nul
       access.unsubscribe();
     };
   }, [api, boardId]);
-  return { board, isDownloading, isClosed };
+  return { board, isDownloading, isClosed, wasOpen };
 }
 
 /**
@@ -69,12 +71,8 @@ function useBoard(api: SyncClient | null, boardId: string): { board: Board | nul
  * it is a drawing opened from a cell (BoardDialog): the page behind it shows the sync status.
  */
 export default function BoardPage({ boardId, onClose }: { boardId: string; onClose?: () => void }) {
-  const [api, setApi] = useState<SyncClient | null>(() => peekSyncClient() ?? null);
-  useEffect(() => {
-    if (api) return;
-    getSyncClient().then(setApi).catch((error: unknown) => showProblem('Could not start syncing', error));
-  }, [api]);
-  const { board, isDownloading, isClosed } = useBoard(api, boardId);
+  const api = useSyncClient();
+  const { board, isDownloading, isClosed, wasOpen } = useBoard(api, boardId);
   const access = useAccessOfNode(BOARD_CLASS_ID, boardId);
   const mayEdit = allows(access, 'edit');
   const mayComment = allows(access, 'comment');
@@ -134,7 +132,7 @@ export default function BoardPage({ boardId, onClose }: { boardId: string; onClo
         }}
       />}
       <div className="board-canvas">
-        {isClosed && <ClosedNotice what="board" />}
+        {isClosed && <ClosedNotice what="board" wasOpen={wasOpen} />}
         {!isClosed && api && board?.board && (
           <BoardCanvas api={api} boardId={boardId} items={board.items} dark={dark} toolsSlot={toolsSlot} isReadOnly={!mayEdit} mayComment={mayComment} onReady={(place) => { placeRef.current = place; }} />
         )}

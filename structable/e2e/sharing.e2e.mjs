@@ -16,6 +16,7 @@ const isShown = (locator) => () => locator.isVisible();
 const says = (page, row, text) => async () => (await cell(page, row).innerText()).includes(text);
 const tablesOf = (client, page) => client('return (await c.fetchTables()).map((each) => each.id);', null, page);
 const closed = (page) => page.getByRole('heading', { name: 'This table is private, or the link is wrong' });
+const closedMeanwhile = (page) => page.getByRole('heading', { name: 'This table is no longer open to you' });
 const viewOnly = (page) => page.locator('.table-toolbar .access-limited');
 const signInScreen = (page) => page.locator('.sign-in-screen');
 
@@ -78,8 +79,8 @@ await e2e('sharing a table', async ({ check, client, cleanup, waitFor, openAddre
   await inShareDialog(anas, (dialog) => dialog.getByLabel('Access of anyone with the link').selectOption(''));
   await synced(anas);
   check('closed again: it goes from the visitor’s open page', await waitFor(async () => (await visitor.content()).includes(changed), false, SOON));
-  check('…and says why', await waitFor(async () => (await closed(visitor).isVisible()) || (await signInScreen(visitor).isVisible()), true, SOON));
-  check('…from Bob’s too', await waitFor(isShown(closed(bobs)), true, SOON));
+  check('…and says why', await waitFor(async () => (await closedMeanwhile(visitor).isVisible()) || (await signInScreen(visitor).isVisible()), true, SOON));
+  check('…from Bob’s too', await waitFor(isShown(closedMeanwhile(bobs)), true, SOON));
 
   // ── One person ──
   await inShareDialog(anas, async (dialog) => {
@@ -102,6 +103,6 @@ await e2e('sharing a table', async ({ check, client, cleanup, waitFor, openAddre
 
   await inShareDialog(anas, (dialog) => dialog.getByLabel(`Access of ${bob.email}`).selectOption(''));
   await synced(anas);
-  check('taken away, it goes from Bob’s page', await waitFor(isShown(closed(bobs)), true, SOON) && !(await bobs.content()).includes(bobsName));
+  check('taken away, it goes from Bob’s page', await waitFor(isShown(closedMeanwhile(bobs)), true, SOON) && !(await bobs.content()).includes(bobsName));
   check('…and from his list of tables', !(await tablesOf(client, bobs)).includes(table));
 }, { needsPeople: true });

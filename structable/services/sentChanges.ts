@@ -24,31 +24,29 @@ export function recentSent(entries: SentChange[], now: number, limit: number): S
 type SentStorage = { read: () => SentChange[]; write: (entries: SentChange[]) => void };
 
 /**
- * The changes this device sent lately, of each cell the last one: laid over copies read before they were sent, so none
- * seems undone. Kept on the device too (other tabs' included), so a reload's first paint already shows them.
+ * The changes that reached the server lately, of each cell the last one: laid over copies read before, so none seems
+ * undone.
  */
-export class SentChanges {
+export class RecentChanges {
   private readonly lastOfEach: Map<string, SentChange>;
-  private notStored: SentChange[] = [];
-  private readonly added$ = new Subject<void>();
 
-  constructor(private readonly storage: SentStorage) {
-    this.lastOfEach = new Map(recentSent(storage.read(), Date.now(), SENT_MEMORY_LIMIT).map((entry) => [entry.change.target, entry]));
-    this.added$.pipe(throttleTime(STORE_EVERY_MS, undefined, { leading: true, trailing: true })).subscribe(() => this.store());
+  constructor(entries: SentChange[] = []) {
+    this.lastOfEach = new Map(recentSent(entries, Date.now(), SENT_MEMORY_LIMIT).map((entry) => [entry.change.target, entry]));
   }
 
   add(change: QueuedChange, sentAt = Date.now()): void {
-    const entry = { change, sentAt };
     this.lastOfEach.delete(change.target); // so it is put last, as sent last
-    this.lastOfEach.set(change.target, entry);
+    this.lastOfEach.set(change.target, { change, sentAt });
     this.forgetOld(sentAt);
-    this.notStored.push(entry);
-    this.added$.next();
   }
 
-  /** Those sent at `time` or later, in the order they were sent. */
+  /** Those from `time` on, in their order. */
+  entriesSince(time: number): SentChange[] {
+    return [...this.lastOfEach.values()].filter((entry) => entry.sentAt >= time);
+  }
+
   since(time: number): QueuedChange[] {
-    return [...this.lastOfEach.values()].filter((entry) => entry.sentAt >= time).map((entry) => entry.change);
+    return this.entriesSince(time).map((entry) => entry.change);
   }
 
   /** The last `count`, the latest first. */
@@ -57,11 +55,8 @@ export class SentChanges {
     return [...this.lastOfEach.values()].slice(-count).reverse();
   }
 
-  /** Writes what is not on the device yet (also when the page may be about to go). */
-  store(): void {
-    if (this.notStored.length === 0) return;
-    this.storage.write(recentSent([...this.storage.read(), ...this.notStored], Date.now(), STORED_LIMIT));
-    this.notStored = [];
+  forgetAll(): void {
+    this.lastOfEach.clear();
   }
 
   private forgetOld(now: number): void {
@@ -69,5 +64,29 @@ export class SentChanges {
       if (this.lastOfEach.size <= SENT_MEMORY_LIMIT && now - sentAt < SENT_MEMORY_MS) return;
       this.lastOfEach.delete(target);
     }
+  }
+}
+
+/** Those this device sent. Kept on it too (other tabs' included), so a reload's first paint already shows them. */
+export class SentChanges extends RecentChanges {
+  private notStored: SentChange[] = [];
+  private readonly added$ = new Subject<void>();
+
+  constructor(private readonly storage: SentStorage) {
+    super(storage.read());
+    this.added$.pipe(throttleTime(STORE_EVERY_MS, undefined, { leading: true, trailing: true })).subscribe(() => this.store());
+  }
+
+  override add(change: QueuedChange, sentAt = Date.now()): void {
+    super.add(change, sentAt);
+    this.notStored.push({ change, sentAt });
+    this.added$.next();
+  }
+
+  /** Writes what is not on the device yet (also when the page may be about to go). */
+  store(): void {
+    if (this.notStored.length === 0) return;
+    this.storage.write(recentSent([...this.storage.read(), ...this.notStored], Date.now(), STORED_LIMIT));
+    this.notStored = [];
   }
 }

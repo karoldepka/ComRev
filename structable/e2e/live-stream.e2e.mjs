@@ -1,12 +1,15 @@
 // The server's live events (services/sharedEventStream.ts): the tabs of a browser share one stream, held by one of them.
 // When the browser freezes that tab, another takes the stream over and shows what was missed; when the server is not
 // heard at all, the page says so instead of "synced". Both take a while (silence is what tells), so side by side.
-// Unit tests: services/tabLeader.test.ts, services/liveness.test.ts, sync_core/src/event_stream.rs.
+// And what happens elsewhere while a page's own read is still on its way: the older answer must not undo it.
+// Unit tests: services/tabLeader.test.ts, services/liveness.test.ts, services/heardChanges.test.ts, services/whenSeen.test.ts, sync_core/src/event_stream.rs.
 import { e2e, runStamp, TABLE } from './harness.mjs';
 
 const stamp = runStamp();
 const row = (key) => ({ id: `__Test_Claude_li${key}${stamp}`, name: `__Test_Claude_live_${key}_${stamp}` });
 const PATIENT = { tries: 100, stepMs: 1000 };
+const READ_HELD_MS = 3000;
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 await e2e('live stream', async ({ page, check, client, cleanup, waitFor, openPage, openTab, synced }) => {
   const make = async ({ id, name }) => {
@@ -45,5 +48,50 @@ await e2e('live stream', async ({ page, check, client, cleanup, waitFor, openPag
     check('…until it is heard again', await waitFor(status(lonely), 'All Changes Synced!'), await status(lonely)());
   };
 
-  await Promise.all([frozenTab(), silentServer()]);
+  const slowRead = async () => {
+    const reader = await openPage();
+    const [there, during] = [row('t'), row('w')];
+    await make(there);
+    await waitFor(shows(reader, there), true);
+    // From now on this page's reads of rows are answered with what is there now, but only some seconds later.
+    let answered = 0;
+    await reader.route('**/structable.Sync/ListRepos', async (route) => {
+      const answer = await route.fetch();
+      await sleep(READ_HELD_MS);
+      await route.fulfill({ response: answer });
+      answered += 1;
+    });
+    const asked = reader.waitForRequest('**/structable.Sync/ListRepos');
+    await reader.reload({ waitUntil: 'domcontentloaded' });
+    await asked;
+    await sleep(500);
+    await make(during);
+    await client('await c.upsertCellValue(a.id, "full_name", a.name, a.t);', { t: TABLE, id: there.id, name: `${there.name}_renamed` });
+    await synced();
+    await waitFor(() => answered > 0, true);
+    await sleep(500);
+    const nameThere = () => reader.locator(`[data-key$="${there.id}:full_name"]`).first().innerText();
+    check('made elsewhere while the page was reading: shown when its read is answered', await waitFor(shows(reader, during), true));
+    check('…and so is what was changed', await waitFor(async () => (await nameThere()).includes('_renamed'), true), await nameThere());
+    await reader.unrouteAll({ behavior: 'ignoreErrors' });
+  };
+
+  // As on a connection that died without a word: the first read of the rows never gets an answer.
+  const lostRead = async () => {
+    const waiting = await openPage();
+    const there = row('l');
+    await make(there);
+    let asked = 0;
+    await waiting.route('**/structable.Sync/ListRepos', (route) => {
+      asked += 1;
+      return asked === 1 ? undefined : route.continue();
+    });
+    await waiting.reload({ waitUntil: 'domcontentloaded' });
+    await waitFor(() => asked, 1);
+    check('a read that gets no answer is asked for again', await waitFor(() => asked > 1, true, PATIENT), `${asked} times`);
+    check('…and its rows show', await waitFor(shows(waiting, there), true));
+    await waiting.unrouteAll({ behavior: 'ignoreErrors' });
+  };
+
+  await Promise.all([frozenTab(), silentServer(), slowRead(), lostRead()]);
 });

@@ -26,6 +26,7 @@ import { rankOf } from '../services/access';
 import { accessToManage, OPEN_LISTS } from '../services/knownAccess';
 import { CLASSES_TABLE_ID } from '../services/hardcodedClasses';
 import ClosedNotice, { DeletedNotice } from './ClosedNotice';
+import SyncStatusAlone from './SyncStatusAlone';
 import { useSearchNavigation } from '../hooks/useSearchNavigation';
 
 type Props = { tableId: string };
@@ -37,7 +38,7 @@ function classDefaultViewTitle(className: string): string {
 
 export default function TablePage({ tableId }: Props) {
   const goToSearchTarget = useSearchNavigation();
-  const { tables, changeTables: setTables, table: view, state, recheck } = useTableHere(tableId);
+  const { tables, changeTables: setTables, table: view, state, wasOpen, recheck } = useTableHere(tableId);
   const [showAddTable, setShowAddTable] = useState(false);
   const [searchOpenRequest, setSearchOpenRequest] = useState(0);
   const [chatOpen, setChatOpen] = useState(false);
@@ -201,7 +202,8 @@ export default function TablePage({ tableId }: Props) {
       )}
       <div className="table-chat-layout">
         <div className="table-main">
-          {state === 'closed' && <ClosedNotice what="table" />}
+          {state !== 'open' && <SyncStatusAlone tableId={tableId} />}
+          {state === 'closed' && <ClosedNotice what="table" wasOpen={wasOpen} />}
           {state === 'deleted' && <DeletedNotice name={view?.title || 'This table'} onRestore={restoreTable} />}
           {state === 'open' && <TreeTable
             tableId={tableId}

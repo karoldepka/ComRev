@@ -77,6 +77,10 @@ export class SyncClient {
     fetch_remarks(): Promise<any>;
     fetch_tables(): Promise<any>;
     /**
+     * A table is closed to whoever is signed in: what others did in it is no longer kept on this device for them.
+     */
+    forget_table(table_id: string): Promise<any>;
+    /**
      * Returns a JSON string: the changes waiting to be sent, `[{ "id", "target", "description", "enqueued_at", "hlc",
      * "kind", "data", "retries", "last_error", "sending", "only_here" }, …]`, in the order they go out.
      */
@@ -266,6 +270,7 @@ export interface InitOutput {
     readonly syncclient_fetch_hidden_rows: (a: number) => any;
     readonly syncclient_fetch_remarks: (a: number) => any;
     readonly syncclient_fetch_tables: (a: number) => any;
+    readonly syncclient_forget_table: (a: number, b: number, c: number) => any;
     readonly syncclient_get_queue_summary: (a: number) => [number, number];
     readonly syncclient_get_rejected_summary: (a: number) => [number, number];
     readonly syncclient_hurry: (a: number) => void;
