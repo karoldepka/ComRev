@@ -60,8 +60,7 @@ impl SharingStore for PgStore {
 
     async fn node_grants_of(&self, principals: &[String]) -> Result<Vec<Grant>> {
         let grants: Vec<Json<Grant>> = sqlx::query_scalar(
-            "SELECT to_jsonb(given) FROM node_grants given WHERE given.principal = ANY($1) AND given.table_id = 'nodes'
-               AND NOT EXISTS (SELECT 1 FROM nodes WHERE nodes.id = given.row_id AND nodes.classes ? 'classes')",
+            "SELECT to_jsonb(given) FROM node_grants given WHERE given.principal = ANY($1) AND given.table_id = 'nodes'",
         )
         .bind(principals)
         .fetch_all(&self.pool)
@@ -151,8 +150,8 @@ impl SharingStore for PgStore {
 
 impl PgStore {
     /// Those another database has that this one has not, or knows as they were before.
-    pub(super) async fn take_over_grants(&self, grants: &[Grant]) -> Result<()> {
-        sqlx::query(
+    pub(super) async fn take_over_grants(&self, grants: &[Grant]) -> Result<u64> {
+        let took = sqlx::query(
             "INSERT INTO node_grants AS known (table_id, row_id, principal, level, share_up_to, hlc, who_created, when_created,
                                                who_last_modified, when_last_modified)
              SELECT table_id, row_id, principal, level, share_up_to, hlc, who_created, when_created, who_last_modified, when_last_modified
@@ -167,7 +166,7 @@ impl PgStore {
         .bind(Json(grants))
         .execute(&self.pool)
         .await?;
-        Ok(())
+        Ok(took.rows_affected())
     }
 
     async fn places_of_nodes(&self, node_ids: Vec<String>) -> Result<Places> {

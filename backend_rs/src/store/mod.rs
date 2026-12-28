@@ -229,8 +229,8 @@ pub trait DatabaseStore: DataStore {
     async fn reconcile_rows_batch(&self, table_id: &str, rows: &[Value]) -> Result<usize>;
     /// Of `row_ids` those it has, deleted ones too, each with when it was deleted and its cells' clocks.
     async fn row_sync_states(&self, table_id: &str, row_ids: &[String]) -> Result<HashMap<String, RowSyncState>>;
-    /// Stores grants as another database has them, where this one has none or an earlier one.
-    async fn copy_grants(&self, grants: &[Grant]) -> Result<()>;
+    /// Stores grants as another database has them, where this one has none or an earlier one. Returns how many.
+    async fn copy_grants(&self, grants: &[Grant]) -> Result<u64>;
 }
 
 /// Opens a Postgres database (its URL starts with `postgres://` or `postgresql://`).

@@ -9,8 +9,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use anyhow::{anyhow, Result};
@@ -142,7 +141,7 @@ impl MultiStore {
         T: Combined + Clone + Send + Sync + 'static,
         Asking: Future<Output = Result<T>> + Send + 'static,
     {
-        let patience = if self.agreed.load(Ordering::Relaxed) { PATIENCE_WHILE_THEY_AGREE } else { PATIENCE };
+        let patience = if self.agreed.on(method) { PATIENCE_WHILE_THEY_AGREE } else { PATIENCE };
         let mut answers = self.ask_all(method, read_timeout(None), ask);
         let mut said = Said::default();
         while said.of.is_empty() {
@@ -154,9 +153,31 @@ impl MultiStore {
             said.add(answer);
         }
         let given = said.together();
-        let settling = Settling { method, given: given.clone(), memory: Arc::clone(&self.memory), agreed: Arc::clone(&self.agreed) };
+        let settling = Settling { method, given: given.clone(), memory: Arc::clone(&self.memory), agreed: self.agreed.clone() };
         tokio::spawn(settling.finish(said, answers));
         Ok(given)
+    }
+}
+
+/// The questions of who may do what that the databases gave the same answer to when they were asked last.
+#[derive(Clone, Default)]
+pub(super) struct Agreed(Arc<Mutex<HashSet<&'static str>>>);
+
+impl Agreed {
+    fn on(&self, method: &'static str) -> bool {
+        self.methods().contains(method)
+    }
+
+    fn note(&self, method: &'static str, is_agreed: bool) {
+        if is_agreed {
+            self.methods().insert(method);
+        } else {
+            self.methods().remove(method);
+        }
+    }
+
+    fn methods(&self) -> MutexGuard<'_, HashSet<&'static str>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -200,7 +221,7 @@ struct Settling<T> {
     method: &'static str,
     given: T,
     memory: Arc<AccessMemory>,
-    agreed: Arc<AtomicBool>,
+    agreed: Agreed,
 }
 
 impl<T: Combined + Clone> Settling<T> {
@@ -210,7 +231,7 @@ impl<T: Combined + Clone> Settling<T> {
             said.add(answer);
         }
         let method = self.method;
-        self.agreed.store(said.agree(), Ordering::Relaxed);
+        self.agreed.note(method, said.agree());
         let together = said.together();
         if !together.gives_the_same(&self.given) {
             tracing::warn!("{method}: a database that answered late knows more, so who may do what is read again");
@@ -222,7 +243,9 @@ impl<T: Combined + Clone> Settling<T> {
                 continue;
             }
             match store.copy_grants(&missing).await {
-                Ok(()) => tracing::warn!("REPAIR [{method}]: {} grant(s) that store[{name}] had missed copied into it", missing.len()),
+                // It has them, but lacks the classes they are on: so it did not tell them.
+                Ok(0) => tracing::debug!("{method}: {} grant(s) are on classes that store[{name}] does not know", missing.len()),
+                Ok(copied) => tracing::warn!("REPAIR [{method}]: {copied} grant(s) that store[{name}] had missed copied into it"),
                 Err(e) => tracing::error!("REPAIR [{method}]: {} grant(s) that store[{name}] lacks could not be copied into it: {e:#}", missing.len()),
             }
         }

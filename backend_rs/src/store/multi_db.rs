@@ -19,7 +19,6 @@ mod tests;
 mod write_clock;
 
 use std::collections::HashMap;
-use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -43,6 +42,7 @@ use crate::row_class::RowClass;
 use crate::table::Table;
 use crate::types::{PagedResponse, RowQuery};
 use crate::write_errors;
+use sharing::Agreed;
 use write_clock::WriteClock;
 
 /// What was logged longer ago than this is no longer under way: it was cut short, or failed.
@@ -55,8 +55,7 @@ pub struct MultiStore {
     announcer: Announcer,
     write_clock: Arc<WriteClock>,
     memory: Arc<AccessMemory>,
-    /// Whether they said the same of who may do what when they were asked last.
-    agreed: Arc<AtomicBool>,
+    agreed: Agreed,
 }
 
 #[derive(Clone)]
@@ -82,7 +81,7 @@ impl MultiStore {
         assert!(!stores.is_empty(), "MultiStore requires at least one store");
         assert_eq!(stores.len(), names.len(), "stores and names must have the same length");
         let databases = stores.into_iter().zip(names).enumerate().map(|(place, (store, name))| Database { place, name, store, failed_at: Arc::default() });
-        Self { databases: databases.collect(), announcer, write_clock: Arc::default(), memory: Arc::default(), agreed: Arc::default() }
+        Self { databases: databases.collect(), announcer, write_clock: Arc::default(), memory: Arc::default(), agreed: Agreed::default() }
     }
 
     /// Does again what is logged but may not have been done, in each database by itself. To be waited for before anything

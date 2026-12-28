@@ -375,3 +375,6 @@ per-cell later-edit-wins rule (`cell_hlc`), which is already what a CRDT registe
 - [ ] One request brings all that a page needs to open (rows, columns, classes, remarks, flags, what is hidden).
 - [ ] A page opened again asks only for what changed since its copy (`as_of`, section 3b), not for everything.
 - [ ] Who may see what is not worked out anew for every read while one person owns everything.
+- [ ] Reading who may see what does not wait for the slower database because of a deleted class that only one of them
+      ever had (that made each first read after a quiet while take 1.6 s; the "repair" of its grants, repeated at every
+      load, repaired nothing). Built and tested; works from the next update of the server on.

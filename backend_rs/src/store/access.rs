@@ -21,8 +21,8 @@ use crate::ownership::TakeOver;
 pub trait SharingStore: Send + Sync {
     /// Every table and class with who was given it.
     async fn sharing_state(&self) -> Result<SharingState>;
-    /// What these principals were given of single nodes (not classes: those are in the sharing state). Also what was
-    /// taken away again.
+    /// What these principals were given of single nodes, also what was taken away again. Classes are among them, though
+    /// what is given of those is in the sharing state: a database that lacks a node cannot tell whether it is one.
     async fn node_grants_of(&self, principals: &[String]) -> Result<Vec<Grant>>;
     /// The classes, inherited ones too, of these nodes and of everything under them.
     async fn classes_under(&self, node_ids: &[String]) -> Result<HashSet<String>>;
@@ -223,12 +223,20 @@ impl Combined for SharingState {
         self.grants.grants_missing_in(&database.grants)
     }
 
+    /// (Nobody misses a deleted class that one of them never heard of.)
     fn gives_the_same(&self, other: &Self) -> bool {
-        self.clone().into_sharing() == other.clone().into_sharing()
+        self.without_deleted_classes_unknown_to(other).into_sharing() == other.without_deleted_classes_unknown_to(self).into_sharing()
     }
 }
 
 impl SharingState {
+    fn without_deleted_classes_unknown_to(&self, other: &Self) -> Self {
+        let known: HashSet<&String> = other.classes.iter().map(|class| &class.id).collect();
+        let mut state = self.clone();
+        state.classes.retain(|class| !class.deleted || known.contains(&class.id));
+        state
+    }
+
     pub fn into_sharing(self) -> Sharing {
         let mut above: HashMap<String, Vec<String>> = HashMap::new();
         for table in &self.tables {
@@ -378,6 +386,19 @@ pub(crate) mod tests {
         assert!(!first.gives_the_same(&state(vec![area(&["tasks"]), table("tasks")], vec![Grant { level: View, ..given.clone() }])));
         assert!(!first.gives_the_same(&state(vec![area(&[]), table("tasks")], vec![given.clone()])));
         assert!(vec![given.clone()].gives_the_same(&vec![Grant { hlc: "2".into(), ..given }]));
+    }
+
+    #[test]
+    fn a_deleted_class_that_only_one_database_knows_makes_no_difference() {
+        let state = |id: &str, deleted: bool| SharingState {
+            classes: vec![ClassState { id: id.into(), deleted, ..Default::default() }],
+            grants: vec![grant("nodes", id, "public", Edit, "1")],
+            ..Default::default()
+        };
+        let nothing = SharingState::default();
+        assert!(state("gone", true).gives_the_same(&nothing) && nothing.gives_the_same(&state("gone", true)));
+        assert!(!state("task", false).gives_the_same(&nothing), "one that is there is missed");
+        assert!(!state("task", false).gives_the_same(&state("task", true)), "one of them does not know that it was deleted");
     }
 
     #[test]

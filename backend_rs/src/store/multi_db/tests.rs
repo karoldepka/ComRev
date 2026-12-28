@@ -7,7 +7,8 @@ use sync_model::service::{with_actor, with_edit, Actor};
 
 use super::*;
 use crate::store::access::tests::{grant, table};
-use crate::store::access::{SharingState, SharingStore};
+use crate::store::access::{ClassState, SharingState, SharingStore};
+use crate::store::access_changes::AccessChange;
 use crate::store::fake_database::{entry, FakeDatabase, Health, Kept, Outcome};
 
 fn as_one(databases: &[&Arc<FakeDatabase>]) -> MultiStore {
@@ -248,6 +249,21 @@ async fn a_revocation_that_a_slow_database_tells_late_still_counts() {
     assert_eq!(missed_it.take_calls().iter().filter(|call| call.what.starts_with("copy_grants")).count(), 1);
     missed_it.kept().sharing = with_grant(AccessLevel::None, "2").sharing;
     assert_eq!(level_of_bob(&store).await, AccessLevel::None, "what was remembered is read again");
+}
+
+#[tokio::test(start_paused = true)]
+async fn nobody_waits_because_of_a_deleted_class_that_one_database_never_had() {
+    let mut known = with_grant(AccessLevel::View, "1");
+    known.sharing.classes.push(ClassState { id: "gone".into(), deleted: true, ..Default::default() });
+    known.sharing.grants.push(grant("nodes", "gone", "public", AccessLevel::Edit, "1"));
+    let knows_it = FakeDatabase::slow(known, Duration::from_secs(1));
+    let store = as_one(&[&FakeDatabase::with(with_grant(AccessLevel::View, "1")), &knows_it]);
+    level_of_bob(&store).await;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    store.memory.forget(AccessChange::Everything);
+    let asked = tokio::time::Instant::now();
+    assert_eq!(level_of_bob(&store).await, AccessLevel::View);
+    assert!(asked.elapsed() < Duration::from_secs(1), "they agree, so the slower one is not waited for: {:?}", asked.elapsed());
 }
 
 #[tokio::test]

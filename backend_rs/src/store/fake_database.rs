@@ -417,7 +417,8 @@ impl DatabaseStore for FakeDatabase {
         let kept = self.kept();
         Ok(row_ids.iter().filter_map(|row_id| Some((row_id.clone(), kept.row_states.get(row_id)?.clone()))).collect())
     }
-    async fn copy_grants(&self, grants: &[Grant]) -> Result<()> {
-        self.asked("copy_grants", grants.iter().map(|grant| (&grant.row_id, &grant.principal, grant.level)).collect::<Vec<_>>()).await
+    async fn copy_grants(&self, grants: &[Grant]) -> Result<u64> {
+        self.asked("copy_grants", grants.iter().map(|grant| (&grant.row_id, &grant.principal, grant.level)).collect::<Vec<_>>()).await?;
+        Ok(grants.len() as u64)
     }
 }

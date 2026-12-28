@@ -106,6 +106,7 @@ impl AccessMemory {
             return self.read_what_changed(store, asker, before).await;
         }
         let (sharing, grants) = tokio::try_join!(self.sharing(store), store.node_grants_of(&asker.0))?;
+        let grants: Vec<Grant> = grants.into_iter().filter(|grant| !sharing.is_class(&grant.row_id)).collect();
         let nodes = with_classes(store, nodes_given(&grants, &asker.1)).await?;
         Ok(Person::new(sharing, asker, nodes))
     }

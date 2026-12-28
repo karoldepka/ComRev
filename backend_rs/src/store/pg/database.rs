@@ -54,7 +54,7 @@ impl DatabaseStore for PgStore {
         }
     }
 
-    async fn copy_grants(&self, grants: &[Grant]) -> Result<()> {
+    async fn copy_grants(&self, grants: &[Grant]) -> Result<u64> {
         self.take_over_grants(grants).await
     }
 }

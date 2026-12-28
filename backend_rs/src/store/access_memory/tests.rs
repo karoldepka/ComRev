@@ -289,6 +289,13 @@ async fn a_grant_on_a_table_or_class_concerns_everyone() {
 }
 
 #[tokio::test]
+async fn a_grant_on_a_class_is_none_on_a_node() {
+    let on = Fixture::new();
+    on.store.node_grants.lock().unwrap().push(grant("nodes", "people", "user:bob", AccessLevel::View, "2"));
+    assert_eq!(on.granted("bob").await.nodes.keys().collect::<Vec<_>>(), ["n1"], "the sharing state tells those of classes");
+}
+
+#[tokio::test]
 async fn what_is_open_by_its_link_counts_only_for_who_shows_the_link() {
     let on = Fixture::new();
     on.store.node_grants.lock().unwrap().extend([
