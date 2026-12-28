@@ -65,7 +65,7 @@ impl Scene {
 
     async fn page_with(&self, user_id: &str, links: Links) -> Page {
         let mut listener = Listener::new(Arc::clone(&self.service.backend), person(user_id).as_ref(), links, user_id.into());
-        listener.beat().await;
+        listener.look_again().await;
         Page::new(listener, self.store.announcer().listen())
     }
 
@@ -374,10 +374,10 @@ async fn a_page_catches_up_once_the_server_can_read_again_what_its_person_may_se
     scene.store.set_unreachable(true);
     scene.store.announcer().announce_store_error("list_flags", "no connection");
     assert!(cid.hears().await.is_empty(), "reading everything again would fail too");
-    assert_eq!(cid.beats().await, ["heartbeat"]);
+    assert!(cid.looks_again().await.is_empty());
     scene.store.set_unreachable(false);
-    assert_eq!(cid.beats().await, ["resync", "heartbeat"]);
-    assert_eq!(cid.beats().await, ["heartbeat"], "once");
+    assert_eq!(cid.looks_again().await, ["resync"]);
+    assert!(cid.looks_again().await.is_empty(), "once");
 }
 
 // ── The stream ────────────────────────────────────────────────────────────────
@@ -399,6 +399,15 @@ async fn a_page_hears_at_once_that_it_is_connected_and_then_what_happens() {
     let second = stream.next().await.unwrap().unwrap();
     assert!(matches!(second.payload, Some(server_event::Payload::CellValue(_))));
     assert_eq!((second.operation_id.as_str(), second.operation_part), ("operation1", 0));
+}
+
+#[tokio::test]
+async fn a_page_hears_that_it_is_connected_while_the_database_does_not_answer() {
+    let scene = Scene::new();
+    scene.store.set_silent();
+    let mut stream = stream_of(&scene.service).await;
+    let first = tokio::time::timeout(std::time::Duration::from_secs(5), stream.next()).await.expect("it is told at once");
+    assert!(matches!(first.unwrap().unwrap().payload, Some(server_event::Payload::Heartbeat(_))));
 }
 
 #[tokio::test]

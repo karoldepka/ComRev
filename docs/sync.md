@@ -335,9 +335,10 @@ per-cell later-edit-wins rule (`cell_hlc`), which is already what a CRDT registe
       page shows what it says (`services/missedReads.ts`); until then the status says "Updating…". One read lost to a
       change of networks, or to a sign-in that ran out while the computer slept, used to leave the old copy on screen
       for good, under a status that said all was well.
-- [ ] The server's sign of life (every 20 s) does not wait for its database, so that a slow one does not look like a lost
-      connection.
-- [ ] A lost connection is noticed within 25 s: the server's sign of life comes every 10 s.
+- [ ] The server's sign of life does not wait for its database, so that a slow one does not look like a lost
+      connection. *Built and tested (`sync_model/src/service/listen.rs`); works from the next update of the server on.*
+- [ ] A lost connection is noticed within 25 s. *The server's sign of life comes every 10 s from its next update on; then
+      the app may wait less (`SILENCE_MS`).*
 - [x] Someone's cursor in a table or on a whiteboard goes at once when they close the page, not after 45 s (the last
       message is sent with `keepalive`, `sync_core/src/transport.rs`).
 - [ ] `ListOperations(since)` on the server, and `as_of` on reads (section 3b, steps 1, 2).
@@ -361,3 +362,11 @@ per-cell later-edit-wins rule (`cell_hlc`), which is already what a CRDT registe
       others' edits made meanwhile stay; a move is undone as an explicit move (`placeAsIn`), not from this device's
       possibly lagging copy of the lists (`services/undoHistory.ts`).
 - [ ] Undo of column changes.
+
+**For one person with many tabs** (asked for on 2026-12-28, for later: for now there is one user)
+
+- [ ] A read is made once per browser: tabs that want the same thing at the same time share the answer (as they share the
+      event stream). Today each open tab reads its rows, columns, remarks and flags itself, dozens of reads at once.
+- [ ] One request brings all that a page needs to open (rows, columns, classes, remarks, flags, what is hidden).
+- [ ] A page opened again asks only for what changed since its copy (`as_of`, section 3b), not for everything.
+- [ ] Who may see what is not worked out anew for every read while one person owns everything.

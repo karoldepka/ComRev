@@ -14,8 +14,10 @@ use super::SyncBackend;
 use crate::access::{Granted, Links};
 use crate::proto::ServerEvent;
 
-/// How often a page is told that it is still connected: one that hears nothing for longer than this connects anew.
-const HEARTBEAT_EVERY: Duration = Duration::from_secs(20);
+/// How often a page is told that it is still connected: one that hears nothing for several times this connects anew.
+const HEARTBEAT_EVERY: Duration = Duration::from_secs(10);
+/// How often it is looked up whether the person has access to other things now.
+const LOOK_AGAIN_EVERY: Duration = Duration::from_secs(20);
 
 pub(super) struct Listener<B: SyncBackend> {
     backend: Arc<B>,
@@ -29,6 +31,17 @@ pub(super) struct Listener<B: SyncBackend> {
     missed: bool,
 }
 
+/// Until the page goes away. The first beat comes at once: the page knows it is connected.
+async fn beat(page: mpsc::Sender<Result<ServerEvent, Status>>) {
+    let mut heartbeat = tokio::time::interval(HEARTBEAT_EVERY);
+    loop {
+        heartbeat.tick().await;
+        if page.send(Ok(heartbeat_event())).await.is_err() {
+            return;
+        }
+    }
+}
+
 impl<B: SyncBackend> Listener<B> {
     pub(super) fn new(backend: Arc<B>, actor: Option<&Actor>, links: Links, client_id: String) -> Self {
         let person = actor.map(|actor| actor.user_id.clone());
@@ -36,14 +49,22 @@ impl<B: SyncBackend> Listener<B> {
     }
 
     /// Until the page goes away.
-    pub(super) async fn run(mut self, mut happened: broadcast::Receiver<Arc<Announced>>, page: mpsc::Sender<Result<ServerEvent, Status>>) {
-        // Its first tick comes at once: the page knows it is connected.
-        let mut heartbeat = tokio::time::interval(HEARTBEAT_EVERY);
+    pub(super) async fn run(self, happened: broadcast::Receiver<Arc<Announced>>, page: mpsc::Sender<Result<ServerEvent, Status>>) {
+        // Side by side: what happens is told once the database says who may hear of it, and while that takes long the
+        // page must not take the connection for lost.
+        tokio::select! {
+            _ = beat(page.clone()) => {}
+            _ = self.listen(happened, page) => {}
+        }
+    }
+
+    async fn listen(mut self, mut happened: broadcast::Receiver<Arc<Announced>>, page: mpsc::Sender<Result<ServerEvent, Status>>) {
+        let mut look_again = tokio::time::interval(LOOK_AGAIN_EVERY);
         loop {
             let events = tokio::select! {
                 biased;
                 _ = page.closed() => return,
-                _ = heartbeat.tick() => self.beat().await,
+                _ = look_again.tick() => self.look_again().await,
                 next = happened.recv() => match next {
                     Ok(announced) => self.hear(&announced).await,
                     Err(broadcast::error::RecvError::Lagged(missed)) => {
@@ -61,9 +82,9 @@ impl<B: SyncBackend> Listener<B> {
         }
     }
 
-    pub(super) async fn beat(&mut self) -> Vec<ServerEvent> {
+    pub(super) async fn look_again(&mut self) -> Vec<ServerEvent> {
         let reads_again = self.granted_now().await.is_some_and(|(_, reads_again)| reads_again);
-        reads_again.then(resync_event).into_iter().chain([heartbeat_event()]).collect()
+        reads_again.then(resync_event).into_iter().collect()
     }
 
     pub(super) async fn hear(&mut self, announced: &Announced) -> Vec<ServerEvent> {

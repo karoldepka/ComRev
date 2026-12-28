@@ -39,6 +39,8 @@ struct World {
     remarks: HashMap<String, Remark>,
     done: Vec<String>,
     unreachable: bool,
+    /// It takes what it is asked and never answers.
+    silent: bool,
     lose_after_next_write: bool,
 }
 
@@ -91,6 +93,10 @@ impl Store {
 
     pub fn values_of(&self, row_id: &str) -> serde_json::Value {
         self.world.lock().unwrap().values[row_id].clone()
+    }
+
+    pub fn set_silent(&self) {
+        self.world.lock().unwrap().silent = true;
     }
 
     pub fn set_unreachable(&self, unreachable: bool) {
@@ -182,6 +188,9 @@ impl SyncBackend for Store {
     }
 
     async fn granted(&self, principals: &[String], links: &Links) -> anyhow::Result<Arc<Granted>> {
+        if self.world.lock().unwrap().silent {
+            std::future::pending::<()>().await;
+        }
         let tables = self.world()?.tables.clone();
         let sharing = Sharing::new(tables, HashMap::new(), ClassTree::default(), HashMap::new());
         Ok(Arc::new(Granted::new(Arc::new(sharing), principals, links, Default::default())))
@@ -238,9 +247,9 @@ impl Page {
         told
     }
 
-    /// What it is told at a heartbeat.
-    pub async fn beats(&mut self) -> Vec<String> {
-        self.listener.beat().await.into_iter().map(in_short).collect()
+    /// What it is told when it is looked up what its person has now.
+    pub async fn looks_again(&mut self) -> Vec<String> {
+        self.listener.look_again().await.into_iter().map(in_short).collect()
     }
 }
 
