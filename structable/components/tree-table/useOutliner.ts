@@ -64,8 +64,10 @@ type Deps = {
   toggleDone: (rowIds: string[]) => void;
   insertRow: (payload: AddRowPayload, relation: RowRelation | null) => void;
   openAddRowDialog: (relation: RowRelation) => void;
-  /** Whether a new node (a child, or at the top level) has required attributes: it is made in the dialog, which asks for them. */
-  asksForValues: (isChild: boolean) => boolean;
+  /** Whether a new node under these parents (none: at the top level) has required attributes: it is made in the dialog, which asks for them. */
+  asksForValues: (parentIds: string[]) => boolean;
+  /** Whether these nodes may go under another (null: the top level), by the rules of their classes; says why not. */
+  mayGoUnder: (parentId: string | null, rowIds: string[]) => boolean;
   moveRowBy: (rowId: string, delta: MoveDelta) => void;
   /** Put a top-level row after/before rows (one queued op; the server computes the key). */
   placeTopLevelRow: (rowId: string, afterId: string, beforeId: string) => void;
@@ -149,7 +151,7 @@ export function useOutliner(deps: Deps) {
 
   const addNode = (relation: RowRelation, viaDialog: boolean) => {
     if (!deps.access.allowAdding(relation.parentIds)) return;
-    if (viaDialog || deps.asksForValues(relation.parentIds.length > 0)) {
+    if (viaDialog || deps.asksForValues(relation.parentIds)) {
       deps.openAddRowDialog(relation);
       return;
     }
@@ -243,6 +245,7 @@ export function useOutliner(deps: Deps) {
       return false;
     }
     const [first] = edits;
+    if (!deps.mayGoUnder(first.newParentId, edits.map((edit) => edit.rowId))) return false;
     const focus = { rowId: first.rowId, parentId: first.newParentId, colId, editValue, alsoSelectedIds: edits.map((edit) => edit.rowId) };
     applyTreeEdits(edits, command.type === 'indent' ? 'Indent row' : 'Outdent row', focus);
     return true;

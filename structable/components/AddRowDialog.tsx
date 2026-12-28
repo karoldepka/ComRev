@@ -51,8 +51,10 @@ type Props = {
   tableId: string;
   /** Classes the new node may get; absent: no class choice (e.g. the tables registry). */
   classChoices?: PickerItem[];
-  /** Classes preselected for a new top-level node / a new child (the view's classes / its child class). */
-  defaultClassIds?: (isChild: boolean) => string[];
+  /** Classes preselected for a new node under these parents (none: at the top level). */
+  defaultClassIds?: (parentIds: string[]) => string[];
+  /** Why a node of this name and classes may not be under these parents, in words; null: it may. */
+  whyNotUnder?: (parentIds: string[], title: string, classIds: string[]) => string | null;
   /** Class icons of an existing row (shown on the links to similar rows). */
   badgesOf?: (row: DataRow) => ClassBadge[];
   /** The attributes a new node of these classes has (their values can be typed in here); absent: none asked. */
@@ -68,7 +70,7 @@ function titleToId(t: string): string {
 }
 
 export default function AddRowDialog({
-  onConfirm, onClose, parentRows = [], parentChoices, api, tableId, classChoices, defaultClassIds, badgesOf, attributesFor, referencePicker,
+  onConfirm, onClose, parentRows = [], parentChoices, api, tableId, classChoices, defaultClassIds, whyNotUnder, badgesOf, attributesFor, referencePicker,
   initialName = '',
 }: Props) {
   const [parentChoiceIndex, setParentChoiceIndex] = useState(0);
@@ -88,20 +90,22 @@ export default function AddRowDialog({
   const [idEdited, setIdEdited]   = useState(false);
   const [goToLocationAfterCreating, setGoToLocationAfterCreating] = useState(true);
 
-  const canSubmit = plainText(title).trim().length > 0;
   const chosenParent = parentChoices?.[parentChoiceIndex];
-  const isChild = parentRows.length > 0 || Boolean(chosenParent?.id);
+  const parentIds = chosenParent ? (chosenParent.id ? [chosenParent.id] : []) : parentRows.map((row) => String(row['id'] ?? ''));
+  const isChild = parentIds.length > 0;
   const headingText = isChild ? 'Add child row' : 'Add row';
   const submitText = isChild ? 'Add child' : 'Add row';
   // Untouched (null), the classes follow the default for where the node goes (top level or child).
   const [chosenClassIds, setChosenClassIds] = useState<string[] | null>(null);
-  const classIds = chosenClassIds ?? defaultClassIds?.(isChild) ?? [];
+  const classIds = chosenClassIds ?? defaultClassIds?.(parentIds) ?? [];
   const classKey = classIds.join('|');
+  const notHere = whyNotUnder?.(parentIds, plainText(title), classIds) ?? null;
+  const canSubmit = plainText(title).trim().length > 0 && notHere === null;
   // Keyed by the classes' ids: `classIds` is a new array each render.
   const attributes = useMemo(() => attributesFor?.(classKey ? classKey.split('|') : []) ?? [], [attributesFor, classKey]);
   const dialogRef = useRef<HTMLDivElement>(null);
   // A top-level node without any of the table's classes is not listed here: say so before it "disappears".
-  const viewClassIds = defaultClassIds?.(false) ?? [];
+  const viewClassIds = defaultClassIds?.([]) ?? [];
   const hiddenFromView = !isChild && viewClassIds.length > 0 && !viewClassIds.some((id) => classIds.includes(id));
   const [classPickerAnchor, setClassPickerAnchor] = useState<{ top: number; left: number } | null>(null);
   const classButtonRef = useRef<HTMLButtonElement>(null);
@@ -245,6 +249,7 @@ export default function AddRowDialog({
         {classChoices && hiddenFromView && (
           <p className="dialog-hint" role="status">Without one of this table&apos;s classes, the new node won&apos;t be listed in this table.</p>
         )}
+        {notHere && <p className="dialog-hint dialog-hint--refused" role="alert">{notHere}</p>}
 
         <NewNodeAttributeFields
           attributes={attributes}

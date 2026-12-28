@@ -14,6 +14,9 @@ import { applyChildEdits, childIdsOf, copySubtrees, creationsOf, fetchAllRows, s
 import { madeAt } from '../../services/lastTouched';
 import type { SyncClient } from '../../services/syncClient';
 import type { TableAccess } from './useTableAccess';
+import { TABLES_TABLE_ID } from '../../services/nodeScope';
+import { whyNotPlaced, withClassesHere } from './nesting';
+import type { useNesting } from './useNesting';
 import { newId } from '../../utils/ids';
 import logger from '../../utils/logger';
 
@@ -42,8 +45,8 @@ type Options = {
   rowClassBadges: (row: DataRow) => ClassBadge[];
   /** Why these nodes may not be copied here (a required value is missing), in words; null: they may. */
   whyNotCopied: (nodes: DataRow[]) => string | null;
-  /** The classes that nodes copied from another table take. */
-  viewClassIds: string[];
+  /** The classes new nodes get, and what may be under what. */
+  classRules: Pick<ReturnType<typeof useNesting>, 'nesting' | 'told' | 'newClassIds'>;
 };
 
 const idOf = (row: DataRow) => String(row['id'] ?? '');
@@ -56,7 +59,7 @@ const idOf = (row: DataRow) => String(row['id'] ?? '');
 export function useNodeClipboard({
   api, access, tableId, rows, rowsRef, treeRowsRef, allLeafColumns, setRows, setTotal, setCollapsedRowIds, placeTopLevelRow,
   moveRowsInto, wholeTableRows, putCursorOnRow, pushCreatedUndo, putRemarkRef, rowClassBadges,
-  whyNotCopied, viewClassIds,
+  whyNotCopied, classRules: { nesting, told, newClassIds },
 }: Options) {
   const appClipboard = useAppClipboard();
   /** Nodes cut and not yet pasted (shown faded until then). */
@@ -112,13 +115,13 @@ export function useNodeClipboard({
 
   /**
    * Fresh copies of `rootIds` (with everything under them, from `nodes`) under `parentId` (null: the top level),
-   * right after `afterId` ('' = first): shown at once, then queued. `otherTable`: the copies take this table's class.
+   * right after `afterId` ('' = first): shown at once, then queued.
    */
-  const addCopies = useCallback((nodes: DataRow[], rootIds: string[], parentId: string | null, afterId: string, otherTable: boolean) => {
+  const addCopies = useCallback((nodes: DataRow[], rootIds: string[], parentId: string | null, afterId: string) => {
     // Matrix cells are their own records.
     const skip = new Set([
       ...allLeafColumns.filter((col) => col.matrix).map((col) => col.id),
-      ...(otherTable ? [CLASSES_COL_ID] : []),
+      ...(tableId === TABLES_TABLE_ID ? [CLASSES_COL_ID] : []),
     ]);
     const copy = copySubtrees(nodes, rootIds, newId, skip);
     const now = new Date().toISOString();
@@ -149,12 +152,12 @@ export function useNodeClipboard({
     return { rootIds: copy.rootIds, ids: created.map(idOf), idOfCopy: copy.idOfCopy };
   }, [api, tableId, allLeafColumns, placeTopLevelRow, setRows, setTotal]);
 
-  /** Whether these nodes may be copied here; says why when not. */
-  const mayCopy = useCallback((nodes: DataRow[], otherTable: boolean): boolean => {
-    const reason = whyNotCopied(otherTable ? nodes.map((node) => ({ ...node, [CLASSES_COL_ID]: viewClassIds })) : nodes);
+  /** Whether these nodes (with the classes they will have) may be copied under `parent`; says why when not. */
+  const mayCopy = useCallback((nodes: DataRow[], rootIds: string[], parent: DataRow | undefined): boolean => {
+    const reason = whyNotCopied(nodes);
     if (reason) toast.warning(reason, { id: 'required-value' });
-    return reason === null;
-  }, [whyNotCopied, viewClassIds]);
+    return reason === null && told(whyNotPlaced(nesting, parent, nodes, rootIds));
+  }, [whyNotCopied, nesting, told]);
 
   /** Notes of copied nodes onto their copies (queued after them; undoing the paste takes both away). */
   const addCopiedNotes = useCallback((clipboard: NodeClipboard, idOfCopy: ReadonlyMap<string, string>) => {
@@ -183,16 +186,18 @@ export function useNodeClipboard({
       return;
     }
     const target = rowsRef.current.find((row) => idOf(row) === targetId);
-    if (!target || !mayCopy(clipboard.nodes, clipboard.tableId !== tableId)) return;
+    if (!target) return;
+    // In another table the copies take the classes of new nodes there; so do nodes without any said (a pasted list).
+    const nodes = withClassesHere(clipboard.nodes, clipboard.rootIds, target, clipboard.tableId !== tableId, newClassIds);
+    if (!mayCopy(nodes, clipboard.rootIds, target)) return;
     const existingChildren = childIdsOf(target);
-    // In another table the copies take that table's class.
-    const copy = addCopies(clipboard.nodes, clipboard.rootIds, targetId, existingChildren[existingChildren.length - 1] ?? '', clipboard.tableId !== tableId);
+    const copy = addCopies(nodes, clipboard.rootIds, targetId, existingChildren[existingChildren.length - 1] ?? '');
     addCopiedNotes(clipboard, copy.idOfCopy);
     setCollapsedRowIds((prev) => { const next = new Set(prev); next.delete(targetId); return next; });
     const pasted = `Paste ${copy.ids.length === 1 ? 'a node' : `${copy.ids.length} nodes`} inside "${rowTitle(target)}"`;
     pushCreatedUndo(pasted, copy.ids);
     putCursorOnRow(copy.rootIds[0], targetId, copy.rootIds);
-  }, [api, tableId, rowsRef, moveRowsInto, wholeTableRows, mayCopy, addCopies, addCopiedNotes, setCollapsedRowIds, putCursorOnRow, pushCreatedUndo]);
+  }, [api, tableId, rowsRef, moveRowsInto, wholeTableRows, newClassIds, mayCopy, addCopies, addCopiedNotes, setCollapsedRowIds, putCursorOnRow, pushCreatedUndo]);
 
   /**
    * Duplicate nodes (with everything under them), Workflowy style: each copy lands right below its original,
@@ -203,14 +208,15 @@ export function useNodeClipboard({
     if (!access.allowAdding(rowIds.map((rowId) => treeRowsRef.current.find((treeRow) => treeRow.rowId === rowId)?.parentId ?? null))) return;
     const duplicate = (allRows: DataRow[]) => {
       const { nodes } = subtreeRows(allRows, rowIds);
-      if (!mayCopy(nodes, false)) return;
+      const parentOf = (rowId: string) => treeRowsRef.current.find((treeRow) => treeRow.rowId === rowId)?.parentId;
+      if (!rowIds.every((rowId) => mayCopy(nodes, [rowId], allRows.find((row) => idOf(row) === parentOf(rowId))))) return;
       const created: string[] = [];
       const copyIds: string[] = [];
       let firstCopy: { rowId: string; parentId: string | undefined } | null = null;
       for (const rowId of rowIds) {
         const shown = treeRowsRef.current.find((treeRow) => treeRow.rowId === rowId);
         const parentId = shown?.parentId ?? null;
-        const copy = addCopies(nodes, [rowId], parentId, rowId, false);
+        const copy = addCopies(nodes, [rowId], parentId, rowId);
         created.push(...copy.ids);
         copyIds.push(...copy.rootIds);
         firstCopy ??= { rowId: copy.rootIds[0], parentId: parentId ?? undefined };
@@ -235,12 +241,13 @@ export function useNodeClipboard({
     const afterId = parent
       ? childIdsOf(parent).at(-1) ?? ''
       : treeRowsRef.current.filter((treeRow) => treeRow.depth === 0).at(-1)?.rowId ?? '';
-    const copy = addCopies(clipboard.nodes, clipboard.rootIds, parent ? parentId : null, afterId, false);
+    const nodes = withClassesHere(clipboard.nodes, clipboard.rootIds, parent, false, newClassIds);
+    const copy = addCopies(nodes, clipboard.rootIds, parent ? parentId : null, afterId);
     addCopiedNotes(clipboard, copy.idOfCopy);
     pushCreatedUndo(label, copy.ids);
     putCursorOnRow(copy.rootIds[0], parent ? parentId ?? undefined : undefined, copy.rootIds);
     return copy.rootIds;
-  }, [api, access, rowsRef, treeRowsRef, addCopies, addCopiedNotes, pushCreatedUndo, putCursorOnRow]);
+  }, [api, access, rowsRef, treeRowsRef, newClassIds, addCopies, addCopiedNotes, pushCreatedUndo, putCursorOnRow]);
 
   /**
    * Paste, but first warn when the target already has a pasted node (the same node, or, for a copy, a child of the

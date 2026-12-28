@@ -245,12 +245,18 @@ export class SyncClient {
  */
 export function grant_refusal(change_json: string): string | undefined;
 
+/**
+ * Why an item of the child's classes may not be under one of the parent's (a `Breach` as JSON; None: it may).
+ */
+export function nesting_breach(question_json: string): string | undefined;
+
 export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
 
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
     readonly __wbg_syncclient_free: (a: number, b: number) => void;
     readonly grant_refusal: (a: number, b: number) => [number, number, number, number];
+    readonly nesting_breach: (a: number, b: number) => [number, number, number, number];
     readonly syncclient_add_hidden_column: (a: number, b: number, c: number) => any;
     readonly syncclient_add_hidden_row: (a: number, b: number, c: number) => any;
     readonly syncclient_close_event_stream: (a: number) => void;

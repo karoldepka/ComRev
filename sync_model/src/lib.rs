@@ -23,6 +23,9 @@ pub mod access;
 /// What each operation needs, and whether someone's access covers it.
 pub mod permissions;
 
+/// Which items may be under which, as their classes say.
+pub mod nesting;
+
 /// Hybrid logical clock: which of two edits of the same thing came later.
 pub mod hlc;
 

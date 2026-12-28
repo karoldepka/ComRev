@@ -1965,6 +1965,12 @@
     @apply text-xs font-normal opacity-70;
   }
 
+  /* Why the dialog can't go on as it is. */
+  .dialog-hint--refused {
+    color: var(--danger);
+    opacity: 1;
+  }
+
   /* The Add dialog's attributes: each name beside its box, the list scrolling on its own under the search. */
   .new-node-attribute-list {
     @apply flex max-h-[40vh] shrink-0 flex-col gap-1.5 overflow-y-auto;
@@ -5146,6 +5152,12 @@ html.no-animations *::after {
 /* Time tracking: a static ring on the handle of the node being timed (no animation: peripheral vision). */
 .row-object-button.is-timing {
   box-shadow: 0 0 0 2px var(--color-primary);
+}
+
+/* A node where the rules of its class, or of its parent's, don't allow it (it was there before the rule). */
+.row-object-button.is-misplaced {
+  outline: 2px dashed var(--warning);
+  outline-offset: 0;
 }
 
 /* The running timer, bottom-left above the footer (and above the outliner toolbar on touch screens). */

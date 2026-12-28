@@ -26,6 +26,21 @@ impl ClassTree {
         reached([class_id], &self.superclasses)
     }
 
+    /// The class itself, or else the nearest classes it inherits from, that are `wanted` (several at the same distance).
+    pub fn nearest<'a>(&'a self, class_id: &'a str, wanted: impl Fn(&str) -> bool) -> Vec<&'a str> {
+        let mut seen: HashSet<&'a str> = HashSet::from([class_id]);
+        let mut level = vec![class_id];
+        while !level.is_empty() {
+            let found: Vec<&'a str> = level.iter().copied().filter(|class_id| wanted(class_id)).collect();
+            if !found.is_empty() {
+                return found;
+            }
+            let above = level.iter().filter_map(|class_id| self.superclasses.get(*class_id)).flatten().map(String::as_str);
+            level = above.filter(|class_id| seen.insert(class_id)).collect();
+        }
+        vec![]
+    }
+
     /// The classes and everything that inherits from them.
     pub fn with_subclasses<'a>(&'a self, class_ids: impl IntoIterator<Item = &'a str>) -> HashSet<&'a str> {
         reached(class_ids, &self.subclasses)
@@ -63,6 +78,16 @@ mod tests {
         assert_eq!(tree.lineage("bug"), HashSet::from(["bug", "task", "work", "dated"]), "a cycle ends");
         assert_eq!(tree.lineage("dated"), HashSet::from(["dated"]));
         assert_eq!(tree.lineage("unknown"), HashSet::from(["unknown"]));
+    }
+
+    #[test]
+    fn the_nearest_wanted_class_is_the_first_met_on_the_way_up() {
+        let tree = class_tree(&[("bug", "task"), ("task", "work"), ("task", "dated"), ("work", "bug")]);
+        let nearest = |class_id: &str, wanted: &[&str]| tree.nearest(class_id, |id| wanted.contains(&id)).into_iter().map(str::to_string).collect::<Vec<_>>();
+        assert_eq!(nearest("bug", &["bug", "work"]), ["bug"]);
+        assert_eq!(nearest("bug", &["work", "dated"]), ["work", "dated"], "two at the same distance");
+        assert!(nearest("dated", &["work"]).is_empty());
+        assert!(nearest("bug", &["other"]).is_empty(), "a cycle ends");
     }
 
     #[test]

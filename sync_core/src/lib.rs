@@ -48,6 +48,7 @@ mod flush;
 use flush::*;
 mod enqueue;
 mod sharing;
+mod nesting;
 use enqueue::*;
 
 // ── Public SyncClient ──────────────────────────────────────────────────────────

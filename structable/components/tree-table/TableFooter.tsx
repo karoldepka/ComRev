@@ -72,6 +72,8 @@ type Props = {
   /** All classes, and the ones this view allows as children of its nodes (none offered when not a node view). */
   classes: RowClass[];
   childClassIds: string[];
+  /** The rules of this table's own classes (ClassRulesSection), at the end of the view settings. */
+  classRules?: React.ReactNode;
   onChildClassIdsChange?: (classIds: string[] | null) => void;
   inheritanceTreeView?: boolean;
   onInheritanceTreeViewChange?: (enabled: boolean) => void;
@@ -231,7 +233,7 @@ function AiMenu({ onAiFill, onAiFillClasses, onActionSelected }: Pick<Props, 'on
 
 /** View settings: which nodes show (filters) and how cells display. An active filter is named on the item. */
 function ViewSettings({
-  maxCellLines, onMaxCellLinesChange, doneFilter, onDoneFilterChange, classes, childClassIds,
+  maxCellLines, onMaxCellLinesChange, doneFilter, onDoneFilterChange, classes, childClassIds, classRules,
   onChildClassIdsChange, inheritanceTreeView = false, onInheritanceTreeViewChange,
   paged, perPage, onPerPageChange,
 }: Props) {
@@ -293,6 +295,7 @@ function ViewSettings({
           {onChildClassIdsChange && classes.length > 0 && (
             <ChildClassesSection classes={classes} childClassIds={childClassIds} onChange={onChildClassIdsChange} />
           )}
+          {classRules}
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>

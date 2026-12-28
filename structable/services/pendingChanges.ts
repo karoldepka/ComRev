@@ -2,6 +2,7 @@ import { descriptionParts, descriptionText, nodeMention, type FindNode, type Nam
 import { accessLabel, givenAccess, principalLabel, TABLES_REGISTRY } from './sharing';
 import type { PendingUpload } from './fileStore';
 import type { QueuedChange, RejectedChange, SentChange } from './syncClient';
+import { PARENTS_FIELD, SUB_ITEMS_FIELD } from './nesting';
 import type { ViewRuleScope } from './viewRules';
 import { parseViewRuleField } from './viewRules';
 import { parseViewSummaryField } from './viewSummaries';
@@ -120,6 +121,14 @@ function describeTableSetting(names: ChangeNames, data: Record<string, unknown>)
   return undefined;
 }
 
+/** A class's rule about what may be under what (nesting.ts), in words; undefined: any other cell. */
+function describeNestingRule(names: ChangeNames, classId: string, field: string): string | undefined {
+  const title = names.tableTitle(classId);
+  const items = `items of the class ${title ? quote(title) : nodeMention(classId)}`;
+  if (field === SUB_ITEMS_FIELD) return `Change what may be under ${items}`;
+  return field === PARENTS_FIELD ? `Change what ${items} may be under` : undefined;
+}
+
 /** A queued (not yet synced) change, in words and text only: 'Mark "Buy milk" complete', 'Set Notes of "Plan" to "…"'. */
 export const queuedChangeText = (change: QueuedChange, names: ChangeNames): string =>
   descriptionText(describeQueuedChange(change, names), (id) => quotedNode(namesWith(change, names).node(id)));
@@ -194,7 +203,7 @@ function describeQueuedChange(change: QueuedChange, names: ChangeNames): string 
       const columnId = text(data['col_id']);
       const value = data['value'];
       if (text(data['table_id']) === COLUMNS_SCOPE) return describeColumnSetting(names, rowId, columnId, value);
-      const setting = isTable(data) ? describeTableSetting(names, data) : undefined;
+      const setting = isTable(data) ? describeTableSetting(names, data) : describeNestingRule(names, rowId, columnId);
       if (setting) return setting;
       if (columnId === 'full_name') return `Rename ${thing} to ${preview(value)}`;
       if (columnId === 'when_done') return value ? `Mark ${thing} complete` : `Mark ${thing} not complete`;

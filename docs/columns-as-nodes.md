@@ -65,6 +65,27 @@ Per-view, not per column: frozen columns (`tables.view_options.frozen_column_ids
          any cell.
    - [ ] The columns setup stops being a special virtual table and is a view of the `columns` scope zoomed into the class.
 
+## What may be under what
+
+`- [x]` = live and tested, `- [ ]` = not yet.
+
+A class says it for its items, in two of its own fields (`sync_model/src/nesting.rs` decides, for the app and the server
+alike). `allow_sub_items_class_ids`: which classes their sub-items may have; `allow_parents_of_class_ids`: under items of
+which classes they may be put. A subclass of a class named there counts too. Left empty, anything goes. A class without a
+rule of its own has that of the nearest class it inherits from; an item of several classes may do what any of them allows.
+Items without a class, and the top level, are always allowed. (What a *view* lists as "Sub-items may be" only decides what
+it shows and what class a new sub-item gets.)
+
+- [x] Both are set in the view settings of the class's table ("Rules of the class …"), by name, and show as columns in
+      the table of classes. A class ticked as allowed under its items shows in that table too.
+- [x] A node is not made, moved (keys, dragging, "Move into"), pasted or added under a node that may not hold it; the app
+      says which class allows what.
+- [x] A new sub-item gets a class that its parent may hold: the first that the table shows among sub-items; none if none
+      of them fits.
+- [x] A node's classes are not changed to ones that its parent, or its sub-items, don't go with.
+- [x] What is under something it may not be under since before the rule stays, and is marked (a dashed ring on its handle).
+- [ ] The server refuses such a change too (for whatever writes through its API).
+
 ## Required columns
 
 `- [x]` = live and tested, `- [ ]` = not yet.

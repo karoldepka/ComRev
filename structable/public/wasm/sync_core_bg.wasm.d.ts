@@ -3,6 +3,7 @@
 export const memory: WebAssembly.Memory;
 export const __wbg_syncclient_free: (a: number, b: number) => void;
 export const grant_refusal: (a: number, b: number) => [number, number, number, number];
+export const nesting_breach: (a: number, b: number) => [number, number, number, number];
 export const syncclient_add_hidden_column: (a: number, b: number, c: number) => any;
 export const syncclient_add_hidden_row: (a: number, b: number, c: number) => any;
 export const syncclient_close_event_stream: (a: number) => void;

@@ -20,6 +20,8 @@ type Props = {
   /** e.g. "1h 05m tracked" (tooltip). */
   trackedLabel?: string;
   dragDisabled?: boolean;
+  /** Why it may not be where it is, by the rules of the classes (nesting.ts); undefined: it may. */
+  misplaced?: string;
   onClick: (e: MouseEvent<HTMLButtonElement>) => void;
 };
 
@@ -27,7 +29,7 @@ type Props = {
  * A node's handle: shows its classes' icons (a plain bullet when it has none).
  * Click opens the row menu; drag (press and hold on touch) reorders the node among its siblings.
  */
-export default function RowBulletButton({ pathKey, label, badges, timing = false, trackedLabel, dragDisabled = false, onClick }: Props) {
+export default function RowBulletButton({ pathKey, label, badges, timing = false, trackedLabel, dragDisabled = false, misplaced, onClick }: Props) {
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({ id: pathKey, disabled: dragDisabled });
   const classNames = badges.map((badge) => badge.name).join(', ');
   return (
@@ -41,9 +43,10 @@ export default function RowBulletButton({ pathKey, label, badges, timing = false
         badges.length > 0 ? 'has-class-badges' : '',
         timing ? 'is-timing' : '',
         isDragging ? 'is-dragging' : '',
+        misplaced ? 'is-misplaced' : '',
       ].filter(Boolean).join(' ')}
-      aria-label={[label, classNames && `(${classNames})`, timing && 'timer running'].filter(Boolean).join(' ')}
-      title={[classNames && `${classNames}.`, timing ? 'Timer running.' : '', trackedLabel && `${trackedLabel}.`, 'Row actions (drag to reorder)']
+      aria-label={[label, classNames && `(${classNames})`, timing && 'timer running', misplaced && 'not allowed here'].filter(Boolean).join(' ')}
+      title={[misplaced && `Not allowed here: ${misplaced}`, classNames && `${classNames}.`, timing ? 'Timer running.' : '', trackedLabel && `${trackedLabel}.`, 'Row actions (drag to reorder)']
         .filter(Boolean).join(' ')}
       onClick={onClick}
     >

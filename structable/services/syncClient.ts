@@ -32,6 +32,8 @@ import { allows, rowOfFlagKey, whyNotAllowed, whyNotGrant, type Access, type Acc
 import { hiddenHere, hideHere, isVisitor, showHere } from './hiddenHere';
 import { accessOfNode, accessOfTable, forgetAccess, learnMade, learnPage, learnTables, MANAGED_LISTS, OPEN_LISTS, shareUpToOfTable, toldAccessOfNode, toldAccessToManage } from './knownAccess';
 import { linksHeader$ } from './links';
+import { CLASSES_TABLE_ID } from './hardcodedClasses';
+import type { NestingBreach, NestingField, NestingQuestion } from './nesting';
 import { emailPrincipal, fetchLiveNodeSharing, PUBLIC_PRINCIPAL, sharingPath, userPrincipal, type GivenAccess, type GrantQuestion, type NodeSharing } from './sharing';
 import { viewRuleField, type ViewRuleScope } from './viewRules';
 import { viewSummaryField, type SummaryPart } from './viewSummaries';
@@ -236,6 +238,8 @@ interface WasmModule {
   SyncClient: new (baseUrl: string) => WasmSyncClient;
   /** Why the server would refuse a change of who has access (undefined: it would not). */
   grant_refusal(changeJson: string): string | undefined;
+  /** The rule that keeps an item from being under another, as JSON (undefined: none does). */
+  nesting_breach(questionJson: string): string | undefined;
 }
 
 // ── Singleton plumbing ─────────────────────────────────────────────────────────
@@ -950,6 +954,15 @@ export class SyncClient {
       own: change.own,
       another_owner: change.anotherOwner,
     })) ?? null;
+  }
+  /** The rule of their classes that keeps an item from being under another; null: none does (the server's rule, run here). */
+  nestingBreach(question: NestingQuestion): NestingBreach | null {
+    const breach = _wasm?.nesting_breach(JSON.stringify(question));
+    return breach ? JSON.parse(breach) as NestingBreach : null;
+  }
+  /** Which classes a class allows under its items, or its items under (none: any); one queued cell of the class. */
+  setClassNesting(classId: string, field: NestingField, classIds: string[]): Promise<void> {
+    return this.upsertCellValue(classId, field, classIds.length > 0 ? classIds : null, CLASSES_TABLE_ID);
   }
   /** Keeps a column in sight at the left of a view (for everyone), or no longer; one queued cell of the view. */
   setColumnFrozen(viewId: string, columnId: string, isFrozen: boolean): Promise<void> {

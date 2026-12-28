@@ -35,6 +35,11 @@ function hierarchyLinks(classRows: DataRow[]) {
   return { parentsByChild, childrenByParent };
 }
 
+/** [subclass, superclass] of every kind of link (superclasses, "part of", nested in the classes tree, set in code). */
+export function classLinks(classRows: DataRow[]): [string, string][] {
+  return [...hierarchyLinks(classRows).parentsByChild].flatMap(([classId, aboveIds]) => aboveIds.map((above): [string, string] => [classId, above]));
+}
+
 /** Children by each inherited-from class; one class can appear under multiple parents. */
 export function classInheritanceChildrenByParent(classRows: DataRow[]): Map<string, string[]> {
   const childrenByParent = new Map<string, string[]>();

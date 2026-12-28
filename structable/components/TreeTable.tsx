@@ -168,6 +168,9 @@ import NodeBreadcrumb from './tree-table/NodeBreadcrumb';
 import PivotButton from './tree-table/PivotButton';
 import AddNodeButton from './tree-table/AddNodeButton';
 import RowBulletButton from './tree-table/RowBulletButton';
+import ClassRulesSection from './tree-table/ClassRulesSection';
+import { whyNotClasses } from './tree-table/nesting';
+import { arrivingUnder, nodeToBe, useNesting } from './tree-table/useNesting';
 import RowAncestorPath from './tree-table/RowAncestorPath';
 import ClassInstancesSummary from './tree-table/ClassInstancesSummary';
 import { useAncestorPaths } from './tree-table/useAncestorPaths';
@@ -615,6 +618,11 @@ export default function TreeTable({
           return col_id === POSITION_FIELD && isManualOrderRef.current ? sortByPosition(next) : next;
         });
         flashCell(row_id, col_id);
+      }
+      if ('cell_value' in ev && ev.cell_value.table_id === CLASSES_TABLE_ID) {
+        // What a class says about its items (its rules, icon…), wherever it was changed.
+        const { row_id: classId, col_id, value } = ev.cell_value;
+        setClassDataRows((prev) => prev.map((row) => (String(row['id'] ?? '') === classId ? { ...row, [col_id]: value } : row)));
       }
       if ('cell_value' in ev && ev.cell_value.table_id === COLUMNS_SCOPE && ev.cell_value.col_id in COLUMN_SETTING_FIELDS) {
         // A column's setting (its name, type, formula…) written here or on another device.
@@ -1770,6 +1778,18 @@ export default function TreeTable({
     api: isColumnsSetup ? null : api, viewId: tableId, viewClassIds, classRows: classDataRows, customColumns, setCustomColumns, rowsRef, undoHistory,
   });
   const { hasAttribute, lacksAttribute } = itemAttributes;
+  /** What may be under what, by the classes' rules. */
+  const classRules = useNesting({
+    api: isColumnsSetup ? null : api, classRows: classDataRows, setClassRows: setClassDataRows, rowClasses, rowsRef, treeRows,
+    topClassIds: viewClassIds, childClassIds, showChildClasses: changeChildClassIds, undoHistory,
+  });
+  const { nesting, allowUnder } = classRules;
+  const nestedClassIds = classRules.newClassIds;
+  /** Classes a new node gets unless chosen otherwise: the view's, or for a child the first of its child classes that fits there (none in the tables registry). */
+  const newNodeClassIds = useCallback((parentIds: readonly string[]): string[] => {
+    if (tableId === TABLES_TABLE_ID) return [];
+    return nestedClassIds(parentIds.map((id) => rowsRef.current.find((row) => String(row['id'] ?? '') === id) ?? {}));
+  }, [tableId, nestedClassIds]);
   const ruleRowTitle = useCallback((rowId: string) => {
     const found = treeRows.find((treeRow) => treeRow.rowId === rowId);
     return found ? rowTitle(found.row) : rowId;
@@ -3269,6 +3289,8 @@ export default function TreeTable({
   ) => {
     if (!api) return;
     setClassEditorState(null);
+    const node = rowsRef.current.find((row) => String(row['id'] ?? '') === rowId);
+    if (node && !classRules.told(whyNotClasses(nesting, node, selectedIds, rowsRef.current))) return;
     setRows((prev) => prev.map((row) =>
       String(row['id'] ?? '') === rowId ? { ...row, [CLASSES_COL_ID]: selectedIds } : row,
     ));
@@ -3289,7 +3311,7 @@ export default function TreeTable({
     } catch (err) {
       showProblem('Could not save row classes', err);
     }
-  }, [api, tableId, flashCell]);
+  }, [api, tableId, flashCell, nesting, classRules.told]);
 
   // Belt-and-suspenders: if selectedKeys was cleared in the same batch as setEditingCell(null)
   // (e.g. by the onClick→dblclick toggle race), restore it in a separate effect batch.
@@ -3951,6 +3973,10 @@ export default function TreeTable({
   const moveRowsInto = useCallback((rowIds: string[], newParentId: string | null, allRows: DataRow[]): boolean => {
     if (!api || isColumnsSetup || !access.allow('edit', newParentId ? [...rowIds, newParentId] : rowIds)) return false;
     const idOf = (row: DataRow) => String(row['id'] ?? '');
+    if (newParentId) {
+      const arriving = arrivingUnder(allRows.find((row) => idOf(row) === newParentId), allRows.filter((row) => rowIds.includes(idOf(row))));
+      if (!allowUnder([newParentId], arriving, allRows)) return false;
+    }
     let working = allRows;
     const allChanges = new Map<string, string[]>();
     const moves: { rowId: string; changes: Map<string, string[]>; before: DataRow[] }[] = [];
@@ -3993,7 +4019,7 @@ export default function TreeTable({
     ).catch((err: unknown) => showProblem('Could not move', err));
     putCursorOnRow(moves[0].rowId, newParentId ?? undefined, moves.map((move) => move.rowId));
     return true;
-  }, [api, tableId, putCursorOnRow, undoHistory, pushMoveUndo]);
+  }, [api, tableId, putCursorOnRow, undoHistory, pushMoveUndo, allowUnder]);
   moveRowsIntoRef.current = moveRowsInto;
 
   /** Put the existing node `childId` under `parentId` as its last child too (one queued item; it stays where it was). */
@@ -4004,7 +4030,7 @@ export default function TreeTable({
     const child = allRows.find((row) => idOf(row) === childId);
     if (!parent || !child) return;
     const children = childIdsOf(parent);
-    if (children.includes(childId)) return;
+    if (children.includes(childId) || !allowUnder([parentId], [child], allRows)) return;
     setRows((prev) => {
       const next = prev.map((row) => (idOf(row) === parentId ? { ...row, [PARENT_CHILD_FIELD_ID]: [...childIdsOf(row), childId] } : row));
       return prev.some((row) => idOf(row) === childId) ? next : [...next, child];
@@ -4014,7 +4040,7 @@ export default function TreeTable({
     setCollapsedRowIds((prev) => { const next = new Set(prev); next.delete(parentId); return next; });
     pushMoveUndo(`Add "${rowTitle(child)}" under "${rowTitle(parent)}"`, childId, new Map([[parentId, children]]), new Map([[parentId, [...children, childId]]]));
     putCursorOnRow(childId, parentId);
-  }, [api, access, tableId, putCursorOnRow, pushMoveUndo]);
+  }, [api, access, tableId, putCursorOnRow, pushMoveUndo, allowUnder]);
 
   /** Set below, where remarks are saved. */
   const putRemarkRef = useRef<(id: string, kind: 'note' | 'comment', body: string, targets: RemarkTarget[]) => void>(() => {});
@@ -4023,7 +4049,7 @@ export default function TreeTable({
   const { cutRowIds, pasteLabel, copyNodes, duplicateNodes, pasteInsideChecked, importNodes } = useNodeClipboard({
     api, access, tableId, rows, rowsRef, treeRowsRef, allLeafColumns, setRows, setTotal, setCollapsedRowIds, placeTopLevelRow,
     moveRowsInto, wholeTableRows, putCursorOnRow, pushCreatedUndo, putRemarkRef, rowClassBadges,
-    whyNotCopied: whyNotCopiedHere, viewClassIds,
+    whyNotCopied: whyNotCopiedHere, classRules,
   });
 
   /**
@@ -4731,12 +4757,6 @@ export default function TreeTable({
     setShowAddRowDialog(true);
   }, [access, isColumnsSetup, openAddColumnDialog]);
 
-  /** Classes a new node gets unless chosen otherwise: the view's, or its first child class for a child (none in the tables registry). */
-  const newNodeClassIds = useCallback((isChild: boolean): string[] => {
-    if (tableId === TABLES_TABLE_ID) return [];
-    return isChild ? childClassIds.slice(0, 1) : viewClassIds;
-  }, [tableId, childClassIds, viewClassIds]);
-
   /** One node about to be deleted: what it holds, shown in the confirmation (read only) so nothing goes unseen. */
   const deletedNode = deletion.pending?.rootIds.length === 1
     ? rows.find((row) => String(row['id'] ?? '') === deletion.pending?.rootIds[0])
@@ -4762,9 +4782,10 @@ export default function TreeTable({
       return;
     }
     if (!access.allowAdding(relation?.parentIds ?? [])) return;
+    const classIds = payload.classIds ?? newNodeClassIds(relation?.parentIds ?? []);
+    if (!allowUnder(relation?.parentIds ?? [], [nodeToBe(payload.title, classIds)])) return;
     // Created now (the server keeps this time even if the request is sent later).
     const now = new Date().toISOString();
-    const classIds = payload.classIds ?? newNodeClassIds(Boolean(relation?.parentIds.length));
     const newRowValues = {
       ...payload.values,
       [FULL_NAME_COL_ID]: payload.title, when_created: now,
@@ -4825,7 +4846,7 @@ export default function TreeTable({
         .map((place) => ({ kind: 'place', parentId: place.parentId, itemId: payload.id, afterId: place.afterId ?? '', beforeId: place.beforeId ?? '' })))
         .catch((err: unknown) => showProblem('Could not attach child row', err));
     }
-  }, [api, access, rows, tableId, isColumnsSetup, openAddColumnDialog, placeTopLevelRow, newNodeClassIds, pushCreatedUndo]);
+  }, [api, access, rows, tableId, isColumnsSetup, openAddColumnDialog, placeTopLevelRow, newNodeClassIds, allowUnder, pushCreatedUndo]);
 
   /** Makes an item picked in a reference cell before it existed: shown here at once if this table lists its class. */
   const createReferencedRow = (refTableId: string, { id, label, newClassId }: PickerItem) => {
@@ -4882,7 +4903,8 @@ export default function TreeTable({
     toggleDone,
     access,
     insertRow,
-    asksForValues: (isChild) => !isColumnsSetup && newNodeAttributesFor(newNodeClassIds(isChild)).some((column) => column.required),
+    mayGoUnder: (parentId, rowIds) => isColumnsSetup || allowUnder([parentId], rows.filter((row) => rowIds.includes(String(row['id'] ?? '')))),
+    asksForValues: (parentIds) => !isColumnsSetup && newNodeAttributesFor(newNodeClassIds(parentIds)).some((column) => column.required),
     openAddRowDialog: (relation) => {
       setAddRowRelation(relation);
       setShowAddRowDialog(true);
@@ -5073,6 +5095,7 @@ export default function TreeTable({
     rowDrag.activeRow?.pathKey === treeRow.pathKey,
     rowDrag.dropIndicator?.pathKey === treeRow.pathKey ? rowDrag.dropIndicator.edge : null,
     timeTracking.isRunning(treeRow.rowId),
+    classRules.misplaced.get(treeRow.pathKey),
     trackedLabel(treeRow.rowId),
     treeRow.depth === 0 ? ancestorPathKey(treeRow.rowId) : '',
     rowIndex === editingRowIndex ? everyRender : null,
@@ -5262,6 +5285,7 @@ export default function TreeTable({
                     badges={rowClassBadges(row)}
                     timing={timeTracking.isRunning(rowId)}
                     trackedLabel={trackedLabel(rowId)}
+                    misplaced={classRules.misplaced.get(treeRow.pathKey)}
                     dragDisabled={(tableId === CLASSES_TABLE_ID && inheritanceTreeView) || !access.may('edit', [rowId])}
                     onClick={(e) => {
                       e.stopPropagation();
@@ -5926,6 +5950,9 @@ export default function TreeTable({
         classes={rowClasses}
         childClassIds={childClassIds}
         onChildClassIdsChange={access.may('admin') ? changeChildClassIds : undefined}
+        classRules={isColumnsSetup || classRules.ownClasses.length === 0 ? undefined : (
+          <ClassRulesSection classes={rowClasses} ownClasses={classRules.ownClasses} onChange={classRules.setAllowed} />
+        )}
         inheritanceTreeView={inheritanceTreeView}
         onInheritanceTreeViewChange={tableId === CLASSES_TABLE_ID ? changeInheritanceTreeView : undefined}
         onOpenRecycleBin={deletion.openBin}
@@ -6370,6 +6397,9 @@ export default function TreeTable({
           parentChoices={addRowChoosesParent ? viewRootParentChoices : undefined}
           classChoices={tableId === TABLES_TABLE_ID ? undefined : treePickerItems}
           defaultClassIds={newNodeClassIds}
+          whyNotUnder={(parentIds, title, classIds) => parentIds.reduce<string | null>(
+            (reason, id) => reason ?? nesting.whyNotUnder(rows.find((row) => String(row['id'] ?? '') === id), [nodeToBe(title, classIds)]), null,
+          )}
           attributesFor={isColumnsSetup ? undefined : newNodeAttributesFor}
           referencePicker={referencePickerSetup}
           badgesOf={rowClassBadges}
@@ -6582,6 +6612,7 @@ export default function TreeTable({
           const parent = allRows?.find((row) => String(row['id'] ?? '') === parentId);
           const disabled = new Map<string, string>(allRows ? [
             ...[parentId, ...ancestorIds(allRows, [parentId])].map((id): [string, string] => [id, 'It would be inside itself']),
+            ...allRows.flatMap((row): [string, string][] => { const reason = nesting.whyNotUnder(parent, [row]); return reason ? [[String(row['id'] ?? ''), reason]] : []; }),
             ...(parent ? childIdsOf(parent) : []).map((id): [string, string] => [id, 'Already a child here']),
           ] : []);
           return (
@@ -6603,6 +6634,11 @@ export default function TreeTable({
         const excluded = new Set(allRows ? rowIds.flatMap((rowId) => [rowId, ...descendantIds(allRows, rowId)]) : []);
         const shownMoving = rowIds.slice(0, MOVING_NAMES_SHOWN);
         const movingRowById = new Map((allRows ?? rows).map((row) => [String(row['id'] ?? ''), row]));
+        const moving = rowIds.map((rowId) => movingRowById.get(rowId)).filter((row): row is DataRow => row !== undefined);
+        const notThere = new Map((allRows ?? []).flatMap((row): [string, string][] => {
+          const reason = nesting.whyNotUnder(row, arrivingUnder(row, moving));
+          return reason ? [[String(row['id'] ?? ''), reason]] : [];
+        }));
         return (
           <ItemPicker
             single
@@ -6621,7 +6657,7 @@ export default function TreeTable({
               </ul>
             )}
             loading={!allRows}
-            items={allRows ? [{ id: MOVE_TO_TOP_LEVEL, label: '⤒ Top level' }, ...nodePickerItems(allRows, excluded)] : []}
+            items={allRows ? [{ id: MOVE_TO_TOP_LEVEL, label: '⤒ Top level' }, ...nodePickerItems(allRows, excluded, notThere)] : []}
             selectedIds={[]}
             anchor={moveRowState.anchor}
             options={(

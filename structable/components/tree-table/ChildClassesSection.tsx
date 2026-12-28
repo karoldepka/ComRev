@@ -17,6 +17,7 @@ type Choice = {
   childClassIds: string[];
   toggle: (classId: string) => void;
   makeDefault: (classId: string) => void;
+  picksNew: boolean;
 };
 
 /**
@@ -24,14 +25,19 @@ type Choice = {
  * (the first of the list, chosen with its "new" switch). With `heading` and `hint`, the same choice for other
  * items (a new table's items).
  */
-export default function ChildClassesSection({ classes, childClassIds, onChange, heading = 'Sub-items may be', hint, newLabel }: {
+export default function ChildClassesSection({
+  classes, childClassIds, onChange, heading = 'Sub-items may be', listLabel = 'Classes allowed for sub-items', hint, newLabel, picksNew = true,
+}: {
   classes: RowClass[];
   childClassIds: string[];
   onChange: (classIds: string[] | null) => void;
   heading?: string;
+  listLabel?: string;
   /** Under the list, for the class new items get (undefined: none ticked). */
   hint?: (defaultName: string | undefined) => string;
   newLabel?: (className: string) => string;
+  /** Whether the class new items get is chosen here too. */
+  picksNew?: boolean;
 }) {
   const [query, setQuery] = useState('');
   const choice: Choice = {
@@ -42,6 +48,7 @@ export default function ChildClassesSection({ classes, childClassIds, onChange, 
       ? childClassIds.filter((id) => id !== classId)
       : [...childClassIds, classId]),
     makeDefault: (classId) => onChange([classId, ...childClassIds.filter((id) => id !== classId)]),
+    picksNew,
   };
   const byName = [...classes].sort((a, b) => a.name.localeCompare(b.name));
   const { items: shown, closest } = searchList(byName, query, (cls) => named(cls.name));
@@ -54,7 +61,7 @@ export default function ChildClassesSection({ classes, childClassIds, onChange, 
           query={query}
           onQueryChange={setQuery}
           placeholder="Find a class"
-          label="Find a class allowed for sub-items"
+          label={`Find a class (${listLabel})`}
           items={shown}
           closest={closest}
           itemKey={(cls) => cls.id}
@@ -67,7 +74,7 @@ export default function ChildClassesSection({ classes, childClassIds, onChange, 
           emptyContent={<span className="view-settings-hint">No class matches “{query}”.</span>}
         />
       ) : (
-        <ul className="view-settings-classes" aria-label="Classes allowed for sub-items">
+        <ul className="view-settings-classes" aria-label={listLabel}>
           {shown.map((cls) => <li key={cls.id}><ChildClassOption cls={cls} choice={choice} /></li>)}
         </ul>
       )}
@@ -87,7 +94,7 @@ function ChildClassOption({ cls, choice }: { cls: RowClass; choice: Choice }) {
         <input type="checkbox" checked={allowed} onChange={() => choice.toggle(cls.id)} />
         <span className="row-class-chip" style={coloredStyle(cls.color)}>{cls.name}</span>
       </label>
-      {allowed && (
+      {allowed && choice.picksNew && (
         <label className="view-settings-class-default" title={choice.newLabel(cls.name)}>
           <input
             type="radio"

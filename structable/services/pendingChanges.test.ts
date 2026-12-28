@@ -58,4 +58,10 @@ describe('changes of a table', () => {
     expect(setCell('class_ids', ['task'])).toBe('Change which classes the table "Plan" shows');
     expect(setCell('child_class_ids', ['task'])).toBe('Change the classes of the sub-items of the table "Plan"');
   });
+
+  it('name the class whose rule changes', () => {
+    const rule = (field: string) => said('patch_cell', { table_id: 'classes', row_id: 'plan', col_id: field, value: ['task'] });
+    expect(rule('allow_sub_items_class_ids')).toBe('Change what may be under items of the class "Plan"');
+    expect(rule('allow_parents_of_class_ids')).toBe('Change what items of the class "Plan" may be under');
+  });
 });
