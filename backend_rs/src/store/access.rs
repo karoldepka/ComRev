@@ -10,6 +10,7 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sync_model::access::{Access, AccessLevel, ClassTree, Granted, Links, Places, Reach, SharedTable, Sharing, PUBLIC_PRINCIPAL, TABLES_REGISTRY};
+use sync_model::nesting::NestingRules;
 use sync_model::permissions::{Asked, StoredGrant};
 
 use super::access_memory::AccessMemory;
@@ -178,9 +179,13 @@ impl TableState {
 
 /// A node that is a class.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
 pub struct ClassState {
     pub id: String,
     pub deleted: bool,
+    /// What may be under its items, and what they may be under (sync_model::nesting; none: anything).
+    pub allow_sub_items_class_ids: Vec<String>,
+    pub allow_parents_of_class_ids: Vec<String>,
 }
 
 impl ClassState {
@@ -233,6 +238,7 @@ impl SharingState {
         }
         // In whatever order a database lists them.
         above.values_mut().for_each(|table_ids| table_ids.sort());
+        let nesting = rules_of(&self.classes);
         let classes = self.classes.into_iter().map(|class| (class.id.clone(), class.into_shared()));
         // A table is the home of the class with its id. The registry of tables is no class, but it has grants.
         let tables = self.tables.into_iter().map(|table| (table.id.clone(), table.into_shared()));
@@ -245,8 +251,17 @@ impl SharingState {
                 *access = grant.access().max(*access);
             }
         }
-        Sharing::new(known, above, ClassTree::new(self.class_links), self.emails)
+        Sharing::new(known, above, ClassTree::new(self.class_links), self.emails).with_nesting(nesting)
     }
+}
+
+/// What the classes there are say about what may be under what.
+fn rules_of(classes: &[ClassState]) -> NestingRules {
+    let said = |allowed: fn(&ClassState) -> &Vec<String>| {
+        let there = classes.iter().filter(|class| !class.deleted && !allowed(class).is_empty());
+        there.map(|class| (class.id.clone(), allowed(class).clone())).collect()
+    };
+    NestingRules { sub_items: said(|class| &class.allow_sub_items_class_ids), parents: said(|class| &class.allow_parents_of_class_ids) }
 }
 
 fn latest<Record, Key: Ord>(
@@ -304,7 +319,7 @@ pub(crate) mod tests {
         let plan = TableState { class_ids: Some(vec!["task".into()]), ..table("plan") };
         let state = SharingState {
             tables: vec![table("tasks"), plan],
-            classes: ["tasks", "task", "lone"].map(|id| ClassState { id: id.into(), deleted: false }).into(),
+            classes: ["tasks", "task", "lone"].map(|id| ClassState { id: id.into(), ..Default::default() }).into(),
             ..Default::default()
         };
         let sharing = state.into_sharing();
@@ -313,6 +328,14 @@ pub(crate) mod tests {
         assert_eq!((sharing.is_registered("plan"), sharing.is_registered("lone")), (true, false));
         assert!(sharing.is_class("lone"), "a class without a table is shared by itself");
         assert_eq!(sharing.table(TABLES_REGISTRY).unwrap().class_ids, Vec::<String>::new());
+    }
+
+    #[test]
+    fn classes_say_what_may_be_under_what_until_they_are_deleted() {
+        let class = |id: &str, deleted: bool| ClassState { id: id.into(), deleted, allow_sub_items_class_ids: vec!["task".into()], ..Default::default() };
+        let state = SharingState { classes: vec![class("milestone", false), class("gone", true)], ..Default::default() };
+        let nesting = state.into_sharing().nesting;
+        assert_eq!((nesting.sub_items.keys().map(String::as_str).collect::<Vec<_>>(), nesting.parents.len()), (vec!["milestone"], 0));
     }
 
     #[test]

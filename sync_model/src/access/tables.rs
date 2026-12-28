@@ -10,6 +10,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::classes::reached;
+use crate::nesting::NestingRules;
 use super::{email_principal, user_id_of, Access, AccessLevel, ClassTree, GrantedTable, Links, COMMON_CLASSES, PUBLIC_PRINCIPAL};
 
 /// What a table passes on, by class.
@@ -47,6 +48,8 @@ pub struct Sharing {
     /// The tables above each table (a grant holds for those under it too).
     above: HashMap<String, Vec<String>>,
     pub classes: ClassTree,
+    /// What may be under what.
+    pub nesting: NestingRules,
     /// The emails of people who put classes into tables, by user id: they may have been given access by email.
     emails: HashMap<String, String>,
     passes_on: HashMap<String, PassedOn>,
@@ -62,9 +65,15 @@ struct Gift<'a> {
 impl Sharing {
     /// `tables`: the home of every class too; `above`: the tables above each table in the tree of tables.
     pub fn new(tables: HashMap<String, SharedTable>, above: HashMap<String, Vec<String>>, classes: ClassTree, emails: HashMap<String, String>) -> Self {
-        let mut sharing = Self { tables, above, classes, emails, passes_on: HashMap::new() };
+        let mut sharing = Self { tables, above, classes, nesting: NestingRules::default(), emails, passes_on: HashMap::new() };
         sharing.passes_on = sharing.work_out();
         sharing
+    }
+
+    /// The same, with what its classes say about what may be under what.
+    pub fn with_nesting(mut self, nesting: NestingRules) -> Self {
+        self.nesting = nesting;
+        self
     }
 
     /// Whether there is a table or a class with this id.

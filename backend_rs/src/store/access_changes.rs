@@ -3,6 +3,7 @@
 
 use serde_json::Value;
 use sync_model::access::{CLASS_OF_CLASSES, COLUMNS_SCOPE, TABLES_REGISTRY};
+use sync_model::nesting::{PARENTS_FIELD, SUB_ITEMS_FIELD};
 
 /// What of access a write changes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,6 +73,8 @@ fn of_cell(table_id: &str, column_id: &str) -> AccessChange {
         (COLUMNS_SCOPE, "parent_child" | "parent_ids") => AccessChange::Columns,
         (COLUMNS_SCOPE, _) => AccessChange::Nothing,
         (_, "classes" | "parent_child" | "superclasses" | "part_of") => AccessChange::Everything,
+        // What a class allows under its items is known with the tables and classes.
+        (_, SUB_ITEMS_FIELD | PARENTS_FIELD) => AccessChange::Tables,
         _ => AccessChange::Nothing,
     }
 }
@@ -178,6 +181,7 @@ mod tests {
         assert_eq!(of_write("row.create", &json!({ "table_id": "classes", "row_id": "bug", "class_ids": null })), Everything);
         assert_eq!(of_write("many_to_many.set", &json!({ "table_id": "tasks", "row_id": "t1", "field_id": "classes", "item_ids": ["classes"] })), Everything);
         assert_eq!(of_write("many_to_many.place", &json!({ "table_id": "nodes", "row_id": "bug", "field_id": "superclasses", "item_id": "task" })), Everything);
+        assert_eq!(of_write("row.patch", &json!({ "table_id": "classes", "row_id": "bug", "col_id": "allow_sub_items_class_ids" })), Tables, "what may be under its items");
     }
 
     #[test]

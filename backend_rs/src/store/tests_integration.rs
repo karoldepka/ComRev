@@ -10,6 +10,7 @@ use super::{DataStore, NewRow};
 use crate::hidden::{Hidden, HiddenKind};
 use crate::remark::{Remark, RemarkTarget};
 use crate::types::RowQuery;
+use sync_model::nesting::{NestingRules, SUB_ITEMS_FIELD};
 
 // ── Test helpers ──────────────────────────────────────────────────────────────
 
@@ -1258,6 +1259,22 @@ async fn integration_a_class_names_its_superclasses() {
     assert_eq!(links().await, derived_from_base, "a refused list changes nothing");
     store.delete_row("classes", "base").await.unwrap();
     assert_eq!(links().await, []);
+}
+
+/// A class says what may be under its items in two of its cells, as the app writes them.
+#[tokio::test]
+async fn integration_a_class_says_what_may_be_under_its_items() {
+    let store = make_test_store().await;
+    for id in ["milestone", "task"] {
+        store.create_row_class("classes", id, id, None).await.unwrap();
+    }
+    let allow = |class_ids: serde_json::Value| store.patch_row_value("classes", "milestone", SUB_ITEMS_FIELD, class_ids);
+    let rules = || async { store.sharing_state().await.unwrap().into_sharing().nesting };
+    assert_eq!(rules().await, NestingRules::default());
+    allow(serde_json::json!(["task"])).await.unwrap();
+    assert_eq!(rules().await.sub_items, [("milestone".to_string(), vec!["task".to_string()])].into());
+    allow(serde_json::Value::Null).await.unwrap();
+    assert_eq!(rules().await, NestingRules::default(), "taken away again");
 }
 
 /// A table made to show other classes puts the class made with it into the recycle bin, unless something is of it. Also

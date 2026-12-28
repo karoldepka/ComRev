@@ -84,7 +84,9 @@ it shows and what class a new sub-item gets.)
       of them fits.
 - [x] A node's classes are not changed to ones that its parent, or its sub-items, don't go with.
 - [x] What is under something it may not be under since before the rule stays, and is marked (a dashed ring on its handle).
-- [ ] The server refuses such a change too (for whatever writes through its API).
+- [ ] The server refuses such a change too (for whatever writes through its API). Built and tested; works from the next
+      update of the server on. It holds a change of a node's classes to the rules of its parents only, not to what is
+      under it.
 
 ## Required columns
 

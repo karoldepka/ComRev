@@ -203,6 +203,8 @@ pub enum Need {
     PlaceColumn(String),
     /// To make a node a child of another, when it is not yet.
     Nest { item_id: String, parent_id: String },
+    /// That an item of these classes may be under the nodes it is (or will be) under, by the rules of the classes.
+    Fit { class_ids: Vec<String>, item: Item },
     /// To make a class inherit from another, when it does not yet.
     Inherit { class_id: String, superclass_id: String },
     /// To make a class (or a table, which has one) with this id.
@@ -214,6 +216,18 @@ pub enum Need {
 pub enum Item {
     New { id: String, parent_id: Option<String> },
     Stored(String),
+}
+
+impl Item {
+    fn ask(&self, asked: &mut Asked) {
+        match self {
+            Item::New { id, parent_id } => {
+                asked.new_node_ids.push(id.clone());
+                asked.node_ids.extend(parent_id.clone());
+            }
+            Item::Stored(id) => asked.node_ids.push(id.clone()),
+        }
+    }
 }
 
 /// What has to be looked up to decide about some needs, or who may be told of something. Sorted, each id once: the
@@ -260,14 +274,9 @@ pub fn asked(needs: &[Need], subjects: &[Subject]) -> Asked {
             Need::PlaceColumn(id) => asked.column_ids.push(id.clone()),
             Need::UseClass { class_id, item } => {
                 asked.node_ids.push(class_id.clone());
-                match item {
-                    Item::New { id, parent_id } => {
-                        asked.new_node_ids.push(id.clone());
-                        asked.node_ids.extend(parent_id.clone());
-                    }
-                    Item::Stored(id) => asked.node_ids.push(id.clone()),
-                }
+                item.ask(&mut asked);
             }
+            Need::Fit { item, .. } => item.ask(&mut asked),
             Need::Nest { item_id: first, parent_id: second } | Need::Inherit { class_id: first, superclass_id: second } => {
                 asked.node_ids.extend([first.clone(), second.clone()]);
             }
@@ -309,6 +318,7 @@ impl Need {
             Need::PlaceColumn(column_id) if is_built_in(column_id, accesses) => None,
             Need::PlaceColumn(column_id) => Need::Level(Subject::Column(column_id.clone()), AccessLevel::Edit).refusal(accesses),
             Need::Nest { item_id, parent_id } => nesting_refusal(item_id, parent_id, accesses),
+            Need::Fit { class_ids, item } => misfit(class_ids, item, accesses),
             Need::Inherit { class_id, superclass_id } => inheritance_refusal(class_id, superclass_id, accesses),
             Need::MakeClass(id) => making_refusal(id, accesses),
         }
@@ -376,7 +386,33 @@ fn nesting_refusal(item_id: &str, parent_id: &str, accesses: &Accesses) -> Optio
         return inheritance_refusal(item_id, parent_id, accesses);
     }
     let item = Subject::Node(item_id.to_string());
-    lacking(&item, AccessLevel::Edit, item.access(accesses))
+    lacking(&item, AccessLevel::Edit, item.access(accesses)).or_else(|| misplacing(classes_of(item_id, accesses), &[parent_id.to_string()], accesses))
+}
+
+/// The classes of a stored node, inherited ones too. (None: no such node.)
+fn classes_of<'a>(node_id: &str, accesses: &'a Accesses) -> &'a [String] {
+    accesses.places().nodes.get(node_id).map_or(&[], |place| &place.effective_classes)
+}
+
+/// Why an item of these classes may not be under these nodes, by the rules of the classes. The app says which class
+/// allows what before it asks for such a change; here only their ids are known.
+fn misplacing(class_ids: &[String], parent_ids: &[String], accesses: &Accesses) -> Option<String> {
+    let sharing = &accesses.granted().sharing;
+    let breaks_a_rule = |parent_id: &String| sharing.nesting.breach(&sharing.classes, classes_of(parent_id, accesses), class_ids).is_some();
+    parent_ids.iter().any(breaks_a_rule).then(|| "the rules of the classes do not allow this item under that one".to_string())
+}
+
+/// The same for the place an item has, or gets. One that breaks a rule already may still change its classes.
+fn misfit(class_ids: &[String], item: &Item, accesses: &Accesses) -> Option<String> {
+    match item {
+        Item::New { id, parent_id } => misplacing(class_ids, &accesses.parents_of_new(id, parent_id.as_deref()), accesses),
+        Item::Stored(node_id) => {
+            let parent_ids = accesses.places().nodes.get(node_id).map_or(&[][..], |place| &place.parent_ids);
+            let fits_now = |parent_id: &&String| misplacing(classes_of(node_id, accesses), std::slice::from_ref(*parent_id), accesses).is_none();
+            let kept: Vec<String> = parent_ids.iter().filter(fits_now).cloned().collect();
+            misplacing(class_ids, &kept, accesses)
+        }
+    }
 }
 
 /// The items of a class are shown wherever those of its superclass are: to make it inherit is to share them.
@@ -454,7 +490,7 @@ pub fn needs_of(payload: &Payload, sharing: &Sharing, person: Option<&str>, stor
             needs_to_write_cell(&op.table_id, &op.row_id, &op.col_id, &value)?
         }
         Payload::SetMatrixCell(op) => vec![Need::Level(Subject::of_row(&op.table_id, &op.row_id), Edit)],
-        Payload::SetManyToMany(op) => needs_to_relate(&op.table_id, &op.row_id, &op.field_id, &op.item_ids),
+        Payload::SetManyToMany(op) => needs_to_set_relation(&op.table_id, &op.row_id, &op.field_id, &op.item_ids),
         Payload::PlaceRelationItem(op) => needs_to_relate(&op.table_id, &op.row_id, &op.field_id, std::slice::from_ref(&op.item_id)),
         Payload::RemoveRelationItem(op) => needs_to_relate(&op.table_id, &op.row_id, &op.field_id, &[]),
         Payload::MoveRelationItem(op) => needs_to_move(op),
@@ -541,7 +577,8 @@ fn needs_to_make_row(op: &CreateRowOp, sharing: &Sharing) -> Result<Vec<Need>, S
         needs.push(Need::MakeClass(op.row_id.clone()));
     }
     let item = Item::New { id: op.row_id.clone(), parent_id: parent_id.clone() };
-    needs.extend(class_ids.into_iter().map(|class_id| Need::UseClass { class_id, item: item.clone() }));
+    needs.extend(class_ids.iter().map(|class_id| Need::UseClass { class_id: class_id.clone(), item: item.clone() }));
+    needs.push(Need::Fit { class_ids, item });
     needs.extend(parent_id.iter().map(|parent_id| Need::Level(Subject::Node(parent_id.clone()), AccessLevel::Edit)));
     for (field_id, value) in &values {
         needs.extend(needs_of_new_cell(&op.row_id, field_id, value));
@@ -591,7 +628,7 @@ fn needs_to_write_cell(table_id: &str, row_id: &str, field_id: &str, value: &ser
         return Ok(vec![Need::Manage(subject)]);
     }
     if is_relation_with_rules(field_id) {
-        return Ok(needs_to_relate(table_id, row_id, field_id, &ids_in(value)));
+        return Ok(needs_to_set_relation(table_id, row_id, field_id, &ids_in(value)));
     }
     Ok(vec![Need::Level(subject, AccessLevel::Edit)])
 }
@@ -599,6 +636,15 @@ fn needs_to_write_cell(table_id: &str, row_id: &str, field_id: &str, value: &ser
 /// Relations that change who sees something: classes, what a class inherits from, and the tree.
 fn is_relation_with_rules(field_id: &str) -> bool {
     field_id == PARENT_CHILD || field_id == CLASSES_FIELD || SUPERCLASS_FIELDS.contains(&field_id)
+}
+
+/// To make `item_ids` the whole relation list `field_id` of a row.
+fn needs_to_set_relation(table_id: &str, row_id: &str, field_id: &str, item_ids: &[String]) -> Vec<Need> {
+    let mut needs = needs_to_relate(table_id, row_id, field_id, item_ids);
+    if field_id == CLASSES_FIELD && ![TABLES_REGISTRY, COLUMNS_SCOPE].contains(&table_id) {
+        needs.push(Need::Fit { class_ids: item_ids.to_vec(), item: Item::Stored(row_id.to_string()) });
+    }
+    needs
 }
 
 /// To put `item_ids` into the relation list `field_id` of a row (none: to take some out).

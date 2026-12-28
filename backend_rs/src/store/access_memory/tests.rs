@@ -26,7 +26,7 @@ struct FakeStore {
 impl FakeStore {
     /// Two tables, each with the class of its id: tasks and people. Ana has the tasks, Bob the node n1.
     fn new() -> Self {
-        let class = |id: &str| ClassState { id: id.into(), deleted: false };
+        let class = |id: &str| ClassState { id: id.into(), ..Default::default() };
         let state = SharingState {
             tables: vec![table("tasks"), table("people")],
             classes: vec![class("tasks"), class("people")],

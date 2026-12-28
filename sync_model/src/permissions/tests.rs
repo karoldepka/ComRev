@@ -45,6 +45,13 @@ fn world() -> World {
     }
 }
 
+/// The world, where only tasks may be under milestones.
+fn world_with_a_rule() -> World {
+    let mut world = world();
+    Arc::make_mut(&mut world.sharing).nesting.sub_items = [("milestone".to_string(), texts(&["task"]))].into();
+    world
+}
+
 impl World {
     fn granted(&self, person: Option<&str>) -> Granted {
         let access = if person == Some("dan") { [("m1".to_string(), Access::from(Edit))].into() } else { HashMap::new() };
@@ -328,4 +335,32 @@ fn comment_access_changes_no_cells() {
     let needs = needs_of(&patch("task", "t1", "due", json("x")), &sharing, None, None).unwrap();
     assert!(refusal_of(&needs, &Accesses::new(&granted, &places), false).unwrap().contains("you have comment access"));
     let _ = ClassTree::default();
+}
+
+#[test]
+fn an_item_goes_only_where_the_rules_of_the_classes_allow_it() {
+    let (free, ruled) = (world(), world_with_a_rule());
+    let broken = |payload: Payload| {
+        assert_eq!(free.refusal(Some("ana"), payload.clone()), None, "without the rule");
+        ruled.refusal(Some("ana"), payload).is_some_and(|reason| reason.contains("rules of the classes"))
+    };
+    assert!(broken(relate("nodes", "m1", "parent_child", &["s1"])), "put there");
+    assert!(!broken(relate("nodes", "m1", "parent_child", &["b1"])), "a subclass of what is allowed");
+    assert!(!broken(relate("nodes", "m1", "parent_child", &["t1"])), "there already");
+    assert!(!broken(relate("nodes", "t2", "parent_child", &["s1"])));
+    assert!(broken(create("secret", "new", serde_json::json!({}), "m1")), "made there");
+    assert!(!broken(create("task", "new", serde_json::json!({}), "m1")));
+    assert!(!broken(create("secret", "new", serde_json::json!({ "classes": [] }), "m1")), "without a class it is held to nothing");
+    assert!(!broken(create("secret", "new", serde_json::json!({}), "")), "at the top level");
+    assert!(broken(patch("nodes", "t1", "classes", serde_json::json!(["secret"]))), "its class changed there");
+    assert!(!broken(patch("nodes", "t1", "classes", serde_json::json!(["bug"]))));
+    assert!(!broken(patch("nodes", "t2", "classes", serde_json::json!(["secret"]))));
+}
+
+#[test]
+fn what_broke_a_rule_before_may_still_be_changed() {
+    let mut world = world_with_a_rule();
+    world.places.nodes.get_mut("s1").unwrap().parent_ids = texts(&["m1"]);
+    assert_eq!(world.refusal(Some("ana"), patch("nodes", "s1", "classes", serde_json::json!(["secret", "classes_of_ana"]))).filter(|reason| reason.contains("rules")), None);
+    assert_eq!(world.refusal(Some("ana"), relate("nodes", "m1", "parent_child", &["s1"])), None, "its place among the others");
 }

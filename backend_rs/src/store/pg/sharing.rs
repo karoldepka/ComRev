@@ -21,7 +21,9 @@ const SHARING_STATE: &str = "SELECT jsonb_build_object(
        'child_class_ids', CASE WHEN jsonb_typeof(view_options->'child_class_ids') = 'array' THEN view_options->'child_class_ids' END,
        'class_givers', class_givers, 'parent_child', jsonb_text_array(parent_child), 'deleted', when_deleted IS NOT NULL,
        'when_changed', GREATEST(when_created, when_last_modified, when_deleted))), '[]'::jsonb) FROM tables),
-  'classes', (SELECT COALESCE(jsonb_agg(jsonb_build_object('id', id, 'deleted', when_deleted IS NOT NULL)), '[]'::jsonb)
+  'classes', (SELECT COALESCE(jsonb_agg(jsonb_build_object('id', id, 'deleted', when_deleted IS NOT NULL,
+       'allow_sub_items_class_ids', jsonb_text_array(custom_vals->'allow_sub_items_class_ids'),
+       'allow_parents_of_class_ids', jsonb_text_array(custom_vals->'allow_parents_of_class_ids'))), '[]'::jsonb)
      FROM nodes WHERE classes ? 'classes'),
   'class_links', (SELECT COALESCE(jsonb_agg(jsonb_build_array(subclass_id, superclass_id) ORDER BY subclass_id, superclass_id), '[]'::jsonb) FROM class_links()),
   'grants', (SELECT COALESCE(jsonb_agg(to_jsonb(given)), '[]'::jsonb) FROM node_grants given
