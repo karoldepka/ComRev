@@ -18,7 +18,7 @@ export const BACKEND = backendSetting === 'site' ? null : backendSetting;
 /** `sort-levels.e2e.mjs` → `__Test_Claude_sort_levels`. Among the real data all share one: tables there are few. */
 const ownTable = () => `__Test_Claude_${basename(process.argv[1] ?? 'e2e').split('.')[0].replace(/\W+/g, '_')}`;
 export const TABLE = process.env.E2E_TABLE ?? (BACKEND ? ownTable() : '__Test_Claude_mxrinib6');
-const CLEANUP_SYNC_MS = 120_000;
+const CLEANUP_SYNC_MS = Number(process.env.E2E_SYNC_MS ?? 120_000);
 /** Set by run.mjs on a local server: what makes sign-in tokens it takes. */
 const SIGNING_KEY = process.env.E2E_SIGNING_KEY;
 /** Where the app keeps who is signed in (services/auth.ts SESSION_KEY), and its sign-in service. */
@@ -159,6 +159,9 @@ export async function e2e(title, body, { needsPeople = false } = {}) {
     onPage.evaluate(`(async (a) => { const c = globalThis.__structableSyncClient.client; ${code} })(${JSON.stringify(arg)})`);
   const synced = (onPage = page) =>
     onPage.waitForFunction(() => globalThis.__structableSyncClient?.client?.queueLength === 0, null, { timeout: CLEANUP_SYNC_MS });
+  /** The changes a page has not sent yet, and why the last attempt failed. */
+  const waitingChanges = (onPage) => onPage.evaluate(() => (globalThis.__structableSyncClient?.client?.getQueueSummary() ?? [])
+    .map((change) => `${change.description} (${change.kind}, ${change.retries ?? 0} failed attempts${change.last_error ? `: ${change.last_error}` : ''})`)).catch(() => []);
   const cleanups = [];
   const cleanup = (fn) => { cleanups.push(fn); };
   const waitFor = async (read, expected, { tries = 40, stepMs = 250 } = {}) => {
@@ -180,6 +183,7 @@ export async function e2e(title, body, { needsPeople = false } = {}) {
     for (const [index, open] of pages.entries()) {
       const screenshot = join(SCREENSHOTS, `${title.replace(/\W+/g, '_')}_${Date.now()}_${index + 1}.png`);
       await open.screenshot({ path: screenshot }).then(() => console.log('screenshot:', screenshot, open.url()), () => {});
+      for (const line of await waitingChanges(open)) console.log('not sent yet:', line);
     }
   } finally {
     for (const fn of cleanups.reverse()) await fn().catch((error) => console.log('cleanup:', error.message));

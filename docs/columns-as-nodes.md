@@ -52,6 +52,11 @@ Per-view, not per column: frozen columns (`tables.view_options.frozen_column_ids
 2. **Frontend tree**
    - [x] Device-only column groups are gone: a header dropped on the middle of another makes a real group column; a group
          header renames its Full Name.
+   - [x] A group's menu has "Ungroup": the group goes, its columns stay at its place, in their order. A column made or
+     moved here is at its place at once, also when the columns are read again before the server has it.
+   - [ ] The server does so too for whatever deletes a group through its API, in every class that has the group, and a
+     list where two items got the same position key takes things in between again (it refused them for good, which held
+     back all later changes). *Built and tested; works from the next update of the server on.*
    - [x] The setup's indent / outdent / Alt+arrows / drag and drop, and a header dragged before a stored sibling, save
          the place in the column tree with the items' queued move (`move_relation_item` on the `columns` scope,
          `syncClient.moveColumn`: kept on the device first, works offline). Each column carries `tree_parent_id` (its

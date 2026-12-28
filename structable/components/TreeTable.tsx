@@ -131,8 +131,6 @@ import {
   intoGroupRefusal,
   isGroupColumn,
   groupChoicesOf,
-  columnTreeMove,
-  withColumnMoved,
   type GroupChoice,
   deriveColumns,
   isColumnReadOnly,
@@ -188,7 +186,7 @@ import { useTimeTracking } from './tree-table/useTimeTracking';
 import { formatDuration } from '../services/timeTracking';
 import { badgesOfClasses, buildClassBadges, DEFAULT_CLASS_COLOR, knownClassBadges$, type ClassBadge } from './tree-table/classBadges';
 import { useRowReorderDrag } from './tree-table/useRowReorderDrag';
-import { useColumnTreeEdits } from './tree-table/useColumnTreeEdits';
+import { useColumnEdits } from './tree-table/useColumnEdits';
 import { DndContext, DragOverlay } from '@dnd-kit/core';
 import OutlinerToolbar from './tree-table/OutlinerToolbar';
 import ShareDialog from './ShareDialog';
@@ -251,7 +249,7 @@ import {
   Link2, PenLine,
 } from 'lucide-react';
 import { boardLink, boardLinkPattern, NEW_DRAWING_NAME, newDrawing, openBoardInDialog } from '../services/boardCells';
-import { columnCreateBody, newColumnFromPayload } from './tree-table/newColumn';
+import { newColumnFromPayload } from './tree-table/newColumn';
 import { formatPx, parseCssLength } from '../utils/cssLength';
 import { addFileNow, addImageFromSource, clipboardImageSources, clipboardImages, fileRefsOf, imageLink, resumePendingUploads, subscribeFileFailures, type FileRef } from '../services/fileStore';
 import { type GlobalSearchInput, type GlobalSearchResult, type GlobalSearchTarget, type SearchScope, NO_NAME, rowRichTitle, rowTitle, buildGlobalSearchResults, closestGlobalSearchResults, truncateText } from './tree-table/search';
@@ -265,7 +263,6 @@ import {
   peekColumnsSetupData,
   setupDataWithColumns,
   columnOrderAfterMove,
-  setupDataWithoutColumns,
   type ColumnsSetupData,
   isColumnSetupCellEditable,
   isOwnColumnSetting,
@@ -3542,10 +3539,26 @@ export default function TreeTable({
     ?? customColumns.find((candidate) => candidate.id === columnId)?.title ?? undefined;
   const filtersInWords = (some: Filters) => activeFilters(some, (columnId) => shownColumnLabel(columnId) ?? columnId, filterValueLabel);
   const filterChips = filtersInWords(filters);
-  const { isSavedGroup, placeColumnInTree, moveColumnsIntoNewGroup, moveColumnIntoGroup, saveColumnPlaceBefore, renameGroupColumn } = useColumnTreeEdits({
-    api, tableId, customColumns, setCustomColumns, columnNames,
-    columnLabel: (columnId) => shownColumnLabel(columnId) ?? columnId,
+  /** Columns of the table being set up, as named there. */
+  const setupColumnNames = (ids: string[]): string => (ids.length > 3 ? `${ids.length} columns` : ids
+    .map((id) => `"${String(setupAllRowsRef.current.find((row) => String(row['id'] ?? '') === id)?.[FULL_NAME_COL_ID] ?? id)}"`).join(', '));
+  const columnEdits = useColumnEdits({
+    api,
+    viewId: columnsSetupForTableId ?? tableId,
+    columnsNow: () => (columnsSetupForTableId ? setupDataRef.current?.customColumns ?? [] : customColumnsRef.current),
+    show: (update) => {
+      const setup = setupDataRef.current;
+      if (!columnsSetupForTableId) {
+        customColumnsRef.current = update(customColumnsRef.current);
+        setCustomColumns(update);
+      } else if (setup) showViewRows(setupView(setupDataWithColumns(columnsSetupForTableId, setup, update(setup.customColumns))));
+    },
+    insertColumnAfter: (columnId, afterId) => { if (!columnsSetupForTableId) insertColumnAfter(columnId, afterId); },
+    readAgain: () => setRetryKey((key) => key + 1),
+    columnNames: (ids) => (columnsSetupForTableId ? setupColumnNames(ids) : columnNames(ids)),
+    undoHistory,
   });
+  const { isSavedGroup } = columnEdits;
 
   /** A column reorder as an undo step: undo puts back the order before, redo runs the reorder again. */
   const reorderUndoably = (label: string, reorder: () => void) => {
@@ -4383,43 +4396,17 @@ export default function TreeTable({
       .catch((err: unknown) => logger.error({ err }, 'add column: failed to load tables for reference picker'));
   }, [addColAfter, api]);
 
-  /** A new column made required: its setting queued right after the column itself. */
-  const queueRequired = useCallback((columnId: string, required: boolean | undefined) => (
-    required ? api?.setColumnSetting(columnId, 'required', true, tableId) : undefined
-  ), [api, tableId]);
 
-  const handleDialogConfirm = useCallback((afterColId: string, payload: AddColumnPayload) => {
+  /** The Add column dialog's column: in the columns setup, one of the table being set up. */
+  const handleDialogConfirm = (afterColId: string, payload: AddColumnPayload) => {
     if (!api) return;
     setAddColAfter(null);
     closeColumnMenu();
     const id = payload.customId ?? newId();
-    const positionAfter = afterColId || null;
-    const col = newColumnFromPayload(id, positionAfter, payload);
-    const grouped = new Set(payload.groupColumnIds);
-    setCustomColumns((prev) => [
-      ...prev.map((candidate) => (grouped.has(candidate.id)
-        ? { ...candidate, parent_ids: [id], tree_parent_id: id }
-        : candidate)),
-      col,
-    ]);
-    insertColumnAfter(id, positionAfter);
-    pendingFocusColRef.current = id;
-    const columnsBefore = customColumns;
-    api.createCustomColumn(payload.ownerId, { ...columnCreateBody(col), view_id: tableId }, id)
-      .then(() => queueRequired(id, payload.required))
-      .then(() => moveColumnsIntoNewGroup(tableId, columnsBefore, id, payload.groupColumnIds))
-      .catch((err: unknown) => {
-        logger.error({ err, columnId: id }, 'create column failed');
-        showProblem(`Could not create column "${col.title ?? id}"`, err);
-        setCustomColumns((prev) => prev
-          .filter((candidate) => candidate.id !== id)
-          .map((candidate) => (grouped.has(candidate.id)
-            ? columnsBefore.find((old) => old.id === candidate.id) ?? candidate
-            : candidate)));
-      });
-  }, [api, customColumns, tableId, insertColumnAfter, queueRequired]);
+    if (!isColumnsSetup) pendingFocusColRef.current = id;
+    columnEdits.add(newColumnFromPayload(id, afterColId || null, payload), afterColId || null, payload.groupColumnIds);
+  };
 
-  /** Columns setup: the new column goes into the table being set up (after its last column); the list reloads. */
   /**
    * Group columns a new column can go under, named as shown. Only real group columns (Add column → Group): a
    * group kept only on this device, or a matrix's node, holds no columns.
@@ -4430,27 +4417,6 @@ export default function TreeTable({
       .map((row) => ({ id: String(row['id'] ?? ''), label: String(row[FULL_NAME_COL_ID] || row['id'] || '') }))
     : groupChoicesOf(columns).filter((choice) => customColByColumnId.has(choice.id)));
 
-  const addTargetColumn = (afterColId: string, payload: AddColumnPayload) => {
-    if (!api || !columnsSetupForTableId) return;
-    setAddColAfter(null);
-    const id = payload.customId ?? newId();
-    const col = newColumnFromPayload(id, afterColId || null, payload);
-    const targetColumns = targetCustomColsRef.current;
-    const setup = setupDataRef.current;
-    if (setup) {
-      // Shown at once, grouped columns already inside the new group (no re-read: the server may still be writing).
-      const shown = payload.groupColumnIds.reduce((columns, childId) => withColumnMoved(columns, childId, id, id), [...setup.customColumns, col]);
-      showViewRows(setupView(setupDataWithColumns(columnsSetupForTableId, setup, shown)));
-    }
-    api.createCustomColumn(payload.ownerId, { ...columnCreateBody(col), view_id: columnsSetupForTableId }, id)
-      .then(() => queueRequired(id, payload.required))
-      .then(() => moveColumnsIntoNewGroup(columnsSetupForTableId, targetColumns, id, payload.groupColumnIds))
-      .catch((err: unknown) => {
-        logger.error({ err, columnId: id, tableId: columnsSetupForTableId }, 'columns setup: create column failed');
-        showProblem(`Could not create column "${col.title ?? id}"`, err);
-        setRetryKey((key) => key + 1);
-      });
-  };
   /** Where a new column can belong: the view's root/sub-item class hierarchies, then the view alone if not a class view. */
   const columnOwnerChoices = useMemo<ColumnOwnerChoice[]>(() => {
     const viewId = columnsSetupForTableId ?? tableId;
@@ -4477,11 +4443,11 @@ export default function TreeTable({
 
   /** Where columns made without the Add column dialog belong (an import's, the AI fill's): its first choice (the class, else the view). */
   const newColumnOwnerId = (columnOwnerChoices.find((choice) => choice.isClass) ?? columnOwnerChoices[0])?.id ?? tableId;
+  const makeColumn = useMakeColumn({ add: columnEdits.add, ownerId: newColumnOwnerId });
   const fileImport = useImportFile({
-    api, tableId, allLeafColumns, zoomRowId, setCustomColumns, insertColumnAfter, importNodes, ownerId: newColumnOwnerId,
+    tableId, allLeafColumns, zoomRowId, makeColumn, groupUndo: undoHistory.group, importNodes,
     nodesAsMade, lackingRequired, readCell: readCellText,
   });
-  const makeColumn = useMakeColumn({ api, tableId, setCustomColumns, insertColumnAfter, ownerId: newColumnOwnerId });
   const aiFill = useAiFill({
     tableId, tableName: viewTitle || 'the table', treeRows, selectedKeys, columns: visibleLeafColumns,
     descriptionOf: (columnId) => customColByColumnId.get(columnId)?.description ?? undefined,
@@ -4547,25 +4513,6 @@ export default function TreeTable({
   }, [allLeafColumns, customColByColumnId, tableId, api, undoHistory]);
   toggleColumnFrozenRef.current = toggleColumnFrozen;
 
-  const setColumnFormulaRef = useRef<(columnId: string, formula: string) => void>(() => {});
-  /** A calculated column's new formula: on screen at once, then queued as the column's Formula cell (works offline). */
-  const setColumnFormula = useCallback((columnId: string, formula: string) => {
-    const cc = customColumns.find((candidate) => candidate.id === columnId);
-    const before = cc?.expression?.trim() ?? '';
-    if (!cc || !api || before === formula) return;
-    const label = `Change the formula of "${columnLabel(cc)}"`;
-    undoHistory.push({
-      label,
-      undo: () => setColumnFormulaRef.current(columnId, before),
-      redo: () => setColumnFormulaRef.current(columnId, formula),
-    });
-    setCustomColumns((prev) => prev.map((candidate) => candidate.id === columnId ? { ...candidate, expression: formula } : candidate));
-    api.setColumnSetting(columnId, 'expression', formula, tableId).catch((err: unknown) => {
-      logger.error({ err, columnId, formula }, 'queueing the column formula failed');
-      showProblem('Could not save the formula', err);
-    });
-  }, [api, customColumns, undoHistory]);
-  setColumnFormulaRef.current = setColumnFormula;
 
   /** The column becomes an attribute of exactly these classes (its places in other tables' trees stay). */
   const setAttributeClasses = (column: ApiCustomColumn, classIds: string[]) => {
@@ -4575,28 +4522,16 @@ export default function TreeTable({
     for (const classId of before.filter((id) => !classIds.includes(id))) itemAttributes.setAttributeOf(column.id, classId, false, names(classId));
   };
 
-  const saveColumnProperties = useCallback((columnId: string, payload: ColumnPropertiesPayload) => {
-    if (!api) return;
-    const setup = columnsSetupForTableId ? setupDataRef.current : null;
-    const current = (setup?.customColumns ?? customColumns).find((cc) => cc.id === columnId);
-    if (payload.ownerClassIds && current) setAttributeClasses(current, payload.ownerClassIds);
-    // Each changed setting is one cell of the column node, queued (works offline; the column stays in its group).
+  const saveColumnProperties = (columnId: string, payload: ColumnPropertiesPayload) => {
+    const current = (columnsSetupForTableId ? setupDataRef.current?.customColumns ?? [] : customColumns).find((cc) => cc.id === columnId);
+    if (!api || !current) return;
     const changes = columnPropertyChanges(current, payload);
-    if (payload.expression !== undefined) {
-      if (setup) changes.push(['expression', payload.expression]);
-      else setColumnFormula(columnId, payload.expression);
-    }
-    if (changes.length === 0) return;
-    const withChanges = (columns: ApiCustomColumn[]) => columns.map((cc) => (cc.id === columnId ? changes.reduce((column, [setting, value]) => withColumnSetting(column, setting, value), cc) : cc));
-    if (setup && columnsSetupForTableId) showViewRows(setupView(setupDataWithColumns(columnsSetupForTableId, setup, withChanges(setup.customColumns))));
-    else setCustomColumns(withChanges);
-    for (const [setting, value] of changes) {
-      api.setColumnSetting(columnId, setting, value, tableId).catch((err: unknown) => {
-        logger.error({ err, columnId, setting }, 'queueing a column setting failed');
-        showProblem('Could not update the column', err);
-      });
-    }
-  }, [api, customColumns, columnsSetupForTableId, setColumnFormula, classBadgeById, itemAttributes]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (payload.expression !== undefined && payload.expression !== (current.expression?.trim() ?? '')) changes.push(['expression', payload.expression]);
+    undoHistory.group(`Change "${columnLabel(current)}"`, () => {
+      if (payload.ownerClassIds) setAttributeClasses(current, payload.ownerClassIds);
+      columnEdits.change(columnId, changes);
+    });
+  };
 
   /** The class chosen for the missing attribute gets it, and the cell the user wanted to edit opens. */
   const addAskedAttribute = (badge: ClassBadge) => {
@@ -4647,20 +4582,19 @@ export default function TreeTable({
       });
   }, [api, tableId, customColByColumnId, cellRemarks, cellFlags, allLeafColumns]);
 
-  const confirmDeleteCustomColumn = useCallback(() => {
+  const confirmDeleteCustomColumn = () => {
     if (!pendingDeleteCol || !api) return;
     const { colId } = pendingDeleteCol;
     const colMeta = customColByColumnId.get(colId);
     if (!colMeta || isColumnReadOnly(colMeta)) return;
-    api.deleteCustomColumn(colMeta.id, tableId).catch((err: unknown) => logger.error({ err, colId }, 'delete column: could not queue it'));
     setHiddenColumns((prev) => prev.filter((c) => c !== colId));
     setPendingDeleteCol(null);
     setDeletingCols((prev) => new Set([...prev, colId]));
-    setTimeout(() => {
-      setCustomColumns((prev) => prev.filter((c) => c.id !== colMeta.id));
+    columnEdits.remove([colMeta.id], (hide) => setTimeout(() => {
+      hide();
       setDeletingCols((prev) => { const next = new Set(prev); next.delete(colId); return next; });
-    }, 380);
-  }, [api, tableId, customColByColumnId, pendingDeleteCol]);
+    }, 380));
+  };
 
   const deletion = useNodeDeletion({
     api,
@@ -4713,20 +4647,17 @@ export default function TreeTable({
       return ids;
     };
     const siblings = newParentId ? edit.childLists.get(newParentId) ?? [] : topLevelIds();
-    localStore.setColumnOrder(targetId, columnOrderAfterMove(setup.rows, edit.rowId, newParentId, siblings));
-    const customColumns = newParentId === oldParentId
-      ? setup.customColumns
-      : withColumnMoved(setup.customColumns, edit.rowId, newParentId, columnTreeMove(setup.customColumns, edit.rowId, newParentId)?.to ?? null);
-    showViewRows(setupView(setupDataWithColumns(targetId, setup, customColumns)));
     const storedIds = new Set(setup.customColumns.map((cc) => cc.id));
     const at = siblings.indexOf(edit.rowId);
     const positionAfter = siblings.slice(0, Math.max(at, 0)).reverse().find((id) => storedIds.has(id)) ?? '';
     const positionBefore = at < 0 ? '' : siblings.slice(at + 1).find((id) => storedIds.has(id)) ?? '';
-    if (!column || (newParentId === oldParentId && !positionAfter && !positionBefore)) return;
-    placeColumnInTree(targetId, setup.customColumns, edit.rowId, newParentId, positionAfter, positionBefore).catch((err: unknown) => {
-      logger.error({ err, columnId: edit.rowId, tableId: targetId }, 'columns setup: could not change the group of a column');
-      showProblem(`Could not move "${labelOf(edit.rowId)}"${newParentId === oldParentId ? '' : newParentId ? ` into "${labelOf(newParentId)}"` : ' out of its group'}`, err);
-      setRetryKey((key) => key + 1);
+    const orderBefore = localStore.getColumnOrder(targetId);
+    const orderAfter = columnOrderAfterMove(setup.rows, edit.rowId, newParentId, siblings);
+    const showOrder = (order: string[]) => { localStore.setColumnOrder(targetId, order); columnEdits.showAgain(); };
+    undoHistory.group(`Move ${setupColumnNames([edit.rowId])}`, () => {
+      showOrder(orderAfter);
+      undoHistory.push({ label: description, undo: () => showOrder(orderBefore), redo: () => showOrder(orderAfter) });
+      if (column && (newParentId !== oldParentId || positionAfter || positionBefore)) columnEdits.place(edit.rowId, newParentId, positionAfter, positionBefore);
     });
   };
 
@@ -4751,16 +4682,9 @@ export default function TreeTable({
     setPendingSetupDelete({ ids, labels: ids.map(labelOf) });
   };
   const confirmSetupDelete = () => {
-    if (!pendingSetupDelete || !api || !columnsSetupForTableId) return;
-    const { ids, labels } = pendingSetupDelete;
+    if (!pendingSetupDelete) return;
     setPendingSetupDelete(null);
-    if (setupDataRef.current) showViewRows(setupView(setupDataWithoutColumns(columnsSetupForTableId, setupDataRef.current, ids)));
-    Promise.all(ids.map((id) => api.deleteCustomColumn(id, columnsSetupForTableId)))
-      .catch((err: unknown) => {
-        logger.error({ err, ids, tableId: columnsSetupForTableId }, 'columns setup: delete columns failed');
-        showProblem(`Could not delete ${ids.length === 1 ? `column "${labels[0]}"` : `${ids.length} columns`}`, err);
-        setRetryKey((key) => key + 1);
-      });
+    columnEdits.remove(pendingSetupDelete.ids);
   };
 
   const openAddChildDialog = useCallback((parentId: string) => {
@@ -5676,10 +5600,12 @@ export default function TreeTable({
                           if (!from || from === column.id || (column.isFrozen && !column.leftOfTree && column.id !== FULL_NAME_COL_ID)) return;
                           if (!dropsIntoGroup(e, isLeaf)) {
                             if (leafIdsOf(from).includes(column.id)) return; // a group before a column inside it
-                            reorderUndoably(`Move ${columnNames([from])}`, () => reorderColumns(leafIdsOf(from), column.id, allLeafColumns.map((c) => c.id)));
-                            saveColumnPlaceBefore(from, column.id);
+                            undoHistory.group(`Move ${columnNames([from])}`, () => {
+                              reorderUndoably(`Move ${columnNames([from])}`, () => reorderColumns(leafIdsOf(from), column.id, allLeafColumns.map((c) => c.id)));
+                              columnEdits.placeBefore(from, column.id);
+                            });
                           } else if (isSavedGroup(column.id)) {
-                            moveColumnIntoGroup(from, column.id);
+                            columnEdits.moveIntoGroup(from, column.id);
                           } else if (!isLeaf) {
                             toast.info(`Columns go only under a group column, and "${column.label || column.id}" is not one (Add column → Group makes one).`, { id: 'column-into-group' });
                           } else {
@@ -5717,7 +5643,7 @@ export default function TreeTable({
                               onChange={(e) => setEditingGroupLabel((prev) => ({ ...prev, [column.id]: e.target.value }))}
                               onBlur={() => {
                                 const newLabel = editingGroupLabel[column.id];
-                                if (newLabel !== undefined && newLabel.trim() && newLabel !== column.label) renameGroupColumn(column.id, newLabel.trim());
+                                if (newLabel !== undefined && newLabel.trim() && newLabel !== column.label) columnEdits.change(column.id, [['full_name', newLabel.trim()]], `Rename the group "${column.label}"`);
                                 setEditingGroupLabel((prev) => { const { [column.id]: _, ...rest } = prev; return rest; });
                               }}
                               onKeyDown={(e) => {
@@ -5815,6 +5741,7 @@ export default function TreeTable({
                                   onAddColClick={(colId) => { setAddColGroupId(isSavedGroup(colId) ? colId : customColumns.find((cc) => cc.id === colId)?.parent_ids?.at(-1) ?? null); setAddColAfter(colId || null); closeColumnMenu(); }}
                                   onToggleFrozen={column.id === CLASSES_COL_ID || column.leftOfTree ? undefined : toggleColumnFrozen}
                                   onDeleteCol={deleteCustomColumn}
+                                  onUngroup={!isColumnsSetup && isSavedGroup(column.id) ? columnEdits.ungroup : undefined}
                                   onValidationRule={isLeaf && onViewRuleChange ? (colId) => {
                                     menuActionTakesFocusRef.current = true;
                                     setRuleEditor({ kind: 'attribute', targetId: colId });
@@ -6328,7 +6255,7 @@ export default function TreeTable({
           classes={treePickerItems}
           formulaFields={isColumnsSetup ? targetColumnChoices : formulaFields}
           ownerChoices={columnOwnerChoices}
-          onConfirm={isColumnsSetup ? addTargetColumn : handleDialogConfirm}
+          onConfirm={handleDialogConfirm}
           onClose={() => { setAddColAfter(null); setAddColInitialName(''); }}
         />
       )}

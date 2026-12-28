@@ -113,6 +113,45 @@ pub(super) async fn position_between(
     ordering::key_between(&items, item_id, after_id, before_id)
 }
 
+/// A group that is deleted never takes its columns with it: they go to where it is, right after it, in their order —
+/// in every class / view / group it is in. One that is there too stays where it is. Returns those parents.
+pub(super) async fn take_columns_out_of_group(transaction: &mut sqlx::Transaction<'_, Postgres>, group_id: &str) -> Result<Vec<String>> {
+    let parents: Vec<String> = sqlx::query_scalar(
+        "SELECT row_id FROM many_to_many_assignments WHERE table_id = $1 AND field_id = $2 AND item_id = $3 ORDER BY row_id COLLATE \"C\"",
+    )
+    .bind(COLUMNS_SCOPE)
+    .bind(TREE_FIELD)
+    .bind(group_id)
+    .fetch_all(&mut **transaction)
+    .await?;
+    let in_group = positioned_relation_items(transaction, COLUMNS_SCOPE, group_id, TREE_FIELD).await?;
+    for parent in &parents {
+        let mut after_id = group_id.to_string();
+        for (column_id, _) in &in_group {
+            let position = position_between(transaction, COLUMNS_SCOPE, parent, TREE_FIELD, column_id, &after_id, "").await?;
+            let taken_out = sqlx::query(
+                "INSERT INTO many_to_many_assignments (table_id, row_id, field_id, item_id, position, when_created, moved_hlc, came_from)
+                 SELECT table_id, $4, field_id, item_id, $5, when_created, moved_hlc,
+                        CASE WHEN came_from ? $3 THEN came_from ELSE came_from || to_jsonb($3::text) END
+                   FROM many_to_many_assignments WHERE table_id = $1 AND field_id = $2 AND row_id = $3 AND item_id = $6
+                 ON CONFLICT (table_id, row_id, field_id, item_id) DO NOTHING",
+            )
+            .bind(COLUMNS_SCOPE)
+            .bind(TREE_FIELD)
+            .bind(group_id)
+            .bind(parent)
+            .bind(&position)
+            .bind(column_id)
+            .execute(&mut **transaction)
+            .await?;
+            if taken_out.rows_affected() > 0 {
+                after_id.clone_from(column_id);
+            }
+        }
+    }
+    Ok(parents)
+}
+
 /// The item's entry that a move from `from_row_id` is about: the one still there, else the one an earlier
 /// (concurrent) move took from there. (parent now, when it last moved, the parents it came from)
 async fn entry_moved_from(

@@ -1,7 +1,7 @@
 'use client';
 
 import MenuIcon from './MenuIcon';
-import { ArrowDownWideNarrow, ArrowLeftToLine, ArrowRight, ArrowUpNarrowWide, Columns3, EyeOff, Flag, Info, Hash, MessageSquare, Palette, Plus, ShieldCheck, Snowflake, StickyNote, Table2, X, Zap } from 'lucide-react';
+import { ArrowDownWideNarrow, ArrowLeftToLine, ArrowRight, ArrowUpNarrowWide, Columns3, EyeOff, Flag, Info, Hash, MessageSquare, Palette, Plus, ShieldCheck, Snowflake, StickyNote, Table2, Ungroup, X, Zap } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { ColumnOptionKey } from '../services/viewColumnOptions';
 import { useEffect } from 'react';
@@ -81,6 +81,8 @@ export type HeaderMenuProps = BaseProps & {
   onAddColClick:(colId: string) => void;
   onToggleFrozen?: (colId: string, next: boolean) => void;
   onDeleteCol:    (colId: string) => void;
+  /** Takes the group away, its columns stay (a group saved with the table). */
+  onUngroup?:     (colId: string) => void;
   onProperties?:  (colId: string) => void;
   /** Edit the column's validation rule (leaf columns of a view). */
   onValidationRule?: (colId: string) => void;
@@ -191,7 +193,7 @@ export default function ContextMenu(props: ContextMenuProps) {
       column, mode, isLeaf, isGroup, allColsToHide,
       sort, draftText, setDraftText,
       onSetMode, onSort, thenBy = [], onThenBy, onRemoveSort, filterSection,
-      onHide, onMoveToLeftEdge, onAddColClick, onToggleFrozen, onDeleteCol, onProperties, onValidationRule, onColumnOption, hasColorRules, hasNumberFormat, onOpenColumnsSetup, onShare,
+      onHide, onMoveToLeftEdge, onAddColClick, onToggleFrozen, onDeleteCol, onUngroup, onProperties, onValidationRule, onColumnOption, hasColorRules, hasNumberFormat, onOpenColumnsSetup, onShare,
     } = props;
 
     const flagKey    = `header:${column.id}`;
@@ -280,6 +282,11 @@ export default function ContextMenu(props: ContextMenuProps) {
                 onClick={(e) => { e.stopPropagation(); onDeleteCol(column.id); }}
               >
                 <MenuIcon icon={X} />Delete column
+              </button>
+            )}
+            {onUngroup && (
+              <button type="button" onClick={(e) => { e.stopPropagation(); onUngroup(column.id); onClose(); }}>
+                <MenuIcon icon={Ungroup} />Ungroup (its columns stay)
               </button>
             )}
           </IfMay>

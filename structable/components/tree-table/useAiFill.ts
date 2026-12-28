@@ -124,7 +124,7 @@ export function useAiFill(options: Options) {
       addColumns: (specs: NewColumnSpec[]) => {
         let afterId = latest.current.columns.at(-1)?.id ?? null;
         return specs.map((spec) => {
-          const column = latest.current.makeColumn(spec.name, columnTypeOfKind(spec.kind), afterId, spec.description || null, 'ai fill');
+          const column = latest.current.makeColumn(spec.name, columnTypeOfKind(spec.kind), afterId, spec.description || null);
           madeColumns.set(column.id, column);
           afterId = column.id;
           return { id: column.id, name: spec.name, kind: spec.kind, ...(spec.description ? { description: spec.description } : {}) };

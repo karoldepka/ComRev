@@ -5,7 +5,6 @@ use std::{
 
 use anyhow::Result;
 use async_trait::async_trait;
-use fractional_index::FractionalIndex;
 use sqlx::{postgres::PgPoolOptions, PgPool, Postgres, QueryBuilder};
 
 use super::pg_filters::ViewColumns;
@@ -2026,29 +2025,14 @@ impl DataStore for PgStore {
     async fn delete_custom_column(&self, id: &str) -> Result<()> {
         let mut transaction = self.pool.begin().await?;
         merge::lock_tree(&mut transaction, COLUMNS_SCOPE, "parent_child").await?;
-        // Its sub-columns go up to where it was: deleting a group never takes columns with it.
-        let parent: Option<String> = sqlx::query_scalar(
-            "SELECT row_id FROM many_to_many_assignments WHERE table_id = $1 AND field_id = 'parent_child' AND item_id = $2 LIMIT 1",
-        )
-        .bind(COLUMNS_SCOPE)
-        .bind(id)
-        .fetch_optional(&mut *transaction)
-        .await?;
-        if let Some(parent) = &parent {
-            sqlx::query("UPDATE many_to_many_assignments SET row_id = $3 WHERE table_id = $1 AND field_id = 'parent_child' AND row_id = $2")
-                .bind(COLUMNS_SCOPE)
-                .bind(id)
-                .bind(parent)
-                .execute(&mut *transaction)
-                .await?;
-        }
+        let parents = merge::take_columns_out_of_group(&mut transaction, id).await?;
         sqlx::query("DELETE FROM many_to_many_assignments WHERE table_id = $1 AND field_id = 'parent_child' AND (item_id = $2 OR row_id = $2)")
             .bind(COLUMNS_SCOPE)
             .bind(id)
             .execute(&mut *transaction)
             .await?;
         sqlx::query("DELETE FROM columns WHERE id = $1").bind(id).execute(&mut *transaction).await?;
-        if let Some(parent) = &parent {
+        for parent in &parents {
             sync_many_to_many_jsonb(&mut transaction, COLUMNS_SCOPE, parent, "parent_child").await?;
         }
         transaction.commit().await?;
@@ -2512,8 +2496,8 @@ async fn lock_relation_list(
     Ok(())
 }
 
-/// The list's items in order with their position keys. A list written before positions existed gets keys
-/// once, in its current order (a one-time migration of that list).
+/// The list's items in order with their position keys. A list where some have none (or two the same) gets new ones,
+/// in its current order.
 async fn positioned_relation_items(
     transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     table_id: &str,
@@ -2530,27 +2514,22 @@ async fn positioned_relation_items(
     .bind(field_id)
     .fetch_all(&mut **transaction)
     .await?;
-    if rows.iter().all(|(_, position)| position.is_some()) {
-        return Ok(rows.into_iter().map(|(id, position)| (id, position.unwrap_or_default())).collect());
+    if ordering::have_room(&rows) {
+        return Ok(rows.into_iter().filter_map(|(id, position)| Some((id, position?))).collect());
     }
-    let mut previous: Option<FractionalIndex> = None;
-    let mut keyed = Vec::with_capacity(rows.len());
-    for (item_id, _) in rows {
-        let key = FractionalIndex::new(previous.as_ref(), None).unwrap_or_default();
-        sqlx::query(
-            "UPDATE many_to_many_assignments SET position = $5
-             WHERE table_id = $1 AND row_id = $2 AND field_id = $3 AND item_id = $4",
-        )
-        .bind(table_id)
-        .bind(row_id)
-        .bind(field_id)
-        .bind(&item_id)
-        .bind(key.to_string())
-        .execute(&mut **transaction)
-        .await?;
-        keyed.push((item_id, key.to_string()));
-        previous = Some(key);
-    }
+    let keyed = ordering::with_new_keys(rows.into_iter().map(|(id, _)| id));
+    let (item_ids, keys): (Vec<String>, Vec<String>) = keyed.iter().cloned().unzip();
+    sqlx::query(
+        "UPDATE many_to_many_assignments AS item SET position = keyed.key FROM unnest($4::text[], $5::text[]) AS keyed(id, key)
+         WHERE item.table_id = $1 AND item.row_id = $2 AND item.field_id = $3 AND item.item_id = keyed.id",
+    )
+    .bind(table_id)
+    .bind(row_id)
+    .bind(field_id)
+    .bind(item_ids)
+    .bind(keys)
+    .execute(&mut **transaction)
+    .await?;
     Ok(keyed)
 }
 

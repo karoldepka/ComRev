@@ -53,6 +53,31 @@ describe('a node made under another and not sent yet', () => {
   });
 });
 
+describe('changes to the column tree, not sent yet', () => {
+  const column = (id: string, groupId?: string) => ({ id, parent_ids: groupId ? [groupId] : [], tree_parent_id: groupId ?? 'plan' }) as ApiCustomColumn;
+  const change = (kind: string, data: Record<string, unknown>): QueuedChange => ({ id: 'op', target: '', description: '', enqueued_at: 0, kind, data });
+  const create = (id: string, place: Record<string, unknown>) => change('create_custom_col', { id, table_id: 'plan', view_id: 'plan', title: id, parent_ids: [], ...place });
+  const move = (id: string, from: string, to: string, afterId: string, beforeId = '') =>
+    change('move_relation_item', { table_id: 'columns', field_id: 'parent_child', item_id: id, from_row_id: from, row_id: to, after_id: afterId, before_id: beforeId });
+  const shown = (columns: ApiCustomColumn[], queue: QueuedChange[]) =>
+    overlayColumns(columns, 'plan', queue).map(({ id, parent_ids }) => [...(parent_ids ?? []), id].join('/')).join(' ');
+  const columns = [column('a'), column('group'), column('in', 'group'), column('b')];
+
+  it('a column made (again) is at the place it was given, or the last', () => {
+    expect(shown(columns, [create('new', { position_after: 'a' })])).toBe('a new group group/in b');
+    expect(shown(columns, [create('new', { position_after: 'built_in', position_before: 'a' })])).toBe('new a group group/in b');
+    expect(shown(columns, [create('new', {})])).toBe('a group group/in b new');
+    expect(shown(columns, [create('new', { parent_ids: ['group'], position_after: 'in' })])).toBe('a group group/in group/new b');
+  });
+
+  it('a moved column is where it was put, and a deleted group leaves its columns', () => {
+    expect(shown(columns, [move('b', 'plan', 'plan', '', 'a')])).toBe('b a group group/in');
+    expect(shown(columns, [move('b', 'plan', 'group', '')])).toBe('a group group/b group/in');
+    expect(shown(columns, [move('in', 'group', 'plan', 'group'), change('delete_custom_col', { id: 'group' })])).toBe('a in b');
+    expect(shown(columns, [change('delete_custom_col', { id: 'group' })])).toBe('a in b');
+  });
+});
+
 describe('a column kept in sight, not sent yet', () => {
   const columns = [{ id: 'stars', is_frozen: false }, { id: 'due', is_frozen: true }] as ApiCustomColumn[];
   const freeze = (viewId: string, columnId: string, value: boolean): QueuedChange => ({

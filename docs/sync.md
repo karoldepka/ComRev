@@ -361,7 +361,9 @@ per-cell later-edit-wins rule (`cell_hlc`), which is already what a CRDT registe
       reorders, adding, pasting, deleting, completing. Each undo is a new edit (queued, synced, in the history), so
       others' edits made meanwhile stay; a move is undone as an explicit move (`placeAsIn`), not from this device's
       possibly lagging copy of the lists (`services/undoHistory.ts`).
-- [ ] Undo of column changes.
+- [x] Undo / redo of column changes too, in the table and on its Columns page: adding, deleting (it comes back at its
+      place with its settings and values), properties, moving, grouping, ungrouping; a file's import with its new columns
+      is one step. As long as the page is open, like every undo (`components/tree-table/useColumnEdits.ts`).
 
 **For one person with many tabs** (asked for on 2026-12-28, for later: for now there is one user)
 

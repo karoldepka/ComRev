@@ -1,4 +1,5 @@
 import { useCallback } from 'react';
+import type { UndoHistory } from '../../services/undoHistory';
 import { toast } from 'sonner';
 import type { NodeClipboard } from '../../services/appClipboard';
 import type { ImportTarget } from '../../services/importFile';
@@ -10,7 +11,7 @@ import type { ParsedCell } from './cellText';
 import { CLASSES_COL_ID, isFileColumn, isReferenceColumn, PARENT_CHILD_FIELD_ID, type Column } from './columns';
 import { examplesOf, readImportRows, whyLeftOut, type ImportRead, type LeftOutRow } from './importRead';
 import { listed } from './nesting';
-import { useMakeColumn, type ColumnMakerOptions } from './useMakeColumn';
+import type { MakeColumn } from './useMakeColumn';
 
 type RowsPlan = { kind: 'rows'; fileName: string; headers: string[]; rows: string[][]; targets: ImportTarget[]; numberColumns: boolean[] };
 /** What the import dialog asks for: spreadsheet rows into columns, or an outline's nodes. */
@@ -32,7 +33,11 @@ export function importTargetColumns(columns: readonly Column[]): Column[] {
   return columns.filter((column) => typed.has(column) || (holdsStoredValues(column) && isReferenceColumn(column) && column.id !== PARENT_CHILD_FIELD_ID));
 }
 
-type Options = ColumnMakerOptions & {
+type Options = {
+  tableId: string;
+  makeColumn: MakeColumn;
+  /** The whole import is one undoable step: its new columns with their rows. */
+  groupUndo: UndoHistory['group'];
   allLeafColumns: readonly Column[];
   /** The node the view is zoomed into (imported nodes go inside it), or null. */
   zoomRowId: string | null;
@@ -61,13 +66,8 @@ function copyRows(rows: string[][]) {
  * without a value required here is left out; `check` says so beforehand.
  */
 export function useImportFile({
-  api, tableId, ownerId, allLeafColumns, zoomRowId, setCustomColumns, insertColumnAfter, importNodes, nodesAsMade, lackingRequired, readCell,
+  tableId, allLeafColumns, zoomRowId, makeColumn, groupUndo, importNodes, nodesAsMade, lackingRequired, readCell,
 }: Options) {
-  const makeColumn = useMakeColumn({ api, tableId, ownerId, setCustomColumns, insertColumnAfter });
-  /** A new column for a file column (a number column when all its cells are numbers), shown at once, then queued. */
-  const createColumn = useCallback((title: string, isNumber: boolean, afterId: string | null): Column =>
-    makeColumn(title, isNumber ? 'number' : 'text', afterId, null, 'import'), [makeColumn]);
-
   const lackingIn = useCallback((clipboard: NodeClipboard) => nodesAsMade(clipboard, zoomRowId).map(lackingRequired), [nodesAsMade, zoomRowId, lackingRequired]);
   const read = useCallback((plan: RowsPlan, targetIds: (string | null)[], madeColumns: readonly Column[]): ImportRead => readImportRows({
     rows: plan.rows, targetIds, tableId, readCell, lackingIn, columnById: new Map([...allLeafColumns, ...madeColumns].map((column) => [column.id, column])),
@@ -86,7 +86,7 @@ export function useImportFile({
     return { count, leftOut, whyNot: count > 0 || leftOut.length === 0 ? null : `None of the rows can be added: ${whyLeftOut(leftOut)}.` };
   }, [lackingIn, read]);
 
-  const run = useCallback((plan: ImportPlan) => {
+  const run = useCallback((plan: ImportPlan) => groupUndo(`Import "${plan.fileName}"`, () => {
     const startedAt = performance.now();
     const where = zoomRowId ?? null;
     if (plan.kind === 'outline') {
@@ -99,7 +99,8 @@ export function useImportFile({
     const targetIds = plan.targets.map((target, index) => {
       if (target.kind === 'skip') return null;
       if (target.kind === 'column') return target.columnId;
-      const column = createColumn(plan.headers[index]?.trim() || `Column ${index + 1}`, plan.numberColumns[index] ?? false, lastColumnId);
+      // (A number column when all its cells are numbers.)
+      const column = makeColumn(plan.headers[index]?.trim() || `Column ${index + 1}`, plan.numberColumns[index] ? 'number' : 'text', lastColumnId, null);
       madeColumns.push(column);
       lastColumnId = column.id;
       return column.id;
@@ -118,7 +119,7 @@ export function useImportFile({
     logger.info({
       tableId, rows: clipboard.nodes.length, leftOut: leftOut.length, newColumns: madeColumns.length, unread: unread.length, ms: Math.round(performance.now() - startedAt),
     }, 'import: rows');
-  }, [tableId, allLeafColumns, zoomRowId, createColumn, importNodes, read]);
+  }), [tableId, allLeafColumns, zoomRowId, makeColumn, groupUndo, importNodes, read]);
 
   return { run, check };
 }

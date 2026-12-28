@@ -491,10 +491,3 @@ export function columnTreeMove(columns: readonly ApiCustomColumn[], columnId: st
   const to = toGroupId ?? columnTreeOwner(columns, columnId);
   return from && to ? { from, to } : null;
 }
-
-/** Column `columnId` (and its tree parent) after it moved into group `groupId` (null: out of any group, under `to`). */
-export function withColumnMoved(columns: readonly ApiCustomColumn[], columnId: string, groupId: string | null, to: string | null): ApiCustomColumn[] {
-  return columns.map((column) => (column.id === columnId
-    ? { ...column, parent_ids: groupId ? [groupId] : [], tree_parent_id: to ?? column.tree_parent_id }
-    : column));
-}

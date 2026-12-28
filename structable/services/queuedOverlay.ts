@@ -1,5 +1,6 @@
 import type { ApiCustomColumn, ApiFlag, ApiHiddenColumn, ApiHiddenRow, ApiRemark, ColumnSetting, DataRow, PagedResponse } from '../types/table';
 import { COLUMN_SETTING_FIELDS, COLUMNS_SCOPE, PARENT_CHILD_FIELD, withColumnOwner, withColumnSetting, withFrozenColumn } from '../types/table';
+import { withColumnAt, withoutColumns } from './columnPlaces';
 import { parseFrozenField } from './viewColumnOptions';
 import { givenAccess, withDirectGrant, type NodeSharing } from './sharing';
 import { nodeScope, TABLES_TABLE_ID } from './nodeScope';
@@ -192,13 +193,16 @@ export function overlayRows(page: PagedResponse, tableId: string, params: URLSea
   return { ...page, data: rows, total: Math.max(total, rows.length) };
 }
 
-/** A column created on this device and not yet in a read, as the read would return it: with its place in the column tree. */
-function createdColumn(data: Record<string, unknown>): ApiCustomColumn {
-  const column = data as unknown as ApiCustomColumn;
+/** The columns with one created on this device and not yet in a read, as the read would return it: at its place in the column tree. */
+function withCreatedColumn(columns: ApiCustomColumn[], data: Record<string, unknown>): ApiCustomColumn[] {
   const ownerId = text(data['table_id']);
-  return {
-    ...column, id: text(data['id']), title: text(data['title']) || null, tree_parent_id: column.parent_ids?.at(-1) ?? ownerId, owner_ids: [ownerId],
+  const groupId = (data as unknown as ApiCustomColumn).parent_ids?.at(-1) ?? null;
+  const created: ApiCustomColumn = {
+    ...(data as unknown as ApiCustomColumn), id: text(data['id']), title: text(data['title']) || null, tree_parent_id: groupId ?? ownerId, owner_ids: [ownerId],
   };
+  const [afterId, beforeId] = [text(data['position_after']), text(data['position_before'])];
+  const withIt = [...columns, created];
+  return afterId || beforeId ? withColumnAt(withIt, created.id, { treeParentId: groupId ?? ownerId, groupId, afterId, beforeId }) : withIt;
 }
 
 /** Each column once (the first copy): a list saved by an older server may hold one twice (a moved built-in column). */
@@ -217,15 +221,15 @@ export function overlayColumns(columns: ApiCustomColumn[], tableId: string, queu
     const data = change.data ?? {};
     const forThisTable = text(data['table_id']) === tableId || text(data['view_id']) === tableId;
     if (change.kind === 'create_custom_col' && forThisTable && !result.some((column) => column.id === data['id'])) {
-      result = [...result, createdColumn(data)];
+      result = withCreatedColumn(result, data);
     } else if (change.kind === 'delete_custom_col') {
-      result = result.filter((column) => column.id !== data['id']);
+      result = withoutColumns(result, [text(data['id'])]);
     } else if (change.kind === 'move_relation_item' && text(data['table_id']) === COLUMNS_SCOPE && text(data['field_id']) === 'parent_child') {
       // A column moved in the column tree: into a group column, or back under its class / view (no group).
       const columnId = text(data['item_id']);
       const to = text(data['row_id']);
-      const intoGroup = result.some((column) => column.id === to);
-      result = result.map((column) => (column.id === columnId ? { ...column, parent_ids: intoGroup ? [to] : [], tree_parent_id: to } : column));
+      const groupId = result.some((column) => column.id === to) ? to : null;
+      result = withColumnAt(result, columnId, { treeParentId: to, groupId, afterId: text(data['after_id']), beforeId: text(data['before_id']) });
     } else if ((change.kind === 'place_relation_item' || change.kind === 'remove_relation_item') && text(data['table_id']) === COLUMNS_SCOPE && text(data['field_id']) === 'parent_child') {
       // An attribute given to one more class, or taken from it again.
       result = withColumnOwner(result, text(data['item_id']), text(data['row_id']), change.kind === 'place_relation_item');

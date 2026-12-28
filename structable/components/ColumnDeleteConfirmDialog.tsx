@@ -59,6 +59,7 @@ export default function ColumnDeleteConfirmDialog({
               <strong>{n(flagsCount, 'flag', 'flags')}</strong>.
             </>
           )}
+          {' '}Undo (Ctrl+Z) brings {plural ? 'them' : 'it'} back with {plural ? 'their' : 'its'} values, as long as this page is open.
         </p>
         <div className="dialog-actions">
           <button type="button" className="dialog-btn-secondary" onClick={onCancel}>

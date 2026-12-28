@@ -54,8 +54,15 @@ impl PgStore {
     }
 }
 
-/// A table's rows in their order. Once, when some have no key yet (or one of an older kind), all get one, in the order
-/// they are shown in now.
+/// Whether each has a key, and a larger one than the one before it: something can be put between any two of them.
+pub(super) fn have_room(ordered: &[(String, Option<String>)]) -> bool {
+    let keys: Option<Vec<FractionalIndex>> =
+        ordered.iter().map(|(_, key)| FractionalIndex::from_string(key.as_deref()?).ok()).collect();
+    keys.is_some_and(|keys| keys.windows(2).all(|pair| pair[0] < pair[1]))
+}
+
+/// A table's rows in their order. When some have no key (or one of an older kind), or two have the same, all get new
+/// ones, in the order they are shown in now.
 async fn ordered_rows(transaction: &mut Transaction<'_, Postgres>, table_id: &str) -> Result<Vec<Keyed>> {
     let rows_of = row_table_ident(table_id);
     let mut sql = QueryBuilder::<Postgres>::new(format!("SELECT id, {ROW_POSITION_COL} FROM {rows_of} WHERE when_deleted IS NULL"));
@@ -64,8 +71,7 @@ async fn ordered_rows(transaction: &mut Transaction<'_, Postgres>, table_id: &st
     }
     sql.push(format!(" ORDER BY {ROW_POSITION_COL} NULLS LAST, when_created, id COLLATE \"C\""));
     let rows: Vec<(String, Option<String>)> = sql.build_query_as().fetch_all(&mut **transaction).await?;
-    let valid = |key: &Option<String>| key.as_deref().is_some_and(|key| FractionalIndex::from_string(key).is_ok());
-    if rows.iter().all(|(_, key)| valid(key)) {
+    if have_room(&rows) {
         return Ok(rows.into_iter().filter_map(|(id, key)| Some((id, key?))).collect());
     }
     let ordered = with_new_keys(rows.into_iter().map(|(id, _)| id));
@@ -80,7 +86,7 @@ async fn ordered_rows(transaction: &mut Transaction<'_, Postgres>, table_id: &st
     Ok(ordered)
 }
 
-fn with_new_keys(ids: impl Iterator<Item = String>) -> Vec<Keyed> {
+pub(super) fn with_new_keys(ids: impl Iterator<Item = String>) -> Vec<Keyed> {
     let mut last: Option<FractionalIndex> = None;
     ids.map(|id| {
         let next = FractionalIndex::new(last.as_ref(), None).unwrap_or_default();
@@ -111,6 +117,18 @@ mod tests {
         assert_eq!(order_after("a", "b", ""), "bac");
         assert_eq!(order_after("a", "c", ""), "bca");
         assert_eq!(order_after("c", "", ""), "cab", "after nothing: first");
+    }
+
+    #[test]
+    fn there_is_no_room_between_equal_keys_nor_without_a_key() {
+        let keyed = |keys: [Option<&str>; 2]| keys.map(|key| ("id".to_string(), key.map(str::to_string)));
+        assert!(have_room(&keyed([Some("80"), Some("8180")])));
+        assert!(!have_room(&keyed([Some("80"), Some("80")])));
+        assert!(!have_room(&keyed([Some("8180"), Some("80")])));
+        assert!(!have_room(&keyed([Some("80"), None])));
+        assert!(!have_room(&keyed([Some("80"), Some("not a key")])));
+        let all_new: Vec<_> = with_new_keys((0..300).map(|n| n.to_string())).into_iter().map(|(id, key)| (id, Some(key))).collect();
+        assert!(have_room(&all_new));
     }
 
     #[test]

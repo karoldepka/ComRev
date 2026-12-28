@@ -1730,6 +1730,63 @@ async fn integration_class_custom_columns_are_inherited_through_nesting() {
     );
 }
 
+/// The ids of a table's columns that start with `prefix`, in order, those in a group as "group/column".
+async fn column_paths(store: &dyn DataStore, table_id: &str, prefix: &str) -> Vec<String> {
+    let columns = store.list_custom_columns(table_id).await.unwrap();
+    let path = |column: crate::custom_column::CustomColumn| [column.parent_ids, vec![column.id]].concat().join("/");
+    columns.into_iter().filter(|column| column.id.starts_with(prefix)).map(path).collect()
+}
+
+#[tokio::test]
+async fn integration_a_deleted_group_leaves_its_columns_where_it_was_with_room_between_them() {
+    let store = make_test_store().await;
+    let (table_id, other_id) = ("table_ungroup", "table_ungroup_too");
+    for id in [table_id, other_id] {
+        store.create_table(id, id).await.unwrap();
+    }
+    let column = |group: Option<&str>| crate::custom_column::CustomColumnInput {
+        parent_ids: group.map(str::to_owned).into_iter().collect(),
+        ..text_col("a column")
+    };
+    let group = || crate::custom_column::CustomColumnInput { is_group: true, types: None, ..column(None) };
+    store.upsert_custom_column(table_id, "ug_first", &column(None)).await.unwrap();
+    store.upsert_custom_column(table_id, "ug_group", &group()).await.unwrap();
+    store.upsert_custom_column(table_id, "ug_last", &column(None)).await.unwrap();
+    for id in ["ug_one", "ug_two"] {
+        store.upsert_custom_column(table_id, id, &column(Some("ug_group"))).await.unwrap();
+    }
+    store.place_many_to_many_item("columns", other_id, "parent_child", "ug_group", "", "").await.unwrap();
+    assert_eq!(column_paths(store.as_ref(), table_id, "ug_").await, ["ug_first", "ug_group", "ug_group/ug_one", "ug_group/ug_two", "ug_last"]);
+
+    store.delete_custom_column("ug_group").await.unwrap();
+    assert_eq!(column_paths(store.as_ref(), table_id, "ug_").await, ["ug_first", "ug_one", "ug_two", "ug_last"]);
+    assert_eq!(column_paths(store.as_ref(), other_id, "ug_").await, ["ug_one", "ug_two"], "in the other table that had the group too");
+
+    // Between any two of them there is room: the group comes back at its place, and its columns go into it.
+    let again = crate::custom_column::CustomColumnInput { position_after: Some("ug_first".to_owned()), ..group() };
+    store.upsert_custom_column(table_id, "ug_group", &again).await.unwrap();
+    assert_eq!(column_paths(store.as_ref(), table_id, "ug_").await, ["ug_first", "ug_group", "ug_one", "ug_two", "ug_last"]);
+}
+
+#[tokio::test]
+async fn integration_a_list_with_equal_keys_takes_things_in_between() {
+    let store = make_test_store().await;
+    let table_id = "table_equal_keys";
+    store.create_table(table_id, "Equal keys").await.unwrap();
+    for id in ["ek_a", "ek_b", "ek_c"] {
+        store.upsert_custom_column(table_id, id, &text_col(id)).await.unwrap();
+    }
+    sqlx::query("UPDATE many_to_many_assignments SET position = '80' WHERE table_id = $1 AND row_id = $2 AND item_id LIKE 'ek_%'")
+        .bind("columns")
+        .bind(table_id)
+        .execute(&store.direct_pool().await)
+        .await
+        .unwrap();
+    let after_a = crate::custom_column::CustomColumnInput { position_after: Some("ek_a".to_owned()), ..text_col("ek_new") };
+    store.upsert_custom_column(table_id, "ek_new", &after_a).await.unwrap();
+    assert_eq!(column_paths(store.as_ref(), table_id, "ek_").await, ["ek_a", "ek_new", "ek_b", "ek_c"]);
+}
+
 #[tokio::test]
 async fn integration_custom_column_delete() {
     let store = make_test_store().await;
