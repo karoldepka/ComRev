@@ -21,6 +21,9 @@ const MY_LEVEL: &str = "my_level";
 /// Said of a class where classes are listed: whether the reader may delete it. (Tables say it with their levels.)
 const MAY_MANAGE: &str = "may_manage";
 
+/// Names read at once (`Reading::named`).
+const NAMED_PER_PAGE: u32 = 200;
+
 /// Fields every row answer keeps, readable schema or not: what names and places the row, its classes (filtered to
 /// the ones they may see), and when it was made and changed. Who made it is among them here and taken out below
 /// Edit by `without_people`, as before. A field that is also a column they may not read (`description`, `icon`…)
@@ -207,6 +210,33 @@ impl Reading {
         }
         page.data.iter_mut().for_each(without_kept);
         Ok(PagedResponse { my_level, my_share_up_to, ..page })
+    }
+
+    /// Those of `ids` in the list of a table that they may see, with their names: what cells link to. (Also ones they have
+    /// hidden for themselves: a link to one still shows its name.)
+    pub async fn named(&self, table_id: &str, ids: &[String]) -> Result<Vec<Value>> {
+        if self.granted.opened_table(table_id).level() == AccessLevel::None {
+            return Ok(vec![]);
+        }
+        let mut named = Vec::new();
+        for page in 1.. {
+            let query = RowQuery {
+                page,
+                per_page: NAMED_PER_PAGE,
+                value_filters: vec![("id".to_string(), ids.to_vec())],
+                select: Some(vec!["full_name".to_string()]),
+                only: self.readable_rows(table_id, AccessLevel::View).map(Arc::new),
+                ..Default::default()
+            };
+            let found = self.store.list_data_rows(table_id, &query).await?.data;
+            let is_last = found.len() < NAMED_PER_PAGE as usize;
+            // (The list of tables comes whole.)
+            named.extend(found.into_iter().filter(|row| ids.iter().any(|id| id == id_of(row))));
+            if is_last {
+                break;
+            }
+        }
+        Ok(named)
     }
 
     /// The table's schema as this reader may read it. None: the registry of tables (unchanged), and who may edit

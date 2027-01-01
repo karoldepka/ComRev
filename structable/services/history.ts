@@ -2,6 +2,7 @@ import { backendFetch, REST_BASE } from './apiBase';
 import { columnOfConflictField, companionFieldName } from './cellConflict';
 import { nodeMention, type FindNode, type NamedNode } from './nodeMentions';
 import { principalLabel, TABLES_REGISTRY } from './sharing';
+import { GOOGLE_SHEET_FIELD } from './googleSheet';
 import { COLUMN_OPTION_WORDS, parseColumnOptionField, parseFrozenField } from './viewColumnOptions';
 import { parseViewRuleField } from './viewRules';
 import { plainText } from '../utils/richText';
@@ -180,6 +181,7 @@ function describeViewSetting(field: string, p: Record<string, unknown>, words: W
   if (frozen) return `${p.value ? 'Froze' : 'Unfroze'} the column ${words.column(frozen)} of ${words.node(p.row_id)}`;
   const option = parseColumnOptionField(field);
   if (option) return `${p.value ? 'Set' : 'Removed'} ${COLUMN_OPTION_WORDS[option.key]} of the column ${words.column(option.columnId)} of ${words.node(p.row_id)}`;
+  if (field === GOOGLE_SHEET_FIELD) return p.value ? `Linked ${words.node(p.row_id)} to a Google Sheet` : `Unlinked ${words.node(p.row_id)} from its Google Sheet`;
   const rule = parseViewRuleField(field);
   if (!rule) return undefined;
   const target = rule.scope === 'row' ? words.node(rule.targetId) : `the column ${words.column(rule.targetId)}`;

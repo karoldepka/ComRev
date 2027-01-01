@@ -3,7 +3,7 @@
 import SelectionStatsButton, { type SelectionSummary } from './SelectionStatsButton';
 import React, { useState } from 'react';
 import * as Popover from '@radix-ui/react-popover';
-import { Download, Ellipsis, FileUp, EyeOff, History, Replace, SlidersHorizontal, Trash2, type LucideIcon } from 'lucide-react';
+import { Download, Ellipsis, FileUp, EyeOff, History, Replace, Sheet, SlidersHorizontal, Trash2, type LucideIcon } from 'lucide-react';
 import JobsIndicator from '../JobsIndicator';
 import { named, searchList } from '../../utils/listSearch';
 import SearchFilterPopup, { type SearchFilterItemProps } from '../SearchFilterPopup';
@@ -61,6 +61,10 @@ type Props = {
   onOpenHistory: () => void;
   /** Download or copy the table as CSV, Markdown, OPML or text. */
   onOpenExport: () => void;
+  /** Keep the table in a Google Sheet; undefined for who may not decide that, and where there is no table. */
+  onOpenGoogleSheet?: () => void;
+  /** It is kept in one: shown on the item. */
+  isInGoogleSheet?: boolean;
   /** Bring rows or an outline in from a file; undefined where the table takes none (columns setup). */
   onOpenImport?: () => void;
   /** Find and replace in the cells shown (Ctrl+H). */
@@ -156,6 +160,15 @@ function TableActionButtons({ props, onClose }: { props: Props; onClose: () => v
       )}
       {props.onOpenImport && <FooterAction label="Import" title={`Import a file: CSV, TSV, OPML, Markdown or text (${commandHint('import')})`} Icon={FileUp} onClick={run(props.onOpenImport)} />}
       <FooterAction label="Export" title={`Export: download or copy as CSV, Markdown, OPML or text (${commandHint('export')})`} Icon={Download} onClick={run(props.onOpenExport)} />
+      {props.onOpenGoogleSheet && (
+        <FooterAction
+          label="Google Sheet"
+          title={props.isInGoogleSheet ? 'This table is kept in a Google Sheet: how it stands, and how to stop it' : 'Keep this table in a Google Sheet, always up to date'}
+          Icon={Sheet}
+          badge={props.isInGoogleSheet ? 'linked' : undefined}
+          onClick={run(props.onOpenGoogleSheet)}
+        />
+      )}
       <HiddenColumnsControls {...props} />
     </>
   );
@@ -190,16 +203,18 @@ function TableActionsMenu({ props }: { props: Props }) {
   );
 }
 
-function FooterAction({ label, title, Icon, onClick }: {
+function FooterAction({ label, title, Icon, badge, onClick }: {
   label: string;
   title: string;
   Icon: LucideIcon;
+  badge?: string;
   onClick: () => void;
 }) {
   return (
     <button type="button" className="table-actions-item" title={title} onClick={onClick}>
       <Icon size={14} aria-hidden />
       <span>{label}</span>
+      {badge && <span className="table-actions-filter">{badge}</span>}
     </button>
   );
 }

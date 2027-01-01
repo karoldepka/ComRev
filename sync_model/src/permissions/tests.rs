@@ -122,6 +122,7 @@ fn refusals_say_what_is_missing_without_ids() {
 fn tables_are_changed_by_editors_and_what_they_show_by_admins() {
     assert_eq!(who_may(patch("tables", "task", "full_name", json("Tasks"))), ["ana", "bob", "flo"]);
     assert_eq!(who_may(patch("tables", "task", "class_ids", serde_json::json!(["task"]))), ["ana", "flo"]);
+    assert_eq!(who_may(patch("tables", "task", GOOGLE_SHEET_FIELD, serde_json::Value::Null)), ["ana", "flo"], "what leaves the app is theirs to say");
     assert_eq!(who_may(patch("tables", "everyones", "class_ids", serde_json::json!(["everyones"]))).len(), 6, "nobody owns it: its editors stand in");
     let delete = |table_id: &str, row_id: &str| Payload::DeleteRow(DeleteRowOp { table_id: table_id.into(), row_id: row_id.into() });
     assert_eq!(who_may(delete("tables", "task")), ["ana", "flo"]);

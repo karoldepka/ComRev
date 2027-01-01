@@ -35,10 +35,11 @@ import { linksHeader$ } from './links';
 import { CLASSES_TABLE_ID } from './hardcodedClasses';
 import type { NestingBreach, NestingField, NestingQuestion } from './nesting';
 import { emailPrincipal, fetchLiveNodeSharing, PUBLIC_PRINCIPAL, sharingPath, userPrincipal, type GivenAccess, type GrantQuestion, type NodeSharing } from './sharing';
+import { GOOGLE_SHEET_FIELD } from './googleSheet';
 import { viewRuleField, type ViewRuleScope } from './viewRules';
 import { viewSummaryField, type SummaryPart } from './viewSummaries';
 import { columnOptionField, frozenField, type ColumnOptionKey } from './viewColumnOptions';
-import type { ApiCustomColumn, ApiFlag, ApiHiddenColumn, ApiHiddenRow, ApiRemark, ApiTable, ChildPlace, ColumnSetting, DataRow, PagedResponse } from '../types/table';
+import type { ApiCustomColumn, ApiFlag, ApiHiddenColumn, ApiHiddenRow, ApiRemark, ApiTable, ChildPlace, ColumnSetting, DataRow, GoogleSheetLink, PagedResponse } from '../types/table';
 import { COLUMNS_SCOPE, columnSettingValue, PARENT_CHILD_FIELD } from '../types/table';
 import { TABLES_TABLE_ID } from './nodeScope';
 import { isVirtualTableId } from './virtualTables';
@@ -860,6 +861,10 @@ export class SyncClient {
   /** A view's setting of one column (services/viewColumnOptions.ts: color rules, number format; null removes it); one queued field. */
   setViewColumnOption(viewId: string, key: ColumnOptionKey, columnId: string, text: string | null): Promise<void> {
     return this.upsertCellValue(viewId, columnOptionField(key, columnId), text, 'tables');
+  }
+  /** The Google Sheet the server keeps this table in (null: none, and the sheet stays as it is); one queued field. */
+  setGoogleSheet(viewId: string, link: GoogleSheetLink | null): Promise<void> {
+    return this.upsertCellValue(viewId, GOOGLE_SHEET_FIELD, link, TABLES_TABLE_ID);
   }
   /**
    * Makes a table, with its settings (a row of the list of tables): queued, so offline too, and lists of tables show it

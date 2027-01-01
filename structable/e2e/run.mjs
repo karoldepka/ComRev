@@ -38,7 +38,7 @@ const browserAddress = async () => {
 };
 
 const localServer = process.env.E2E_BACKEND === 'local' ? await startLocalServer() : null;
-const onLocalServer = localServer ? { E2E_BACKEND: localServer.address, E2E_SIGNING_KEY: localServer.signingKey, E2E_SETUP_PATH: localServer.setupPath } : {};
+const onLocalServer = localServer ? { E2E_BACKEND: localServer.address, E2E_SIGNING_KEY: localServer.signingKey, E2E_SETUP_PATH: localServer.setupPath, E2E_GOOGLE: localServer.googleAddress } : {};
 
 const runOne = async (file) => {
   const startedAt = performance.now();

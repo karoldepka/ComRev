@@ -11,6 +11,7 @@ use sync_model::proto::{client_op::Payload, ClientOp};
 use sync_model::service::{actor_principals, current_actor, refused, Announcer, SyncService};
 
 use crate::file::StoredFile;
+use crate::google_sheets::GoogleSheets;
 use crate::own_tables::ensure_own_tables;
 use crate::ownership::{SetupCode, TakeOver};
 use crate::reading::Reading;
@@ -24,18 +25,24 @@ pub struct AppState {
     store: Arc<dyn DataStore>,
     sync: SyncService<Backend>,
     setup_code: Option<SetupCode>,
+    google_sheets: GoogleSheets,
 }
 
 impl AppState {
     /// `announcer`: tells every page what happened (the store too, of its problems).
     pub fn new(store: Arc<dyn DataStore>, announcer: Announcer) -> Self {
         let sync = SyncService::new(Backend::new(Arc::clone(&store), announcer));
-        Self { store, sync, setup_code: None }
+        Self { store, sync, setup_code: None, google_sheets: GoogleSheets::default() }
     }
 
     /// Whoever has this code may own the app, as long as nobody does.
     pub fn with_setup_code(self, code: SetupCode) -> Self {
         Self { setup_code: Some(code), ..self }
+    }
+
+    /// Writes tables into Google Sheets.
+    pub fn with_google_sheets(self, google_sheets: GoogleSheets) -> Self {
+        Self { google_sheets, ..self }
     }
 
     /// The same operations over gRPC.
@@ -88,6 +95,13 @@ impl AppState {
         let written = self.store.upsert_rows_batch(table_id, &rows).await?;
         self.sync.announce_changed_table(table_id);
         Ok(written)
+    }
+
+    /// How a table gets into its Google Sheet: for who may edit the table. (Linking it is an operation like any other
+    /// change.)
+    pub async fn google_sheets_of(&self, table_id: &str) -> Result<&GoogleSheets> {
+        self.reading_of(&[table_id]).await?.needs_to_edit(table_id, None).await?;
+        Ok(&self.google_sheets)
     }
 
     // ── Files ─────────────────────────────────────────────────────────────────

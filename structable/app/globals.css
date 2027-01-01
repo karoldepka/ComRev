@@ -1976,6 +1976,33 @@
     opacity: 1;
   }
 
+  /* A table kept in a Google Sheet: how it stands, and the email to share the sheet with. */
+  .google-sheet-dialog {
+    @apply flex flex-col gap-3;
+  }
+  .google-sheet-status,
+  .google-sheet-problem {
+    @apply text-sm;
+    overflow-wrap: anywhere;
+  }
+  .google-sheet-problem {
+    color: var(--danger);
+  }
+  .google-sheet-open {
+    @apply self-start text-sm underline;
+  }
+  .google-sheet-columns {
+    @apply self-start;
+  }
+  .google-sheet-account {
+    @apply flex flex-wrap items-center gap-2;
+  }
+  .google-sheet-account code {
+    @apply text-xs;
+    overflow-wrap: anywhere;
+    user-select: all;
+  }
+
   /* The Add dialog's attributes: each name beside its box, the list scrolling on its own under the search. */
   .new-node-attribute-list {
     @apply flex max-h-[40vh] shrink-0 flex-col gap-1.5 overflow-y-auto;

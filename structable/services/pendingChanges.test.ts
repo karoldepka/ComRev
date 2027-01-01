@@ -55,6 +55,8 @@ describe('changes of a table', () => {
     expect(setCell('column_frozen__stars', true)).toBe('Freeze column Stars');
     expect(setCell('column_frozen__stars', false)).toBe('Unfreeze column Stars');
     expect(setCell('column_color__stars', '{}')).toBe('Set the colors of column Stars');
+    expect(setCell('google_sheet', { spreadsheet_id: 'x' })).toBe('Keep the table "Plan" in a Google Sheet');
+    expect(setCell('google_sheet', null)).toBe('Stop keeping the table "Plan" in a Google Sheet');
     expect(setCell('class_ids', ['task'])).toBe('Change which classes the table "Plan" shows');
     expect(setCell('child_class_ids', ['task'])).toBe('Change the classes of the sub-items of the table "Plan"');
   });

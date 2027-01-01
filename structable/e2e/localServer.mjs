@@ -11,6 +11,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import http from 'node:http';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { startGoogle } from './standInGoogle.mjs';
 
 const BACKEND_FOLDER = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'backend_rs');
 const PROGRAM = join(BACKEND_FOLDER, 'target', 'debug', process.platform === 'win32' ? 'backend_rs.exe' : 'backend_rs');
@@ -18,6 +19,7 @@ const DATABASES = join(BACKEND_FOLDER, 'databases.test.toml');
 const FRONT_PORT = Number(process.env.E2E_LOCAL_PORT ?? 3910);
 const REST_PORT = FRONT_PORT + 1;
 const GRPC_PORT = FRONT_PORT + 2;
+const GOOGLE_PORT = FRONT_PORT + 3;
 const ADDRESS = `http://localhost:${FRONT_PORT}`;
 const KEY_ID = 'browser-checks';
 const READY_MS = 60_000;
@@ -67,7 +69,7 @@ function openFront(publicKey) {
   return new Promise((resolve, reject) => front.once('error', reject).listen(FRONT_PORT, '127.0.0.1', () => resolve(front)));
 }
 
-function startProgram(options = []) {
+function startProgram(options = [], more = {}) {
   if (!existsSync(PROGRAM)) throw new Error(`The server is not built. In backend_rs/: cargo build (${PROGRAM})`);
   const env = {
     ...process.env,
@@ -80,6 +82,7 @@ function startProgram(options = []) {
     LISTEN_ADDR: `127.0.0.1:${REST_PORT}`,
     GRPC_ADDR: `127.0.0.1:${GRPC_PORT}`,
     NO_COLOR: '1',
+    ...more,
   };
   return spawn(PROGRAM, options, { env, cwd: BACKEND_FOLDER, stdio: ['ignore', 'pipe', 'pipe'] });
 }
@@ -129,7 +132,7 @@ function untilReady(program) {
   });
 }
 
-/** Starts it: { address, signingKey, setupPath, stop }. */
+/** Starts it: { address, signingKey, setupPath, googleAddress, stop }. */
 export async function startLocalServer() {
   const startedAt = performance.now();
   const { publicKey, privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
@@ -137,11 +140,13 @@ export async function startLocalServer() {
   const front = await openFront(publicKey.export({ format: 'jwk' }));
   let program = null;
   let setup = null;
-  const stop = () => { program?.kill(); front.closeAllConnections(); front.close(); };
+  let google = null;
+  const stop = () => { program?.kill(); google?.stop(); front.closeAllConnections(); front.close(); };
   try {
     await emptyDatabases();
     setup = await setupAddress();
-    program = startProgram();
+    google = await startGoogle(GOOGLE_PORT);
+    program = startProgram([], google.env);
     await untilReady(program);
   } catch (error) {
     stop();
@@ -149,5 +154,5 @@ export async function startLocalServer() {
   }
   console.log(`(the local server is ready on ${ADDRESS} after ${Math.round(performance.now() - startedAt)} ms)`);
   const signingKey = JSON.stringify({ key: privateKey.export({ format: 'jwk' }), issuer: `${ADDRESS}/auth/v1` });
-  return { address: ADDRESS, signingKey, setupPath: setup.pathname + setup.hash, stop };
+  return { address: ADDRESS, signingKey, setupPath: setup.pathname + setup.hash, googleAddress: google.address, stop };
 }

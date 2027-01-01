@@ -19,7 +19,7 @@ use crate::store::test_databases::{make_test_store, TestStore};
 use crate::types::RowQuery;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum Reader {
+pub enum Reader {
     /// Made everything.
     Ana,
     /// Invited by email.
@@ -43,17 +43,18 @@ impl Reader {
 }
 
 /// The app with tasks (one under another, with a column, a flag, notes and a comment) and a diary, all of them Ana's.
-struct App {
-    state: AppState,
+pub struct App {
+    pub state: AppState,
+    pub announcer: Announcer,
     operations: AtomicU32,
     /// Its schema goes with it.
-    store: TestStore,
+    pub store: TestStore,
 }
 
 impl App {
-    async fn new() -> Self {
-        let store = make_test_store().await;
-        let app = Self { state: AppState::new(Arc::clone(&store.inner), Announcer::default()), operations: AtomicU32::new(0), store };
+    pub async fn new() -> Self {
+        let (store, announcer) = (make_test_store().await, Announcer::default());
+        let app = Self { state: AppState::new(Arc::clone(&store.inner), announcer.clone()), announcer, operations: AtomicU32::new(0), store };
         for (id, name) in [("tasks", "Tasks"), ("diary", "Diary")] {
             app.make(TABLES_REGISTRY, id, json!({ "full_name": name }), "").await;
         }
@@ -75,18 +76,18 @@ impl App {
     }
 
     /// As a page sends it, from a device of the reader's.
-    async fn apply_as(&self, reader: Reader, payload: Payload) -> anyhow::Result<Vec<u8>> {
+    pub async fn apply_as(&self, reader: Reader, payload: Payload) -> anyhow::Result<Vec<u8>> {
         let count = self.operations.fetch_add(1, Ordering::Relaxed);
         let hlc = format!("{:013}-{count:05}-{reader:?}", chrono::Utc::now().timestamp_millis());
         let operation = ClientOp { operation_id: format!("operation_{count}"), hlc, payload: Some(payload), ..Default::default() };
         self.state.sync_service().apply(reader.actor(), operation).await
     }
 
-    async fn apply(&self, payload: Payload) {
+    pub async fn apply(&self, payload: Payload) {
         self.apply_as(Ana, payload.clone()).await.unwrap_or_else(|error| panic!("{payload:?}: {error:#}"));
     }
 
-    async fn make(&self, table_id: &str, row_id: &str, values: Value, parent_id: &str) {
+    pub async fn make(&self, table_id: &str, row_id: &str, values: Value, parent_id: &str) {
         let op = CreateRowOp { table_id: table_id.into(), row_id: row_id.into(), values_json: values.to_string(), parent_id: parent_id.into(), ..Default::default() };
         self.apply(Payload::CreateRow(op)).await;
     }
@@ -98,7 +99,7 @@ impl App {
     }
 
     /// Ana gives `principal` a level ('': takes it away).
-    async fn share(&self, table_id: &str, row_id: &str, principal: &str, level: &str) {
+    pub async fn share(&self, table_id: &str, row_id: &str, principal: &str, level: &str) {
         let op = SetNodeGrantOp { table_id: table_id.into(), row_id: row_id.into(), principal: principal.into(), level: level.into(), ..Default::default() };
         self.apply(Payload::SetNodeGrant(op)).await;
     }

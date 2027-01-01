@@ -29,6 +29,12 @@ describe('the list of tables with what this device changed', () => {
     expect(titles(overlayTables(listed, [deleted, change('restore_row', { row_id: 'plan' })]))).toEqual(['Plan', 'Repos']);
   });
 
+  it('has the Google Sheet a table was linked to here, until it is unlinked', () => {
+    const link = { spreadsheet_id: 'sheet-1', left_out_column_ids: ['due'] };
+    expect(overlayTables(listed, [setCell('plan', 'google_sheet', link)])[0].view_options).toEqual({ google_sheet: link });
+    expect(overlayTables(listed, [setCell('plan', 'google_sheet', link), setCell('plan', 'google_sheet', null)])[0].view_options?.google_sheet).toBeUndefined();
+  });
+
   it('leaves the rows of other tables alone', () => {
     expect(overlayTables(listed, [{ ...setCell('plan', 'full_name', 'Else'), data: { table_id: 'plan', row_id: 'plan', col_id: 'full_name', value: 'Else' } }])).toBe(listed);
   });

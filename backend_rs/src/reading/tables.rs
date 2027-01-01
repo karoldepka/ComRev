@@ -7,6 +7,7 @@ use chrono::{DateTime, Utc};
 use serde::Serialize;
 use serde_json::Value;
 use sync_model::access::{AccessLevel, Granted, CLASS_OF_CLASSES, TABLES_REGISTRY};
+use sync_model::permissions::without_google_sheet;
 
 use super::Reading;
 use crate::table::Table;
@@ -71,12 +72,14 @@ impl Reading {
 
     /// Who made and changed it is told only to those who may edit it. Who may not edit it is told only the classes
     /// of it they may see: a table shared in part (one node, one of its classes) does not name the rest of its
-    /// schema. Who may edit it keeps the whole definition, as they may change what it shows.
+    /// schema; nor is where else it is kept (a Google Sheet). Who may edit it keeps the whole definition, as they may
+    /// change what it shows.
     fn listed(&self, mut table: Table, public: &Granted) -> ListedTable {
         let levels = self.levels_of_table(&table.id, public);
         if levels.my_level < AccessLevel::Edit {
             table.who_created = None;
             table.who_last_modified = None;
+            table.view_options.iter_mut().for_each(without_google_sheet);
             if let Some(class_ids) = &mut table.class_ids {
                 class_ids.retain(|class_id| self.sees_class(class_id));
             }

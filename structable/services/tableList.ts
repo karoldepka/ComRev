@@ -2,6 +2,7 @@
 // have yet, and those the server tells of live. A table is a row of the table of tables; its settings are its cells.
 
 import type { ApiTable, DataRow, PagedResponse, ViewOptions } from '../types/table';
+import { GOOGLE_SHEET_FIELD, sheetLinkOf } from './googleSheet';
 import { pageRowsLocally } from './localRowQuery';
 import { TABLES_TABLE_ID } from './nodeScope';
 import { listOf, restoredAfter, text } from './queuedOverlay';
@@ -22,6 +23,7 @@ export const pageOfTables = (tables: ApiTable[], params: URLSearchParams): Paged
 /** A view's options with one view-option cell applied; undefined when the cell is not a view option. */
 function withViewOption(options: ViewOptions, colId: string, value: unknown): ViewOptions | undefined {
   if (colId === 'child_class_ids') return { ...options, child_class_ids: Array.isArray(value) ? listOf(value) : undefined };
+  if (colId === GOOGLE_SHEET_FIELD) return { ...options, google_sheet: sheetLinkOf(value) };
   const summary = parseViewSummaryField(colId);
   if (summary) return withViewSummary(options, summary.summaryId, summary.part, typeof value === 'string' ? value : null);
   const columnOption = parseColumnOptionField(colId);

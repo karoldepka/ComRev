@@ -8,8 +8,10 @@ use anyhow::Result;
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
+use sync_model::permissions::GOOGLE_SHEET_FIELD;
 
 use super::Refusal;
+use crate::google_sheets::SheetLink;
 
 const CLASS_IDS: &str = "class_ids";
 const CHILD_CLASS_IDS: &str = "child_class_ids";
@@ -20,7 +22,7 @@ pub const COLUMN_FROZEN: &str = "column_frozen__";
 const FROZEN_COLUMN_IDS: &str = "frozen_column_ids";
 
 /// The settings every table has. (Each rule of its view, and each frozen column, is one more.)
-const COMMON_SETTINGS: [&str; 5] = ["full_name", "tagline", "description", CLASS_IDS, CHILD_CLASS_IDS];
+const COMMON_SETTINGS: [&str; 6] = ["full_name", "tagline", "description", CLASS_IDS, CHILD_CLASS_IDS, GOOGLE_SHEET_FIELD];
 
 /// Settings that are one entry of a map among the view's options (cell id prefix, map): a validation rule
 /// (`column_validation__<column id>`, `row_validation__<row id>`, `subtree_validation__<row id>` = the row and
@@ -50,6 +52,8 @@ enum Setting<'a> {
     ClassIds,
     /// The classes that may be under them (null: the same).
     ChildClassIds,
+    /// The Google Sheet it is kept in (`SheetLink`; null: none).
+    GoogleSheet,
     ColumnFrozen(&'a str),
     Rule { map: &'static str, key: &'a str },
 }
@@ -61,6 +65,7 @@ fn setting(column_id: &str) -> Option<Setting<'_>> {
         "description" => Setting::Description,
         CLASS_IDS => Setting::ClassIds,
         CHILD_CLASS_IDS => Setting::ChildClassIds,
+        GOOGLE_SHEET_FIELD => Setting::GoogleSheet,
         _ => {
             let key_after = |prefix: &str| column_id.strip_prefix(prefix).filter(|key| !key.is_empty());
             let rule = || RULES.iter().find_map(|(prefix, map)| Some(Setting::Rule { map, key: key_after(prefix)? }));
@@ -111,14 +116,18 @@ pub struct TableEntry {
 
 impl TableEntry {
     /// Writes one cell as edited at `hlc`, unless a later edit of it is stored: then what it holds comes back.
-    /// `giver`: who answers for the classes this puts into the table.
+    /// `giver`: who answers for the classes this puts into the table, and for what goes into its Google Sheet.
     pub fn write(&mut self, column_id: &str, value: &Value, giver: Option<&str>, hlc: &str) -> Result<Option<Value>> {
         let setting = setting(column_id).ok_or_else(|| Refusal(format!("a table has no setting '{column_id}'")))?;
         if self.cell_hlc.get(column_id).is_some_and(|stored| stored.as_str() >= hlc) {
             return Ok(Some(self.cell(setting)));
         }
         let shown_before = self.shown_class_ids();
-        self.put(setting, value).map_err(|reason| Refusal(format!("{column_id} {reason}")))?;
+        let refusal = |reason: &str| Refusal(format!("{column_id} {reason}"));
+        match setting {
+            Setting::GoogleSheet => self.set_google_sheet(SheetLink::made_by(giver, value).map_err(refusal)?),
+            _ => self.put(setting, value).map_err(refusal)?,
+        }
         self.note_givers(&shown_before, giver);
         self.cell_hlc.insert(column_id.to_string(), hlc.to_string());
         Ok(None)
@@ -160,6 +169,7 @@ impl TableEntry {
             Setting::Description => json!(self.description),
             Setting::ClassIds => json!(self.class_ids),
             Setting::ChildClassIds => option(CHILD_CLASS_IDS),
+            Setting::GoogleSheet => option(GOOGLE_SHEET_FIELD),
             Setting::ColumnFrozen(id) => json!(self.frozen_column_ids().contains(id)),
             Setting::Rule { map, key } => option(map).get(key).cloned().unwrap_or(Value::Null),
         }
@@ -175,6 +185,7 @@ impl TableEntry {
                 self.class_ids = texts(Some(value)).filter(|ids| !ids.is_empty()).ok_or("must be a list of at least one class")?;
             }
             Setting::ChildClassIds => self.set_list_option(CHILD_CLASS_IDS, value)?,
+            Setting::GoogleSheet => self.set_google_sheet(SheetLink::read(value)?),
             Setting::ColumnFrozen(id) => {
                 let is_frozen = value.as_bool().or(value.is_null().then_some(false)).ok_or("must be true or false")?;
                 self.set_frozen(id, is_frozen);
@@ -182,6 +193,13 @@ impl TableEntry {
             Setting::Rule { map, key } => self.set_rule(map, key, text(value)?.filter(|rule| !rule.trim().is_empty())),
         }
         Ok(())
+    }
+
+    fn set_google_sheet(&mut self, link: Option<SheetLink>) {
+        match link {
+            Some(link) => self.view_options.insert(GOOGLE_SHEET_FIELD.to_string(), json!(link)),
+            None => self.view_options.remove(GOOGLE_SHEET_FIELD),
+        };
     }
 
     fn set_list_option(&mut self, name: &str, value: &Value) -> Result<(), &'static str> {
@@ -317,6 +335,7 @@ mod tests {
             ("due", json!("x")), ("class_givers", json!({})), ("column_validation__", json!("x")), ("full_name__value_note", json!("x")),
             ("full_name", json!(5)), (CLASS_IDS, json!([])), (CLASS_IDS, Value::Null), (CHILD_CLASS_IDS, json!([1])), ("summary__a", json!({})),
             ("column_frozen__due", json!("yes")), ("column_frozen__", json!(true)), (FROZEN_COLUMN_IDS, json!(["due"])),
+            (GOOGLE_SHEET_FIELD, json!("a sheet")), (GOOGLE_SHEET_FIELD, json!({ "spreadsheet_id": "../../another/api" })),
         ] {
             let error = plan.write(column_id, &value, None, "1").unwrap_err();
             assert!(error.downcast_ref::<Refusal>().is_some(), "{column_id}: {error}");
@@ -370,6 +389,24 @@ mod tests {
         let mut unchanged = new.clone();
         unchanged.take_later(&before);
         assert_eq!(unchanged, new);
+    }
+
+    /// The sheet gets what whoever linked it may read: nobody can name someone else there.
+    #[test]
+    fn who_links_a_google_sheet_is_who_writes_the_setting() {
+        const SHEET: &str = "1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-abcdE";
+        let mut plan = entry();
+        let sent = json!({ "spreadsheet_id": SHEET, "left_out_column_ids": ["due"], "linked_by": "user:ana" });
+        plan.write(GOOGLE_SHEET_FIELD, &sent, Some("user:bob"), "1").unwrap();
+        let stored = json!({ "spreadsheet_id": SHEET, "left_out_column_ids": ["due"], "linked_by": "user:bob" });
+        assert_eq!(plan.view_options[GOOGLE_SHEET_FIELD], stored);
+        let mut other = entry();
+        other.take_later(&plan);
+        assert_eq!(other.view_options[GOOGLE_SHEET_FIELD], stored, "another database keeps who it was");
+        plan.write(GOOGLE_SHEET_FIELD, &sent, None, "2").unwrap();
+        assert_eq!(plan.view_options[GOOGLE_SHEET_FIELD], json!({ "spreadsheet_id": SHEET, "left_out_column_ids": ["due"] }), "someone signed out");
+        plan.write(GOOGLE_SHEET_FIELD, &Value::Null, Some("user:bob"), "3").unwrap();
+        assert!(!plan.view_options.contains_key(GOOGLE_SHEET_FIELD));
     }
 
     #[test]

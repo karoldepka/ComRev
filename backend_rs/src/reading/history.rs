@@ -66,7 +66,8 @@ impl Reading {
         self.read_edits(HistoryQuery { table_ids, row_id: of.row_id, column_id, who: of.who, before: of.before, limit: PAGE_SIZE }).await
     }
 
-    async fn needs_to_edit(&self, table_id: &str, row_id: Option<&str>) -> Result<()> {
+    /// Refuses whoever may not edit this table, or this row of it.
+    pub async fn needs_to_edit(&self, table_id: &str, row_id: Option<&str>) -> Result<()> {
         let subject = row_id.map_or_else(|| Subject::Table(table_id.to_string()), |row_id| Subject::of_row(table_id, row_id));
         let needs = [Need::Level(subject, AccessLevel::Edit)];
         let places = self.store.places(&asked(&needs, &[])).await?;

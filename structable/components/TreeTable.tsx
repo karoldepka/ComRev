@@ -100,7 +100,7 @@ import { showLinks } from '../services/links';
 import { useLeftOutRows } from '../hooks/useLeftOutRows';
 import logger from '../utils/logger';
 
-import type { ApiCustomColumn, ApiRemark, ApiTable, CellTarget, ColumnSetting, PagedResponse, RemarkTarget, DataRow, RowClass, ViewRules } from '../types/table';
+import type { ApiCustomColumn, ApiRemark, ApiTable, CellTarget, ColumnSetting, GoogleSheetLink, PagedResponse, RemarkTarget, DataRow, RowClass, ViewRules } from '../types/table';
 import { COLUMN_SETTING_FIELDS, COLUMNS_SCOPE, withColumnSetting, withFrozenColumn } from '../types/table';
 import {
   ADD_COL_VIRTUAL_ID,
@@ -201,6 +201,7 @@ import ColumnFilterSection from './tree-table/ColumnFilterSection';
 import LeftOutRows from './tree-table/LeftOutRows';
 import { TagClickContext } from './TaggedText';
 import ExportDialog from './tree-table/ExportDialog';
+import GoogleSheetDialog from './tree-table/GoogleSheetDialog';
 import ImportDialog from './tree-table/ImportDialog';
 import type { MissingNode } from './tree-table/importRead';
 import { importTargetColumns, useImportFile } from './tree-table/useImportFile';
@@ -331,6 +332,9 @@ type Props = {
   /** The table's name, for the browser tab (with the zoomed node's in front). */
   viewTitle?: string;
   onChildClassIdsChange?: (classIds: string[] | null) => void;
+  /** The Google Sheet this table is kept in, and how to change that (null: in none any more). */
+  googleSheet?: GoogleSheetLink;
+  onGoogleSheetChange?: (link: GoogleSheetLink | null) => void;
   /** The view's validation rules, by column and by row (cells breaking them are marked). */
   viewRules?: ViewRules;
   onViewRuleChange?: (scope: ViewRuleScope, targetId: string, rule: string | null) => void;
@@ -375,7 +379,7 @@ const COLUMNS_REFRESH_DELAY_MS = 300;
 
 export default function TreeTable({
   tableId, searchTables, onNavigateSearchTarget, onRowClick, onOpenRowAsTable, onOpenClass, searchOpenRequest = 0, childClassIds = [], viewClassIds = [tableId], columnOwnerClasses = [],
-  onChildClassIdsChange, viewTitle, viewRules, onViewRuleChange, columnColors = NO_COLUMN_COLORS, numberFormats = NO_NUMBER_FORMATS, onColumnOptionChange, summaries = NO_SUMMARIES, pivots, onSummaryChange, columnsSetupForTableId,
+  onChildClassIdsChange, googleSheet, onGoogleSheetChange, viewTitle, viewRules, onViewRuleChange, columnColors = NO_COLUMN_COLORS, numberFormats = NO_NUMBER_FORMATS, onColumnOptionChange, summaries = NO_SUMMARIES, pivots, onSummaryChange, columnsSetupForTableId,
   onOpenColumnsSetup, onDeleteTable,
 }: Props) {
   const isColumnsSetup = Boolean(columnsSetupForTableId);
@@ -807,6 +811,7 @@ export default function TreeTable({
   const [shortcutsHelpOpen, setShortcutsHelpOpen] = useState(false);
   const [findReplaceOpen, setFindReplaceOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
+  const [googleSheetOpen, setGoogleSheetOpen] = useState(false);
   /** The slideshow open: from which node, of which nodes (null: all shown). */
   const [slideshow, setSlideshow] = useState<{ startId: string | null; rowIds: string[] | null } | null>(null);
   /**
@@ -5936,6 +5941,8 @@ export default function TreeTable({
         onOpenRecycleBin={deletion.openBin}
         onOpenHistory={() => openHistory()}
         onOpenExport={() => setExportOpen(true)}
+        onOpenGoogleSheet={onGoogleSheetChange && !isColumnsSetup && access.may('admin') ? () => setGoogleSheetOpen(true) : undefined}
+        isInGoogleSheet={Boolean(googleSheet)}
         onOpenImport={isColumnsSetup || !access.may('edit') ? undefined : () => setImportOpen(true)}
         onOpenFindReplace={() => setFindReplaceOpen(true)}
         selectionSummary={selectionSummary}
@@ -6544,6 +6551,18 @@ export default function TreeTable({
             hiddenRowIds.size > 0 ? `${hiddenRowIds.size} hidden row${hiddenRowIds.size === 1 ? '' : 's'}` : '',
           ].filter(Boolean).join(' and ')}
           prepare={prepareExport}
+        />
+      )}
+      {googleSheetOpen && onGoogleSheetChange && (
+        <GoogleSheetDialog
+          tableId={tableId}
+          tableTitle={viewTitle ?? tableId}
+          link={googleSheet}
+          columns={allLeafColumns}
+          hiddenColumnIds={hiddenColumns}
+          onChange={onGoogleSheetChange}
+          onClose={() => setGoogleSheetOpen(false)}
+          restoreFocus={() => wrapperRef.current?.focus({ preventScroll: true })}
         />
       )}
       {findReplaceOpen && (

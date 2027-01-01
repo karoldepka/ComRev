@@ -6,6 +6,7 @@ import { PARENTS_FIELD, SUB_ITEMS_FIELD } from './nesting';
 import type { ViewRuleScope } from './viewRules';
 import { parseViewRuleField } from './viewRules';
 import { parseViewSummaryField } from './viewSummaries';
+import { GOOGLE_SHEET_FIELD } from './googleSheet';
 import { COLUMN_OPTION_WORDS, parseColumnOptionField, parseFrozenField } from './viewColumnOptions';
 import { columnOfConflictField, companionFieldName } from './cellConflict';
 import { COLUMNS_SCOPE } from '../types/table';
@@ -116,6 +117,7 @@ function describeTableSetting(names: ChangeNames, data: Record<string, unknown>)
   const frozenId = parseFrozenField(field);
   if (frozenId) return `${value ? 'Freeze' : 'Unfreeze'} column ${columnName(names, frozenId)}`;
   if (parseViewSummaryField(field)) return `Change a summary of ${table}`;
+  if (field === GOOGLE_SHEET_FIELD) return value ? `Keep ${table} in a Google Sheet` : `Stop keeping ${table} in a Google Sheet`;
   if (field === 'class_ids') return `Change which classes ${table} shows`;
   if (field === 'child_class_ids') return `Change the classes of the sub-items of ${table}`;
   return undefined;

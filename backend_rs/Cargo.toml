@@ -12,6 +12,8 @@ async-trait   = "0.1"
 serde         = { version = "1", features = ["derive"] }
 serde_json    = { version = "1", features = ["preserve_order"] }
 chrono        = { version = "0.4", features = ["serde"] }
+chrono-tz     = "0.10"     # dates in a Google Sheet are by the clock of its time zone (google_sheets/)
+regex         = "1"
 dotenvy       = "0.15"
 tracing       = "0.1"
 tower-http    = { version = "0.6", features = ["cors", "trace"] }
@@ -41,3 +43,4 @@ protoc-bin-vendored  = "3"
 tokio = { version = "1", features = ["test-util"] }
 p256 = { version = "0.13", features = ["pkcs8", "pem"] }
 rand_core = { version = "0.6", features = ["getrandom"] }
+rsa = { version = "0.9", features = ["pem"] }   # the key of a made-up Google account (google_sheets/account.rs)

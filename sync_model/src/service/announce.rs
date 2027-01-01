@@ -8,7 +8,7 @@ use tokio::sync::broadcast;
 use super::events::{remark_event, store_error_event};
 use crate::access::{AccessLevel, Accesses, Granted, Places, COLUMNS_SCOPE, COMMON_CLASSES, TABLES_REGISTRY};
 use crate::conflict::VALUE_NOTE_SUFFIX;
-use crate::permissions::{column_readable, is_told_of_grant, manages, readable_remark, subjects_of_remark, without_people, Subject};
+use crate::permissions::{column_readable, is_told_of_grant, manages, readable_remark, subjects_of_remark, without_people, Subject, GOOGLE_SHEET_FIELD};
 use crate::proto::{server_event::Payload, *};
 
 /// How many events a listener may be behind before it has to read everything again.
@@ -35,6 +35,12 @@ impl Announcer {
     /// A problem of the server's own, for those who may do something with the data.
     pub fn announce_store_error(&self, method: &str, message: impl Into<String>) {
         self.announce(store_error_event(method, message), Audience::Editors);
+    }
+
+    /// The same about one table, for those who may edit it.
+    pub fn announce_problem_of_table(&self, table_id: &str, method: &str, message: impl Into<String>) {
+        let subject = Subject::Table(table_id.to_string());
+        self.announce(store_error_event(method, message), Audience::With { subject, level: AccessLevel::Edit, places: Arc::default() });
     }
 
     pub fn listen(&self) -> broadcast::Receiver<Arc<Announced>> {
@@ -157,12 +163,14 @@ fn without_unreadable_cells(row: &mut serde_json::Value, accesses: &Accesses) {
 
 /// What an event is about, and the access it takes to hear of it. Remarks and grants have rules of their own.
 fn subject_of(payload: &Payload) -> Option<(Subject, AccessLevel)> {
-    use AccessLevel::{Comment, View};
+    use AccessLevel::{Comment, Edit, View};
     Some(match payload {
         Payload::Flag(event) => (Subject::of_flag(&event.data.as_ref()?.key), View),
         Payload::CustomCol(event) => (Subject::Column(event.data.as_ref()?.id.clone()), View),
         Payload::RowClass(event) => (Subject::Class(event.data.as_ref()?.id.clone()), View),
         Payload::ManyToMany(event) => (subject_of_list(event.data.as_ref()?), View),
+        // (Nobody else is told where a table is kept besides here: `Reading::listed` leaves it out too.)
+        Payload::CellValue(event) if event.table_id == TABLES_REGISTRY && event.col_id == GOOGLE_SHEET_FIELD => (Subject::Table(event.row_id.clone()), Edit),
         // A cell event is heard by who may read its row and its column.
         Payload::CellValue(event) => (Subject::of_cell(&event.table_id, &event.row_id, &event.col_id), View),
         Payload::MatrixCell(event) => (Subject::of_cell(&event.table_id, &event.row_id, &event.col_id), View),
@@ -279,5 +287,16 @@ mod tests {
             subject.access(&accesses).level() >= level
         };
         assert!(heard("due") && heard("full_name") && !heard("secret"));
+    }
+
+    #[test]
+    fn where_a_table_is_kept_is_told_to_its_editors() {
+        let event = CellValueEvent { table_id: TABLES_REGISTRY.into(), row_id: "tasks".into(), col_id: GOOGLE_SHEET_FIELD.into(), ..Default::default() };
+        let (subject, level) = subject_of(&Payload::CellValue(event)).unwrap();
+        let hears = |level_had: AccessLevel| {
+            let granted = granted(&[("tasks", table(level_had, &["task"]))], &[]);
+            subject.access(&Accesses::new(&granted, &Places::default())).level() >= level
+        };
+        assert!(hears(AccessLevel::Edit) && !hears(AccessLevel::View));
     }
 }

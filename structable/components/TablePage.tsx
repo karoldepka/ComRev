@@ -11,7 +11,7 @@ import AddTableDialog, { type AddTablePayload } from './AddTableDialog';
 import TreeTable from './TreeTable';
 import ChatPanel from './ChatPanel';
 import { getSyncClient, peekSyncClient } from '../services/syncClient';
-import type { ApiTable } from '../types/table';
+import type { ApiTable, GoogleSheetLink } from '../types/table';
 import type { ViewRuleScope } from '../services/viewRules';
 import { withViewRule } from '../services/viewRules';
 import { viewSummaries, withViewSummary, type SummaryPart } from '../services/viewSummaries';
@@ -101,6 +101,19 @@ export default function TablePage({ tableId }: Props) {
       .catch((err: unknown) => {
         logger.error({ error: String(err), tableId, key, columnId }, 'could not queue the setting of the column');
         showProblem(`Could not save ${COLUMN_OPTION_WORDS[key]} of the column`, err);
+      });
+  }, [tableId]);
+
+  /** The Google Sheet this table is kept in; null: in none any more. Queued like any edit. */
+  const handleGoogleSheetChange = useCallback((link: GoogleSheetLink | null) => {
+    setTables((prev) => prev.map((table) => (table.id === tableId
+      ? { ...table, view_options: { ...table.view_options, google_sheet: link ?? undefined } }
+      : table)));
+    getSyncClient()
+      .then((c) => c.setGoogleSheet(tableId, link))
+      .catch((err: unknown) => {
+        logger.error({ error: String(err), tableId }, 'could not queue the Google Sheet of the table');
+        showProblem('Could not save the Google Sheet of the table', err);
       });
   }, [tableId]);
 
@@ -219,6 +232,8 @@ export default function TablePage({ tableId }: Props) {
             columnOwnerClasses={columnOwnerClasses(tables, tableId)}
             viewTitle={view?.title || (tableId === 'tables' ? 'Tables' : tableId)}
             onChildClassIdsChange={handleChildClassIdsChange}
+            googleSheet={view?.view_options?.google_sheet}
+            onGoogleSheetChange={hasSettings && !OPEN_LISTS.has(tableId) ? handleGoogleSheetChange : undefined}
             viewRules={view?.view_options ?? undefined}
             onViewRuleChange={hasSettings ? handleViewRuleChange : undefined}
             columnColors={columnColors}

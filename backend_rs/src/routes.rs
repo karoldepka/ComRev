@@ -5,6 +5,7 @@
 mod classes;
 mod columns;
 mod files;
+mod google_sheets;
 mod history;
 mod ownership;
 mod rows;
@@ -72,6 +73,7 @@ fn tables_and_rows() -> Router<AppState> {
         .route("/tables/:table_id/row-classes/:class_id/superclasses", put(classes::set_superclasses))
         .route("/tables/:table_id/ai-fill-classes-stream", post(ai_fill_classes::fill))
         .route("/tables/:table_id/history", get(history::of_table))
+        .route("/tables/:table_id/google-sheet", get(google_sheets::status).post(google_sheets::sync_now))
         .route("/hidden-columns", get(columns::hidden))
 }
 

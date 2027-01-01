@@ -101,9 +101,14 @@ export const runStamp = () => Date.now().toString(36);
  * - synced(onPage = page): waits until that page's changes are all on the server;
  * - cleanup(fn): runs at the end, last registered first;
  * - waitFor(read, expected): polls `read()` until it gives `expected` (or times out); true when it did.
- * `needsPeople`: it has people signed in, so it runs on a local server only (run.mjs).
+ * `needsPeople`: it has people signed in, `needsGoogle`: it writes Google Sheets; both run on a local server only (run.mjs).
  */
-export async function e2e(title, body, { needsPeople = false } = {}) {
+export async function e2e(title, body, { needsPeople = false, needsGoogle = false } = {}) {
+  if (needsGoogle && !process.env.E2E_GOOGLE) {
+    console.log(`SKIPPED ${title}: only a server on this computer writes to the stand-in for Google: E2E_BACKEND=local`);
+    process.exitCode = SKIPPED;
+    return;
+  }
   if (needsPeople && !SIGNING_KEY) {
     console.log(`SKIPPED ${title}: it signs people in, which only a server on this computer lets it: E2E_BACKEND=local`);
     process.exitCode = SKIPPED;

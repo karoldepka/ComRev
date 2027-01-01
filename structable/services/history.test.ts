@@ -15,6 +15,11 @@ describe('an edit in words', () => {
     expect(setting('column_format__stars', null)).toBe(`Removed the number format of the column Stars of ${plan}`);
   });
 
+  it('says when a table got a Google Sheet, and when it lost it', () => {
+    expect(setting('google_sheet', { spreadsheet_id: 'x' })).toBe(`Linked ${plan} to a Google Sheet`);
+    expect(setting('google_sheet', null)).toBe(`Unlinked ${plan} from its Google Sheet`);
+  });
+
   it('says what something was made under', () => {
     expect(words('row.create', { table_id: 'tasks', row_id: 'a', title: 'Milk' })).toBe('Created “Milk”');
     expect(words('row.create', { table_id: 'tasks', row_id: 'a', title: 'Milk', parent_id: 'plan' })).toBe(`Created “Milk” under ${plan}`);

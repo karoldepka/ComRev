@@ -17,15 +17,18 @@ pub use history::{may_read_edit, subjects_of_edit};
 pub use grants::{clock_of_changed_grant, grant_refusal, is_told_of_grant, wanted_access, StoredGrant};
 pub use makers::grants_of_maker;
 pub use remarks::{is_author, keeping_hidden_targets, readable_remark, subjects_of_remark};
-pub use rows::{as_it_is_made, class_ids_of_new_row, is_for_editors, new_row_values, without_people};
+pub use rows::{as_it_is_made, class_ids_of_new_row, is_for_editors, new_row_values, without_google_sheet, without_people};
 
 const PARENT_CHILD: &str = "parent_child";
 const CLASSES_FIELD: &str = "classes";
 /// Relations by which a class inherits from the classes they name.
 const SUPERCLASS_FIELDS: [&str; 2] = ["superclasses", "part_of"];
 
-/// What a table shows: changed only by those who manage it.
-const TABLE_CLASS_FIELDS: [&str; 2] = ["class_ids", "child_class_ids"];
+/// The setting of a table that says in which Google Sheet it is kept (backend_rs/src/google_sheets.rs).
+pub const GOOGLE_SHEET_FIELD: &str = "google_sheet";
+
+/// What a table shows, and where else it is shown: changed only by those who manage it.
+const MANAGED_TABLE_FIELDS: [&str; 3] = ["class_ids", "child_class_ids", GOOGLE_SHEET_FIELD];
 
 /// Kept by the server: who made or changed something and when, and who may read it. Never written as a cell.
 pub const KEPT_FIELDS: [&str; 12] = [
@@ -624,7 +627,7 @@ fn needs_to_write_cell(table_id: &str, row_id: &str, field_id: &str, value: &ser
         return Err(format!("{} is kept by the app itself and cannot be changed", field_id.replace('_', " ")));
     }
     let subject = Subject::of_row(table_id, row_id);
-    if table_id == TABLES_REGISTRY && TABLE_CLASS_FIELDS.contains(&field_id) {
+    if table_id == TABLES_REGISTRY && MANAGED_TABLE_FIELDS.contains(&field_id) {
         return Ok(vec![Need::Manage(subject)]);
     }
     if is_relation_with_rules(field_id) {

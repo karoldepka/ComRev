@@ -8,6 +8,7 @@ mod db_config;
 mod error;
 mod file;
 mod flag;
+mod google_sheets;
 mod hidden;
 mod new_rows;
 mod ops_log;
@@ -34,6 +35,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use app_state::AppState;
+use google_sheets::GoogleSheets;
 use own_tables::ensure_own_tables;
 use ownership::SetupCode;
 use store::{DataStore, MultiStore};
@@ -125,7 +127,9 @@ async fn serve(databases: &[(String, String)], setup_code: SetupCode) -> anyhow:
     // Tokens are checked with the public keys of the sign-in service.
     let auth = auth::Auth::from_env(Arc::clone(&store));
     auth.spawn_refresh();
-    let state = AppState::new(store, announcer).with_setup_code(setup_code);
+    let google_sheets = GoogleSheets::from_env(&store, &announcer);
+    google_sheets.start();
+    let state = AppState::new(store, announcer).with_setup_code(setup_code).with_google_sheets(google_sheets);
 
     let rest_address = std::env::var("LISTEN_ADDR").unwrap_or_else(|_| REST_ADDRESS.to_string());
     let rest = tokio::net::TcpListener::bind(&rest_address).await?;

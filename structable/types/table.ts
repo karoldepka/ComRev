@@ -72,8 +72,17 @@ export type ViewRules = {
   subtree_validations?: Record<string, string>;
 };
 
+/** The Google Sheet a table is kept in (the server writes it; services/googleSheet.ts). */
+export type GoogleSheetLink = {
+  spreadsheet_id: string;
+  /** Columns the sheet does without: those hidden where it was linked. One made later is in it. */
+  left_out_column_ids?: string[];
+};
+
 export type ViewOptions = {
   child_class_ids?: string[];
+  /** Told only to those who may edit the table. */
+  google_sheet?: GoogleSheetLink;
   /** Summaries over the view's rows (shown above the table), by summary id: their formulas. */
   summaries?: Record<string, string>;
   /** Optional titles of the summaries (by summary id), shown instead of their formulas. */

@@ -1,6 +1,6 @@
 //! Rows on their way in (what a new one is made of) and out (what is told of one to whom).
 
-use super::{ids_in, CLASSES_FIELD, KEPT_FIELDS};
+use super::{ids_in, CLASSES_FIELD, GOOGLE_SHEET_FIELD, KEPT_FIELDS};
 use crate::access::{Sharing, COLUMNS_SCOPE, TABLES_REGISTRY};
 use crate::proto::CreateRowOp;
 
@@ -61,10 +61,20 @@ pub fn is_for_editors(field_id: &str) -> bool {
     FIELDS_FOR_EDITORS.contains(&field_id)
 }
 
-/// Takes out of a row what only its editors are told.
+/// Takes out of a row what only its editors are told: who made and changed it, and (of a table) where else it is kept.
 pub fn without_people(row: &mut serde_json::Value) {
     if let Some(fields) = row.as_object_mut() {
         fields.retain(|field_id, _| !is_for_editors(field_id));
+        if let Some(options) = fields.get_mut("view_options") {
+            without_google_sheet(options);
+        }
+    }
+}
+
+/// Takes out of a table's view options in which Google Sheet it is kept.
+pub fn without_google_sheet(view_options: &mut serde_json::Value) {
+    if let Some(options) = view_options.as_object_mut() {
+        options.remove(GOOGLE_SHEET_FIELD);
     }
 }
 
@@ -97,5 +107,8 @@ mod tests {
         let mut row = serde_json::json!({ "id": "n", "full_name": "A", "who_created": "ana", "who_last_modified": "bob", "user_ids_can_read": ["ana"] });
         without_people(&mut row);
         assert_eq!(row, serde_json::json!({ "id": "n", "full_name": "A" }));
+        let mut table = serde_json::json!({ "id": "t", "view_options": { "google_sheet": { "spreadsheet_id": "x" }, "pivots": {} } });
+        without_people(&mut table);
+        assert_eq!(table, serde_json::json!({ "id": "t", "view_options": { "pivots": {} } }));
     }
 }
