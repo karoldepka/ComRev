@@ -6,6 +6,7 @@ use serde_json::{json, Value};
 
 use super::cell::SheetCell;
 use super::grid::Grid;
+use super::notes::{changes_of_notes, NotesByCell};
 
 /// Cells written by one request, and by the requests sent together: Google asks for a few megabytes at most.
 const MOST_CELLS_AT_ONCE: usize = 20_000;
@@ -20,6 +21,10 @@ pub struct Tab {
     pub column_count: usize,
     /// What its cells hold; empty ones at the ends are missing.
     pub cells: Vec<Vec<SheetCell>>,
+    /// What is noted on its cells. None: that was not asked, as the table's notes are not wanted there.
+    pub notes: Option<NotesByCell>,
+    /// The notes in it are the table's.
+    pub has_our_notes: bool,
 }
 
 /// One request, and how many cells it writes.
@@ -49,6 +54,7 @@ pub fn changes_to_show(grid: &Grid, tab: &Tab) -> Vec<Change> {
     let has_other_columns = !is_same_row(&wanted[0], tab.cells.first().map_or(&[], Vec::as_slice));
     changes.extend(number_formats(grid, tab, has_other_columns));
     changes.extend(changed_rows(&wanted, tab));
+    changes.extend(changes_of_notes(grid.notes.as_ref(), tab));
     changes
 }
 
@@ -68,8 +74,13 @@ pub fn in_groups(changes: Vec<Change>) -> Vec<Vec<Value>> {
 }
 
 impl Change {
-    fn small(request: Value) -> Self {
-        Self { request, cells: 0 }
+    pub fn small(request: Value) -> Self {
+        Self::sized(request, 0)
+    }
+
+    /// `cells`: how many cells' values are about as much to send.
+    pub fn sized(request: Value, cells: usize) -> Self {
+        Self { request, cells }
     }
 }
 
@@ -135,13 +146,13 @@ mod tests {
     }
 
     fn grid(header: &[&str], rows: &[&[SheetCell]]) -> Grid {
-        Grid { header: header.iter().map(|label| label.to_string()).collect(), date_columns: vec![], rows: rows.iter().map(|row| row.to_vec()).collect() }
+        Grid { header: header.iter().map(|label| label.to_string()).collect(), date_columns: vec![], rows: rows.iter().map(|row| row.to_vec()).collect(), notes: None }
     }
 
     fn tab(grid: &Grid) -> Tab {
         let header = grid.header.iter().map(|label| text(label)).collect();
         let (row_count, column_count) = size_of(grid);
-        Tab { id: 7, row_count, column_count, cells: std::iter::once(header).chain(grid.rows.iter().cloned()).collect() }
+        Tab { id: 7, row_count, column_count, cells: std::iter::once(header).chain(grid.rows.iter().cloned()).collect(), ..Default::default() }
     }
 
     /// The kinds of the requests, with the rows each writes.
@@ -200,7 +211,7 @@ mod tests {
         let dated = |rows: &[&[SheetCell]]| Grid { date_columns: vec![1], ..grid(&["Name", "When"], rows) };
         let (one, two) = (dated(&[&[text("a"), day.clone()]]), dated(&[&[text("a"), day.clone()], &[text("b"), day.clone()]]));
         let of_kind = |changes: &[Change], kind: &str| changes.iter().filter_map(|change| change.request.get(kind).cloned()).collect::<Vec<_>>();
-        let first = of_kind(&changes_to_show(&one, &Tab { id: 7, row_count: 2, column_count: 2, cells: vec![] }), "repeatCell");
+        let first = of_kind(&changes_to_show(&one, &Tab { id: 7, row_count: 2, column_count: 2, ..Default::default() }), "repeatCell");
         assert_eq!(first.len(), 2, "every column is another one");
         assert_eq!((&first[0]["cell"], &first[1]["cell"]["userEnteredFormat"]["numberFormat"]["type"]), (&json!({}), &json!("DATE_TIME")));
         let edited = dated(&[&[text("renamed"), day.clone()]]);
@@ -215,7 +226,7 @@ mod tests {
     fn much_is_written_in_parts() {
         let rows: Vec<Vec<SheetCell>> = (0..30_000).map(|at| vec![SheetCell::Number(at as f64), text("x")]).collect();
         let table = Grid { rows, ..grid(&["Number", "Word"], &[]) };
-        let changes = changes_to_show(&table, &Tab { id: 7, row_count: 2, column_count: 1, cells: vec![] });
+        let changes = changes_to_show(&table, &Tab { id: 7, row_count: 2, column_count: 1, ..Default::default() });
         let written: usize = changes.iter().map(|change| change.request["updateCells"]["rows"].as_array().map_or(0, Vec::len)).sum();
         assert_eq!(written, 30_001);
         let groups = in_groups(changes);

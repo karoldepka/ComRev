@@ -12,6 +12,9 @@ pub struct SheetLink {
     /// Columns the sheet does without: those hidden where it was linked. One made later is in it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub left_out_column_ids: Vec<String>,
+    /// With the notes and comments that everyone who sees the table may read: whoever can open the sheet reads them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub with_notes: bool,
     /// Who linked it, as a principal: the sheet has what they may read. None: someone signed out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub linked_by: Option<String>,

@@ -1,6 +1,7 @@
 //! Tables into sheets from end to end: changes as the app sends them, a real database, and a stand-in for Google that keeps
 //! spreadsheets as Google does (as far as it is asked) and refuses what Google would.
 
+use std::collections::HashSet;
 use std::future::IntoFuture;
 use std::sync::atomic::{AtomicU16, AtomicUsize, Ordering};
 
@@ -10,9 +11,10 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde_json::json;
 use sync_model::access::TABLES_REGISTRY;
-use sync_model::proto::{client_op::Payload, server_event, CreateCustomColOp, DeleteRowOp, MoveRelationItemOp, PatchCellOp};
+use sync_model::proto::{client_op::Payload, server_event, CreateCustomColOp, DeleteRemarkOp, DeleteRowOp, MoveRelationItemOp, PatchCellOp, RemarkTarget, UpsertRemarkOp};
 
 use super::account::tests::key_file;
+use super::notes::{NotesByCell, HAS_NOTES};
 use super::*;
 use crate::reading::tests::{App, Reader};
 
@@ -29,6 +31,7 @@ struct FakeTab {
     notes: Vec<Value>,
     cells: Vec<Vec<Value>>,
     date_columns: HashSet<usize>,
+    notes_on_cells: NotesByCell,
 }
 
 #[derive(Default)]
@@ -37,6 +40,8 @@ struct FakeGoogle {
     /// Everything is refused with this status (0: nothing is).
     refuses_with: AtomicU16,
     batches: AtomicUsize,
+    /// How often the notes were asked for.
+    notes_read: AtomicUsize,
     tokens: AtomicUsize,
 }
 
@@ -70,7 +75,7 @@ impl FakeGoogle {
 
     fn allowed(&self, id: &str) -> Result<(), (StatusCode, Json<Value>)> {
         match self.refuses_with.load(Ordering::Relaxed) {
-            0 if id.trim_end_matches(":batchUpdate") == SHEET => Ok(()),
+            0 if id.split(':').next() == Some(SHEET) => Ok(()),
             0 => Err(refusal(404, "Requested entity was not found.")),
             status => Err(refusal(status, "refused")),
         }
@@ -98,9 +103,18 @@ impl FakeGoogle {
         Ok(Json(json!({ "valueRanges": [{ "valueRange": range }] })))
     }
 
-    /// (`:batchUpdate` is part of what the route takes for the id.)
+    /// (`:batchUpdate` or `:getByDataFilter` is part of what the route takes for the id.)
     async fn change(State(google): State<Arc<Self>>, Path(id): Path<String>, Json(asked): Json<Value>) -> Answer {
         google.allowed(&id)?;
+        if id.ends_with(":getByDataFilter") {
+            google.notes_read.fetch_add(1, Ordering::Relaxed);
+            let noted = google.tab(asked["dataFilters"][0]["gridRange"]["sheetId"].as_i64().unwrap()).notes_on_cells;
+            let end = |ends: &mut dyn Iterator<Item = usize>| ends.max().map_or(0, |last| last + 1);
+            let (row_count, width) = (end(&mut noted.keys().map(|cell| cell.0)), end(&mut noted.keys().map(|cell| cell.1)));
+            let cell = |cell: (usize, usize)| noted.get(&cell).map_or_else(|| json!({}), |note| json!({ "note": note }));
+            let rows = (0..row_count).map(|row| json!({ "values": (0..width).map(|column| cell((row, column))).collect::<Vec<_>>() }));
+            return Ok(Json(json!({ "sheets": [{ "data": [{ "rowData": rows.collect::<Vec<_>>() }] }] })));
+        }
         assert!(id.ends_with(":batchUpdate"), "{id}");
         // All requests, or none.
         let mut tabs = google.tabs.lock().unwrap().clone();
@@ -148,6 +162,7 @@ fn apply(tabs: &mut Vec<(i64, FakeTab)>, request: &Value) -> Result<(), String> 
         "createDeveloperMetadata" => &body["developerMetadata"]["location"],
         "updateSheetProperties" => &body["properties"],
         "repeatCell" | "updateCells" => &body["range"],
+        "deleteDeveloperMetadata" => &body["dataFilter"]["developerMetadataLookup"]["metadataLocation"],
         other => return Err(format!("Invalid JSON payload: unknown name \"{other}\"")),
     };
     let tab = &mut tabs.iter_mut().find(|(id, _)| Some(*id) == place["sheetId"].as_i64()).ok_or("No grid with this id")?.1;
@@ -160,6 +175,19 @@ fn apply(tabs: &mut Vec<(i64, FakeTab)>, request: &Value) -> Result<(), String> 
     }
     match kind.as_str() {
         "createDeveloperMetadata" => tab.notes.push(body["developerMetadata"].clone()),
+        "deleteDeveloperMetadata" => {
+            let key = &body["dataFilter"]["developerMetadataLookup"]["metadataKey"];
+            tab.notes.retain(|noted| noted["metadataKey"] != *key);
+        }
+        "repeatCell" if body["fields"] == "note" => tab.notes_on_cells.clear(),
+        "updateCells" if body["fields"] == "note" => {
+            for (row, column) in rows.clone().flat_map(|row| columns.clone().map(move |column| (row, column))) {
+                match body["rows"][row - rows.start]["values"][column - columns.start]["note"].as_str() {
+                    Some(note) => tab.notes_on_cells.insert((row, column), note.to_string()),
+                    None => tab.notes_on_cells.remove(&(row, column)),
+                };
+            }
+        }
         "updateSheetProperties" => {
             assert_eq!(body["fields"], "gridProperties.rowCount,gridProperties.columnCount");
             let size = &place["gridProperties"];
@@ -347,6 +375,38 @@ async fn unlinking_leaves_the_sheet_as_it_is() {
     linked.app.apply(cell("tasks", "milk", "due", json!("never written"))).await;
     tokio::time::sleep(SOON.most * 3).await;
     assert_eq!(linked.google.shown("tasks"), before);
+}
+
+/// The comments and notes everyone may read, when they are asked for: none of a private one, and none once not wanted.
+#[tokio::test]
+async fn notes_and_comments_are_on_the_cells_if_they_are_wanted() {
+    let linked = Linked::new().await;
+    let (app, google, tab_id) = (&linked.app, &linked.google, tab::tab_id_of("tasks"));
+    linked.has_state(SheetState::UpToDate).await;
+    google.change_tab(tab_id, |tab| drop(tab.notes_on_cells.insert((2, 1), "by hand".into())));
+    linked.sheets.write_soon("tasks");
+    linked.has_state(SheetState::UpToDate).await;
+    assert_eq!((google.notes_read.load(Ordering::Relaxed), google.tab(tab_id).notes_on_cells.len()), (0, 1), "nobody asked for notes");
+
+    let with_notes = json!({ "spreadsheet_id": SHEET, "left_out_column_ids": LEFT_OUT, "with_notes": true });
+    app.apply(cell(TABLES_REGISTRY, "tasks", GOOGLE_SHEET_FIELD, with_notes)).await;
+    let noted = |place: (usize, usize)| google.tab(tab_id).notes_on_cells.get(&place).cloned().unwrap_or_default();
+    // (Milk has a note, a comment, and one that only Ana may read.)
+    eventually("the notes are there", || async { noted((1, 1)).matches("Why?").count() == 2 && noted((1, 1)).contains("Comment: Why?") }).await;
+    assert!(!google.tab(tab_id).notes_on_cells.values().any(|note| note == "by hand"), "a mirror, as the values are");
+
+    let target = RemarkTarget { table_id: "tasks".into(), row_id: "bread".into(), column_id: "due".into(), ..Default::default() };
+    let secret = UpsertRemarkOp { id: "secret".into(), body: "secret".into(), kind: "note".into(), targets: vec![target.clone()], user_ids_can_read: vec!["ana".into()] };
+    app.apply(Payload::UpsertRemark(secret)).await;
+    app.apply(Payload::UpsertRemark(UpsertRemarkOp { id: "rye".into(), body: "<b>Rye</b>, please".into(), kind: "comment".into(), targets: vec![target], ..Default::default() })).await;
+    eventually("a new one comes", || async { noted((3, 2)) == "Comment: Rye, please" }).await;
+    app.apply(Payload::DeleteRemark(DeleteRemarkOp { id: "rye".into() })).await;
+    eventually("a deleted one goes", || async { noted((3, 2)).is_empty() }).await;
+
+    app.apply(cell(TABLES_REGISTRY, "tasks", GOOGLE_SHEET_FIELD, link())).await;
+    eventually("none is left", || async { google.tab(tab_id).notes_on_cells.is_empty() }).await;
+    assert!(!google.tab(tab_id).notes.iter().any(|noted| noted["metadataKey"] == HAS_NOTES));
+    assert_eq!(google.shown("tasks")[1], "1.0 | Buy milk | soon", "the values stay");
 }
 
 /// Bob manages the table and may read nobody else's diary; the sheet has what he may read.

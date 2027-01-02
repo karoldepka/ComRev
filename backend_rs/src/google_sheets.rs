@@ -10,6 +10,7 @@ mod changes;
 mod client;
 mod grid;
 mod link;
+mod notes;
 mod plan;
 mod problem;
 mod relevant;
@@ -19,7 +20,7 @@ mod tests;
 mod words;
 mod writing;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -38,7 +39,7 @@ use account::Account;
 use client::SheetsClient;
 use plan::{Pace, Plan};
 use problem::Problem;
-use relevant::{may_change, table_set_up};
+use relevant::{may_change, table_set_up, Shown};
 use writing::{write_table, Written};
 
 pub use link::SheetLink;
@@ -101,7 +102,8 @@ struct Writer {
 struct TableInSheet {
     plan: Plan,
     status: SheetStatus,
-    shown_ids: Option<HashSet<String>>,
+    /// None: not written yet.
+    shown: Option<Shown>,
     /// The problem was told on the pages: once, until it is over.
     is_told: bool,
 }
@@ -181,7 +183,7 @@ impl Writer {
         let now = Instant::now();
         let mut is_planned = false;
         for (table_id, table) in self.tables().iter_mut() {
-            if may_change(event, table_id, table.shown_ids.as_ref()) {
+            if may_change(event, table_id, table.shown.as_ref()) {
                 table.plan.changed(now, self.pace);
                 if table.status.state == SheetState::UpToDate {
                     table.status.state = SheetState::Waiting;
@@ -266,7 +268,7 @@ impl Writer {
             problem: None,
             when_tried_again: None,
         };
-        table.shown_ids = Some(written.shown_ids);
+        table.shown = Some(written.shown);
         table.is_told = false;
     }
 

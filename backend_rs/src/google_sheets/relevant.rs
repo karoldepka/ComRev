@@ -3,25 +3,40 @@
 use std::collections::HashSet;
 
 use sync_model::access::{COLUMNS_SCOPE, TABLES_REGISTRY};
-use sync_model::proto::{server_event::Payload, ServerEvent};
+use sync_model::proto::{server_event::Payload, RemarkEvent, RemarkTarget, ServerEvent};
 
 use crate::store::{CLASSES_FIELD, PARENT_CHILD};
 
 /// What decides which nodes a table shows, whatever node it is on.
 const PLACING_FIELDS: [&str; 4] = [CLASSES_FIELD, PARENT_CHILD, "superclasses", "part_of"];
 
-/// `shown_ids`: the nodes that table `table_id` showed or named when it was written last (None: it was not yet).
-pub fn may_change(event: &ServerEvent, table_id: &str, shown_ids: Option<&HashSet<String>>) -> bool {
+/// What is in the sheet of a table since it was written last.
+#[derive(Debug, Default)]
+pub struct Shown {
+    /// The ids of every node it shows or names, and of the remarks on them: a change of another one is none of the sheet.
+    pub ids: HashSet<String>,
+    /// It is to have the notes and comments.
+    pub has_notes: bool,
+}
+
+/// `shown`: of table `table_id` (None: it was not written yet).
+pub fn may_change(event: &ServerEvent, table_id: &str, shown: Option<&Shown>) -> bool {
+    let is_shown = |id: &str| shown.is_none_or(|shown| shown.ids.contains(id));
     let of_cell = |list: &str, row_id: &str, field_id: &str| match list {
         TABLES_REGISTRY => row_id == table_id || PLACING_FIELDS.contains(&field_id),
         COLUMNS_SCOPE => true,
-        _ => PLACING_FIELDS.contains(&field_id) || shown_ids.is_none_or(|shown| shown.contains(row_id)),
+        _ => PLACING_FIELDS.contains(&field_id) || is_shown(row_id),
     };
     match &event.payload {
         Some(Payload::CellValue(cell)) => of_cell(&cell.table_id, &cell.row_id, &cell.col_id),
         Some(Payload::MatrixCell(cell)) => of_cell(&cell.table_id, &cell.row_id, &cell.col_id),
         Some(Payload::ManyToMany(list)) => list.data.as_ref().is_some_and(|list| of_cell(&list.table_id, &list.row_id, &list.field_id)),
-        Some(Payload::RowDeleted(row)) if row.table_id != TABLES_REGISTRY => shown_ids.is_none_or(|shown| shown.contains(&row.row_id)),
+        Some(Payload::RowDeleted(row)) if row.table_id != TABLES_REGISTRY => is_shown(&row.row_id),
+        // (Of a deleted one only the id is told.)
+        Some(Payload::Remark(RemarkEvent { data: Some(remark), .. })) => {
+            let is_about = |target: &RemarkTarget| if target.row_id.is_empty() { target.table_id.is_empty() || target.table_id == table_id } else { is_shown(&target.row_id) };
+            shown.is_none_or(|shown| shown.has_notes) && (is_shown(&remark.id) || remark.targets.iter().any(is_about))
+        }
         // A new node may be in any table (by its class), and what was shared or hidden may be anything.
         Some(Payload::RowCreated(_) | Payload::RowDeleted(_) | Payload::CustomCol(_) | Payload::RowClass(_)) => true,
         Some(Payload::NodeGrant(_) | Payload::HiddenRow(_) | Payload::Resync(_)) => true,
@@ -54,7 +69,7 @@ mod tests {
 
     #[test]
     fn a_change_of_what_the_sheet_does_not_show_is_none_of_it() {
-        let shown = HashSet::from(["milk".to_string(), "ana".to_string()]);
+        let shown = Shown { ids: ["milk", "ana"].map(String::from).into(), has_notes: false };
         let changes = |event: &ServerEvent| may_change(event, "tasks", Some(&shown));
         assert!(changes(&cell("tasks", "milk", "due")) && changes(&cell("people", "ana", "full_name")), "a node it shows, one it names");
         assert!(!changes(&cell("diary", "monday", "full_name")));
@@ -67,6 +82,20 @@ mod tests {
         for quiet in [Payload::Heartbeat(Heartbeat {}), Payload::Presence(Presence::default()), Payload::Flag(FlagEvent::default()), Payload::StoreError(StoreErrorEvent::default())] {
             assert!(!changes(&event(quiet.clone())), "{quiet:?}");
         }
+    }
+
+    #[test]
+    fn a_remark_matters_where_notes_are_wanted_and_it_is_or_was_about_what_is_shown() {
+        let remark = |id: &str, targets: &[(&str, &str)]| {
+            let targets = targets.iter().map(|(table_id, row_id)| RemarkTarget { table_id: table_id.to_string(), row_id: row_id.to_string(), ..Default::default() }).collect();
+            event(Payload::Remark(RemarkEvent { data: Some(Remark { id: id.into(), targets, ..Default::default() }), ..Default::default() }))
+        };
+        let shown = |has_notes: bool| Shown { ids: ["milk", "known"].map(String::from).into(), has_notes };
+        let changes = |event: &ServerEvent| may_change(event, "tasks", Some(&shown(true)));
+        assert!(changes(&remark("new", &[("tasks", "milk")])) && changes(&remark("new", &[("tasks", "")])), "on a node, on a header");
+        assert!(changes(&remark("known", &[])) && changes(&remark("known", &[("diary", "monday")])), "deleted, moved elsewhere");
+        assert!(!changes(&remark("new", &[("diary", "monday"), ("diary", "")])));
+        assert!(!may_change(&remark("new", &[("tasks", "milk")]), "tasks", Some(&shown(false))));
     }
 
     #[test]

@@ -20,6 +20,7 @@ use sync_model::service::{actor_principals, current_actor, refused, shown_links}
 use crate::custom_column::CustomColumn;
 use crate::flag::CellFlag;
 use crate::hidden::{Hidden, HiddenKind};
+use crate::remark::Remark;
 use crate::row_class::RowClass;
 use crate::store::DataStore;
 
@@ -107,7 +108,17 @@ impl Reading {
 
     /// Each tells only of those of its targets they may see.
     pub async fn remarks(&self) -> Result<Vec<proto::Remark>> {
-        let remarks: Vec<proto::Remark> = self.store.list_remarks().await?.into_iter().map(Into::into).collect();
+        self.readable_of(self.store.list_remarks().await?).await
+    }
+
+    /// Those that are for some people only left out, also when they are one of them.
+    pub async fn remarks_for_everyone(&self) -> Result<Vec<proto::Remark>> {
+        let remarks = self.store.list_remarks().await?;
+        self.readable_of(remarks.into_iter().filter(|remark| !remark.is_private && remark.user_ids_can_read.is_empty()).collect()).await
+    }
+
+    async fn readable_of(&self, remarks: Vec<Remark>) -> Result<Vec<proto::Remark>> {
+        let remarks: Vec<proto::Remark> = remarks.into_iter().map(Into::into).collect();
         let subjects: Vec<Subject> = remarks.iter().flat_map(subjects_of_remark).collect();
         let places = self.places(&subjects).await?;
         let accesses = self.accesses(&places);

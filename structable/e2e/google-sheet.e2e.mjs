@@ -45,7 +45,7 @@ await e2e('google sheet', async ({ page, check, client, cleanup, waitFor, openTa
   check('the sheet has the row, in a tab of the table', await has(row.name));
   const head = async () => (await ownTab()).rows[0];
   check('without the column that is hidden here', !(await head()).includes(HIDDEN_TITLE) && (await head()).length > 1, (await head()).join(' | '));
-  check('the sheet’s other tab is as it was', JSON.stringify((await tabs())[0]) === JSON.stringify({ title: 'Budget', rows: [['mine']] }));
+  check('the sheet’s other tab is as it was', JSON.stringify((await tabs())[0]) === JSON.stringify({ title: 'Budget', notes: [], rows: [['mine']] }));
   await page.keyboard.press('Escape');
   await dialog.waitFor({ state: 'detached' });
 
@@ -55,6 +55,20 @@ await e2e('google sheet', async ({ page, check, client, cleanup, waitFor, openTa
   await useShown.click();
   check('with one click it takes the columns shown now', await waitFor(async () => (await head()).includes(HIDDEN_TITLE), true, WRITTEN), (await head()).join(' | '));
   check('which is not offered any more', (await useShown.count()) === 0);
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'detached' });
+
+  const notes = async () => (await ownTab()).notes.join(' | ');
+  cleanup(() => client('await c.deleteRemark(a);', `${row.id}_note`));
+  await client('await c.upsertRemark(a.id, "comment", "Is it <b>so</b>?", [{ table_id: a.t, row_id: a.row, column_id: "full_name" }]);', { t: TABLE, id: `${row.id}_note`, row: row.id });
+  await synced();
+  check('comments are not in it unless asked for', (await notes()) === '');
+  const withNotes = (await openDialog()).getByRole('checkbox', { name: /notes and comments/ });
+  await withNotes.check();
+  check('once they are, they are on its cells', await waitFor(notes, 'Comment: Is it so?', WRITTEN), await notes());
+  if (process.env.E2E_SHOTS) await page.screenshot({ path: `${process.env.E2E_SHOTS}/google-sheet.png` });
+  await withNotes.uncheck();
+  check('and they go when not wanted any more', await waitFor(notes, '', WRITTEN), await notes());
   await page.keyboard.press('Escape');
   await dialog.waitFor({ state: 'detached' });
 

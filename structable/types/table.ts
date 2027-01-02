@@ -77,6 +77,8 @@ export type GoogleSheetLink = {
   spreadsheet_id: string;
   /** Columns the sheet does without: those hidden where it was linked. One made later is in it. */
   left_out_column_ids?: string[];
+  /** With the notes and comments that everyone who sees the table may read, as notes on the sheet's cells. */
+  with_notes?: boolean;
 };
 
 export type ViewOptions = {

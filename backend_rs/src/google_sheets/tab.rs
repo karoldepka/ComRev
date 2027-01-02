@@ -6,6 +6,7 @@ use serde_json::{json, Value};
 use super::changes::{size_of, Change, Tab};
 use super::client::{SheetsClient, Spreadsheet};
 use super::grid::Grid;
+use super::notes::HAS_NOTES;
 use super::problem::Problem;
 
 /// Noted about a tab made here: of which table it is.
@@ -34,14 +35,17 @@ pub async fn tab_of(client: &SheetsClient, spreadsheet_id: &str, spreadsheet: &S
         let (row_count, column_count) = size_of(grid);
         let taken: Vec<&str> = spreadsheet.sheets.iter().map(|tab| tab.properties.title.as_str()).collect();
         client.change(spreadsheet_id, &requests_to_make(id, table_id, &free_title(title, &taken), (row_count, column_count))).await?;
-        return Ok(Tab { id, row_count, column_count, cells: vec![] });
+        return Ok(Tab { id, row_count, column_count, ..Default::default() });
     };
     // Who knows of this check can't get at a tab that somebody else made in a sheet they only know the address of.
     if found.note(TABLE_ID) != Some(table_id) {
         return Err(Problem::lasting("a tab that this table did not make stands where its own would be: take another sheet"));
     }
     let size = &found.properties.grid_properties;
-    Ok(Tab { id, row_count: size.row_count, column_count: size.column_count, cells: client.cells(spreadsheet_id, id).await? })
+    let has_our_notes = found.note(HAS_NOTES).is_some();
+    let read_notes = async { if grid.notes.is_some() { client.notes(spreadsheet_id, id).await.map(Some) } else { Ok(None) } };
+    let (cells, notes) = futures::try_join!(client.cells(spreadsheet_id, id), read_notes)?;
+    Ok(Tab { id, row_count: size.row_count, column_count: size.column_count, cells, notes, has_our_notes })
 }
 
 fn requests_to_make(id: i64, table_id: &str, title: &str, (row_count, column_count): (usize, usize)) -> [Value; 3] {

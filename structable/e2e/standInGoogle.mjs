@@ -16,17 +16,24 @@ function apply(tabs, request) {
     tabs.set(sheetId, { title, size: gridProperties, notes: [], cells: [] });
     return;
   }
-  const place = kind === 'createDeveloperMetadata' ? body.developerMetadata.location : kind === 'updateSheetProperties' ? body.properties : body.range;
+  const place = {
+    createDeveloperMetadata: () => body.developerMetadata.location,
+    deleteDeveloperMetadata: () => body.dataFilter.developerMetadataLookup.metadataLocation,
+    updateSheetProperties: () => body.properties,
+  }[kind]?.() ?? body.range;
   const tab = tabs.get(place?.sheetId);
   if (!tab) throw new Error(`No grid with this id, or an unknown request: ${kind}`);
   if (kind === 'createDeveloperMetadata') tab.notes.push(body.developerMetadata);
+  else if (kind === 'deleteDeveloperMetadata') tab.notes = tab.notes.filter((note) => note.metadataKey !== body.dataFilter.developerMetadataLookup.metadataKey);
+  else if (kind === 'repeatCell' && body.fields === 'note') tab.cellNotes = {};
   else if (kind === 'updateSheetProperties') tab.size = { ...tab.size, ...body.properties.gridProperties };
   else if (kind === 'updateCells') {
     for (let row = place.startRowIndex; row < place.endRowIndex; row += 1) {
       tab.cells[row] ??= [];
       for (let column = place.startColumnIndex ?? 0; column < (place.endColumnIndex ?? tab.size.columnCount); column += 1) {
-        const value = body.rows?.[row - place.startRowIndex]?.values?.[column - (place.startColumnIndex ?? 0)]?.userEnteredValue;
-        tab.cells[row][column] = Object.values(value ?? {})[0] ?? '';
+        const sent = body.rows?.[row - place.startRowIndex]?.values?.[column - (place.startColumnIndex ?? 0)];
+        if (body.fields === 'note') tab.cellNotes = { ...tab.cellNotes, [`${row}:${column}`]: sent?.note };
+        else tab.cells[row][column] = Object.values(sent?.userEnteredValue ?? {})[0] ?? '';
       }
     }
   }
@@ -34,7 +41,7 @@ function apply(tabs, request) {
 
 function answer(tabs, path, asked) {
   if (path === '/token') return { access_token: 'a token', expires_in: 3599, token_type: 'Bearer' };
-  if (path === '/tabs') return [...tabs.values()].map(({ title, cells }) => ({ title, rows: [...cells].map((row) => row ?? []).filter((row) => row.some((cell) => cell !== '')) }));
+  if (path === '/tabs') return [...tabs.values()].map(({ title, cells, cellNotes = {} }) => ({ title, notes: Object.values(cellNotes).filter(Boolean), rows: [...cells].map((row) => row ?? []).filter((row) => row.some((cell) => cell !== '')) }));
   const sheet = `/v4/spreadsheets/${SPREADSHEET}`;
   if (path === sheet) {
     const sheets = [...tabs].map(([sheetId, { title, size, notes }]) => ({ properties: { sheetId, title, gridProperties: size }, developerMetadata: notes }));
@@ -43,6 +50,11 @@ function answer(tabs, path, asked) {
   if (path === `${sheet}/values:batchGetByDataFilter`) {
     const values = [...(tabs.get(asked.dataFilters[0].gridRange.sheetId)?.cells ?? [])].map((row) => row ?? []);
     return { valueRanges: [{ valueRange: { majorDimension: 'ROWS', values } }] };
+  }
+  if (path === `${sheet}:getByDataFilter`) {
+    const { cells = [], cellNotes = {} } = tabs.get(asked.dataFilters[0].gridRange.sheetId) ?? {};
+    const rowData = [...cells].map((row, at) => ({ values: [...(row ?? [])].map((_, column) => ({ note: cellNotes[`${at}:${column}`] })) }));
+    return { sheets: [{ data: [{ rowData }] }] };
   }
   if (path === `${sheet}:batchUpdate`) {
     for (const request of asked.requests) apply(tabs, request);

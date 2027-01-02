@@ -9,6 +9,7 @@ use serde_json::{json, Value};
 
 use super::account::Account;
 use super::cell::SheetCell;
+use super::notes::NotesByCell;
 use super::problem::Problem;
 
 const API: &str = "https://sheets.googleapis.com";
@@ -137,6 +138,50 @@ impl SheetsClient {
         let answer: Answer = self.ask(|| self.http.post(&address).json(&asked)).await?;
         let rows = answer.value_ranges.into_iter().flat_map(|matched| matched.value_range.values);
         Ok(rows.map(|row| row.iter().map(SheetCell::read).collect()).collect())
+    }
+
+    /// What is noted on the cells of a tab.
+    pub async fn notes(&self, id: &str, tab_id: i64) -> Result<NotesByCell, Problem> {
+        #[derive(Deserialize)]
+        struct Answer {
+            #[serde(default)]
+            sheets: Vec<Sheet>,
+        }
+        #[derive(Deserialize)]
+        struct Sheet {
+            #[serde(default)]
+            data: Vec<Part>,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase", default)]
+        #[derive(Default)]
+        struct Part {
+            start_row: usize,
+            start_column: usize,
+            row_data: Vec<Row>,
+        }
+        #[derive(Deserialize, Default)]
+        #[serde(default)]
+        struct Row {
+            values: Vec<Noted>,
+        }
+        #[derive(Deserialize, Default)]
+        #[serde(default)]
+        struct Noted {
+            note: String,
+        }
+        let address = format!("{}/v4/spreadsheets/{id}:getByDataFilter", self.api);
+        let asked = json!({ "dataFilters": [{ "gridRange": { "sheetId": tab_id } }] });
+        let fields = "sheets(data(startRow,startColumn,rowData(values(note))))";
+        let answer: Answer = self.ask(|| self.http.post(&address).query(&[("fields", fields)]).json(&asked)).await?;
+        let mut notes = NotesByCell::new();
+        for part in answer.sheets.into_iter().flat_map(|sheet| sheet.data) {
+            for (row, cells) in part.row_data.into_iter().enumerate() {
+                let noted = cells.values.into_iter().enumerate().filter(|(_, cell)| !cell.note.is_empty());
+                notes.extend(noted.map(|(column, cell)| ((part.start_row + row, part.start_column + column), cell.note)));
+            }
+        }
+        Ok(notes)
     }
 
     /// All of `requests`, or (when one is refused) none.

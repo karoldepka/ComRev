@@ -37,7 +37,9 @@ once the server has an account (see "Setting it up").*
       values goes with the next change here.
 - [ ] The sheet has what the person who linked it may read, never more; it is no longer written once they lose access.
 - [ ] Calculated columns. *(Their formulas are worked out in the app only; the dialog names them as left out.)*
-- [ ] Notes and comments, as notes on the sheet's cells.
+- [ ] Notes and comments, if that is ticked in the dialog (off at first: whoever can open the sheet reads them): as notes
+      on the sheet's cells, also the notes on values. Private ones, those for some people only, and resolved comments are
+      never in it. Unticked again, they go.
 
 ## When something goes wrong
 

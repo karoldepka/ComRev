@@ -12,7 +12,9 @@ use super::changes::changes_to_show;
 use super::client::SheetsClient;
 use super::grid::{name_of_row, Grid, Names, ShownColumns};
 use super::link::SheetLink;
+use super::notes::Notes;
 use super::problem::Problem;
+use super::relevant::Shown;
 use super::tab::{address_of, tab_of, write};
 use crate::reading::Reading;
 use crate::store::DataStore;
@@ -30,8 +32,7 @@ pub struct Written {
     pub address: String,
     /// Calculated columns, by name: they are not in the sheet.
     pub left_out: Vec<String>,
-    /// The ids of every node it shows or names: a change of another one is none of the sheet.
-    pub shown_ids: HashSet<String>,
+    pub shown: Shown,
     /// How many requests it took (0: nothing had changed).
     pub changes: usize,
 }
@@ -42,6 +43,8 @@ struct TableRead {
     columns: ShownColumns,
     rows: Vec<Value>,
     names: Names,
+    /// None: the sheet is to have none.
+    notes: Option<Notes>,
 }
 
 /// None: the table is in no sheet (any more).
@@ -50,17 +53,19 @@ pub async fn write_table(store: &Arc<dyn DataStore>, client: &SheetsClient, tabl
     // Google first: while the sheet is out of reach the table need not be read.
     let spreadsheet = client.spreadsheet(&link.spreadsheet_id).await?;
     let actor = actor_of(store, link.linked_by.as_deref()).await?;
-    let table = with_actor(actor, read_table(store, table_id, &link.left_out_column_ids)).await?;
-    let grid = Grid::of(&table.columns, &table.rows, &table.names, spreadsheet.zone());
+    let table = with_actor(actor, read_table(store, table_id, &link)).await?;
+    let grid = Grid::of(&table.columns, &table.rows, &table.names, spreadsheet.zone(), table.notes.as_ref());
     let tab = tab_of(client, &link.spreadsheet_id, &spreadsheet, (table_id, &table.title), &grid).await?;
     let changes = changes_to_show(&grid, &tab);
     let change_count = changes.len();
     write(client, &link.spreadsheet_id, changes).await?;
+    let has_notes = table.notes.is_some();
+    let remark_ids = table.notes.into_iter().flat_map(|notes| notes.remark_ids);
     Ok(Some(Written {
         row_count: grid.rows.len(),
         address: address_of(&link.spreadsheet_id, table_id),
         left_out: table.columns.calculated,
-        shown_ids: table.names.into_keys().collect(),
+        shown: Shown { ids: table.names.into_keys().chain(remark_ids).collect(), has_notes },
         changes: change_count,
     }))
 }
@@ -80,15 +85,16 @@ async fn actor_of(store: &Arc<dyn DataStore>, linked_by: Option<&str>) -> Result
 }
 
 /// As the current actor.
-async fn read_table(store: &Arc<dyn DataStore>, table_id: &str, left_out: &[String]) -> Result<TableRead, Problem> {
+async fn read_table(store: &Arc<dyn DataStore>, table_id: &str, link: &SheetLink) -> Result<TableRead, Problem> {
     let reading = Reading::of(Arc::clone(store), &[table_id]).await?;
     // Nothing is written then: an empty tab would look like lost data.
     let no_access = || Problem::lasting("whoever linked the sheet has no access to the table any more: someone who has can link it again");
     let opened = reading.table(table_id).await?.ok_or_else(no_access)?;
-    let columns = ShownColumns::of(reading.columns(table_id).await?, left_out);
+    let columns = ShownColumns::of(reading.columns(table_id).await?, &link.left_out_column_ids);
     let rows = all_rows(&reading, table_id).await?;
     let names = names_in(&reading, &columns.linked_ids(&rows), &rows).await?;
-    Ok(TableRead { title: opened.listed.table.title, columns, rows, names })
+    let notes = if link.with_notes { Some(Notes::of(&reading.remarks_for_everyone().await?, table_id)) } else { None };
+    Ok(TableRead { title: opened.listed.table.title, columns, rows, names, notes })
 }
 
 async fn all_rows(reading: &Reading, table_id: &str) -> Result<Vec<Value>, Problem> {

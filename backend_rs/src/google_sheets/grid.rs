@@ -9,6 +9,7 @@ use serde_json::Value;
 use sync_model::access::CLASS_OF_CLASSES;
 
 use super::cell::SheetCell;
+use super::notes::{note_of, Notes, NotesByCell};
 use super::words::words_of;
 use crate::custom_column::CustomColumn;
 use crate::store::{CLASSES_FIELD, PARENT_CHILD};
@@ -31,6 +32,7 @@ enum Kind {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct SheetColumn {
+    id: String,
     label: String,
     /// Where a row has its value.
     path: Vec<String>,
@@ -55,11 +57,13 @@ pub struct Grid {
     /// Where dates are: numbers that need a format to be read.
     pub date_columns: Vec<usize>,
     pub rows: Vec<Vec<SheetCell>>,
+    /// None: the sheet is to have no notes.
+    pub notes: Option<NotesByCell>,
 }
 
 impl SheetColumn {
-    fn new(label: &str, path: Vec<String>, kind: Kind) -> Self {
-        Self { label: label.to_string(), path, kind }
+    fn new(id: &str, label: &str, path: Vec<String>, kind: Kind) -> Self {
+        Self { id: id.to_string(), label: label.to_string(), path, kind }
     }
 
     fn of(column: &CustomColumn) -> Self {
@@ -71,7 +75,7 @@ impl SheetColumn {
             _ => Kind::Plain,
         };
         let path = column.source_path.clone().filter(|path| !path.is_empty()).unwrap_or_else(|| vec![column.id.clone()]);
-        Self::new(&label_of(column), path, kind)
+        Self::new(&column.id, &label_of(column), path, kind)
     }
 
     fn value<'a>(&self, row: &'a Value) -> &'a Value {
@@ -115,7 +119,7 @@ impl ShownColumns {
         // (Last, as on the screen.)
         if is_wanted(CLASSES_FIELD) {
             group_of.push(None);
-            shown.columns.push(SheetColumn::new("Classes", vec![CLASSES_FIELD.to_string()], Kind::Links(CLASS_OF_CLASSES.to_string())));
+            shown.columns.push(SheetColumn::new(CLASSES_FIELD, "Classes", vec![CLASSES_FIELD.to_string()], Kind::Links(CLASS_OF_CLASSES.to_string())));
         }
         shown.tell_apart(&group_of);
         shown
@@ -165,8 +169,9 @@ impl ShownColumns {
             instances.sort();
             let is_number = matrix.types.iter().any(|kind| kind == "numeric" || kind == "rating");
             columns.extend(instances.into_iter().map(|(name, id)| {
+                let column_id = format!("{}__{id}", matrix.id);
                 let path = column.path.iter().cloned().chain([id]).collect();
-                SheetColumn::new(&format!("{}: {name}", column.label), path, if is_number { Kind::Number } else { Kind::Plain })
+                SheetColumn::new(&column_id, &format!("{}: {name}", column.label), path, if is_number { Kind::Number } else { Kind::Plain })
             }));
         }
         columns
@@ -201,12 +206,14 @@ fn ids_in(value: &Value) -> Vec<String> {
 
 impl Grid {
     /// `zone`: the sheet's, whose dates have none of their own.
-    pub fn of(shown: &ShownColumns, rows: &[Value], names: &Names, zone: Tz) -> Self {
+    pub fn of(shown: &ShownColumns, rows: &[Value], names: &Names, zone: Tz, notes: Option<&Notes>) -> Self {
         let columns = shown.spread(rows, names);
         let nodes = outline(rows);
         let with_level = nodes.iter().any(|(_, depth)| *depth > 0);
         let level = |depth: usize| with_level.then_some(SheetCell::Number(depth as f64 + 1.0));
+        let notes = notes.map(|notes| notes_on_cells(notes, &columns, &nodes, usize::from(with_level)));
         Self {
+            notes,
             header: with_level.then(|| "Level".to_string()).into_iter().chain(columns.iter().map(|column| column.label.clone())).collect(),
             date_columns: columns.iter().enumerate().filter(|(_, column)| column.kind == Kind::Date).map(|(at, _)| at + usize::from(with_level)).collect(),
             rows: nodes
@@ -215,6 +222,22 @@ impl Grid {
                 .collect(),
         }
     }
+}
+
+/// `first`: where the first of `columns` is. What is about a whole node is on its name, what is about the table on the
+/// first cell.
+fn notes_on_cells(notes: &Notes, columns: &[SheetColumn], nodes: &[(&Value, usize)], first: usize) -> NotesByCell {
+    let of_nodes = columns.iter().position(|column| column.id == FULL_NAME).unwrap_or_default();
+    let header = columns.iter().enumerate().map(|(at, column)| ((0, at + first), notes.of_header(&column.id)));
+    let cells = nodes.iter().enumerate().flat_map(|(row_at, (row, _))| {
+        columns.iter().enumerate().map(move |(at, column)| {
+            let of_node = if at == of_nodes { notes.of_node(row) } else { vec![] };
+            ((row_at + 1, at + first), of_node.into_iter().chain(notes.of_cell(row, &column.id)).collect())
+        })
+    });
+    let mut said: BTreeMap<(usize, usize), Vec<String>> = BTreeMap::from([((0, 0), notes.of_header(""))]);
+    header.chain(cells).for_each(|(cell, more)| said.entry(cell).or_default().extend(more));
+    said.into_iter().filter_map(|(cell, said)| Some((cell, note_of(&said)?))).collect()
 }
 
 /// The rows in the order of the outline, each with how deep it is: those at the top in the order people gave them (else
@@ -334,7 +357,7 @@ mod tests {
     fn grid(columns: Vec<CustomColumn>, left_out: &[&str], rows: &[Value], names: &[(&str, &str)]) -> Grid {
         let left_out: Vec<String> = left_out.iter().map(|id| id.to_string()).collect();
         let names = names.iter().map(|(id, name)| (id.to_string(), name.to_string())).collect();
-        Grid::of(&ShownColumns::of(columns, &left_out), rows, &names, chrono_tz::Europe::Warsaw)
+        Grid::of(&ShownColumns::of(columns, &left_out), rows, &names, chrono_tz::Europe::Warsaw, None)
     }
 
     fn words(grid: &Grid) -> Vec<String> {
@@ -405,6 +428,25 @@ mod tests {
         assert_eq!(words(&whole), ["Full Name | Price: Germany | Price: Poland", "Tea | 5 | 4", "Coffee | · | 9"]);
         let hidden = grid(vec![name(), matrix], &[CLASSES_FIELD, "price__de"], &rows, &names);
         assert_eq!(words(&hidden), ["Full Name | Price: Poland", "Tea | 4", "Coffee | 9"]);
+    }
+
+    #[test]
+    fn notes_are_on_the_cells_they_are_about() {
+        use sync_model::proto::{Remark, RemarkTarget};
+        let note = |body: &str, row_id: &str, column_id: &str| Remark {
+            id: body.into(), body: body.into(), kind: "note".into(),
+            targets: vec![RemarkTarget { table_id: "tasks".into(), row_id: row_id.into(), column_id: column_id.into(), ..Default::default() }], ..Default::default()
+        };
+        let price = CustomColumn { ref_class_ids: vec!["country".into()], ..column("price", "Price", &["matrix", "numeric"]) };
+        let rows = [json!({ "id": "a", "full_name": "A", "parent_child": ["b"], "price": { "pl": 4 } }), json!({ "id": "b", "full_name": "B", "full_name__value_note": "why" })];
+        let remarks = [
+            note("table", "", ""), note("names", "", "full_name"), note("node", "b", "__node__"), note("cell", "b", "full_name"),
+            note("polish", "a", "price__pl"), note("hidden", "a", "secret"), note("elsewhere", "z", "full_name"),
+        ];
+        let shown = ShownColumns::of(vec![name(), price], &[CLASSES_FIELD.to_string()]);
+        let grid = Grid::of(&shown, &rows, &Names::new(), chrono_tz::Europe::Warsaw, Some(&Notes::of(&remarks, "tasks")));
+        let notes: Vec<_> = grid.notes.as_ref().unwrap().iter().map(|(cell, note)| (*cell, note.replace("\n\n", " + "))).collect();
+        assert_eq!(notes, [((0, 0), "table".into()), ((0, 1), "names".into()), ((1, 2), "polish".into()), ((2, 1), "node + why + cell".into())], "{:?}", grid.header);
     }
 
     #[test]

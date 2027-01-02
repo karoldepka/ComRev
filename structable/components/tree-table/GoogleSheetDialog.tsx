@@ -52,7 +52,7 @@ export default function GoogleSheetDialog({ tableId, tableTitle, link, columns, 
             </Dialog.Description>
             {unavailable && <p className="google-sheet-problem" role="status">{unavailable}</p>}
             {!link && !unavailable && (
-              <LinkForm account={account} isAsking={read === undefined && !error} problem={error} leftOut={namesOf(hiddenHere, columns)} onLink={(spreadsheetId) => onChange({ spreadsheet_id: spreadsheetId, left_out_column_ids: hiddenHere })} />
+              <LinkForm account={account} isAsking={read === undefined && !error} problem={error} leftOut={namesOf(hiddenHere, columns)} onLink={(spreadsheetId, withNotes) => onChange({ spreadsheet_id: spreadsheetId, left_out_column_ids: hiddenHere, with_notes: withNotes })} />
             )}
             {link && (
               <Linked
@@ -82,19 +82,35 @@ function LeftOut({ names, why }: { names: string[]; why: string }) {
   return <p className="dialog-hint">Not in the sheet, {why}: {names.join(', ')}.</p>;
 }
 
+/** Off unless asked for: a sheet may be shared with people who do not see the table. */
+function WithNotes({ checked, onChange }: { checked: boolean; onChange: (checked: boolean) => void }) {
+  return (
+    <div className="dialog-field">
+      <label className="dialog-check-row">
+        <input type="checkbox" checked={checked} aria-describedby="google-sheet-notes-hint" onChange={(event) => onChange(event.target.checked)} />
+        Also the notes and comments, as notes on the sheet’s cells
+      </label>
+      <p id="google-sheet-notes-hint" className="dialog-hint">
+        Whoever can open the sheet can read them. Private ones and resolved comments are never in it.
+      </p>
+    </div>
+  );
+}
+
 /** Two steps: share the sheet with the server's account, then say which sheet. */
 function LinkForm({ account, isAsking, problem, leftOut, onLink }: {
   account: string | null;
   isAsking: boolean;
   problem: string | null;
   leftOut: string[];
-  onLink: (spreadsheetId: string) => void;
+  onLink: (spreadsheetId: string, withNotes: boolean) => void;
 }) {
   const [address, setAddress] = useState('');
+  const [withNotes, setWithNotes] = useState(false);
   const spreadsheetId = spreadsheetIdOf(address);
   const isWrong = address.trim() !== '' && !spreadsheetId;
   return (
-    <form className="dialog-fields" onSubmit={(event) => { event.preventDefault(); if (spreadsheetId) onLink(spreadsheetId); }}>
+    <form className="dialog-fields" onSubmit={(event) => { event.preventDefault(); if (spreadsheetId) onLink(spreadsheetId, withNotes); }}>
       <div className="dialog-field">
         <span className="dialog-label">1. In the Google Sheet, press Share and add this email as an Editor</span>
         {account && <AccountEmail email={account} />}
@@ -117,6 +133,7 @@ function LinkForm({ account, isAsking, problem, leftOut, onLink }: {
         />
         {isWrong && <span id="google-sheet-address-problem" className="dialog-error">This is not the address of a Google Sheet (copy it from the browser’s address bar)</span>}
       </label>
+      <WithNotes checked={withNotes} onChange={setWithNotes} />
       <LeftOut names={leftOut} why="as they are hidden here now" />
       <div className="dialog-actions">
         <button type="submit" className="dialog-btn-primary" disabled={!spreadsheetId}>Keep it in this sheet</button>
@@ -160,6 +177,7 @@ function Linked({ link, status, statusText, columns, hiddenHere, mayWriteNow, on
     <>
       {statusText && <p className={status?.state === 'failed' ? 'google-sheet-problem' : 'google-sheet-status'} role="status" data-state={status?.state ?? 'unknown'}>{statusText}</p>}
       <a className="google-sheet-open" href={status?.address ?? sheetAddress(link.spreadsheet_id)} target="_blank" rel="noopener noreferrer">Open the sheet</a>
+      <WithNotes checked={link.with_notes ?? false} onChange={(withNotes) => onChange({ ...link, with_notes: withNotes })} />
       <LeftOut names={namesOf(leftOut, columns)} why="as they were hidden when it was set up" />
       <LeftOut names={status?.left_out ?? []} why="as only the app can calculate them" />
       {!areSameColumns(leftOut.filter((id) => columns.some((column) => column.id === id)), hiddenHere) && (
